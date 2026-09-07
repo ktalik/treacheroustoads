@@ -9,3 +9,6 @@ bash.exe.stackdump
 
 # Per-machine Claude Code settings; .claude/settings.json is the shared one.
 .claude/settings.local.json
+
+# Claude Code agent worktrees.
+.claude/worktrees/

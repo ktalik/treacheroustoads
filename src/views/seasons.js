@@ -1,16 +1,20 @@
-// Main menu: every season, with its days nested underneath.
+// Main menu: every season, with its days nested underneath, and where all of
+// it is being kept.
 
 import { el } from '../dom.js';
-import { getSeasons, deleteSeason } from '../store.js';
+import { getSeasons, deleteSeason, folderStatus, connectFolder, reloadFolder, disconnectFolder } from '../store.js';
 import { navigate } from '../router.js';
 
 function dayChip(season, day) {
+  const partial = day.status !== 'generated' && day.checkpoint;
   return el(
     'a',
     {
-      class: `day-chip is-${day.status}`,
+      class: `day-chip is-${day.status}` + (partial ? ' is-partial' : ''),
       href: `#/seasons/${season.id}/days/${day.number}`,
-      title: day.status === 'generated' ? 'Generated' : 'Not generated yet',
+      title: day.status === 'generated'
+        ? 'Generated'
+        : partial ? 'Part-generated — can be carried on' : 'Not generated yet',
     },
     `Day ${day.number}`,
   );
@@ -31,24 +35,95 @@ function seasonCard(season, onChange) {
         el(
           'p',
           { class: 'muted' },
-          `${season.players.length} players \u00b7 ${models.size} distinct models \u00b7 ${season.days.length} day${season.days.length === 1 ? '' : 's'}`,
+          `${season.players.length} players · ${models.size} distinct models · ${season.days.length} day${season.days.length === 1 ? '' : 's'}`,
         ),
       ),
       el(
-        'button',
-        {
-          class: 'btn btn-ghost btn-danger',
-          onclick: () => {
-            if (confirm(`Delete "${season.name}"? This cannot be undone.`)) {
-              deleteSeason(season.id);
-              onChange();
-            }
+        'div',
+        { class: 'season-card-actions' },
+        // 1.5: the line-up is the expensive part of setting a season up, so it
+        // can be lifted into a new one and edited before anything is created.
+        el(
+          'a',
+          {
+            class: 'btn btn-ghost btn-sm',
+            href: `#/seasons/${season.id}/copy`,
+            title: 'Start a new season with this line-up',
           },
-        },
-        'Delete',
+          'Copy',
+        ),
+        el(
+          'button',
+          {
+            class: 'btn btn-ghost btn-sm btn-danger',
+            onclick: () => {
+              if (confirm(`Delete "${season.name}"? This cannot be undone.`)) {
+                deleteSeason(season.id);
+                onChange();
+              }
+            },
+          },
+          'Delete',
+        ),
       ),
     ),
     el('div', { class: 'day-strip' }, season.days.map((day) => dayChip(season, day))),
+  );
+}
+
+/**
+ * Where the data lives (1.10). Without a folder everything is in this browser
+ * and goes when its storage is cleared; with one, seasons, day logs and
+ * episodes are real files that the app reads back on the next visit and carries
+ * on generating from.
+ */
+function storageBar(rerender) {
+  const status = folderStatus();
+
+  if (!status.supported) {
+    return el(
+      'p',
+      { class: 'storage-bar muted small' },
+      'Seasons are kept in this browser. This browser cannot open a folder, so there are no files on disk.',
+    );
+  }
+
+  if (!status.connected) {
+    return el(
+      'div',
+      { class: 'storage-bar' },
+      el('span', { class: 'muted small' }, 'Seasons are kept in this browser only.'),
+      el(
+        'button',
+        {
+          class: 'btn btn-ghost btn-sm',
+          onclick: async () => {
+            try {
+              await connectFolder();
+              rerender();
+            } catch { /* the picker was dismissed */ }
+          },
+        },
+        'Save to a folder…',
+      ),
+    );
+  }
+
+  return el(
+    'div',
+    { class: 'storage-bar is-connected' },
+    el('span', { class: 'small' }, `Saving to `, el('strong', {}, status.name), '/'),
+    status.error ? el('span', { class: 'error small' }, status.error) : null,
+    el(
+      'button',
+      { class: 'btn btn-ghost btn-sm', title: 'Discard what this browser holds and re-read the folder', onclick: async () => { await reloadFolder(); rerender(); } },
+      'Reload from folder',
+    ),
+    el(
+      'button',
+      { class: 'btn btn-ghost btn-sm', onclick: async () => { await disconnectFolder(); rerender(); } },
+      'Disconnect',
+    ),
   );
 }
 
@@ -75,7 +150,7 @@ export function seasonsView({ rerender }) {
       el(
         'div',
         { class: 'card empty-state' },
-        el('div', { class: 'empty-mark' }, '\u25c9'),
+        el('div', { class: 'empty-mark' }, '◉'),
         el('h2', {}, 'The pond is empty'),
         el(
           'p',
@@ -88,6 +163,7 @@ export function seasonsView({ rerender }) {
           'Create the first season',
         ),
       ),
+      storageBar(rerender),
     );
   }
 
@@ -96,5 +172,6 @@ export function seasonsView({ rerender }) {
     { class: 'page' },
     header,
     el('div', { class: 'season-grid' }, seasons.map((season) => seasonCard(season, rerender))),
+    storageBar(rerender),
   );
 }

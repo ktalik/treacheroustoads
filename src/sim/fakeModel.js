@@ -37,6 +37,24 @@ export async function fakeModel({ model, messages, schema }) {
   }
 
   if (schema?.name === 'player_action') {
+    // When the competition is on, spend the first beats handling the equipment
+    // so pick_up / use / put_down all get exercised by a dry run.
+    const items = schema.schema.properties.action.enum.includes('pick_up');
+    if (items) {
+      const held = prompt.match(/You are carrying ([^(]+)\(id: ([^)]+)\)/);
+      const onGround = [...prompt.matchAll(/Loose on the field: (.*)$/gm)]
+        .flatMap((m) => [...m[1].matchAll(/\(id: (item-\d+)\)/g)].map((i) => i[1]));
+      if (!held && onGround.length) {
+        return { text: '', data: action('pick_up', { item: onGround[n % onGround.length], speech: 'Got it.' }), model };
+      }
+      if (held && n % 3 === 0) {
+        return { text: '', data: action('put_down', { item: held[2] }), model };
+      }
+      if (held) {
+        return { text: '', data: action('use', { item: held[2], speech: 'Running it round the far post.' }), model };
+      }
+    }
+
     // Cycle through the four actions so every branch gets exercised.
     const mode = n % 5;
     if (mode === 4) return { text: '', data: action('emote', { emotion: EMOTIONS[n % EMOTIONS.length] }), model };
@@ -58,6 +76,26 @@ export async function fakeModel({ model, messages, schema }) {
         // Half the talk beats carry a face, so both bubble layouts get drawn.
         emotion: n % 2 ? EMOTIONS[n % EMOTIONS.length] : null,
       }),
+      model,
+    };
+  }
+
+  if (schema?.name === 'competition_plan') {
+    // Always hands out equipment, and hides the Shield whenever one is free, so
+    // a dry run walks the whole item path including the prize.
+    return {
+      text: '',
+      data: {
+        title: `The Stand-in Trial ${n}`,
+        plan: 'Everyone hauls the same load to the far post and back without letting it touch the grass.',
+        hint: 'Bring your arms and your patience.',
+        equipment: [
+          { kind: 'rope', name: 'the long rope' },
+          { kind: 'barrel', name: 'the water barrel' },
+          { kind: 'lantern', name: 'the signal lantern' },
+        ],
+        hide_shield: !/already carrying The Pond Shield/.test(prompt),
+      },
       model,
     };
   }
@@ -106,5 +144,5 @@ export async function fakeModel({ model, messages, schema }) {
 }
 
 function action(kind, extra = {}) {
-  return { action: kind, speech: null, to: null, target_room: null, emotion: null, notes: null, ...extra };
+  return { action: kind, speech: null, to: null, target_room: null, item: null, emotion: null, notes: null, ...extra };
 }

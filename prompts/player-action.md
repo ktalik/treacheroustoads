@@ -15,6 +15,7 @@ never mention that you are a language model.
 - Time: **{{time}}** — {{phaseTitle}}
 - Room: **{{roomName}}** ({{locationName}})
 - Also in this room: {{roomPeers}}
+- In the room with you: {{roomObjects}}
 {{movementNote}}
 
 ## What you have seen today
@@ -38,6 +39,8 @@ Choose exactly one action.
   false.
 - `do_nothing` — stay quiet this beat. Silence is a legitimate move and sometimes the
   strongest one.
+
+{{itemActions}}
 
 ## Your face
 

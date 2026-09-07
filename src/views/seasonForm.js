@@ -5,13 +5,21 @@
 import { el, mount } from '../dom.js';
 import { modelPicker } from '../components/modelPicker.js';
 import { loadModels } from '../openrouter.js';
-import { createSeason, validateSeasonConfig, MIN_PLAYERS } from '../store.js';
+import { createSeason, validateSeasonConfig, MIN_PLAYERS, getSeason, configDraftFrom } from '../store.js';
 import { colorForSeat } from '../world/palette.js';
 import { applyDefaults } from '../defaults.js';
 import { navigate } from '../router.js';
 
-export function seasonFormView({ rerender }) {
-  const draft = {
+/**
+ * Configure a season, either from scratch or from an existing one (1.5).
+ *
+ * Copying opens this same screen with the line-up filled in rather than making
+ * the season straight away: the whole point of running the same cast again is
+ * usually to change one seat.
+ */
+export function seasonFormView({ params = {} } = {}) {
+  const source = params.seasonId ? getSeason(params.seasonId) : null;
+  const draft = configDraftFrom(source) ?? {
     name: `Season ${new Date().getFullYear()}`,
     players: Array.from({ length: MIN_PLAYERS }, () => ({ modelId: '', modelName: '' })),
     // Molly always hosts. The Video Editor is opt-in: without one the episode
@@ -132,11 +140,14 @@ export function seasonFormView({ rerender }) {
           el(
             'div',
             {},
-            el('h1', {}, 'Configure a season'),
+            el('h1', {}, source ? `Copy of ${source.name}` : 'Configure a season'),
             el(
               'p',
               { class: 'muted' },
-              `At least ${MIN_PLAYERS} players, each playing as a model served by OpenRouter.`,
+              source
+                ? `The same line-up as ${source.name}, ready to change. Nothing that happened in that `
+                  + 'season comes across — names, roles and days all start again.'
+                : `At least ${MIN_PLAYERS} players, each playing as a model served by OpenRouter.`,
             ),
           ),
           el('a', { class: 'btn btn-ghost', href: '#/' }, 'Cancel'),
@@ -223,7 +234,7 @@ export function seasonFormView({ rerender }) {
           'div',
           { class: 'form-actions' },
           el('span', { class: 'muted' }, modelsNote),
-          el('button', { class: 'btn btn-primary', type: 'button', onclick: submit }, 'Create season'),
+          el('button', { class: 'btn btn-primary', type: 'button', onclick: submit }, source ? 'Create the copy' : 'Create season'),
         ),
       ),
     );

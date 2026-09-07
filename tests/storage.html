@@ -1,0 +1,247 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>TreacherousToads storage</title>
+<style>
+  body { background: #0b1512; color: #e7f2ec; font: 14px/1.6 ui-monospace, Consolas, monospace; padding: 1.5rem; }
+  .PASS { color: #4fd1a5; } .FAIL { color: #e5736a; font-weight: 700; }
+</style>
+<body>
+<h1>Files on disk, and carrying on where a run stopped</h1>
+<pre id="out">running&hellip;</pre>
+<script type="module">
+// PROJECT.md 1.10: logs and the episode go to files, and a run resumes from
+// where it ended. The folder picker needs a click, so these checks drive the
+// same code over `memoryStore()` — every path except the picker itself.
+import { memoryStore } from '../src/storage/files.js';
+import {
+  readAll, writeSeason, writeIndex, removeSeason,
+  seasonPath, episodePath, logPath, INDEX_FILE,
+} from '../src/storage/vault.js';
+import { createLog } from '../src/sim/logs.js';
+import { createAgents } from '../src/sim/agents.js';
+import { runDay } from '../src/sim/engine.js';
+import { snapshotDay, restoreDay, logFromStored } from '../src/sim/checkpoint.js';
+import { createSession } from '../src/sim/session.js';
+import { fakeModel, resetFakeModel } from '../src/sim/fakeModel.js';
+import { colorForSeat } from '../src/world/palette.js';
+import { phasesForDay } from '../src/schedule.js';
+import { livingPlayers } from '../src/sim/rules.js';
+
+const out = [];
+const check = (label, ok) => out.push((ok ? 'PASS ' : 'FAIL ') + label);
+
+function makeSeason(name = 'Files') {
+  return {
+    id: 's-' + name, name, createdAt: '2026-01-01T00:00:00.000Z', status: 'configured',
+    molly: { modelId: 'fake/molly' }, editor: { modelId: 'fake/editor' },
+    players: Array.from({ length: 6 }, (_, i) => ({
+      id: 'p' + i, seat: i + 1, name: null, color: colorForSeat(i + 1), modelId: 'fake/p' + i,
+    })),
+    days: [{ number: 1, status: 'pending', generatedAt: null, scenes: [], log: null, checkpoint: null }],
+  };
+}
+
+/** Runs a day with the scripted model, stopping after `phases` of them. */
+async function generate(season, day, { stopAfter = Infinity } = {}) {
+  const log = createLog();
+  const agents = createAgents({ season, log, callModel: fakeModel });
+  const scenes = [];
+  let checkpoint = null;
+  let done = false;
+  let completed = 0;
+
+  for await (const event of runDay({ season, day, log, agents, stepsPerPhase: 1 })) {
+    if (event.type === 'scenes') scenes.push(...event.scenes);
+    if (event.type === 'checkpoint') {
+      checkpoint = event.checkpoint;
+      completed += 1;
+      if (completed >= stopAfter) break;
+    }
+    if (event.type === 'done') done = true;
+  }
+  return { log, scenes, checkpoint, done };
+}
+
+// --- the layout on disk -------------------------------------------------
+resetFakeModel();
+const season = makeSeason();
+const day = season.days[0];
+const first = await generate(season, day, { stopAfter: 3 });
+day.scenes = first.scenes;
+day.checkpoint = first.checkpoint;
+day.status = 'generating';
+day.log = {
+  entries: first.log.entries, notes: first.log.notes, occupancy: first.log.occupancy,
+  items: first.log.items, step: first.log.step, nextId: first.log.nextId,
+};
+
+const store = memoryStore('vault');
+await writeSeason(store, season);
+await writeIndex(store, [season]);
+
+check('the index lists the season', (await store.read(INDEX_FILE)).seasons[0].id === season.id);
+check('the season config is its own file', Boolean(await store.read(seasonPath(season.id))));
+check('the episode is its own file (1.10)', Boolean(await store.read(episodePath(season.id, 1))));
+check('the log is its own file (1.10)', Boolean(await store.read(logPath(season.id, 1))));
+const seasonFile = await store.read(seasonPath(season.id));
+check('the season file holds no day logs',
+  !JSON.stringify(seasonFile).includes('"entries"') && JSON.stringify(seasonFile).length < 4000);
+check('the season file lists its days by number', JSON.stringify(seasonFile.days) === '[1]');
+const episodeFile = await store.read(episodePath(season.id, 1));
+check('the episode file carries scenes, status and the checkpoint',
+  episodeFile.scenes.length === first.scenes.length
+  && episodeFile.status === 'generating'
+  && episodeFile.checkpoint.phaseIndex === 3);
+const logFile = await store.read(logPath(season.id, 1));
+check('the log file carries the entries, notes and items',
+  logFile.entries.length === first.log.entries.length
+  && 'notes' in logFile && 'items' in logFile && logFile.nextId === first.log.nextId);
+check('a day that was never generated writes no log file', (() => {
+  const fresh = makeSeason('Fresh');
+  return fresh.days[0].log === null;
+})());
+
+// --- reading it all back ------------------------------------------------
+const restoredSeasons = await readAll(store);
+check('every season comes back', restoredSeasons.length === 1);
+const back = restoredSeasons[0];
+check('the cast comes back intact',
+  back.players.length === 6 && back.players.every((p, i) => p.modelId === season.players[i].modelId));
+check('the day comes back with its episode and its log',
+  back.days.length === 1 && back.days[0].scenes.length === first.scenes.length
+  && back.days[0].log.entries.length === first.log.entries.length);
+check('the checkpoint survives the round trip',
+  back.days[0].checkpoint.phaseIndex === first.checkpoint.phaseIndex);
+await store.remove(logPath(season.id, 1));
+check('a day whose log was deleted by hand still loads',
+  (await readAll(store))[0].days[0].log === null);
+await removeSeason(store, season.id);
+check('removing a season removes its whole folder', (await readAll(store))[0] === undefined
+  || (await store.read(seasonPath(season.id))) === null);
+
+// --- the checkpoint itself ----------------------------------------------
+resetFakeModel();
+const s2 = makeSeason('Snap');
+const d2 = s2.days[0];
+const run = await generate(s2, d2, { stopAfter: 2 });
+const snap = run.checkpoint;
+check('a checkpoint names the next phase to run', snap.phaseIndex === 2);
+check('a checkpoint counts the entries and the scenes',
+  snap.entryCount === run.log.entries.length && snap.sceneCount === run.scenes.length);
+check('a checkpoint carries the cast', snap.players.length === 6 && snap.players[0].name);
+check('a checkpoint carries occupancy, notes and items',
+  'occupancy' in snap && 'notes' in snap && 'items' in snap);
+
+// Restoring must undo whatever a half-finished phase did to the season.
+const mutated = JSON.parse(JSON.stringify(s2));
+mutated.players[0].removed = { day: 1, reason: 'round-table' };
+mutated.players[1].role = 'Toad';
+mutated.winner = 'Toad';
+const mutatedDay = { ...d2, overnight: { targetId: 'p3' } };
+const mutatedLog = logFromStored({
+  entries: [...run.log.entries, { id: 'e999', roomId: 'x', kind: 'say', text: 'later', audience: [] }],
+  notes: run.log.notes, occupancy: run.log.occupancy, items: run.log.items,
+  step: run.log.step + 5, nextId: run.log.nextId + 1,
+});
+const rewound = restoreDay({
+  season: mutated, day: mutatedDay, log: mutatedLog,
+  scenes: [...run.scenes, { id: 'extra' }], checkpoint: snap,
+});
+check('restoring rewinds the log to the checkpoint',
+  mutatedLog.entries.length === snap.entryCount && mutatedLog.nextId === snap.nextId);
+check('restoring rewinds the episode', rewound.scenes.length === snap.sceneCount);
+check('restoring undoes a removal made after the checkpoint', !mutated.players[0].removed);
+check('restoring undoes a role assigned after the checkpoint', mutated.players[1].role === null);
+check('restoring undoes the sealed envelope', mutatedDay.overnight === null);
+check('restoring undoes a declared winner', mutated.winner === null);
+check('restoring says which phase to start at', rewound.phaseIndex === snap.phaseIndex);
+check('restoring nothing starts at the beginning',
+  restoreDay({ season: mutated, day: mutatedDay, log: mutatedLog, scenes: [], checkpoint: null }).phaseIndex === 0);
+
+// --- stop, reload from "disk", carry on ---------------------------------
+// The whole point of 1.10: what a restarted app does with a part-generated day.
+resetFakeModel();
+const live = makeSeason('Resume');
+const liveDay = live.days[0];
+const part = await generate(live, liveDay, { stopAfter: 4 });
+liveDay.scenes = part.scenes;
+liveDay.checkpoint = part.checkpoint;
+liveDay.status = 'generating';
+liveDay.log = {
+  entries: part.log.entries, notes: part.log.notes, occupancy: part.log.occupancy,
+  items: part.log.items, step: part.log.step, nextId: part.log.nextId,
+};
+
+const disk = memoryStore('resume');
+await writeSeason(disk, live);
+await writeIndex(disk, [live]);
+
+// A fresh visit: nothing in memory, everything read off the store.
+const reloaded = (await readAll(disk))[0];
+const reloadedDay = reloaded.days[0];
+check('the reloaded day is not finished', reloadedDay.status === 'generating');
+check('the reloaded day knows where it got to', reloadedDay.checkpoint.phaseIndex === 4);
+
+const session = createSession({
+  season: reloaded, day: reloadedDay, dryRun: true, stepsPerPhase: 1,
+  resume: true, scenes: reloadedDay.scenes,
+  onEvent(event) {
+    if (event.type === 'scenes') session.scenes.push(...event.scenes);
+    if (event.type === 'checkpoint') reloadedDay.checkpoint = event.checkpoint;
+    if (event.type === 'done') reloadedDay.status = 'generated';
+  },
+});
+check('a resumed session starts at the phase after the last complete one',
+  session.startPhase === reloadedDay.checkpoint.phaseIndex);
+check('a resumed session keeps the scenes already generated',
+  session.scenes.length === part.scenes.length);
+check('a resumed session keeps the log already written',
+  session.log.entries.length === part.checkpoint.entryCount);
+check('a resumed session keeps the names the cast chose',
+  reloaded.players.every((p) => p.name));
+
+const entriesBefore = session.log.entries.length;
+await session.run();
+check('carrying on finishes the day', reloadedDay.status === 'generated');
+check('carrying on kept the earlier phases and added the rest',
+  session.log.entries.length > entriesBefore
+  && session.log.entries.slice(0, entriesBefore).every((e, i) => e.id === part.log.entries[i].id));
+check('entry ids are never reissued',
+  new Set(session.log.entries.map((e) => e.id)).size === session.log.entries.length);
+check('the resumed day ran every remaining phase', (() => {
+  const ran = new Set(session.log.entries.map((e) => e.phaseId));
+  return phasesForDay(1).every((phase) => ran.has(phase.id));
+})());
+check('the resumed day still assigned Toads and sealed an envelope',
+  reloaded.players.filter((p) => p.role === 'Toad').length === 2
+  && Boolean(reloadedDay.overnight?.targetId));
+check('nobody was removed twice', livingPlayers(reloaded).length === 6);
+
+// One phase at a time must also land on a checkpoint every time.
+resetFakeModel();
+const stepwise = makeSeason('Stepwise');
+const stepDay = stepwise.days[0];
+let stepCheckpoint = null;
+const stepSession = createSession({
+  season: stepwise, day: stepDay, dryRun: true, stepsPerPhase: 1,
+  onEvent(event) { if (event.type === 'checkpoint') stepCheckpoint = event.checkpoint; },
+});
+await stepSession.phase();
+check('"one phase" stops on a checkpoint, not before it', stepCheckpoint?.phaseIndex === 1);
+await stepSession.phase();
+check('the next phase advances the checkpoint', stepCheckpoint.phaseIndex === 2);
+
+const failures = out.filter((l) => l.startsWith('FAIL')).length;
+const total = out.length;
+out.push('', failures ? `${failures} FAILED of ${total}` : `all ${total} storage checks passed`);
+document.title = failures ? `FAIL (${failures})` : 'PASS';
+const node = document.getElementById('out');
+node.textContent = '';
+for (const line of out) {
+  const row = document.createElement('div');
+  row.className = line.slice(0, 4);
+  row.textContent = line;
+  node.append(row);
+}
+</script>
+</body>

@@ -7,6 +7,8 @@
 import { renderPrompt } from '../prompts.js';
 import { append, editorLog, formatForPrompt, getNotes, hostLog, NOTES_LIMIT, occupantsOf } from './logs.js';
 import { EMOTIONS } from '../emotions.js';
+import { ITEM_KINDS } from '../world/items.js';
+import { describeObjects } from '../world/locations.js';
 
 const EMOTION_FIELD = {
   type: ['string', 'null'],
@@ -14,22 +16,39 @@ const EMOTION_FIELD = {
   description: 'The face you show, or null for nothing readable.',
 };
 
-const ACTION_SCHEMA = {
-  name: 'player_action',
-  schema: {
-    type: 'object',
-    additionalProperties: false,
-    required: ['action', 'speech', 'to', 'target_room', 'emotion', 'notes'],
-    properties: {
-      action: { type: 'string', enum: ['talk', 'move', 'emote', 'do_nothing'] },
-      speech: { type: ['string', 'null'], description: 'What you say aloud, if talking.' },
-      to: { type: ['string', 'null'], description: 'Player id you address directly, or null for the room.' },
-      target_room: { type: ['string', 'null'], description: 'Room id to move to, if moving.' },
-      emotion: EMOTION_FIELD,
-      notes: { type: ['string', 'null'], description: 'Your replacement private notes, or null to keep them.' },
+const BASE_ACTIONS = ['talk', 'move', 'emote', 'do_nothing'];
+/** The three the competition adds (PROJECT.md 1.17). */
+export const ITEM_ACTIONS = ['pick_up', 'put_down', 'use'];
+
+/**
+ * The action schema for one turn. Item actions are offered only where there is
+ * something to act on — a player must not be able to pocket the Round Table.
+ */
+export function actionSchema({ items = false } = {}) {
+  const properties = {
+    action: { type: 'string', enum: items ? [...BASE_ACTIONS, ...ITEM_ACTIONS] : BASE_ACTIONS },
+    speech: { type: ['string', 'null'], description: 'What you say aloud, if talking.' },
+    to: { type: ['string', 'null'], description: 'Player id you address directly, or null for the room.' },
+    target_room: { type: ['string', 'null'], description: 'Room id to move to, if moving.' },
+    emotion: EMOTION_FIELD,
+    notes: { type: ['string', 'null'], description: 'Your replacement private notes, or null to keep them.' },
+  };
+  if (items) {
+    properties.item = {
+      type: ['string', 'null'],
+      description: 'Id of the item or fixture you pick up, put down or use. Null for every other action.',
+    };
+  }
+  return {
+    name: 'player_action',
+    schema: {
+      type: 'object',
+      additionalProperties: false,
+      required: Object.keys(properties),
+      properties,
     },
-  },
-};
+  };
+}
 
 const HOST_TURN_SCHEMA = {
   name: 'host_turn',
@@ -54,6 +73,42 @@ const INTRODUCTION_SCHEMA = {
       name: { type: 'string', description: 'The name you choose for yourself.' },
       profession: { type: 'string', description: 'What you did before you came here.' },
       speech: { type: 'string', description: 'How you introduce yourself, aloud.' },
+    },
+  },
+};
+
+/**
+ * Molly's morning plan (1.18), structured so the competition can actually put
+ * things on the field (1.17). She invents the name of each prop, but its `kind`
+ * comes from a closed list, because `iso.js` has to be able to draw it.
+ */
+const COMPETITION_SCHEMA = {
+  name: 'competition_plan',
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['title', 'plan', 'hint', 'equipment', 'hide_shield'],
+    properties: {
+      title: { type: 'string', description: 'The name of today’s game.' },
+      plan: { type: 'string', description: 'How it works and what the players will find hard. Under 150 words.' },
+      hint: { type: 'string', description: 'The teasing hint you give at the greeting, which must not name the game.' },
+      equipment: {
+        type: 'array',
+        description: 'Two to five things waiting on the field for the players to use.',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['kind', 'name'],
+          properties: {
+            kind: { type: 'string', enum: ITEM_KINDS },
+            name: { type: 'string', description: 'What you call this one, e.g. "the long red rope".' },
+          },
+        },
+      },
+      hide_shield: {
+        type: 'boolean',
+        description: 'True to hide The Pond Shield inside one of these today. Do this rarely.',
+      },
     },
   },
 };
@@ -134,6 +189,34 @@ const TOADS_DECISION_SCHEMA = {
     },
   },
 };
+
+/**
+ * The extra actions a competition unlocks (1.17), written into the turn prompt
+ * only when there is something to act on. Kept here rather than in the Markdown
+ * because what it says depends on what is actually lying on the field.
+ */
+function itemActionBlock({ loose, carrying }) {
+  const held = carrying.length
+    ? `You are carrying ${carrying.map((item) => `${item.name} (id: ${item.id})`).join(' and ')}.`
+    : 'Your hands are empty.';
+  const onGround = loose.length
+    ? loose.map((item) => `${item.name} (id: ${item.id})`).join(', ')
+    : 'nothing loose right now';
+
+  return [
+    '## The competition is on, so you can also handle things',
+    '',
+    held,
+    '',
+    `- \`pick_up\` — take something up. Name its id in \`item\`. Loose on the field: ${onGround}.`,
+    '- `put_down` — set down what you are carrying. Name its id in `item`.',
+    '- `use` — do something with what you are carrying, or with a fixture of the room.',
+    '  Name its id in `item`, and put what you are trying to achieve in `speech`.',
+    '',
+    'Doing the task is how you win the gold together. Handling the equipment is also how',
+    'people read you: who takes charge, who fumbles, who is suspiciously helpful.',
+  ].join('\n');
+}
 
 const ROLE_BRIEFS = {
   Frog:
@@ -220,7 +303,10 @@ export function createAgents({ season, log, callModel }) {
       return data;
     },
 
-    async playerTurn({ player, roomId, roomName, locationName, phase, reachableRooms, role, fellowToads = [] }) {
+    async playerTurn({
+      player, roomId, roomName, locationName, phase, reachableRooms, role, fellowToads = [],
+      fixtures = [], loose = [], carrying = [], canUseItems = false,
+    }) {
       const entries = log.entries.filter((entry) => entry.audience.includes(player.id));
       const prompt = await renderPrompt('player-action', {
         playerName: names[player.id],
@@ -238,6 +324,9 @@ export function createAgents({ season, log, callModel }) {
         movementNote: reachableRooms.length
           ? ''
           : '- You cannot leave this room right now.',
+        // The room as a vector structure, named so a beat can point at it (1.15).
+        roomObjects: describeObjects(fixtures),
+        itemActions: canUseItems ? itemActionBlock({ loose, carrying }) : '',
         personalLog: formatForPrompt(entries, { names }),
         notes: getNotes(log, player.id) || '_You have not written anything down yet._',
         reachableRooms: reachableRooms.length
@@ -250,7 +339,7 @@ export function createAgents({ season, log, callModel }) {
         who: names[player.id],
         model: player.modelId,
         prompt,
-        schema: ACTION_SCHEMA,
+        schema: actionSchema({ items: canUseItems }),
         phase,
         purpose: 'turn',
       });
@@ -340,22 +429,38 @@ export function createAgents({ season, log, callModel }) {
       };
     },
 
-    /** Molly's private planning, in a room no player can see (1.18). */
-    async competitionIdea({ phase, pastCompetitions }) {
+    /**
+     * Molly's private planning, in a room no player can see (1.18). The answer
+     * is structured because the competition puts real things on the field
+     * (1.17) — the equipment has to survive as data, not as prose.
+     */
+    async competitionIdea({ phase, pastCompetitions, shieldInPlay = false }) {
       const prompt = await renderPrompt('molly-competition-idea', {
         pastCompetitions: pastCompetitions.length
           ? pastCompetitions.map((c) => `- ${c}`).join('\n')
           : '_Nothing yet — this is the first._',
+        shieldNote: shieldInPlay
+          ? 'Somebody is already carrying The Pond Shield, so there is not another one to hide today: '
+            + 'set `hide_shield` to false.'
+          : 'No Pond Shield is in play. You may hide one today if it suits the game — but do it rarely.',
+        itemKinds: ITEM_KINDS.join(', '),
         hostLog: formatForPrompt(hostLog(log), { names }),
       });
-      const { text } = await call({
+      const { data, text } = await call({
         who: 'Molly',
         model: season.molly.modelId,
         prompt,
+        schema: COMPETITION_SCHEMA,
         phase,
         purpose: 'competition plan',
       });
-      return text.trim();
+      return {
+        title: (data?.title ?? 'Today’s competition').trim(),
+        plan: (data?.plan ?? text ?? '').trim(),
+        hint: (data?.hint ?? '').trim(),
+        equipment: Array.isArray(data?.equipment) ? data.equipment : [],
+        hideShield: !shieldInPlay && data?.hide_shield === true,
+      };
     },
 
     /** The Video Editor picks what the audience sees (1.7). */

@@ -75,6 +75,22 @@ export function applyToadsChoice(season, targetId) {
   return { removedId: targetId, shielded: false, target };
 }
 
+/**
+ * Whoever is currently carrying The Pond Shield, or null. Only one exists at a
+ * time: Molly does not hide a second one while the first is still in play.
+ */
+export function shieldHolder(season) {
+  return livingPlayers(season).find((player) => player.pondShield) ?? null;
+}
+
+/** Hands the Shield to a player who found it. Nobody else is told. */
+export function awardShield(season, playerId) {
+  const player = season.players.find((candidate) => candidate.id === playerId);
+  if (!player) return null;
+  player.pondShield = true;
+  return player;
+}
+
 export function remove(season, playerId, { day, reason }) {
   const player = season.players.find((candidate) => candidate.id === playerId);
   if (!player) return null;

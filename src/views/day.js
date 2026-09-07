@@ -11,6 +11,7 @@ import { getSeason, getDay, saveDayProgress, savePlayers, saveOutcome, getPref, 
 import { detailBoxes } from '../components/detail.js';
 import { phasesForDay } from '../schedule.js';
 import { buildScene, renderScene } from '../world/stage.js';
+import { findObject } from '../world/locations.js';
 import { speechBubble, emotionBubble } from '../world/iso.js';
 import { createSession, estimateCalls } from '../sim/session.js';
 import { DEFAULT_STEPS_PER_PHASE } from '../sim/engine.js';
@@ -66,6 +67,9 @@ export function dayView({ params }) {
     session: null,
     generating: false,
     status: day.status,
+    // Where a stopped run got to, so it can be picked up rather than restarted
+    // (1.10). Survives a reload because it is stored with the day.
+    checkpoint: day.checkpoint ?? null,
     error: null,
     logOpen: true,
     showInvisible: false,
@@ -149,6 +153,8 @@ export function dayView({ params }) {
       scenes: state.scenes,
       log: state.session?.log,
       status,
+      checkpoint: state.checkpoint,
+      competition: day.competition ?? null,
     });
     savePlayers(season.id, season.players);
     // Roles, removals and the sealed envelope are decided mid-run, so they are
@@ -158,6 +164,7 @@ export function dayView({ params }) {
       overnight: day.overnight ?? null,
       dayNumber: day.number,
       winner: state.winner,
+      pastCompetitions: season.pastCompetitions,
     });
   }
 
@@ -167,9 +174,12 @@ export function dayView({ params }) {
     } else if (event.type === 'scenes') {
       const first = state.scenes.length === 0;
       state.scenes.push(...event.scenes);
-      persist('generating');
       // The first scenes are the cue to start rolling (1.3).
       if (first && !state.playing) play();
+    } else if (event.type === 'checkpoint') {
+      // A phase finished cleanly: this is the point a stopped run comes back to.
+      state.checkpoint = event.checkpoint;
+      persist('generating');
     } else if (event.type === 'error') {
       state.error = event.error;
       state.generating = false;
@@ -185,14 +195,24 @@ export function dayView({ params }) {
     render();
   }
 
-  async function startGeneration({ dryRun, stepsPerPhase, mode }) {
+  /**
+   * Starts a run. With `resume`, the day's checkpoint is loaded and generation
+   * carries on from the phase after the last complete one (1.10); everything
+   * generated after that point is discarded and made again. Without it, the day
+   * starts over from breakfast.
+   */
+  async function startGeneration({ dryRun, stepsPerPhase, mode, resume = false }) {
     state.error = null;
-    state.scenes = [];
-    state.entries = [];
-    state.cursor = 0;
+    state.session = createSession({
+      season, day, dryRun, stepsPerPhase, onEvent,
+      resume,
+      scenes: state.scenes,
+    });
+    state.scenes = [...state.session.scenes];
+    state.entries = [...state.session.log.entries];
+    state.cursor = Math.max(0, Math.min(state.cursor, state.scenes.length - 1));
     state.beat = 0;
     state.generating = true;
-    state.session = createSession({ season, day, dryRun, stepsPerPhase, onEvent });
     render();
     await runMode(mode);
   }
@@ -232,18 +252,34 @@ export function dayView({ params }) {
 
   // ------------------------------------------------------------------ dialog
 
+  /** How far a stopped run got, or null if there is nothing to carry on from. */
+  function resumePoint() {
+    const checkpoint = state.checkpoint;
+    if (!checkpoint || state.status === 'generated') return null;
+    if (checkpoint.phaseIndex <= 0 || checkpoint.phaseIndex >= phases.length) return null;
+    return {
+      after: phases[checkpoint.phaseIndex - 1],
+      next: phases[checkpoint.phaseIndex],
+      phaseIndex: checkpoint.phaseIndex,
+    };
+  }
+
   function openGenerateDialog() {
     let stepsPerPhase = DEFAULT_STEPS_PER_PHASE;
     let dryRun = false;
+    const resume = resumePoint();
 
     const estimate = el('p', { class: 'muted small' });
     function updateEstimate() {
-      const { calls, exact } = estimateCalls({ season, day, stepsPerPhase });
+      const { calls, exact } = estimateCalls({
+        season, day, stepsPerPhase, fromPhase: resume?.phaseIndex ?? 0,
+      });
       const count = exact ? `${calls}` : `about ${calls}`;
       const who = hasEditor(season) ? 'the cast, Molly and the Video Editor' : 'the cast and Molly';
+      const rest = resume ? ' for the rest of the day' : '';
       estimate.textContent = dryRun
-        ? `Dry run — ${count} scripted responses, no API calls, nothing spent.`
-        : `${exact ? calls : `About ${calls}`} model calls`
+        ? `Dry run — ${count} scripted responses${rest}, no API calls, nothing spent.`
+        : `${exact ? calls : `About ${calls}`} model calls${rest}`
           + `${exact ? '' : ' (the Round Table decides the exact number)'}`
           + ` across ${who}.`
           + (hasEditor(season) ? '' : ' No editor, so the episode keeps every beat.');
@@ -299,12 +335,17 @@ export function dayView({ params }) {
       el(
         'div',
         { class: 'modal card', role: 'dialog', 'aria-modal': 'true' },
-        el('h2', {}, `Day ${day.number} has not been generated`),
+        el('h2', {}, resume
+          ? `Day ${day.number} stopped part-way`
+          : `Day ${day.number} has not been generated`),
         el(
           'p',
           {},
-          'Generating runs the simulation — every player, Molly and the Video Editor is a separate '
-          + 'model call — and the episode starts playing as soon as the first scenes are cut.',
+          resume
+            ? `The last complete phase was ${resume.after.title}. Carrying on picks the day up at `
+              + `${resume.next.time} — ${resume.next.title}, keeping everything already generated.`
+            : 'Generating runs the simulation — every player, Molly and the Video Editor is a separate '
+              + 'model call — and the episode starts playing as soon as the first scenes are cut.',
         ),
         el(
           'label',
@@ -334,12 +375,27 @@ export function dayView({ params }) {
           'div',
           { class: 'modal-actions' },
           el('button', { class: 'btn btn-ghost', onclick: close }, 'Cancel'),
+          resume &&
+            el(
+              'button',
+              {
+                class: 'btn btn-ghost btn-danger',
+                title: 'Throw away what was generated and run the day again from the start',
+                onclick: () => {
+                  if (!confirm(`Discard the ${state.scenes.length} scene(s) already generated and start day ${day.number} again?`)) return;
+                  close();
+                  state.checkpoint = null;
+                  startGeneration({ dryRun, stepsPerPhase, mode: 'run' });
+                },
+              },
+              'Start over',
+            ),
           el(
             'button',
             {
               class: 'btn btn-ghost',
               title: 'Generate one phase, then stop',
-              onclick: () => { close(); startGeneration({ dryRun, stepsPerPhase, mode: 'phase' }); },
+              onclick: () => { close(); startGeneration({ dryRun, stepsPerPhase, mode: 'phase', resume: Boolean(resume) }); },
             },
             'One phase',
           ),
@@ -347,9 +403,9 @@ export function dayView({ params }) {
             'button',
             {
               class: 'btn btn-primary',
-              onclick: () => { close(); startGeneration({ dryRun, stepsPerPhase, mode: 'run' }); },
+              onclick: () => { close(); startGeneration({ dryRun, stepsPerPhase, mode: 'run', resume: Boolean(resume) }); },
             },
-            'Generate and play',
+            resume ? 'Carry on' : 'Generate and play',
           ),
         ),
       ),
@@ -363,20 +419,44 @@ export function dayView({ params }) {
 
   // ------------------------------------------------------------------ render
 
-  function stageFor(scene) {
+  /**
+   * The field as it stood at a given beat (1.17). Replayed from the log rather
+   * than read off the final state: an item picked up at ten o'clock must not
+   * already be in somebody's hands at breakfast.
+   */
+  function itemsUpTo(entryId) {
+    const items = new Map();
+    for (const entry of state.entries) {
+      for (const placed of entry.detail?.placed ?? []) items.set(placed.id, { ...placed });
+      const move = entry.detail?.itemMove;
+      if (move && items.has(move.id)) {
+        Object.assign(items.get(move.id), { holderId: move.holderId, roomId: move.roomId });
+      }
+      if (entry.id === entryId) break;
+    }
+    return [...items.values()];
+  }
+
+  function stageFor(scene, beat) {
     const phase = phaseById.get(scene?.phaseId) ?? phases[0];
     if (!scene) return { built: buildScene({ phase, players: season.players }), phase };
 
     // Only the frogs who were in that room are on camera.
-    const present = new Set(scene.beats.flatMap((beat) => beat.audience ?? []));
-    for (const beat of scene.beats) if (beat.actorId) present.add(beat.actorId);
+    const present = new Set(scene.beats.flatMap((entry) => entry.audience ?? []));
+    for (const entry of scene.beats) if (entry.actorId) present.add(entry.actorId);
     const cast = season.players.filter((player) => present.has(player.id));
+
+    const items = itemsUpTo(beat?.id ?? null)
+      .filter((item) => item.holderId || item.roomId === scene.roomId);
 
     return {
       built: buildScene({
         phase,
         players: cast.length ? cast : season.players,
         roomId: scene.roomId.startsWith('boat-') ? null : scene.roomId,
+        items,
+        // Whatever this beat is about gets picked out on the stage (1.15).
+        focusObjectIds: beat?.objectIds ?? [],
       }),
       phase,
     };
@@ -384,14 +464,14 @@ export function dayView({ params }) {
 
   function renderStage() {
     const scene = currentScene();
-    const { built, phase } = stageFor(scene);
+    const beat = scene?.beats[state.beat];
+    const { built, phase } = stageFor(scene, beat);
     if (!built) return el('div', { class: 'stage-frame' });
 
     const svg = renderScene(built);
 
     // Speech bubble over whoever is speaking (1.12), and the face they are
     // wearing (1.16) — which rides on the bubble when they are also talking.
-    const beat = scene?.beats[state.beat];
     const actor = beat && built.occupants.find(
       (occupant) => occupant.id === beat.actorId || (beat.kind === 'host' && occupant.kind === 'host'),
     );
@@ -488,6 +568,19 @@ export function dayView({ params }) {
           el('button', { class: 'btn btn-ghost btn-sm', disabled: state.generating, onclick: () => runMode('run') }, 'To end'),
           state.generating &&
             el('button', { class: 'btn btn-ghost btn-sm btn-danger', onclick: stopGeneration }, 'Stop'),
+        ),
+
+      // A day that stopped part-way can be picked up again, in this visit or a
+      // later one — the checkpoint is stored with the day (1.10).
+      !state.session && !state.generating && resumePoint() &&
+        el(
+          'button',
+          {
+            class: 'btn btn-primary btn-sm',
+            title: `Carry on from after ${resumePoint().after.title}`,
+            onclick: openGenerateDialog,
+          },
+          '⟳ Carry on generating',
         ),
 
       generated && !state.generating &&
@@ -604,6 +697,9 @@ export function dayView({ params }) {
       ].filter(Boolean).join(' ');
 
       const who = entry.actorName ?? (entry.actorId ? nameOf(entry.actorId) : null);
+      // Only handling beats name their object in the row. The phase header
+      // references the whole room, which belongs in its expanded payload.
+      const named = entry.kind === 'act' ? (entry.objectIds ?? []).map(objectName) : [];
 
       return el(
         'div',
@@ -632,6 +728,7 @@ export function dayView({ params }) {
           invisible ? el('span', { class: 'log-room' }, INVISIBLE_ROOMS[entry.roomId]) : null,
           who ? el('span', { class: 'log-who', style: colorFor(entry.actorId) }, who) : null,
           entry.emotion ? el('span', { class: 'log-emotion' }, entry.emotion) : null,
+          named.length ? el('span', { class: 'log-object' }, named.join(' · ')) : null,
           expandable ? el('span', { class: 'log-more' }, open ? '−' : '+') : null,
         ),
         el('div', { class: 'log-text' }, long && !open ? `${full.slice(0, SHORT_TEXT).trimEnd()}…` : full),
@@ -685,6 +782,15 @@ export function dayView({ params }) {
     );
   }
 
+  /** An object id back to the name it was given — a fixture, or a day's item. */
+  function objectName(id) {
+    for (const entry of state.entries) {
+      const placed = (entry.detail?.placed ?? []).find((item) => item.id === id);
+      if (placed) return placed.name;
+    }
+    return findObject(id)?.name ?? id;
+  }
+
   function colorFor(actorId) {
     if (actorId === 'molly') return 'color:#f2f6f4';
     const player = season.players.find((candidate) => candidate.id === actorId);
@@ -711,7 +817,13 @@ export function dayView({ params }) {
               el(
                 'span',
                 { class: `pill ${state.status === 'generated' ? 'pill-ok' : 'pill-warn'}` },
-                state.status === 'generated' ? 'Generated' : state.generating ? 'Generating' : 'Not generated',
+                state.status === 'generated'
+                  ? 'Generated'
+                  : state.generating
+                    ? 'Generating'
+                    : resumePoint()
+                      ? `Part-generated — through ${resumePoint().after.title}`
+                      : 'Not generated',
               ),
             ),
           ),

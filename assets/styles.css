@@ -139,6 +139,19 @@ input[type="text"]:focus { outline: none; border-color: var(--accent-dim); box-s
 }
 .day-chip:hover { border-color: var(--accent-dim); color: var(--text); }
 .day-chip.is-generated { color: var(--accent); border-color: var(--accent-dim); }
+/* A day that stopped part-way can be carried on, so it is neither state. */
+.day-chip.is-partial { color: var(--gold); border-color: #6d5a2c; }
+
+.season-card-actions { display: flex; gap: .4rem; align-items: flex-start; }
+
+/* Where the data is kept (1.10). */
+.storage-bar {
+  display: flex; align-items: center; gap: .6rem; flex-wrap: wrap;
+  padding: .5rem .8rem; border-radius: var(--radius-sm);
+  border: 1px dashed var(--line); background: var(--bg-sunken); color: var(--text-muted);
+}
+.storage-bar.is-connected { border-style: solid; border-color: var(--accent-dim); color: var(--text); }
+.storage-bar strong { color: var(--accent); }
 
 .day-list { display: grid; gap: .5rem; }
 .day-row {
@@ -242,6 +255,26 @@ input[type="text"]:focus { outline: none; border-color: var(--accent-dim); box-s
 .iso-fire { stroke: var(--gold); stroke-width: 1.1; fill: rgba(226, 184, 87, .12); }
 .iso-boat .iso-hull { fill: rgba(9, 24, 20, .85); stroke: #8a6f4d; stroke-width: 1.2; }
 .iso-boat .iso-gunwale { fill: none; stroke: #b08d61; stroke-width: 1.2; }
+
+/* Walls and greenery — the room as a vector structure (1.15). */
+.iso-wall .iso-wall-face { fill: rgba(8, 20, 17, .82); stroke: #3f6b5c; stroke-width: 1.1; }
+.iso-wall .iso-wall-edge { stroke: #558a76; stroke-width: 1.2; }
+.iso-fern { stroke: rgba(159, 211, 92, .55); stroke-width: 1.1; fill: none; stroke-linecap: round; }
+.iso-fern .iso-fern-pot { stroke: #8a6f4d; fill: rgba(9, 24, 20, .8); }
+
+/* Portable items (1.17). Focus is how a log line points at one. */
+.iso-item { stroke: var(--gold); stroke-width: 1.3; fill: none; stroke-linejoin: round; stroke-linecap: round; }
+.iso-item .iso-item-shadow { fill: rgba(0, 0, 0, .3); stroke: none; }
+.iso-item.is-held { stroke-width: 1.5; }
+.iso-item.is-focus, .iso-solid.is-focus, .iso-wall.is-focus, .iso-fern.is-focus {
+  stroke: var(--accent); filter: drop-shadow(0 0 6px rgba(79, 209, 165, .55));
+}
+.iso-item-label {
+  fill: var(--gold); font-size: 12.5px; font-weight: 600; letter-spacing: .02em;
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  paint-order: stroke; stroke: rgba(8, 18, 16, .9); stroke-width: 3px; stroke-linejoin: round;
+}
+
 .iso-room-label {
   fill: var(--text-muted); font-size: 13.75px; letter-spacing: .08em; text-transform: uppercase;
   font-family: ui-sans-serif, system-ui, sans-serif;
@@ -340,6 +373,8 @@ body.is-resizing .iso-stage, body.is-resizing .log-list { pointer-events: none; 
 .log-row.is-current { background: rgba(79, 209, 165, .16); border-left-color: var(--accent); }
 .log-row.is-invisible { opacity: .62; font-style: italic; }
 .log-row.is-idle, .log-row.is-move, .log-row.is-system { color: var(--text-muted); }
+/* Handling something is a physical beat, not chatter — it reads as neither. */
+.log-row.is-act { border-left-color: #6d5a2c; }
 .log-head { display: flex; align-items: baseline; gap: .4rem; }
 .log-time { color: var(--text-muted); font-size: .7rem; font-variant-numeric: tabular-nums; }
 .log-room { color: var(--gold); font-size: .68rem; text-transform: uppercase; letter-spacing: .05em; }
@@ -349,6 +384,11 @@ body.is-resizing .iso-stage, body.is-resizing .log-list { pointer-events: none; 
 .log-emotion {
   font-size: .66rem; text-transform: uppercase; letter-spacing: .05em;
   padding: .05rem .3rem; border-radius: 4px; border: 1px solid var(--line-soft); color: var(--text-muted);
+}
+/* Which thing in the room a beat is about (1.15, 1.17). */
+.log-object {
+  font-size: .66rem; letter-spacing: .02em; color: var(--gold);
+  padding: .05rem .3rem; border-radius: 4px; border: 1px solid #4a3c1d;
 }
 .log-row.is-clipped .log-text { color: var(--text-muted); }
 /* Hidden-room rows are italic; their payload must not inherit that, or a whole
@@ -495,6 +535,7 @@ input[type="number"] {
 }
 .role-tag.is-toad { color: var(--danger); border-color: #6b3a35; background: rgba(229, 115, 106, .12); }
 .role-tag.is-frog { color: var(--accent); border-color: var(--accent-dim); background: rgba(79, 209, 165, .1); }
+.role-tag.is-shield { color: var(--gold); border-color: #6d5a2c; background: rgba(226, 184, 87, .12); }
 
 .banner {
   margin: .85rem 0 0; padding: .6rem .8rem; border-radius: var(--radius-sm);

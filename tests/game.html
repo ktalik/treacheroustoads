@@ -13,8 +13,8 @@ import { createLog, isInvisible } from '../src/sim/logs.js';
 import { createAgents } from '../src/sim/agents.js';
 import { runDay } from '../src/sim/engine.js';
 import { fakeModel, resetFakeModel } from '../src/sim/fakeModel.js';
-import { tallyVotes, toadCountFor, applyToadsChoice, winner, livingPlayers, livingToads, livingFrogs, remove, hasEditor }
-  from '../src/sim/rules.js';
+import { tallyVotes, toadCountFor, applyToadsChoice, winner, livingPlayers, livingToads, livingFrogs, remove, hasEditor,
+  shieldHolder, awardShield } from '../src/sim/rules.js';
 import { estimateCalls } from '../src/sim/session.js';
 import { isInvisible as invisible } from '../src/sim/logs.js';
 import { colorForSeat } from '../src/world/palette.js';
@@ -100,6 +100,30 @@ check('the meeting was closed to Frogs', (() => {
   return chamber.every((e) => !e.audience.some((id) => frogIds.includes(id)));
 })());
 
+// --- The Pond Shield, hidden in the competition (Optional prizes, 1.17) --
+const shieldedOvernight = shieldHolder(season);
+check('somebody found The Pond Shield', Boolean(shieldedOvernight));
+check('Molly decided where it was hidden, out of sight', (() => {
+  const plan = log.entries.find((e) => e.detail?.shieldHiddenIn);
+  return plan && isInvisible(plan.roomId) && plan.audience.length === 0;
+})());
+check('the find itself is witnessed by the finder alone', (() => {
+  const find = log.entries.find((e) => /Tucked inside .* is The Pond Shield/.test(e.text));
+  return find && find.audience.length === 1 && find.audience[0] === shieldedOvernight.id;
+})());
+check('the find happened during the competition', (() => {
+  const find = log.entries.find((e) => /Tucked inside .* is The Pond Shield/.test(e.text));
+  return find.phaseId === 'competition' && find.kind === 'act';
+})());
+check('only one Shield is in play',
+  season.players.filter((p) => p.pondShield).length === 1);
+check('no Frog ever reads about the Shield in their own log', (() => {
+  const others = season.players.filter((p) => p.id !== shieldedOvernight.id);
+  return others.every((p) => !log.entries
+    .filter((e) => e.audience.includes(p.id))
+    .some((e) => /Pond Shield/.test(e.text)));
+})());
+
 // --- day 2: the overnight removal, then a real vote --------------------
 const sealed = day1.overnight.targetId;
 const day2 = { number: 2, status: 'pending', scenes: [], overnight: day1.overnight };
@@ -109,9 +133,25 @@ const events2 = [];
 for await (const event of runDay({ season, day: day2, log: log2, agents: agents2, stepsPerPhase: 1 })) events2.push(event);
 
 const overnightVictim = season.players.find((p) => p.id === sealed);
-check('the sealed player was removed overnight', Boolean(overnightVictim.removed));
-check('the overnight removal is attributed to the Toads', overnightVictim.removed.reason === 'toads');
-check('Molly announced it at the greeting', log2.entries.some((e) =>
+// The Shield is now actually awarded (PROJECT.md "Optional prizes"), so the
+// sealed name survives the night when its holder was the one the Toads chose.
+const shielded = shieldedOvernight && shieldedOvernight.id === sealed;
+// Asserted on what the night did, not on end-of-day state: a player who
+// survived the night can still be voted out at that day's Round Table.
+check('the sealed player was taken in the night, unless they had the Shield',
+  shielded
+    ? overnightVictim.removed?.reason !== 'toads'
+    : overnightVictim.removed?.reason === 'toads');
+check('a shielded target is announced as staying',
+  !shielded || log2.entries.some((e) =>
+    e.phaseId === 'molly-greeting' && /produced The Pond Shield and stays/.test(e.text)));
+check('the Shield absorbed exactly one night', (() => {
+  const saves = log2.entries.filter((e) => /produced The Pond Shield and stays/.test(e.text));
+  return saves.length === (shielded ? 1 : 0);
+})());
+check('a spent Shield can be replaced, but never doubled up',
+  season.players.filter((p) => p.pondShield).length <= 1);
+check('Molly announced it at the greeting', shielded || log2.entries.some((e) =>
   e.phaseId === 'molly-greeting' && /taken by the Toads/.test(e.text)));
 
 check('day 2 held a vote', events2.some((e) => e.type === 'removal'));
@@ -119,7 +159,7 @@ const votedOut = events2.find((e) => e.type === 'removal');
 check('the voted-out player is removed', season.players.find((p) => p.id === votedOut.playerId).removed.reason === 'round-table');
 check('every living player cast one vote', (() => {
   const ballots = log2.entries.filter((e) => e.roomId === 'mollys-mind' && / wrote /.test(e.text));
-  return ballots.length === livingPlayers(season).length + 1; // +1: the one just removed
+  return ballots.length === livingPlayers(season).length + 1; // +1: the one just voted out
 })());
 check('ballots were written in secret', log2.entries
   .filter((e) => / wrote /.test(e.text)).every((e) => e.audience.length === 0));
@@ -139,13 +179,21 @@ check('a lie at the door is corrected', (() => {
     ? /That is true/.test(verdict.text)
     : /That is not true/.test(verdict.text);
 })());
-check('two players are gone after day 2', season.players.filter((p) => p.removed).length === 2);
+check('the Round Table removed someone on day 2, and the night did unless the Shield held',
+  season.players.filter((p) => p.removed).length === (shielded ? 1 : 2));
 check('the removed are absent from later phases', (() => {
   const goneIds = season.players.filter((p) => p.removed).map((p) => p.id);
   const evening = log2.entries.filter((e) => e.phaseId === 'evening');
   return evening.every((e) => !goneIds.includes(e.actorId));
 })());
-check('day 2 sealed a fresh envelope', Boolean(day2.overnight?.targetId) && day2.overnight.targetId !== sealed);
+// A name can legitimately come round again — a Frog the Shield saved last
+// night is still a Frog tonight — so what matters is that the envelope holds a
+// living Frog, not that it holds a different one.
+check('day 2 sealed an envelope of its own', (() => {
+  if (!day2.overnight?.targetId) return false;
+  const target = season.players.find((p) => p.id === day2.overnight.targetId);
+  return target.role === 'Frog' && !target.removed && day2.overnight !== day1.overnight;
+})());
 check('day 2 used the standard schedule', phasesForDay(2).some((p) => p.id === 'round-table'));
 
 // --- the Video Editor is optional ---------------------------------------

@@ -1,6 +1,6 @@
 import { el, mount } from './dom.js';
 import { route, resolve, currentPath, onRouteChange } from './router.js';
-import { getSeason } from './store.js';
+import { getSeason, reconnectFolder } from './store.js';
 import { seasonsView } from './views/seasons.js';
 import { seasonFormView } from './views/seasonForm.js';
 import { seasonView } from './views/season.js';
@@ -11,6 +11,8 @@ const crumbs = document.getElementById('crumbs');
 
 route('/', seasonsView);
 route('/seasons/new', seasonFormView);
+// Copying a configuration is the same screen, pre-filled (PROJECT.md 1.5).
+route('/seasons/:seasonId/copy', seasonFormView);
 route('/seasons/:seasonId', seasonView);
 route('/seasons/:seasonId/days/:dayNumber', dayView);
 
@@ -26,6 +28,7 @@ function breadcrumbs(path, params) {
   }
   if (params.dayNumber) trail.push({ label: `Day ${params.dayNumber}`, href: null });
   if (path === '/seasons/new') trail.push({ label: 'New season', href: null });
+  if (path.endsWith('/copy')) trail.push({ label: 'Copy', href: null });
 
   mount(
     crumbs,
@@ -74,3 +77,11 @@ function render() {
 
 onRouteChange(render);
 render();
+
+// If the user picked a folder on an earlier visit and Chrome still holds the
+// grant, the seasons on disk are the ones to show — that is what makes
+// "restart and carry on generating" work (PROJECT.md 1.10). No prompt: asking
+// for the folder back needs a click, and the seasons page offers one.
+reconnectFolder()
+  .then((result) => { if (result) render(); })
+  .catch((err) => console.warn('[app] could not reopen the saved folder', err));

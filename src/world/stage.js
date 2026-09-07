@@ -1,7 +1,8 @@
 // Turns a phase plus a cast into the isometric scene the player draws.
 //
-// `buildScene` is pure data — coordinates and properties, which is what the
-// simulation will read too. `renderScene` is the only part that touches SVG.
+// `buildScene` is pure data — walls, objects, items and coordinates, which is
+// what the simulation reads too. `renderScene` is the only part that touches
+// SVG.
 
 import { getLocation, placeOccupants, boatRooms } from './locations.js';
 import { HOST_COLOR } from './palette.js';
@@ -9,17 +10,25 @@ import * as iso from './iso.js';
 
 const MOLLY = { id: 'molly', name: 'Molly', color: HOST_COLOR };
 
+/** How far beside a frog a carried item is drawn, in tiles. */
+const CARRY_OFFSET = { x: 0.62, y: 0.18 };
+
 /**
- * @param {object} phase   an entry from schedule.js
- * @param {Array}  players season players, each carrying `seat`, `color`, `name`
- * @returns {{location: object, props: Array, occupants: Array, rooms: Array}}
+ * @param {object}  options
+ * @param {object}  options.phase   an entry from schedule.js
+ * @param {Array}   options.players season players, each carrying `seat`, `color`, `name`
+ * @param {?string} [options.roomId]         the room the scene happened in, if not the phase's own
+ * @param {Array}   [options.items]          items in this room, from `log.items` (1.17)
+ * @param {Array}   [options.focusObjectIds] ids the current beat refers to, highlighted (1.15)
+ * @returns {{location, walls, objects, items, occupants, rooms}}
  */
-export function buildScene({ phase, players, roomId = null }) {
+export function buildScene({ phase, players, roomId = null, items = [], focusObjectIds = [] }) {
   // A scene from the episode names the room it happened in; the phase overview
   // just uses the phase's own location.
   const location = getLocation(roomId && roomId !== phase.location ? roomId : phase.location);
   if (!location) return null;
 
+  const focus = new Set(focusObjectIds ?? []);
   const cast = players.map((player) => ({
     id: player.id,
     seat: player.seat,
@@ -30,66 +39,112 @@ export function buildScene({ phase, players, roomId = null }) {
   // Day 1 arrival splits the cast across boats, and each boat is its own room.
   if (phase.rooms === 'boats' && location.id === 'the-river') {
     const boats = boatRooms(cast);
+    const occupants = boats.flatMap((room) =>
+      room.players.map((player, index) => ({
+        ...player,
+        kind: 'player',
+        room: room.id,
+        x: room.seats[index].x,
+        y: room.seats[index].y,
+        facing: room.seats[index].facing,
+      })),
+    );
     return {
       location,
-      props: boats.flatMap((room) => room.props),
-      occupants: boats.flatMap((room) =>
-        room.players.map((player, index) => ({
-          ...player,
-          kind: 'player',
-          room: room.id,
-          x: room.seats[index].x,
-          y: room.seats[index].y,
-          facing: room.seats[index].facing,
-        })),
-      ),
+      walls: location.walls,
+      objects: [...location.objects, ...boats.flatMap((room) => room.objects)].map(withFocus(focus)),
+      items: placeItems(items, occupants, focus),
+      occupants,
       // Offsetting -x/+y equally moves the label straight left on screen at the
       // boat's own height, which keeps it clear of every other boat.
       rooms: boats.map((room) => ({
         id: room.id,
         name: room.name,
-        x: room.props[0].x - 2.2,
-        y: room.props[0].y + 2.2,
+        x: room.objects[0].x - 2.2,
+        y: room.objects[0].y + 2.2,
       })),
     };
   }
 
   const host = phase.host === false ? null : MOLLY;
+  const occupants = placeOccupants(location.id, cast, host);
   return {
     location,
-    props: location.props,
-    occupants: placeOccupants(location.id, cast, host),
+    walls: location.walls,
+    objects: location.objects.map(withFocus(focus)),
+    items: placeItems(items, occupants, focus),
+    occupants,
     rooms: [],
   };
 }
 
-function propNode(prop) {
-  switch (prop.type) {
-    case 'box': return iso.box(prop.x, prop.y, prop.w, prop.h, prop.height);
-    case 'disc': return iso.disc(prop.x, prop.y, prop.r, prop.height);
-    case 'post': return iso.post(prop.x, prop.y, prop.height);
-    case 'door': return iso.door(prop.x, prop.y, prop.w, prop.h);
-    case 'reed': return iso.reed(prop.x, prop.y);
-    case 'fire': return iso.fire(prop.x, prop.y);
-    case 'boat': return iso.boat(prop.x, prop.y, prop.w, prop.h);
-    case 'crate': return iso.crate(prop.x, prop.y);
+function withFocus(focus) {
+  return (object) => (focus.has(object.id) ? { ...object, focus: true } : object);
+}
+
+/**
+ * Gives every item the coordinates it is drawn at. An item on the ground keeps
+ * the spot it was left in; a carried one rides beside its holder, and a holder
+ * who is not on this stage takes their item with them.
+ */
+function placeItems(items, occupants, focus) {
+  const byId = new Map(occupants.map((occupant) => [occupant.id, occupant]));
+  return (items ?? [])
+    .map((entry) => {
+      if (!entry.holderId) return { ...entry, focus: focus.has(entry.id) };
+      const holder = byId.get(entry.holderId);
+      if (!holder) return null;
+      return {
+        ...entry,
+        x: holder.x + CARRY_OFFSET.x,
+        y: holder.y + CARRY_OFFSET.y,
+        focus: focus.has(entry.id),
+      };
+    })
+    .filter(Boolean);
+}
+
+function objectNode(object) {
+  switch (object.shape) {
+    case 'box': return iso.box(object.x, object.y, object.w, object.h, object.height);
+    case 'disc': return iso.disc(object.x, object.y, object.r, object.height);
+    case 'post': return iso.post(object.x, object.y, object.height);
+    case 'door': return iso.door(object.x, object.y, object.w, object.h);
+    case 'reed': return iso.reed(object.x, object.y);
+    case 'fern': return iso.fern(object.x, object.y);
+    case 'fire': return iso.fire(object.x, object.y);
+    case 'boat': return iso.boat(object.x, object.y, object.w, object.h);
+    case 'crate': return iso.crate(object.x, object.y);
     default: return null;
   }
 }
 
 /** @returns {SVGElement} */
 export function renderScene(scene) {
-  const { location, props, occupants, rooms } = scene;
+  const { location, walls, objects, items, occupants, rooms } = scene;
   const { w, h } = location.grid;
 
   // Painter's algorithm: everything standing on the floor sorts by depth so
   // near things overlap far things.
   const drawables = [];
-  for (const prop of props) {
-    const node = propNode(prop);
-    // Doors sit flat on the floor and must never occlude a frog.
-    if (node) drawables.push({ depth: prop.type === 'door' ? -Infinity : iso.depth(prop.x, prop.y), node });
+
+  for (const structure of walls ?? []) {
+    drawables.push({
+      depth: iso.wallDepth(structure.points),
+      node: tag(iso.wall(structure.points, structure.height), structure),
+    });
   }
+
+  for (const object of objects) {
+    const node = objectNode(object);
+    if (!node) continue;
+    // Doors sit flat on the floor and must never occlude a frog.
+    drawables.push({
+      depth: object.shape === 'door' ? -Infinity : iso.depth(object.x, object.y),
+      node: tag(node, object),
+    });
+  }
+
   for (const occupant of occupants) {
     drawables.push({
       depth: iso.depth(occupant.x, occupant.y, 0.5),
@@ -100,6 +155,15 @@ export function renderScene(scene) {
       }),
     });
   }
+
+  for (const entry of items ?? []) {
+    const node = iso.item(entry.x, entry.y, entry.kind, { held: Boolean(entry.holderId), focus: entry.focus });
+    if (!node) continue;
+    node.dataset.object = entry.id;
+    // A carried item belongs in front of its holder, not behind them.
+    drawables.push({ depth: iso.depth(entry.x, entry.y, entry.holderId ? 0.7 : 0.2), node });
+  }
+
   drawables.sort((a, b) => a.depth - b.depth);
 
   // Names and room titles live above every body, so nothing standing in front
@@ -114,6 +178,12 @@ export function renderScene(scene) {
       }),
     );
 
+  // Only the item the beat is about gets a tag; labelling all of them turns the
+  // field into a word cloud.
+  const itemLabels = (items ?? [])
+    .filter((entry) => entry.focus && !entry.holderId)
+    .map((entry) => iso.itemLabel(entry.x, entry.y, entry.name));
+
   const roomLabels = rooms.map((room) => {
     const { sx, sy } = iso.project(room.x, room.y);
     return iso.s('text', { class: 'iso-room-label', x: sx.toFixed(1), y: sy.toFixed(1), 'text-anchor': 'end' }, room.name);
@@ -122,12 +192,17 @@ export function renderScene(scene) {
   // Fit the viewBox to the floor, with only as much headroom as the tallest
   // thing in the room actually needs.
   const pad = 26;
-  const tallest = props.reduce((max, prop) => Math.max(max, prop.height ?? (prop.type === 'post' ? 2.2 : 0)), 0);
+  const tallestObject = objects.reduce(
+    (max, object) => Math.max(max, object.height ?? (object.shape === 'post' ? 2.2 : 0)),
+    0,
+  );
+  const tallest = (walls ?? []).reduce((max, structure) => Math.max(max, structure.height ?? 0), tallestObject);
   const minX = iso.project(0, h).sx - pad;
   const maxX = iso.project(w, 0).sx + pad;
-  // The top of the frame has to clear both the tallest prop and a speech bubble
-  // over whichever frog stands furthest back — measured, not assumed, because a
-  // boat can sit closer to the top corner than the floor origin does.
+  // The top of the frame has to clear both the tallest thing in the room and a
+  // speech bubble over whichever frog stands furthest back — measured, not
+  // assumed, because a boat can sit closer to the top corner than the floor
+  // origin does.
   const highestOccupant = occupants.reduce(
     (min, occupant) => Math.min(min, iso.project(occupant.x, occupant.y).sy),
     Infinity,
@@ -149,6 +224,17 @@ export function renderScene(scene) {
     },
     iso.floor(w, h, location.ground),
     ...drawables.map((item) => item.node),
-    iso.s('g', { class: 'iso-labels' }, ...roomLabels, ...labels),
+    iso.s('g', { class: 'iso-labels' }, ...roomLabels, ...labels, ...itemLabels),
   );
+}
+
+/**
+ * Stamps a rendered node with the id and kind of the structure it came from, so
+ * a log entry naming an object can be found on the stage (1.15).
+ */
+function tag(node, structure) {
+  node.dataset.object = structure.id;
+  if (structure.kind) node.dataset.kind = structure.kind;
+  if (structure.focus) node.classList.add('is-focus');
+  return node;
 }

@@ -1,5 +1,6 @@
 <!doctype html><meta charset="utf-8"><body><pre id="out">running…</pre><script type="module">
-import { createLog, personalLog, visibleLog, getNotes, NOTES_LIMIT, isInvisible, hostLog, editorLog, formatForPrompt } from '../src/sim/logs.js';
+import { createLog, personalLog, visibleLog, getNotes, NOTES_LIMIT, isInvisible, hostLog, editorLog,
+  formatForPrompt, seedItems, itemsIn, carriedBy } from '../src/sim/logs.js';
 import { createAgents } from '../src/sim/agents.js';
 import { runDay, roomsForPhase, applyAction, toScenes } from '../src/sim/engine.js';
 import { EMOTIONS } from '../src/emotions.js';
@@ -97,6 +98,117 @@ check('an editor cut spanning two boats becomes two shots, in order', (() => {
     && split[1].beats.length === 2
     && split.every((s) => s.caption === 'Both boats.')
     && new Set(split.map((s) => s.id)).size === 3;
+})());
+
+// --- the room as a structure, referenced in the log (1.15) --------------
+check('every phase header names the room it happened in', (() => {
+  const headers = log.entries.filter((e) => e.kind === 'system' && / — /.test(e.text));
+  return headers.length >= 8 && headers.every((e) => e.detail?.location && Array.isArray(e.detail.objects));
+})());
+check('a header lists the walls and the furniture standing there', (() => {
+  const hall = log.entries.find((e) => e.detail?.location === 'castle-hall');
+  return hall.detail.walls.length === 2
+    && hall.detail.objects.some((o) => /long table \(furniture\)/.test(o));
+})());
+check('a header points at the objects by id', (() => {
+  const hall = log.entries.find((e) => e.detail?.location === 'castle-hall');
+  return hall.objectIds.includes('hall-long-table') && hall.objectIds.includes('hall-fern-west');
+})());
+check('players are told what is in the room with them', (() => {
+  const call = log.entries.find((e) => e.roomId === 'call-log' && e.detail?.purpose === 'turn');
+  return /In the room with you: .*\(id: /.test(call.detail.prompt);
+})());
+check('every entry carries an object list, even an empty one',
+  log.entries.every((e) => Array.isArray(e.objectIds)));
+
+// --- items during the competition (1.17) --------------------------------
+const competition = log.entries.filter((e) => e.phaseId === 'competition');
+check('the field was laid out with equipment', (() => {
+  const laid = competition.find((e) => e.detail?.placed);
+  return laid && laid.detail.placed.length === 3
+    && laid.detail.placed.every((i) => i.id && i.kind && i.name && Number.isFinite(i.x));
+})());
+check('what hides the Shield is never written into a room a player can read',
+  log.entries.filter((e) => !isInvisible(e.roomId)).every((e) => !JSON.stringify(e.detail ?? {}).includes('conceals')));
+check('players picked things up', competition.some((e) => e.kind === 'act' && /picks up/.test(e.text)));
+
+// The rest of the handling verbs need a second beat in the same phase, which a
+// one-step run never gives anyone, so they are driven directly.
+const handling = (() => {
+  const probe = createLog();
+  probe.occupancy = { hx: 'field' };
+  const room = {
+    id: 'field', name: 'The Grounds', sealed: false,
+    objects: [{ id: 'grounds-crate', kind: 'furniture', name: 'the equipment crate', shape: 'crate', x: 6, y: 2 }],
+  };
+  const phase = { id: 'competition', time: '10:00' };
+  const shared = { log: probe, phase, room, rooms: [room], player: { id: 'hx' }, names: { hx: 'Hollis' }, allowItems: true };
+  seedItems(probe, [{ id: 'item-1', kind: 'rope', name: 'the long rope', roomId: 'field', x: 6, y: 2, holderId: null, conceals: null }]);
+
+  const run = (action, options = {}) => applyAction({ ...shared, ...options, action });
+  const texts = () => probe.entries.map((e) => e.text);
+
+  run({ action: 'pick_up', item: 'item-1' });
+  const afterPickUp = probe.items['item-1'].holderId;
+  run({ action: 'use', item: 'item-1', speech: 'round the far post' });
+  run({ action: 'use', item: 'grounds-crate' });
+  run({ action: 'put_down', item: 'item-1' });
+  // Copied, not referenced: the probe picks it up again a few lines below.
+  const afterPutDown = { ...probe.items['item-1'] };
+  run({ action: 'pick_up', item: 'item-9' });
+  run({ action: 'put_down', item: 'item-1' });
+  run({ action: 'pick_up', item: 'item-1', speech: 'Got it — pass me the end.' });
+  const spoken = probe.entries.at(-1);
+  run({ action: 'pick_up', item: 'item-1' }, { allowItems: false });
+  return { probe, afterPickUp, afterPutDown, spoken, texts: texts() };
+})();
+
+check('picking up puts the item in the player’s hands', handling.afterPickUp === 'hx');
+check('using what you carry says what you were trying to do',
+  handling.texts.some((t) => /works with the long rope: round the far post/.test(t)));
+check('a fixture of the room can be used too',
+  handling.texts.some((t) => /works with the equipment crate/.test(t)));
+check('putting down returns the item to the room',
+  handling.afterPutDown.holderId === null && handling.afterPutDown.roomId === 'field');
+check('reaching for an item that is not there is a wasted beat',
+  handling.texts.some((t) => /reaches for something that is not there/.test(t)));
+check('putting down empty hands is a wasted beat',
+  handling.texts.some((t) => /is not carrying anything to put down/.test(t)));
+check('item actions do nothing outside a competition',
+  handling.probe.entries.at(-1).kind === 'idle');
+check('a line said while handling still reaches the room',
+  handling.spoken.kind === 'say' && handling.spoken.text === 'Got it — pass me the end.');
+check('a handling beat names the thing it handled', log.entries
+  .filter((e) => e.kind === 'act' && /picks up|puts /.test(e.text))
+  .every((e) => e.objectIds.length === 1 && e.detail?.itemMove?.id === e.objectIds[0]));
+check('the room witnesses handling', (() => {
+  const act = competition.find((e) => e.kind === 'act' && /picks up/.test(e.text));
+  return act.audience.length > 1;
+})());
+check('an item is only ever in one pair of hands', (() => {
+  const holders = Object.values(log.items).map((i) => i.holderId).filter(Boolean);
+  return new Set(holders).size === holders.length;
+})());
+check('items only appear during the competition', (() => {
+  const acts = log.entries.filter((e) => e.kind === 'act' && e.detail?.itemMove);
+  return acts.length > 0 && acts.every((e) => e.phaseId === 'competition');
+})());
+check('handling reads back as an event in the transcript', (() => {
+  const act = competition.find((e) => e.kind === 'act');
+  return /^\[.*\]$/.test(formatForPrompt([act], { names: agents.names }).replace(/^\d\d:\d\d /, ''));
+})());
+check('the object travels to the episode', (() => {
+  const beats = scenes.flatMap((s) => s.beats);
+  return beats.every((b) => Array.isArray(b.objectIds));
+})());
+check('nobody handles anything at the Round Table', (() => {
+  const table = log.entries.filter((e) => e.phaseId === 'toad-selection');
+  return table.every((e) => e.kind !== 'act');
+})());
+check('the turn prompt only offers item actions where there are items', (() => {
+  const calls = log.entries.filter((e) => e.roomId === 'call-log' && e.detail?.purpose === 'turn');
+  const withItems = calls.filter((e) => /`pick_up`/.test(e.detail.prompt));
+  return withItems.length > 0 && withItems.every((e) => e.phaseId === 'competition');
 })());
 
 // --- emotions (1.16) ---------------------------------------------------

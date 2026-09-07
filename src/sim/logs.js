@@ -28,6 +28,8 @@ export function createLog() {
     occupancy: {},
     /** playerId -> private notes string. */
     notes: {},
+    /** itemId -> the portable item, where it is and who has it (1.17). */
+    items: {},
     step: 0,
     nextId: 1,
   };
@@ -48,14 +50,20 @@ export function place(log, playerId, roomId) {
  * Appends an entry. The audience is captured now, from current occupancy, so a
  * later move cannot rewrite who heard it.
  *
+ * `audience` may be given explicitly for something only one person witnessed —
+ * finding The Pond Shield, which its holder may keep to themselves (PROJECT.md,
+ * "Optional prizes"). Everything else takes the room.
+ *
  * @param {object} entry
  * @param {string} entry.roomId
- * @param {'say'|'move'|'idle'|'emote'|'host'|'system'|'plan'|'edit'|'call'} entry.kind
+ * @param {'say'|'move'|'idle'|'emote'|'act'|'host'|'system'|'plan'|'edit'|'call'} entry.kind
  * @param {?string} entry.actorId
  * @param {string} entry.text
- * @param {?string} [entry.toId]     direct address; the room still hears it
- * @param {?string} [entry.emotion]  the face shown while this happened (1.16)
- * @param {?object} [entry.detail]   expandable payload (1.21, 1.22)
+ * @param {?string} [entry.toId]        direct address; the room still hears it
+ * @param {?string} [entry.emotion]     the face shown while this happened (1.16)
+ * @param {?string[]} [entry.objectIds] walls, furniture or items this refers to (1.15, 1.17)
+ * @param {?string[]} [entry.audience]  override: exactly who witnessed it
+ * @param {?object} [entry.detail]      expandable payload (1.21, 1.22)
  */
 export function append(log, entry) {
   const record = {
@@ -69,13 +77,64 @@ export function append(log, entry) {
     actorName: entry.actorName ?? null,
     toId: entry.toId ?? null,
     emotion: entry.emotion ?? null,
+    objectIds: entry.objectIds ?? [],
     text: entry.text,
     detail: entry.detail ?? null,
     // Invisible rooms have no audience: no player ever learns what is in them.
-    audience: isInvisible(entry.roomId) ? [] : occupantsOf(log, entry.roomId),
+    audience: isInvisible(entry.roomId)
+      ? []
+      : (entry.audience ?? occupantsOf(log, entry.roomId)),
   };
   log.entries.push(record);
   return record;
+}
+
+// --- portable items (1.17) ---------------------------------------------------
+// Item state lives on the log because it is one day's worth of who is holding
+// what — the same kind of state as occupancy and private notes, and it has to
+// travel with them into the checkpoint that lets a run resume.
+
+/** Puts a fresh set of items on the floor of a room. */
+export function seedItems(log, items) {
+  for (const item of items) log.items[item.id] = { ...item };
+  return items;
+}
+
+export function getItem(log, itemId) {
+  return log.items?.[itemId] ?? null;
+}
+
+/** Everything lying in a room, plus everything carried by someone in it. */
+export function itemsIn(log, roomId) {
+  return Object.values(log.items ?? {}).filter((item) => {
+    if (item.holderId) return log.occupancy[item.holderId] === roomId;
+    return item.roomId === roomId;
+  });
+}
+
+/** What is lying loose in a room — the only things that can be picked up. */
+export function loose(log, roomId) {
+  return Object.values(log.items ?? {}).filter((item) => !item.holderId && item.roomId === roomId);
+}
+
+export function carriedBy(log, playerId) {
+  return Object.values(log.items ?? {}).filter((item) => item.holderId === playerId);
+}
+
+export function takeItem(log, itemId, playerId) {
+  const item = getItem(log, itemId);
+  if (!item) return null;
+  item.holderId = playerId;
+  item.roomId = log.occupancy[playerId] ?? item.roomId;
+  return item;
+}
+
+export function dropItem(log, itemId, roomId) {
+  const item = getItem(log, itemId);
+  if (!item) return null;
+  item.holderId = null;
+  item.roomId = roomId;
+  return item;
 }
 
 /**
@@ -137,6 +196,7 @@ export function formatForPrompt(entries, { names }) {
         case 'move':
         case 'idle':
         case 'emote':
+        case 'act':
         case 'system':
           return `${entry.time ?? ''} [${entry.text}]`.trim();
         default:

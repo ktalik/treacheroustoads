@@ -4,24 +4,41 @@
 // step, one phase, or drain to the end, and it can stop between pulls. Every
 // pull yields what just happened, which is what lets generation and playback
 // run in parallel (1.3).
+//
+// It also yields a `checkpoint` at the end of every phase. That is the unit a
+// stopped run resumes from (1.10) — see `checkpoint.js`.
 
-import { append, place, occupantsOf, setNotes, isInvisible } from './logs.js';
-import { getLocation, boatRooms } from '../world/locations.js';
+import {
+  append, place, occupantsOf, setNotes, isInvisible,
+  seedItems, getItem, itemsIn, loose, carriedBy, takeItem, dropItem,
+} from './logs.js';
+import { getLocation, boatRooms, objectsOf, wallsOf } from '../world/locations.js';
+import { equipmentFor } from '../world/items.js';
 import { phasesForDay } from '../schedule.js';
 import { normalizeEmotion, emotionLine } from '../emotions.js';
-import { applyToadsChoice, remove, winner, livingPlayers, livingToads, hasEditor, TOAD } from './rules.js';
+import {
+  applyToadsChoice, remove, winner, livingPlayers, livingToads, hasEditor,
+  shieldHolder, awardShield, TOAD,
+} from './rules.js';
+import { snapshotDay } from './checkpoint.js';
 import { runToadSelection, runRoundTable, runToadsMeeting } from './ceremonies.js';
 
 export const DEFAULT_STEPS_PER_PHASE = 2;
 
-/** The rooms a phase runs in, and who starts where. */
+/** The one phase where the field is covered in things to handle (1.17). */
+export const ITEM_PHASE = 'competition';
+
+/** The rooms a phase runs in, who starts where, and what stands in them. */
 export function roomsForPhase(phase, players) {
   if (phase.rooms === 'boats') {
+    const shared = objectsOf('the-river');
     return boatRooms(players).map((boat) => ({
       id: boat.id,
       name: boat.name,
       locationId: 'the-river',
       locationName: getLocation('the-river').name,
+      // The river's own reeds plus this boat's hull: what a passenger can see.
+      objects: [...shared, ...boat.objects],
       players: boat.players,
       // Nobody swaps boats mid-river (1.9).
       sealed: true,
@@ -31,7 +48,15 @@ export function roomsForPhase(phase, players) {
   const ids = Array.isArray(phase.rooms) ? phase.rooms : [phase.location];
   const rooms = ids.map((id) => {
     const location = getLocation(id);
-    return { id, name: location.name, locationId: id, locationName: location.name, players: [], sealed: false };
+    return {
+      id,
+      name: location.name,
+      locationId: id,
+      locationName: location.name,
+      objects: location.objects,
+      players: [],
+      sealed: false,
+    };
   });
   // Everyone starts in the phase's main room; they may wander from there.
   // The Toads Meeting is the exception: the Frogs have gone to the hotel.
@@ -60,14 +85,21 @@ function shuffle(items, seed) {
  * @param {object} options.log       from createLog()
  * @param {object} options.agents    from createAgents()
  * @param {number} [options.stepsPerPhase]
+ * @param {number} [options.startPhase]   resume: the first phase to run (1.10)
+ * @param {number} [options.startScenes]  resume: scenes already in the episode
  * @param {?AbortSignal} [options.signal]
- * @yields {{type: 'phase'|'entry'|'scenes'|'done', ...}}
+ * @yields {{type: 'phase'|'entry'|'scenes'|'checkpoint'|'done', ...}}
  */
-export async function* runDay({ season, day, log, agents, stepsPerPhase = DEFAULT_STEPS_PER_PHASE, signal = null }) {
+export async function* runDay({
+  season, day, log, agents, stepsPerPhase = DEFAULT_STEPS_PER_PHASE, signal = null,
+  startPhase = 0, startScenes = 0,
+}) {
   const phases = phasesForDay(day.number);
   const roleOf = (player) => (player.role === TOAD ? TOAD : 'Frog');
 
-  const emitted = new Set();
+  // A resumed run must not re-announce what the last one already produced.
+  const emitted = new Set(log.entries.map((entry) => entry.id));
+  let sceneCount = startScenes;
   /** Everything appended since we last handed the batch to the editor. */
   let pending = [];
 
@@ -85,7 +117,8 @@ export async function* runDay({ season, day, log, agents, stepsPerPhase = DEFAUL
     }
   }
 
-  for (const phase of phases) {
+  for (const [index, phase] of phases.entries()) {
+    if (index < startPhase) continue;
     abortIfNeeded();
     // Recomputed every phase: the Round Table and the night both remove people.
     const alive = livingPlayers(season);
@@ -98,12 +131,20 @@ export async function* runDay({ season, day, log, agents, stepsPerPhase = DEFAUL
 
     yield { type: 'phase', phase, rooms };
 
+    // The header names the room as a structure, not just a name (1.15), so the
+    // log can be read back against what was actually standing there.
     append(log, {
       roomId: rooms[0].id,
       kind: 'system',
       phaseId: phase.id,
       time: phase.time,
       text: `${phase.time} — ${phase.title}, ${rooms[0].locationName}`,
+      objectIds: rooms[0].objects.map((object) => object.id),
+      detail: {
+        location: rooms[0].locationId,
+        walls: wallsOf(rooms[0].locationId).map((structure) => structure.name),
+        objects: rooms[0].objects.map((object) => `${object.name} (${object.kind})`),
+      },
     });
     yield* drainEntries();
 
@@ -130,16 +171,32 @@ export async function* runDay({ season, day, log, agents, stepsPerPhase = DEFAUL
     // Molly plans the day's competition where no player can hear (1.18).
     if (phase.id === 'molly-greeting' || phase.id === 'molly-introduction') {
       abortIfNeeded();
-      const idea = await agents.competitionIdea({ phase, pastCompetitions: season.pastCompetitions ?? [] });
+      const idea = await agents.competitionIdea({
+        phase,
+        pastCompetitions: season.pastCompetitions ?? [],
+        shieldInPlay: Boolean(shieldHolder(season)),
+      });
+      day.competition = idea;
+      season.pastCompetitions = [...(season.pastCompetitions ?? []), idea.title];
       append(log, {
         roomId: 'mollys-mind',
         kind: 'plan',
         actorName: 'Molly',
         phaseId: phase.id,
         time: phase.time,
-        text: idea,
+        text: `${idea.title} — ${idea.plan}`,
+        detail: {
+          hint: idea.hint,
+          equipment: idea.equipment.map((entry) => `${entry.name} (${entry.kind})`),
+          hidingTheShield: idea.hideShield,
+        },
       });
       yield* drainEntries();
+    }
+
+    // The equipment goes out on the field, and the Shield goes into one of it.
+    if (phase.id === ITEM_PHASE) {
+      yield* layOutEquipment({ season, day, log, agents, phase, room: rooms[0], drainEntries });
     }
 
     // Day 1 in the boats: everyone chooses a name and a profession (1.13).
@@ -174,7 +231,7 @@ export async function* runDay({ season, day, log, agents, stepsPerPhase = DEFAUL
         roomId: rooms[0].id,
         roomName: rooms[0].name,
         phase,
-        task: HOST_TASKS[phase.id],
+        task: hostTaskFor(phase, day),
       });
       append(log, {
         roomId: rooms[0].id,
@@ -208,6 +265,7 @@ export async function* runDay({ season, day, log, agents, stepsPerPhase = DEFAUL
             const reachable = room.sealed
               ? []
               : rooms.filter((other) => other.id !== room.id).map((other) => ({ id: other.id, name: other.name }));
+            const canUseItems = phase.id === ITEM_PHASE && itemsIn(log, room.id).length > 0;
 
             const action = await agents.playerTurn({
               player,
@@ -220,9 +278,16 @@ export async function* runDay({ season, day, log, agents, stepsPerPhase = DEFAUL
               fellowToads: roleOf(player) === TOAD
                 ? livingToads(season).filter((other) => other.id !== player.id)
                 : [],
+              fixtures: room.objects,
+              loose: canUseItems ? loose(log, room.id) : [],
+              carrying: canUseItems ? carriedBy(log, player.id) : [],
+              canUseItems,
             });
 
-            applyAction({ log, phase, room, rooms, player, action, names: agents.names });
+            applyAction({
+              log, phase, room, rooms, player, action, names: agents.names,
+              season, allowItems: canUseItems,
+            });
           }
         }),
       );
@@ -273,11 +338,65 @@ export async function* runDay({ season, day, log, agents, stepsPerPhase = DEFAUL
         });
       }
       yield* drainEntries();
+      sceneCount += scenes.length;
       yield { type: 'scenes', scenes, phase };
     }
+
+    // The phase is complete and everything it decided is on the record: this is
+    // the point a stopped run comes back to (1.10). Yielded even for a phase
+    // that produced no scenes, so "generate one phase" always lands on one.
+    yield {
+      type: 'checkpoint',
+      phase,
+      checkpoint: snapshotDay({ season, day, log, phaseIndex: index + 1, sceneCount }),
+    };
   }
 
   yield { type: 'done', winner: winner(season) };
+}
+
+/**
+ * Puts the day's equipment on the field, and hides The Pond Shield in one of it
+ * if Molly decided to (PROJECT.md "Optional prizes", milestone 1.17).
+ *
+ * Which prop hides it is decided here rather than by the model: Molly says
+ * *whether*, the field says *where*, and the choice has to be reproducible for
+ * a re-run of the same day to come out the same.
+ */
+function* layOutEquipment({ season, day, log, agents, phase, room, drainEntries }) {
+  const plan = day.competition;
+  const items = equipmentFor({
+    plan: plan?.equipment ?? [],
+    location: getLocation(room.locationId),
+    roomId: room.id,
+  });
+  if (!items.length) return;
+
+  if (plan?.hideShield && !shieldHolder(season)) {
+    const hiding = items[day.number % items.length];
+    hiding.conceals = 'pond-shield';
+    append(log, {
+      roomId: 'mollys-mind', kind: 'plan', actorName: 'Molly', phaseId: phase.id, time: phase.time,
+      text: `The Pond Shield is inside ${hiding.name}. Whoever picks it up keeps the secret if they want to.`,
+      objectIds: [hiding.id],
+      detail: { shieldHiddenIn: hiding.id },
+    });
+  }
+
+  seedItems(log, items);
+  append(log, {
+    roomId: room.id, kind: 'system', phaseId: phase.id, time: phase.time,
+    text: `Waiting on the field: ${items.map((item) => item.name).join(', ')}.`,
+    objectIds: items.map((item) => item.id),
+    detail: {
+      equipment: items.map((item) => `${item.name} (${item.kind})`),
+      // The full records, so the player can put the field back on the stage
+      // when replaying a day it did not generate. What hides the Shield is not
+      // written here — the log is something the user reads.
+      placed: items.map(({ conceals, ...item }) => item),
+    },
+  });
+  yield* drainEntries();
 }
 
 /** Stable numeric seed per room, so speaking order is reproducible. */
@@ -303,8 +422,27 @@ export const HOST_TASKS = {
     + 'and let them talk among themselves before you ask for their eyes to close.',
 };
 
-/** Turns one action into log entries and occupancy changes. */
-export function applyAction({ log, phase, room, rooms, player, action, names }) {
+/**
+ * The host task, with the morning's plan folded in where it matters: Molly
+ * teases the competition at the greeting and explains it on the field, and both
+ * lines should be about the game she actually invented.
+ */
+function hostTaskFor(phase, day) {
+  const task = HOST_TASKS[phase.id];
+  const plan = day.competition;
+  if (!plan) return task;
+  if (phase.id === 'molly-greeting' || phase.id === 'molly-introduction') {
+    return plan.hint ? `${task}\n\nThe hint you settled on: "${plan.hint}"` : task;
+  }
+  if (phase.id === 'competition') {
+    return `${task}\n\nToday's game is "${plan.title}". ${plan.plan}\n\n`
+      + `On the field: ${plan.equipment.map((entry) => entry.name).join(', ')}.`;
+  }
+  return task;
+}
+
+/** Turns one action into log entries, occupancy changes and item moves. */
+export function applyAction({ log, phase, room, rooms, player, action, names, season = null, allowItems = false }) {
   const time = phase.time;
   // An emotion is both an action of its own and something that can ride along
   // with any other one (1.16) — people talk and look angry at the same time.
@@ -313,39 +451,125 @@ export function applyAction({ log, phase, room, rooms, player, action, names }) 
   const base = {
     roomId: room.id, phaseId: phase.id, time, actorId: player.id, actorName: names[player.id], emotion,
   };
+  const name = names[player.id];
+  /** A move that could not happen still costs the beat. */
+  const fumble = (text) => append(log, { ...base, kind: 'idle', text });
 
   if (action?.notes) setNotes(log, player.id, action.notes);
 
   switch (action?.action) {
     case 'talk': {
       const speech = (action.speech ?? '').trim();
-      if (!speech) return append(log, { ...base, kind: 'idle', text: `${names[player.id]} says nothing.` });
+      if (!speech) return append(log, { ...base, kind: 'idle', text: `${name} says nothing.` });
       const toId = action.to && action.to !== player.id && names[action.to] ? action.to : null;
       return append(log, { ...base, kind: 'say', toId, text: speech });
     }
     case 'move': {
       const target = rooms.find((candidate) => candidate.id === action.target_room);
       if (room.sealed || !target || target.id === room.id) {
-        return append(log, { ...base, kind: 'idle', text: `${names[player.id]} stays put.` });
+        return fumble(`${name} stays put.`);
       }
       // The room they leave sees them go; the room they enter sees them arrive.
-      append(log, { ...base, kind: 'move', text: `${names[player.id]} leaves for ${target.name}.` });
+      append(log, { ...base, kind: 'move', text: `${name} leaves for ${target.name}.` });
       place(log, player.id, target.id);
+      // Whatever they are carrying goes with them (1.17).
+      for (const carried of carriedBy(log, player.id)) carried.roomId = target.id;
       return append(log, {
         ...base,
         roomId: target.id,
         kind: 'move',
-        text: `${names[player.id]} arrives from ${room.name}.`,
+        text: `${name} arrives from ${room.name}.`,
       });
     }
     case 'emote': {
       // `emote` without a usable emotion is just a beat of silence.
-      if (!emotion) return append(log, { ...base, kind: 'idle', text: `${names[player.id]} says nothing.` });
-      return append(log, { ...base, kind: 'emote', text: emotionLine(names[player.id], emotion) });
+      if (!emotion) return append(log, { ...base, kind: 'idle', text: `${name} says nothing.` });
+      return append(log, { ...base, kind: 'emote', text: emotionLine(name, emotion) });
     }
+
+    // --- the competition actions (1.17) ---
+
+    case 'pick_up': {
+      const item = allowItems ? getItem(log, action.item) : null;
+      if (!item || item.holderId || item.roomId !== room.id) {
+        return fumble(`${name} reaches for something that is not there.`);
+      }
+      takeItem(log, item.id, player.id);
+      const entry = append(log, {
+        ...base, kind: 'act', objectIds: [item.id], text: `${name} picks up ${item.name}.`,
+        // Where the thing went, so replay can rebuild the field beat by beat.
+        detail: { itemMove: { id: item.id, holderId: player.id, roomId: room.id } },
+      });
+      revealShield({ log, season, phase, room, player, item, names });
+      alsoSay({ log, base, action });
+      return entry;
+    }
+    case 'put_down': {
+      const held = carriedBy(log, player.id);
+      const item = allowItems
+        ? (getItem(log, action.item)?.holderId === player.id ? getItem(log, action.item) : held[0])
+        : null;
+      if (!item) return fumble(`${name} is not carrying anything to put down.`);
+      dropItem(log, item.id, room.id);
+      const entry = append(log, {
+        ...base, kind: 'act', objectIds: [item.id], text: `${name} puts ${item.name} down.`,
+        detail: { itemMove: { id: item.id, holderId: null, roomId: room.id } },
+      });
+      alsoSay({ log, base, action });
+      return entry;
+    }
+    case 'use': {
+      const item = allowItems ? getItem(log, action.item) : null;
+      const fixture = room.objects?.find((object) => object.id === action.item) ?? null;
+      const target = item && (item.holderId === player.id || item.roomId === room.id) ? item : fixture;
+      if (!target) return fumble(`${name} looks for something to work with, and finds nothing.`);
+      const purpose = (action.speech ?? '').trim();
+      const entry = append(log, {
+        ...base,
+        kind: 'act',
+        objectIds: [target.id],
+        text: purpose ? `${name} works with ${target.name}: ${purpose}` : `${name} works with ${target.name}.`,
+      });
+      if (item === target) revealShield({ log, season, phase, room, player, item, names });
+      return entry;
+    }
+
     default:
-      return append(log, { ...base, kind: 'idle', text: `${names[player.id]} keeps quiet.` });
+      return append(log, { ...base, kind: 'idle', text: `${name} keeps quiet.` });
   }
+}
+
+/** A line said while doing something, so a handled prop can still carry speech. */
+function alsoSay({ log, base, action }) {
+  const speech = (action?.speech ?? '').trim();
+  if (speech) append(log, { ...base, kind: 'say', text: speech });
+}
+
+/**
+ * The Pond Shield, found inside a prop. The room is looking elsewhere: the
+ * finder alone witnesses it, because the rules let them keep it secret
+ * (PROJECT.md, "Optional prizes"). The audience is set explicitly for exactly
+ * that reason — occupancy would have told the whole field.
+ */
+function revealShield({ log, season, phase, room, player, item, names }) {
+  if (item.conceals !== 'pond-shield') return;
+  item.conceals = null;
+  if (season) awardShield(season, player.id);
+
+  append(log, {
+    roomId: 'mollys-mind', kind: 'plan', actorName: 'Molly', phaseId: phase.id, time: phase.time,
+    text: `${names[player.id]} has found The Pond Shield inside ${item.name}.`,
+    objectIds: [item.id],
+    detail: { shieldFoundBy: player.id },
+  });
+  append(log, {
+    roomId: room.id, kind: 'act', actorId: player.id, actorName: names[player.id],
+    phaseId: phase.id, time: phase.time, objectIds: [item.id],
+    // Only the finder.
+    audience: [player.id],
+    text: `Tucked inside ${item.name} is The Pond Shield. Nobody else sees it. `
+      + 'It will absorb one night with the Toads — and nobody has to be told.',
+  });
 }
 
 /**
@@ -386,6 +610,9 @@ function toBeat(entry) {
     actorName: entry.actorName,
     toId: entry.toId,
     emotion: entry.emotion ?? null,
+    // Which walls, furniture or items the beat is about, so the camera can
+    // point at them (1.15, 1.17).
+    objectIds: entry.objectIds ?? [],
     kind: entry.kind,
     text: entry.text,
     audience: entry.audience,

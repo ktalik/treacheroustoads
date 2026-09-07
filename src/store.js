@@ -1,8 +1,17 @@
-// Season persistence. localStorage is the only backing store for now; every
-// mutation goes through here so a future backend swap is a single-file change.
-// Milestone 1.9 moves this to files on disk.
+// Season persistence.
+//
+// There are two backing stores and they are not alternatives. `localStorage` is
+// always there and always written, so the app works the moment it loads. A
+// folder on disk (PROJECT.md 1.10) is opt-in: once the user picks one, every
+// season, every day log and every episode is mirrored into real files, and a
+// later visit reads them back and carries on from where generation stopped.
+//
+// Every mutation goes through this file, which is what keeps that arrangement
+// to one place.
 
 import { colorForSeat } from './world/palette.js';
+import { filesSupported, pickFolder, restoreFolder, forgetFolder } from './storage/files.js';
+import { readAll, writeSeason, writeIndex, removeSeason } from './storage/vault.js';
 
 const STORAGE_KEY = 'treacheroustoads.state.v1';
 
@@ -25,18 +34,165 @@ function load() {
   }
 }
 
-function persist() {
+function persistLocal() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch (err) {
     console.error('[store] could not save state', err);
   }
+}
+
+function notify() {
   for (const listener of listeners) listener(state);
+}
+
+/**
+ * Saves. `seasonId` and `dayNumber` narrow what gets written to the folder —
+ * a day log carries every prompt of the day, so rewriting all of them on every
+ * beat would be the slowest thing the app does.
+ */
+function persist({ seasonId = null, dayNumber = null, removedId = null, index = false } = {}) {
+  persistLocal();
+  mirror({ seasonId, dayNumber, removedId, index });
+  notify();
 }
 
 export function subscribe(listener) {
   listeners.add(listener);
   return () => listeners.delete(listener);
+}
+
+// --- the folder on disk (1.10) ----------------------------------------------
+
+let folder = null;
+let folderError = null;
+/** seasonId -> Set of day numbers to write, or null meaning "the whole season". */
+const dirty = new Map();
+const removals = new Set();
+let indexDirty = false;
+let draining = false;
+
+function markDirty(seasonId, dayNumber) {
+  if (dayNumber === null || dayNumber === undefined) {
+    dirty.set(seasonId, null);
+    return;
+  }
+  const days = dirty.get(seasonId);
+  if (days === null && dirty.has(seasonId)) return; // already writing everything
+  dirty.set(seasonId, (days ?? new Set()).add(Number(dayNumber)));
+}
+
+function mirror({ seasonId, dayNumber, removedId, index }) {
+  if (!folder) return;
+  if (removedId) {
+    removals.add(removedId);
+    dirty.delete(removedId);
+    indexDirty = true;
+  }
+  if (seasonId) markDirty(seasonId, dayNumber);
+  if (index || removedId) indexDirty = true;
+  drain();
+}
+
+/**
+ * Writes what is queued, one thing at a time. Writes are never awaited by the
+ * caller: generation must not stall behind the disk, and the queue collapses
+ * repeated writes of the same day into one.
+ */
+async function drain() {
+  if (draining || !folder) return;
+  draining = true;
+  try {
+    while (removals.size || dirty.size || indexDirty) {
+      for (const id of [...removals]) {
+        removals.delete(id);
+        await removeSeason(folder, id);
+      }
+      for (const [id, days] of [...dirty]) {
+        dirty.delete(id);
+        const season = getSeason(id);
+        if (!season) continue;
+        if (days === null) await writeSeason(folder, season);
+        else for (const number of days) await writeSeason(folder, season, { dayNumber: number });
+      }
+      if (indexDirty) {
+        indexDirty = false;
+        await writeIndex(folder, state.seasons);
+      }
+    }
+    folderError = null;
+  } catch (err) {
+    folderError = err.message;
+    console.error('[store] could not write to the folder', err);
+  } finally {
+    draining = false;
+  }
+}
+
+export function folderStatus() {
+  return {
+    supported: filesSupported(),
+    connected: Boolean(folder),
+    name: folder?.name ?? null,
+    error: folderError,
+  };
+}
+
+/**
+ * Seasons on disk win over seasons in this browser with the same id — the
+ * folder is the durable record and may have been written by another window.
+ * A season this browser has that the folder does not is kept and written out.
+ */
+function mergeSeasons(fromDisk, inMemory) {
+  const onDisk = new Set(fromDisk.map((season) => season.id));
+  return [...fromDisk, ...inMemory.filter((season) => !onDisk.has(season.id))];
+}
+
+async function adopt(store) {
+  folder = store;
+  const fromDisk = await readAll(store);
+  state = { version: 1, seasons: mergeSeasons(fromDisk, state.seasons) };
+  persistLocal();
+  for (const season of state.seasons) markDirty(season.id, null);
+  indexDirty = true;
+  drain();
+  notify();
+  return { connected: true, name: store.name, loaded: fromDisk.length };
+}
+
+/** Asks for a folder and adopts what is in it. Must run from a click. */
+export async function connectFolder() {
+  const store = await pickFolder();
+  return adopt(store);
+}
+
+/**
+ * Reconnects to last visit's folder without prompting, which is what makes
+ * "restart and carry on" work. Returns null when Chrome no longer holds the
+ * grant — the UI then offers a button, because asking again needs a gesture.
+ */
+export async function reconnectFolder({ interactive = false } = {}) {
+  const store = await restoreFolder({ interactive });
+  if (!store) return null;
+  return adopt(store);
+}
+
+/** Re-reads the folder, discarding whatever this browser holds for those seasons. */
+export async function reloadFolder() {
+  if (!folder) return null;
+  const fromDisk = await readAll(folder);
+  state = { version: 1, seasons: mergeSeasons(fromDisk, []) };
+  persistLocal();
+  notify();
+  return { loaded: fromDisk.length };
+}
+
+export async function disconnectFolder() {
+  folder = null;
+  dirty.clear();
+  removals.clear();
+  await forgetFolder();
+  notify();
 }
 
 // --- UI preferences ---------------------------------------------------------
@@ -96,7 +252,7 @@ function newId(prefix) {
  * Colour is assigned here and never changes (PROJECT.md 1.4).
  *
  * `molly` hosts and `editor` is the Video Editor that cuts the episode
- * (PROJECT.md 1.5); both are models chosen alongside the cast.
+ * (PROJECT.md 1.6); both are models chosen alongside the cast.
  *
  * @param {{name: string, players: Array, molly: object, editor: object}} config
  */
@@ -124,29 +280,66 @@ export function createSeason({ name, players, molly, editor }) {
     days: [makeDay(1)],
   };
   state.seasons.push(season);
-  persist();
+  persist({ seasonId: season.id, index: true });
   return season;
 }
 
+/**
+ * The configuration of an existing season, ready to be edited and created again
+ * (PROJECT.md 1.5). Only the line-up is copied — never the cast's chosen names,
+ * their roles, or a single day of what happened, because those are the run and
+ * not the configuration.
+ */
+export function configDraftFrom(season) {
+  if (!season) return null;
+  return {
+    name: `${season.name} (copy)`,
+    molly: { modelId: season.molly?.modelId ?? '', modelName: season.molly?.modelName ?? '' },
+    editor: season.editor?.enabled === false
+      ? { enabled: false, modelId: '', modelName: '' }
+      : { enabled: true, modelId: season.editor?.modelId ?? '', modelName: season.editor?.modelName ?? '' },
+    players: season.players.map((player) => ({
+      modelId: player.modelId,
+      modelName: player.modelName ?? player.modelId,
+    })),
+  };
+}
+
+/** Copies a season's configuration into a brand-new, unplayed season (1.5). */
+export function duplicateSeason(id) {
+  const draft = configDraftFrom(getSeason(id));
+  return draft ? createSeason(draft) : null;
+}
+
 export function makeDay(number) {
-  return { number, status: 'pending', generatedAt: null, scenes: [], log: null };
+  return { number, status: 'pending', generatedAt: null, scenes: [], log: null, checkpoint: null };
 }
 
 /**
  * Saves what a generation run produced: the episode scenes the player replays,
- * and the raw day log behind them. Called repeatedly while generating, so a
- * stopped run keeps whatever it got. Milestone 1.10 moves this to files.
+ * the raw day log behind them, and the checkpoint a stopped run resumes from
+ * (1.10). Called at every phase boundary, so a stopped run keeps what it got.
  */
-export function saveDayProgress(seasonId, dayNumber, { scenes, log, status }) {
+export function saveDayProgress(seasonId, dayNumber, { scenes, log, status, checkpoint, competition }) {
   const day = getDay(seasonId, dayNumber);
   if (!day) return null;
   if (scenes) day.scenes = scenes;
   if (log) {
-    day.log = { entries: log.entries, notes: log.notes, occupancy: log.occupancy, step: log.step };
+    day.log = {
+      entries: log.entries,
+      notes: log.notes,
+      occupancy: log.occupancy,
+      items: log.items ?? {},
+      step: log.step,
+      // Kept so a resumed run keeps counting ids where the last one stopped.
+      nextId: log.nextId,
+    };
   }
+  if (checkpoint !== undefined) day.checkpoint = checkpoint;
+  if (competition !== undefined) day.competition = competition;
   if (status) day.status = status;
   if (status === 'generated') day.generatedAt = new Date().toISOString();
-  persist();
+  persist({ seasonId, dayNumber });
   return day;
 }
 
@@ -161,7 +354,7 @@ export function savePlayers(seasonId, players) {
     player.profession = update.profession ?? player.profession;
     if (update.role) player.role = update.role;
   }
-  persist();
+  persist({ seasonId });
   return season;
 }
 
@@ -179,12 +372,12 @@ export function addNextDay(seasonId) {
   // The envelope Molly opens at breakfast.
   next.overnight = last.overnight ?? null;
   season.days.push(next);
-  persist();
+  persist({ seasonId, dayNumber: next.number, index: true });
   return next;
 }
 
 /** Everything the ceremonies decided, written back to the stored season. */
-export function saveOutcome(seasonId, { players, overnight, dayNumber, winner }) {
+export function saveOutcome(seasonId, { players, overnight, dayNumber, winner, pastCompetitions }) {
   const season = getSeason(seasonId);
   if (!season) return null;
   for (const update of players ?? []) {
@@ -197,7 +390,10 @@ export function saveOutcome(seasonId, { players, overnight, dayNumber, winner })
   const day = dayNumber ? getDay(seasonId, dayNumber) : null;
   if (day && overnight !== undefined) day.overnight = overnight;
   if (winner) season.winner = winner;
-  persist();
+  // Molly must not invent the same competition twice, so what she has already
+  // run is season state, not day state.
+  if (pastCompetitions) season.pastCompetitions = [...pastCompetitions];
+  persist({ seasonId, dayNumber });
   return season;
 }
 
@@ -205,7 +401,7 @@ export function updateSeason(id, patch) {
   const season = getSeason(id);
   if (!season) return null;
   Object.assign(season, patch);
-  persist();
+  persist({ seasonId: id, index: true });
   return season;
 }
 
@@ -213,7 +409,7 @@ export function deleteSeason(id) {
   const index = state.seasons.findIndex((season) => season.id === id);
   if (index === -1) return false;
   state.seasons.splice(index, 1);
-  persist();
+  persist({ removedId: id, index: true });
   return true;
 }
 
@@ -233,7 +429,7 @@ export function validateSeasonConfig({ name, players, molly, editor }) {
     errors.players = `A season needs at least ${MIN_PLAYERS} players (${players.length} so far).`;
   } else if (players.some((player) => !player.modelId)) {
     const missing = players.filter((player) => !player.modelId).length;
-    errors.players = `Every player needs a model \u2014 ${missing} still unassigned.`;
+    errors.players = `Every player needs a model — ${missing} still unassigned.`;
   }
 
   // Two players may share a model: the same model playing against itself is a

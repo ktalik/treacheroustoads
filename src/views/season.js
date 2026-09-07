@@ -22,23 +22,32 @@ export function seasonView({ params, rerender }) {
     );
   }
 
-  const dayRow = (day) =>
-    el(
+  const dayRow = (day) => {
+    const phases = phasesForDay(day.number);
+    // A day that stopped part-way says where it got to, because it can be
+    // carried on rather than run again (1.10).
+    const through = day.status !== 'generated' && day.checkpoint?.phaseIndex
+      ? phases[day.checkpoint.phaseIndex - 1]
+      : null;
+    return el(
       'a',
       { class: `day-row is-${day.status}`, href: `#/seasons/${season.id}/days/${day.number}` },
       el('span', { class: 'day-row-number' }, `Day ${day.number}`),
       el(
         'span',
         { class: 'day-row-meta' },
-        `${phasesForDay(day.number).length} phases`,
+        through
+          ? `${day.checkpoint.phaseIndex} of ${phases.length} phases \u2014 through ${through.title}`
+          : `${phases.length} phases`,
       ),
       el(
         'span',
         { class: `pill ${day.status === 'generated' ? 'pill-ok' : 'pill-warn'}` },
-        day.status === 'generated' ? 'Generated' : 'Not generated',
+        day.status === 'generated' ? 'Generated' : through ? 'Part-generated' : 'Not generated',
       ),
       el('span', { class: 'day-row-go' }, '\u25b6'),
     );
+  };
 
   return el(
     'section',
@@ -56,7 +65,16 @@ export function seasonView({ params, rerender }) {
           `Created ${new Date(season.createdAt).toLocaleDateString()} \u00b7 ${season.players.length} players`,
         ),
       ),
-      el('a', { class: 'btn btn-ghost', href: '#/' }, 'All seasons'),
+      el(
+        'div',
+        { class: 'season-card-actions' },
+        el(
+          'a',
+          { class: 'btn btn-ghost', href: `#/seasons/${season.id}/copy`, title: 'Start a new season with this line-up' },
+          'Copy configuration',
+        ),
+        el('a', { class: 'btn btn-ghost', href: '#/' }, 'All seasons'),
+      ),
     ),
 
     el(
@@ -156,6 +174,11 @@ export function seasonView({ params, rerender }) {
                   : el('span', { class: 'cast-name is-unnamed' }, `Player ${player.seat ?? index + 1}`),
                 showRoles && player.role
                   ? el('span', { class: `role-tag is-${player.role.toLowerCase()}` }, player.role)
+                  : null,
+                // The Shield is hidden state — its holder may tell nobody — so
+                // it shows only when the user asks to see behind the curtain.
+                showRoles && player.pondShield
+                  ? el('span', { class: 'role-tag is-shield', title: 'Carrying The Pond Shield' }, '◈ Shield')
                   : null,
                 player.removed
                   ? el(

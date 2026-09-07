@@ -1,9 +1,10 @@
 <!doctype html><meta charset="utf-8">
 <link rel="stylesheet" href="../assets/styles.css">
-<body><pre id="out">running…</pre><div id="host"></div>
+<body><pre id="out">running…</pre><div id="host"></div><div id="host2"></div><div id="host3"></div><div id="host4"></div>
 <script type="module">
 import { createSeason, getSeason, getDay } from '../src/store.js';
 import { dayView } from '../src/views/day.js';
+import { seasonFormView } from '../src/views/seasonForm.js';
 
 const out = [];
 const check = (label, ok) => out.push((ok ? 'PASS ' : 'FAIL ') + label);
@@ -170,6 +171,78 @@ if (divider) {
   check('the stage keeps a usable width',
     capped <= Math.max(220, Math.min(900, settled.getBoundingClientRect().width - 360)));
 }
+
+// 11. Stop after one phase, then carry on where it stopped (1.10).
+const paused = createSeason({
+  name: 'Paused', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
+  editor: { modelId: 'fake/editor', modelName: 'Fake Editor' },
+  players: Array.from({ length: 5 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
+});
+const host2 = document.getElementById('host2');
+host2.append(dayView({ params: { seasonId: paused.id, dayNumber: '1' }, rerender() {} }));
+
+[...host2.querySelectorAll('button')].find((b) => b.textContent.includes('Play')).click();
+await sleep(30);
+const firstDialog = document.querySelector('.modal-backdrop');
+const dry = firstDialog.querySelector('input[type="checkbox"]');
+dry.checked = true;
+dry.dispatchEvent(new Event('change'));
+[...firstDialog.querySelectorAll('button')].find((b) => b.textContent === 'One phase').click();
+
+for (let i = 0; i < 300 && !/Part-generated/.test(host2.textContent); i += 1) await sleep(50);
+check('one phase leaves the day part-generated', /Part-generated/.test(host2.textContent));
+check('the day says which phase it got through', /through Arrival by boats/.test(host2.textContent));
+
+const storedDay = getDay(paused.id, 1);
+check('the checkpoint was written with the day', storedDay.checkpoint?.phaseIndex === 1);
+check('the partial episode was written too', (storedDay.scenes ?? []).length > 0);
+check('the partial log was written too', (storedDay.log?.entries ?? []).length > 0);
+check('the checkpoint agrees with what was written',
+  storedDay.checkpoint.entryCount === storedDay.log.entries.length
+  && storedDay.checkpoint.sceneCount === storedDay.scenes.length);
+
+// A fresh mount is what a restarted app does: nothing but the stored day.
+const reopened = document.getElementById('host3');
+reopened.append(dayView({ params: { seasonId: paused.id, dayNumber: '1' }, rerender() {} }));
+await sleep(30);
+check('reopening the day shows what was already generated',
+  reopened.querySelectorAll('.log-row').length > 0);
+const carryOn = [...reopened.querySelectorAll('button')].find((b) => b.textContent.includes('Carry on generating'));
+check('a part-generated day offers to carry on', !!carryOn);
+
+carryOn.click();
+await sleep(30);
+const resumeDialog = document.querySelector('.modal-backdrop');
+check('the dialog says where it stopped', /stopped part-way/.test(resumeDialog.textContent));
+check('the dialog names the phase it will pick up at', /Molly’s introduction/.test(resumeDialog.textContent));
+check('the dialog offers to start over as well',
+  [...resumeDialog.querySelectorAll('button')].some((b) => b.textContent === 'Start over'));
+const dry2 = resumeDialog.querySelector('input[type="checkbox"]');
+dry2.checked = true;
+dry2.dispatchEvent(new Event('change'));
+const scenesBefore = getDay(paused.id, 1).scenes.length;
+[...resumeDialog.querySelectorAll('button')].find((b) => b.textContent === 'Carry on').click();
+
+for (let i = 0; i < 600 && !/Generated/.test(reopened.textContent); i += 1) await sleep(50);
+const finished = getDay(paused.id, 1);
+check('carrying on finishes the day', finished.status === 'generated');
+check('carrying on kept the scenes it already had', finished.scenes.length > scenesBefore);
+check('the finished day covers every phase', (() => {
+  const phases = new Set(finished.scenes.map((s) => s.phaseId));
+  return phases.size >= 6;
+})());
+check('the cast kept the names they chose before the pause',
+  getSeason(paused.id).players.every((p) => p.name));
+
+// 12. Copying a configuration (1.5) opens the form with the line-up in place.
+const copyForm = document.getElementById('host4');
+copyForm.append(seasonFormView({ params: { seasonId: paused.id } }));
+await sleep(30);
+check('the copy screen names what it is copying', /Copy of Paused/.test(copyForm.textContent));
+check('the copy screen seats the same number of players',
+  copyForm.querySelectorAll('.player-row').length === 5);
+check('the copy screen creates rather than edits',
+  [...copyForm.querySelectorAll('button')].some((b) => b.textContent === 'Create the copy'));
 
 const failures = out.filter((l) => l.startsWith('FAIL')).length;
 out.push('', failures ? `${failures} FAILED` : `all ${out.length - 1} UI checks passed`);

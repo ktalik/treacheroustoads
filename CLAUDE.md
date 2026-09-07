@@ -4,19 +4,17 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project state
 
-Milestone 1 progress — `PROJECT.md` carries `[DONE]` / `[PARTIAL]` markers, and is the source of truth. **Its numbering has shifted before** (a new point 5 was inserted after this table was first written), so re-read the list rather than trusting remembered numbers.
+**Milestone 1 is complete** — all 23 points are `[DONE]`. `PROJECT.md` is the source of
+truth and **its numbering has shifted before** (points have been inserted mid-list), so
+re-read it rather than trusting remembered numbers. Milestone 2 ("First version
+improvements") is the current work and is still growing; nothing in it is started.
 
-| Point | Status |
-|---|---|
-| 1, 2, 3, 4, 6, 7, 8, 9 | `[DONE]` — dashboard, config, generation, world, concurrency, editor, OpenRouter, the loop |
-| 11, 12, 13, 14, 16, 18, 19, 20, 21, 22, 23 | `[DONE]` |
-| 10 | `[PARTIAL]` — step/batch/continuous done; files and resume not |
-| 5, 15, 17 | not started |
+The game plays end to end: Molly picks Toads on day 1, the Round Table votes from day 2,
+the Toads take someone each night, competitions put real equipment on the field, and a
+season ends when one side wins.
 
-The game now plays end to end: Molly picks Toads on day 1, the Round Table votes from day
-2, the Toads take someone each night, and a season ends when one side wins.
-
-A new day carries `status: 'pending'` and no scenes until it is generated.
+A new day carries `status: 'pending'` and no scenes until it is generated. A day that
+stopped part-way carries a `checkpoint` and can be carried on rather than re-run.
 
 Not a git repo. Do not assume `git` history exists.
 
@@ -39,19 +37,32 @@ there. `py -m http.server` serves it. The generate dialog now names the URL it t
 the status it got, and offers a paste-in key as a fallback.
 
 - App: <http://127.0.0.1:8777/index.html>
-- Tests: four pages, all self-checking — `tests/index.html` (store, schedule, world, prompts, env),
-  `tests/sim.html` (the simulation loop), `tests/ui.html` (the day player end to end), `tests/game.html` (two full days of game rules).
+- Tests: six pages, all self-checking — `tests/index.html` (store, schedule, world, items,
+  prompts, env), `tests/sim.html` (the simulation loop), `tests/ui.html` (the day player end
+  to end), `tests/game.html` (two full days of game rules), `tests/estimate.html` (the call
+  count), `tests/storage.html` (files on disk, checkpoints, stop-and-resume).
   See `tests/README.md`. **They never call OpenRouter** — they inject `fakeModel`, so running
   them is free. Green means pass; the `<title>` becomes `PASS` or `FAIL (n)`.
 
-There is no Node in this environment. To check a change without a browser window, render headlessly and read the DOM:
+There is no Node in this environment. `sh run-tests.sh` dumps every page headlessly and
+prints one line each, listing the failing checks and any console errors:
+
+```sh
+sh run-tests.sh          # all six
+sh run-tests.sh sim ui   # just those
+```
+
+To look at anything else without a browser window, render it headlessly and read the DOM:
 
 ```sh
 CHROME="/c/Program Files (x86)/Google/Chrome/Application/chrome.exe"
 "$CHROME" --headless=new --disable-gpu --user-data-dir=/tmp/tt-profile \
   --enable-logging=stderr --log-level=0 --virtual-time-budget=15000 \
-  --dump-dom "http://127.0.0.1:8777/tests/"
+  --dump-dom "http://127.0.0.1:8777/index.html"
 ```
+
+`--screenshot=<path> --window-size=1536,760` is the way to *look* at the stage; several
+layout rules below were only visible in a screenshot.
 
 Uncaught JS errors show up on stderr as `INFO:CONSOLE` lines — grep for those; a silently empty `#app` almost always means a module failed to parse.
 
@@ -119,8 +130,11 @@ Views are **functions returning a DOM node**, not components. `src/app.js` mount
 | `src/env.js` | Reads `.env` at runtime; `openRouterKey()` returns null for a placeholder |
 | `src/schedule.js` | The day's phases, each naming a location (see above) |
 | `src/emotions.js` | The twelve emotions, and the one place a model's answer is validated |
+| `src/storage/files.js` | The folder on disk: FSA store, remembered handle, `memoryStore` |
+| `src/storage/vault.js` | The on-disk layout, and reading a whole vault back |
 | `src/world/palette.js` | The fixed per-seat player colours |
-| `src/world/locations.js` | Rooms, props, and where occupants stand — pure coordinates |
+| `src/world/locations.js` | Rooms as structures: walls, objects, and where occupants stand |
+| `src/world/items.js` | The twelve portable item kinds, and where equipment is laid out |
 | `src/world/iso.js` | Isometric projection and the wireframe primitives |
 | `src/world/stage.js` | `buildScene` (data) + `renderScene` (SVG) |
 | `src/views/*.js` | One file per route |
@@ -174,15 +188,21 @@ or the text will overflow its box.
 
 All simulation graphics are stroke-first SVG built from tile coordinates. `project(x, y, z)` is a 2:1 isometric projection; `depth(x, y)` gives the painter's-algorithm sort key (bigger = nearer the camera).
 
-Three rules learned by looking at the output — break them and the stage stops reading:
+Five rules learned by looking at the output — break them and the stage stops reading:
 
 - **A frog is about 2.5 tiles wide once projected.** Anchor spacing below that overlaps. Rows use `gapX >= 2.6`; rings need enough radius that the arc step clears it.
 - **Depth sorts whole objects.** A frog whose `x + y` is below a big prop's gets painted over by it, so the cast has to stand *in front of* the long table, not level with it.
 - **Rings leave a gap at the top** (`{ gapTop: true }`) because that is where Molly stands and where the tall props sit.
+- **A screen-horizontal row is a row of constant depth**, not of constant `y`. Equal `y` projects to a diagonal, which is how the competition equipment ended up marching through the cast on its first attempt. `itemSpots()` holds `x + y` fixed and varies `x - y`; `tests/index.html` asserts both the level row and that nothing sorts in front of it.
+- **Walls only ever run along `x = 0` and `y = 0`.** The camera looks down the +x+y diagonal, so a near-side wall stands in front of everybody. `backWalls()` in `locations.js` is the only way to make a room's walls.
 
 Names are drawn in a single `.iso-labels` layer above every body — per-frog labels get hidden by whoever stands in front.
 
 Every frog is generated from identical path data and differs only by stroke colour: the silhouette must never hint at who is a Toad. `tests/index.html` asserts this.
+
+**A location is a vector structure** (`locations.js`): `walls` are polylines with a height, `objects` are furniture / plants / decoration / doors, and every one has a stable `id`, a `kind` and a `name`. The ids are load-bearing — a log entry carries `objectIds` naming what it was about, the beat carries them into the episode, and the stage adds `is-focus` to those nodes. `findObject(id)` resolves one from anywhere in the castle.
+
+**Portable items** (`items.js`) are the other half: a closed catalogue of twelve kinds, each with a glyph in `iso.js`. Adding a kind without a glyph is a test failure, exactly like the emotions. An item's state — where it lies, who is carrying it — lives on the log, not on the location, because it is one day's worth of state and has to travel into the checkpoint.
 
 ### Emotions
 
@@ -206,7 +226,28 @@ without adding a face is a test failure, not a blank bubble. Three things to kee
 
 **Generation calls models for real**, and every call spends the user's money — do not run one to "check it works" without asking. See **Spending money** below: `fakeModel` answers every schema, and the UI exposes it as "dry run".
 
-**Persistence** is `localStorage` under `treacheroustoads.state.v1`, reached only through `store.js` — a future backend swap should be a one-file change. `openrouter.js` caches the catalogue separately under `treacheroustoads.models.v1`.
+**Persistence** is two stores and they are not alternatives, both reached only through
+`store.js`. `localStorage` under `treacheroustoads.state.v1` is always written, so the app
+works the moment it loads and the tests need no picker. A **folder on disk** is opt-in
+(point 10): `connectFolder()` asks for one, and from then on every season, day log and
+episode is mirrored as JSON —
+
+```
+index.json                          every season, by id
+seasons/<id>/season.json            the cast, the crew, the outcome (no day logs)
+seasons/<id>/day-1.episode.json     scenes, status, and the checkpoint
+seasons/<id>/day-1.log.json         entries, notes, occupancy, items
+```
+
+The handle lives in IndexedDB, so `reconnectFolder()` in `app.js` reopens it silently on
+the next visit when Chrome still holds the grant; asking for it back needs a click, which
+the seasons page offers. Writes are **queued per season and per day, never awaited** — a
+day log carries every prompt of the day and generation must not stall behind the disk. On
+reconnect the folder wins for seasons it has; a season only this browser knows is kept and
+written out. `memoryStore()` in `files.js` is the same interface over a Map, which is what
+lets `tests/storage.html` prove the whole save / reload / resume path headlessly.
+
+`openrouter.js` caches the catalogue separately under `treacheroustoads.models.v1`.
 
 **Default models** (`src/defaults.js`) pre-fill the configuration screen once the catalogue
 loads. They are resolved by id against the live list — a retired model leaves its slot empty
@@ -232,6 +273,41 @@ start on the first cut scenes while generation continues.
   before while the boats genuinely overlap.
 - Prompts are Markdown in `prompts/`, filled with `{{placeholder}}`. `fill()` throws on a
   missing key — a silently empty prompt section is worse than a crash.
+
+### Resuming a stopped run
+
+**The unit of resume is one phase** (`src/sim/checkpoint.js`). A phase is where the editor
+gets its batch, where scenes are written, and where every state change — roles, removals,
+the sealed envelope — has either happened completely or not at all; resuming mid-phase
+would mean replaying half a Round Table.
+
+So the engine yields `{type: 'checkpoint'}` at every phase boundary, snapshotting roles,
+removals, the Shield, the envelope, past competitions, occupancy, notes, items, and both
+the entry and scene counts. `createSession({resume: true})` restores it and rewinds the log
+and the episode to match — including **undoing** anything a half-finished phase already
+did. Anything after the last complete phase is generated again.
+
+Two things this depends on:
+
+- **`session.phase()` stops on the checkpoint, not on the scenes.** Stopping on the scenes
+  leaves the checkpoint unyielded inside the generator, so "one phase" has nothing to
+  resume from — and a phase that cuts no scenes never terminates.
+- **`log.nextId` is restored, never recomputed.** A resumed run keeps counting entry ids
+  where the last one stopped, or two entries answer to the same id.
+
+### Competition items
+
+The three item actions (`pick_up`, `put_down`, `use`) are offered **only in the competition
+phase, and only while there is something in the room to act on** — `actionSchema({items})`
+builds a different enum, so nothing can pocket the Round Table. An unusable action is a
+wasted beat, never an error.
+
+Molly's morning plan is structured (`competition_plan`): a title, the plan, the hint she
+teases at the greeting, two to five props, and `hide_shield`. She says *whether* the Shield
+is hidden; the engine picks *which* prop from the day number, so a re-run comes out the
+same and no model can be talked into telling anyone. Finding it appends an entry with an
+**explicit `audience` of one** — the rules let the finder tell nobody, and audience is
+otherwise taken from the room.
 
 ### Game rules
 
@@ -277,18 +353,24 @@ Two rules that bite if forgotten:
 `src/llm.js` is the only path to a live model, and the owner's real key is in `.env`
 (or pasted into the browser, which wins over `.env` when set).
 **Never run a non-dry-run generation to check something works.** `src/sim/fakeModel.js`
-answers every schema; the UI exposes it as "dry run", and all three test suites use it.
+answers every schema; the UI exposes it as "dry run", and every test page uses it.
 The generate dialog shows the estimated call count before the user agrees.
 
 ### Still to build
 
-- **The Pond Shield is never awarded.** The rule works and is tested, but no competition
-  hands one out — that arrives with point 17's item actions.
-- **Competitions are still conversation**, not tasks with objects to pick up and use.
-- **Point 10's persistence**: logs and episode to files, resume from disk on restart,
-  replacing `localStorage`.
-- Points 5 (copy a season config), 15 (locations as vector structures referenced in logs),
-  17 (competition item actions).
+Milestone 1 is finished; everything below is milestone 2 or a gap noted along the way.
+
+- **Milestone 2** in `PROJECT.md`, which is still being written: per-line transport
+  buttons, regenerating from the selected line, playing uncut lines as soon as they exist
+  rather than waiting for the phase, the title-bar popups (players, notes, personal logs),
+  and the metaprompted "who acts next" loop that replaces beats-per-phase with
+  actions-per-phase. That last one reworks the step loop in `engine.js`.
+- **A competition is not yet a task with a state machine.** Players pick things up, put
+  them down and use them, and it is all logged — but nothing checks whether the rope
+  actually got round the post, so the game is still won by talking about it.
+- **Item state during replay is reconstructed from the log**, beat by beat, from the
+  `placed` and `itemMove` payloads on entries. Exact, but an episode whose log was pruned
+  would lose the field.
 - **Ceremonies have no faces.** The vote, the exit statement and the Toads' decision are
   the most charged moments of the day and none of them carries an emotion — each would
   need its own schema field (see `.claude/iterations/05-faces-and-shorter-logs.md`).

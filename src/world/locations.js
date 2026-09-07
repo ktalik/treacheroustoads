@@ -1,8 +1,14 @@
 // The places a day happens in, and where everyone stands while it does.
 //
+// A location is a vector structure (PROJECT.md milestone 1.15): a floor grid,
+// the `walls` that enclose it as polylines, and the `objects` standing on it —
+// furniture, plants and decoration, each with a stable id and a name. The ids
+// are the point: a log entry can say *which* thing was used, and the episode
+// can put the camera on it.
+//
 // Coordinates are in tile units on a flat grid; `iso.js` turns them into screen
-// space. Each location owns its props and decides where its occupants go, so a
-// phase only has to name a location and hand over the cast.
+// space. Each location owns its own contents and decides where its occupants
+// go, so a phase only has to name a location and hand over the cast.
 
 const TAU = Math.PI * 2;
 
@@ -46,18 +52,36 @@ function benches(cx, cy, count) {
   });
 }
 
+/**
+ * The two walls an isometric room can show. The camera looks down the +x+y
+ * diagonal, so `x = 0` and `y = 0` are the far edges: a wall there frames the
+ * room without ever standing in front of anybody. Near-side walls are
+ * deliberately absent — they would hide the whole cast.
+ */
+function backWalls(prefix, w, h, height) {
+  return [
+    { id: `${prefix}-wall-north`, name: 'the north wall', points: [[0, 0], [w, 0]], height },
+    { id: `${prefix}-wall-west`, name: 'the west wall', points: [[0, 0], [0, h]], height },
+  ];
+}
+
+/** The kinds an object can be, for prompts and for styling. */
+export const OBJECT_KINDS = ['furniture', 'plant', 'decoration', 'door'];
+
 export const LOCATIONS = {
   'the-river': {
     id: 'the-river',
     name: 'The River',
     grid: { w: 13, h: 9 },
     ground: 'water',
-    // Boats are added per-room by `boatRooms()`; the river itself is open water.
-    props: [
-      { type: 'reed', x: 1, y: 1.2 },
-      { type: 'reed', x: 1.8, y: 7.8 },
-      { type: 'reed', x: 12, y: 1.6 },
-      { type: 'reed', x: 11.3, y: 8 },
+    // Open water: nothing encloses it, and the boats are added per-room by
+    // `boatRooms()` because each boat is its own room.
+    walls: [],
+    objects: [
+      { id: 'river-reeds-nw', kind: 'plant', name: 'the near reeds', shape: 'reed', x: 1, y: 1.2 },
+      { id: 'river-reeds-sw', kind: 'plant', name: 'the west reeds', shape: 'reed', x: 1.8, y: 7.8 },
+      { id: 'river-reeds-ne', kind: 'plant', name: 'the east reeds', shape: 'reed', x: 12, y: 1.6 },
+      { id: 'river-reeds-se', kind: 'plant', name: 'the far reeds', shape: 'reed', x: 11.3, y: 8 },
     ],
     host: { x: 6.5, y: 0.7 },
     anchors: (count) => rows(6.5, 4.5, count, 4, 2.6, 2.4),
@@ -68,12 +92,15 @@ export const LOCATIONS = {
     name: 'The Castle',
     grid: { w: 12, h: 9 },
     ground: 'stone',
-    props: [
-      { type: 'box', x: 6, y: 4.4, w: 5.4, h: 1.5, height: 0.75, label: 'long table' },
-      { type: 'box', x: 1.2, y: 1.2, w: 1.1, h: 1.1, height: 1.8, label: 'hearth' },
-      { type: 'door', x: 6, y: 8.8, w: 1.8 },
-      { type: 'post', x: 1.7, y: 7.2 },
-      { type: 'post', x: 10.3, y: 7.2 },
+    walls: backWalls('hall', 12, 9, 3),
+    objects: [
+      { id: 'hall-long-table', kind: 'furniture', name: 'the long table', shape: 'box', x: 6, y: 4.4, w: 5.4, h: 1.5, height: 0.75 },
+      { id: 'hall-hearth', kind: 'furniture', name: 'the hearth', shape: 'box', x: 1.2, y: 1.2, w: 1.1, h: 1.1, height: 1.8 },
+      { id: 'hall-door', kind: 'door', name: 'the hall door', shape: 'door', x: 6, y: 8.8, w: 1.8 },
+      { id: 'hall-pillar-west', kind: 'decoration', name: 'the west pillar', shape: 'post', x: 1.7, y: 7.2 },
+      { id: 'hall-pillar-east', kind: 'decoration', name: 'the east pillar', shape: 'post', x: 10.3, y: 7.2 },
+      { id: 'hall-fern-west', kind: 'plant', name: 'the potted fern by the pillar', shape: 'fern', x: 2.7, y: 6.4 },
+      { id: 'hall-fern-east', kind: 'plant', name: 'the tall fern by the stairs', shape: 'fern', x: 9.4, y: 6.4 },
     ],
     host: { x: 6, y: 2.1 },
     anchors: (count) => rows(6, 7, count, 4, 2.6, 2.4),
@@ -82,17 +109,25 @@ export const LOCATIONS = {
   'the-grounds': {
     id: 'the-grounds',
     name: 'The Grounds',
-    grid: { w: 13, h: 9 },
+    // Bigger than the rooms indoors: this is the one place that has to hold the
+    // whole cast *and* the day's equipment laid out in front of them (1.17).
+    grid: { w: 15, h: 11 },
     ground: 'grass',
-    props: [
-      { type: 'post', x: 2.6, y: 2.4 },
-      { type: 'post', x: 10.4, y: 2.4 },
-      { type: 'post', x: 2.6, y: 7.4 },
-      { type: 'post', x: 10.4, y: 7.4 },
-      { type: 'crate', x: 6.5, y: 1.9 },
+    // Outdoors, but the castle wall runs along the back of the field.
+    walls: [{ id: 'grounds-castle-wall', name: 'the castle wall', points: [[0, 0], [15, 0]], height: 1.7 }],
+    objects: [
+      // Kept to the back and the sides: the near edge is where the equipment
+      // goes, and a post standing there would be drawn through it.
+      { id: 'grounds-post-nw', kind: 'decoration', name: 'the north-west marker post', shape: 'post', x: 4.5, y: 1 },
+      { id: 'grounds-post-ne', kind: 'decoration', name: 'the north-east marker post', shape: 'post', x: 10.5, y: 1 },
+      { id: 'grounds-post-west', kind: 'decoration', name: 'the west marker post', shape: 'post', x: 1.2, y: 3 },
+      { id: 'grounds-post-east', kind: 'decoration', name: 'the east marker post', shape: 'post', x: 13.8, y: 3 },
+      { id: 'grounds-crate', kind: 'furniture', name: 'the equipment crate', shape: 'crate', x: 7.5, y: 2 },
+      { id: 'grounds-hedge-west', kind: 'plant', name: 'the west hedge', shape: 'fern', x: 0.9, y: 5.4 },
+      { id: 'grounds-hedge-east', kind: 'plant', name: 'the east hedge', shape: 'fern', x: 14.1, y: 2 },
     ],
-    host: { x: 6.5, y: 0.9 },
-    anchors: (count) => rows(6.5, 5.6, count, 4, 2.6, 2.4),
+    host: { x: 7.5, y: 0.9 },
+    anchors: (count) => rows(7.5, 5.4, count, 4, 2.6, 2.4),
   },
 
   'the-pond': {
@@ -100,11 +135,12 @@ export const LOCATIONS = {
     name: 'The Pond',
     grid: { w: 12, h: 10 },
     ground: 'water',
-    props: [
-      { type: 'disc', x: 6, y: 5.4, r: 1.95, height: 0.72, label: 'Round Table' },
-      { type: 'door', x: 6, y: 9.7, w: 1.6, label: 'exit' },
-      { type: 'reed', x: 1.1, y: 1.7 },
-      { type: 'reed', x: 10.9, y: 8.5 },
+    walls: [],
+    objects: [
+      { id: 'pond-round-table', kind: 'furniture', name: 'the Round Table', shape: 'disc', x: 6, y: 5.4, r: 1.95, height: 0.72 },
+      { id: 'pond-exit-door', kind: 'door', name: 'the exit door', shape: 'door', x: 6, y: 9.7, w: 1.6 },
+      { id: 'pond-reeds-west', kind: 'plant', name: 'the west reeds', shape: 'reed', x: 1.1, y: 1.7 },
+      { id: 'pond-reeds-east', kind: 'plant', name: 'the east reeds', shape: 'reed', x: 10.9, y: 8.5 },
     ],
     host: { x: 6, y: 1 },
     anchors: (count) => ring(6, 5.4, 3.2, count, { gapTop: true }),
@@ -115,11 +151,13 @@ export const LOCATIONS = {
     name: 'The Chimney Room',
     grid: { w: 11, h: 8 },
     ground: 'stone',
-    props: [
-      { type: 'box', x: 5.5, y: 1.1, w: 2.2, h: 0.9, height: 2, label: 'chimney' },
-      { type: 'fire', x: 5.5, y: 2 },
-      { type: 'box', x: 1.8, y: 6.3, w: 2, h: 0.9, height: 0.6, label: 'snacks' },
-      { type: 'door', x: 10.7, y: 4, w: 0.35, h: 1.6 },
+    walls: backWalls('chimney', 11, 8, 2.7),
+    objects: [
+      { id: 'chimney-stack', kind: 'furniture', name: 'the chimney', shape: 'box', x: 5.5, y: 1.1, w: 2.2, h: 0.9, height: 2 },
+      { id: 'chimney-fire', kind: 'decoration', name: 'the fire', shape: 'fire', x: 5.5, y: 2 },
+      { id: 'chimney-snack-table', kind: 'furniture', name: 'the snack table', shape: 'box', x: 1.8, y: 6.3, w: 2, h: 0.9, height: 0.6 },
+      { id: 'chimney-door', kind: 'door', name: 'the side door', shape: 'door', x: 10.7, y: 4, w: 0.35, h: 1.6 },
+      { id: 'chimney-fern', kind: 'plant', name: 'the fern by the fire', shape: 'fern', x: 8.2, y: 1.6 },
     ],
     host: null, // Molly leaves the players to themselves in the evening.
     anchors: (count) => ring(5.5, 4.9, 2.9, count, { gapTop: true }),
@@ -130,10 +168,12 @@ export const LOCATIONS = {
     name: 'The Castle — quiet corner',
     grid: { w: 9, h: 7 },
     ground: 'stone',
-    props: [
-      { type: 'box', x: 1.4, y: 1.4, w: 1.2, h: 1.2, height: 1.7, label: 'window seat' },
-      { type: 'post', x: 7.6, y: 1.4 },
-      { type: 'door', x: 4.5, y: 6.7, w: 1.6 },
+    walls: backWalls('nook', 9, 7, 2.7),
+    objects: [
+      { id: 'nook-window-seat', kind: 'furniture', name: 'the window seat', shape: 'box', x: 1.4, y: 1.4, w: 1.2, h: 1.2, height: 1.7 },
+      { id: 'nook-pillar', kind: 'decoration', name: 'the corner pillar', shape: 'post', x: 7.6, y: 1.4 },
+      { id: 'nook-door', kind: 'door', name: 'the corner door', shape: 'door', x: 4.5, y: 6.7, w: 1.6 },
+      { id: 'nook-fern', kind: 'plant', name: 'the fern in the corner', shape: 'fern', x: 8, y: 5.4 },
     ],
     host: null, // Molly does not follow people into corners.
     anchors: (count) => ring(4.5, 3.8, 2.4, count, { gapTop: true }),
@@ -144,11 +184,12 @@ export const LOCATIONS = {
     name: 'The Secret Chamber',
     grid: { w: 9, h: 7 },
     ground: 'stone',
-    props: [
-      { type: 'disc', x: 4.5, y: 3.5, r: 1.35, height: 0.7, label: 'table' },
-      { type: 'post', x: 1.1, y: 1.1 },
-      { type: 'post', x: 7.9, y: 1.1 },
-      { type: 'door', x: 4.5, y: 6.7, w: 1.4 },
+    walls: backWalls('chamber', 9, 7, 2.5),
+    objects: [
+      { id: 'chamber-table', kind: 'furniture', name: 'the chamber table', shape: 'disc', x: 4.5, y: 3.5, r: 1.35, height: 0.7 },
+      { id: 'chamber-pillar-west', kind: 'decoration', name: 'the west pillar', shape: 'post', x: 1.1, y: 1.1 },
+      { id: 'chamber-pillar-east', kind: 'decoration', name: 'the east pillar', shape: 'post', x: 7.9, y: 1.1 },
+      { id: 'chamber-door', kind: 'door', name: 'the chamber door', shape: 'door', x: 4.5, y: 6.7, w: 1.4 },
     ],
     host: null, // The Toads meet alone; Molly only collects the envelope.
     anchors: (count) => ring(4.5, 3.7, 2.4, count, { gapTop: true }),
@@ -159,12 +200,40 @@ export function getLocation(id) {
   return LOCATIONS[id] ?? null;
 }
 
+/** The named things standing in a location (1.15). */
+export function objectsOf(locationId) {
+  return getLocation(locationId)?.objects ?? [];
+}
+
+export function wallsOf(locationId) {
+  return getLocation(locationId)?.walls ?? [];
+}
+
+/** One object by id, from anywhere in the castle. */
+export function findObject(objectId) {
+  for (const location of Object.values(LOCATIONS)) {
+    const found = location.objects.find((object) => object.id === objectId);
+    if (found) return { ...found, locationId: location.id };
+  }
+  return null;
+}
+
+/**
+ * The room's contents as a model reads them: `the long table (id: …)`. Ids go
+ * in because an action names the thing it acts on, and a name is not unique
+ * across the castle.
+ */
+export function describeObjects(objects) {
+  if (!objects?.length) return 'nothing in particular';
+  return objects.map((object) => `${object.name} (id: ${object.id})`).join(', ');
+}
+
 export const BOAT_CAPACITY = 5;
 
 /**
  * Day 1 arrival: the cast travels in boats of five, and each boat is its own
- * room (PROJECT.md milestone 1.5 — conversations there run concurrently).
- * Returns one room per boat, with the boat drawn as its own prop.
+ * room (PROJECT.md milestone 1.6 — conversations there run concurrently).
+ * Returns one room per boat, with the boat drawn as its own object.
  */
 export function boatRooms(players) {
   const river = LOCATIONS['the-river'].grid;
@@ -182,7 +251,18 @@ export function boatRooms(players) {
       id: `boat-${index + 1}`,
       name: `Boat ${index + 1}`,
       locationId: 'the-river',
-      props: [{ type: 'boat', x: cx, y: cy, w: 6.6, h: 2.1 }],
+      objects: [
+        {
+          id: `boat-${index + 1}-hull`,
+          kind: 'furniture',
+          name: `Boat ${index + 1}`,
+          shape: 'boat',
+          x: cx,
+          y: cy,
+          w: 6.6,
+          h: 2.1,
+        },
+      ],
       seats: benches(cx, cy, occupants.length),
       players: occupants,
     };

@@ -203,6 +203,133 @@ export function crate(x, y) {
   return box(x, y, 1.1, 1.1, 0.9);
 }
 
+/** A fern or a hedge — the greenery a room is decorated with (1.15). */
+export function fern(x, y) {
+  const { sx, sy } = project(x, y);
+  return s(
+    'g',
+    { class: 'iso-fern' },
+    s('ellipse', { class: 'iso-fern-pot', cx: sx.toFixed(1), cy: sy.toFixed(1), rx: 8, ry: 4 }),
+    s('path', {
+      class: 'iso-frond',
+      d: `M ${sx},${sy - 3} q -10,-8 -13,-20 M ${sx},${sy - 3} q -4,-13 -3,-25`
+        + ` M ${sx},${sy - 3} q 5,-12 12,-21 M ${sx},${sy - 3} q 10,-6 16,-11`,
+    }),
+  );
+}
+
+/**
+ * A wall, as a polyline of tile points raised to `height` (PROJECT.md 1.15).
+ *
+ * Only the two far edges of a room are ever given walls — the camera looks
+ * down the +x+y diagonal, so a near-side wall would stand in front of the whole
+ * cast. See `backWalls()` in locations.js.
+ */
+export function wall(points, height = 3) {
+  const faces = [];
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const [x0, y0] = points[i];
+    const [x1, y1] = points[i + 1];
+    faces.push(
+      s('polygon', {
+        class: 'iso-wall-face',
+        points: [pt(x0, y0), pt(x1, y1), pt(x1, y1, height), pt(x0, y0, height)].join(' '),
+      }),
+    );
+  }
+  // A line up each corner: without them a long flat face reads as a backdrop
+  // rather than as masonry.
+  const uprights = points.map(([x, y]) => {
+    const base = project(x, y);
+    const top = project(x, y, height);
+    return s('line', { class: 'iso-wall-edge', x1: base.sx.toFixed(1), y1: base.sy.toFixed(1), x2: top.sx.toFixed(1), y2: top.sy.toFixed(1) });
+  });
+  return s('g', { class: 'iso-wall' }, ...faces, ...uprights);
+}
+
+/** The far corner of a wall — how it sorts against everything standing on the floor. */
+export function wallDepth(points) {
+  return points.reduce((min, [x, y]) => Math.min(min, depth(x, y)), Infinity);
+}
+
+// ------------------------------------------------------------------- items
+
+/**
+ * The glyph for each portable item kind (1.17). Drawn at the local origin,
+ * sitting on the ground and growing upward, about two thirds of a tile wide.
+ *
+ * Every id in `ITEM_KINDS` must appear here; `tests/index.html` asserts it, and
+ * that no two kinds draw the same thing.
+ */
+function itemShapes(kind) {
+  const line = (d) => s('path', { d });
+  switch (kind) {
+    case 'rope':
+      return [s('ellipse', { cx: 0, cy: -4, rx: 11, ry: 5 }), s('ellipse', { cx: 0, cy: -8, rx: 8, ry: 3.6 }),
+        line('M 9,-5 q 8,2 6,7')];
+    case 'lantern':
+      return [line('M -6,-6 h 12 v -12 h -12 z'), line('M -3,-18 q 3,-6 6,0'), line('M 0,-10 l 0,-5'),
+        line('M -6,-6 h 12')];
+    case 'banner':
+      return [line('M 0,0 l 0,-26'), line('M 0,-26 q 8,3 14,-1 q -4,7 0,12 q -8,3 -14,-1 z')];
+    case 'barrel':
+      return [s('ellipse', { cx: 0, cy: -17, rx: 8, ry: 3.6 }), line('M -8,-17 l -1,15 q 9,4 18,0 l -1,-15'),
+        line('M -8.6,-10 q 9,4 17.2,0')];
+    case 'plank':
+      return [line('M -14,-1 l 20,-8 l 9,3 l -20,8 z'), line('M -5,-4.5 l 9,3')];
+    case 'bucket':
+      return [line('M -8,-14 l 2,13 q 6,3 12,0 l 2,-13 z'), s('ellipse', { cx: 0, cy: -14, rx: 8, ry: 3.4 }),
+        line('M -8,-14 q 8,-11 16,0')];
+    case 'bell':
+      return [line('M -9,-4 q 0,-16 9,-16 q 9,0 9,16 z'), line('M 0,-20 l 0,-4'), s('circle', { cx: 0, cy: -2, r: 2 })];
+    case 'sack':
+      return [line('M -9,-3 q -2,-13 4,-16 q 5,-3 10,0 q 6,3 4,16 z'), line('M -5,-19 q 5,-4 10,0')];
+    case 'key':
+      return [s('circle', { cx: -7, cy: -12, r: 5 }), line('M -2,-12 l 15,0'), line('M 9,-12 l 0,5'),
+        line('M 13,-12 l 0,4')];
+    case 'chest':
+      return [line('M -11,-2 l 0,-9 l 22,0 l 0,9 z'), line('M -11,-11 q 11,-9 22,0'), line('M -1,-8 l 2,0 l 0,5 l -2,0 z')];
+    case 'ball':
+      return [s('circle', { cx: 0, cy: -9, r: 9 }), line('M -8,-13 q 8,5 16,0'), line('M -8,-5 q 8,-5 16,0')];
+    case 'torch':
+      return [line('M -2,0 l 3,-15 l 3,0 l -3,15 z'), line('M -3,-15 q 5,-13 11,-2 q -5,6 -11,2 z')];
+    default:
+      return null;
+  }
+}
+
+/** Whether `iso.js` can draw this item kind at all. */
+export function hasItemGlyph(kind) {
+  return itemShapes(kind) !== null;
+}
+
+/**
+ * One item on the floor, or in somebody's hands. Returns null for a kind we
+ * cannot draw, so a bad plan leaves the field empty rather than drawing a blank.
+ */
+export function item(x, y, kind, { color = null, held = false, focus = false } = {}) {
+  const shapes = itemShapes(kind);
+  if (!shapes) return null;
+  const { sx, sy } = project(x, y);
+  const cls = ['iso-item', `is-${kind}`, held && 'is-held', focus && 'is-focus'].filter(Boolean).join(' ');
+  return s(
+    'g',
+    { class: cls, transform: `translate(${sx.toFixed(1)}, ${sy.toFixed(1)})`, 'data-kind': kind, ...(color ? { stroke: color } : {}) },
+    s('ellipse', { class: 'iso-item-shadow', cx: 0, cy: 0, rx: 10, ry: 4.5 }),
+    ...shapes,
+  );
+}
+
+/** A small tag under an item, so the audience knows what it is. */
+export function itemLabel(x, y, label) {
+  const { sx, sy } = project(x, y);
+  return s(
+    'text',
+    { class: 'iso-item-label', x: sx.toFixed(1), y: (sy + 16).toFixed(1), 'text-anchor': 'middle' },
+    label,
+  );
+}
+
 /**
  * One frog. Every frog is drawn from exactly the same path data — the shape can
  * never hint at who is a Toad — and is told apart only by `color` and `label`.

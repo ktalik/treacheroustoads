@@ -6,6 +6,7 @@
 
 import { createLog } from './logs.js';
 import { createAgents } from './agents.js';
+import { restoreDay, logFromStored } from './checkpoint.js';
 import { runDay, DEFAULT_STEPS_PER_PHASE, HOST_TASKS } from './engine.js';
 import { fakeModel } from './fakeModel.js';
 import { chat } from '../llm.js';
@@ -23,8 +24,8 @@ import { toadCountFor, livingPlayers, livingToads, hasEditor } from './rules.js'
  *
  * @returns {{calls: number, exact: boolean}}
  */
-export function estimateCalls({ season, day, stepsPerPhase = DEFAULT_STEPS_PER_PHASE }) {
-  const phases = phasesForDay(day.number);
+export function estimateCalls({ season, day, stepsPerPhase = DEFAULT_STEPS_PER_PHASE, fromPhase = 0 }) {
+  const phases = phasesForDay(day.number).slice(fromPhase);
   let alive = livingPlayers(season).length;
   let toads = livingToads(season).length;
   let calls = 0;
@@ -32,8 +33,13 @@ export function estimateCalls({ season, day, stepsPerPhase = DEFAULT_STEPS_PER_P
   const editor = hasEditor(season);
 
   for (const phase of phases) {
-    // The sealed name leaves before the day starts.
-    if (phase.id === 'molly-greeting' && day.overnight?.targetId) alive -= 1;
+    // The sealed name leaves before the day starts — unless they are carrying
+    // The Pond Shield, in which case they stay and cost a call in every phase
+    // that follows. Missing that made the estimate come in under.
+    if (phase.id === 'molly-greeting' && day.overnight?.targetId) {
+      const target = season.players.find((player) => player.id === day.overnight.targetId);
+      if (!target?.pondShield) alive -= 1;
+    }
 
     // Molly plans the competition where nobody can hear.
     if (phase.id === 'molly-greeting' || phase.id === 'molly-introduction') calls += 1;
@@ -67,15 +73,34 @@ export function estimateCalls({ season, day, stepsPerPhase = DEFAULT_STEPS_PER_P
   return { calls, exact };
 }
 
-export function createSession({ season, day, dryRun = false, stepsPerPhase = DEFAULT_STEPS_PER_PHASE, onEvent }) {
-  const log = createLog();
+/**
+ * Starts (or resumes) one day's generation.
+ *
+ * With `resume`, the day's stored log and checkpoint are loaded and the run
+ * carries on from the phase after the last complete one (1.10). Without it, the
+ * day starts from scratch. `scenes` is the episode as it stands; the session
+ * returns the trimmed version a resume should keep.
+ */
+export function createSession({
+  season, day, dryRun = false, stepsPerPhase = DEFAULT_STEPS_PER_PHASE, onEvent,
+  resume = false, scenes = [],
+}) {
+  const log = resume ? logFromStored(day.log) : createLog();
+  const restored = resume
+    ? restoreDay({ season, day, log, scenes, checkpoint: day.checkpoint })
+    : { scenes: [], phaseIndex: 0 };
+
   const controller = new AbortController();
   const callModel = dryRun
     ? fakeModel
     : ({ model, messages, schema }) => chat({ model, messages, schema, signal: controller.signal });
 
   const agents = createAgents({ season, log, callModel });
-  const iterator = runDay({ season, day, log, agents, stepsPerPhase, signal: controller.signal });
+  const iterator = runDay({
+    season, day, log, agents, stepsPerPhase, signal: controller.signal,
+    startPhase: restored.phaseIndex,
+    startScenes: restored.scenes.length,
+  });
 
   let finished = false;
   let failure = null;
@@ -107,14 +132,23 @@ export function createSession({ season, day, dryRun = false, stepsPerPhase = DEF
 
   return {
     log,
+    /** The episode this session starts from — trimmed to the checkpoint on a resume. */
+    scenes: restored.scenes,
+    /** Which phase the run begins at. 0 unless this is a resume. */
+    startPhase: restored.phaseIndex,
+
     get finished() { return finished; },
     get error() { return failure; },
     get busy() { return running !== null; },
 
     /** Advance to the next batch of entries. */
     step: () => pump((event) => event.type === 'entry'),
-    /** Advance until the current phase has been cut into scenes. */
-    phase: () => pump((event) => event.type === 'scenes'),
+    /**
+     * Advance until the current phase is complete. That is the checkpoint, not
+     * the scenes: a phase that produced nothing worth cutting still ends, and
+     * stopping before the checkpoint would leave nothing to resume from.
+     */
+    phase: () => pump((event) => event.type === 'checkpoint'),
     /** Run to the end of the day. */
     run: () => pump(() => false),
 

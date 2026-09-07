@@ -10,13 +10,17 @@
 <h1>TreacherousToads &mdash; behaviour checks</h1>
 <pre id="out">running&hellip;</pre>
 <script type="module">
-import { validateSeasonConfig, createSeason, getSeasons, deleteSeason, MIN_PLAYERS } from '../src/store.js';
+import { validateSeasonConfig, createSeason, getSeasons, deleteSeason, MIN_PLAYERS,
+  configDraftFrom, duplicateSeason, folderStatus } from '../src/store.js';
 import { phasesForDay } from '../src/schedule.js';
 import { loadModels } from '../src/openrouter.js';
 import { colorForSeat, PLAYER_COLORS } from '../src/world/palette.js';
-import { getLocation, boatRooms, placeOccupants, BOAT_CAPACITY } from '../src/world/locations.js';
+import { getLocation, boatRooms, placeOccupants, BOAT_CAPACITY, LOCATIONS, OBJECT_KINDS,
+  objectsOf, wallsOf, findObject, describeObjects } from '../src/world/locations.js';
 import { buildScene, renderScene } from '../src/world/stage.js';
-import { project, depth, emotionFace, emotionBubble, speechBubble, BUBBLE_HEADROOM } from '../src/world/iso.js';
+import { project, depth, emotionFace, emotionBubble, speechBubble, BUBBLE_HEADROOM,
+  hasItemGlyph, item as itemGlyph, wall, wallDepth } from '../src/world/iso.js';
+import { ITEM_KINDS, normalizeKind, equipmentFor, MAX_COMPETITION_ITEMS } from '../src/world/items.js';
 import { EMOTIONS, normalizeEmotion } from '../src/emotions.js';
 import { renderMarkdown } from '../src/components/markdown.js';
 import { detailBoxes } from '../src/components/detail.js';
@@ -67,6 +71,47 @@ check('players start unnamed', created.players.every((p) => p.name === null));
 check('players got seats 1..5', created.players.map((p) => p.seat).join() === '1,2,3,4,5');
 check('players kept their models', created.players.every((p, i) => p.modelId === 'm/' + i));
 check('survives reload', JSON.parse(localStorage.getItem('treacheroustoads.state.v1')).seasons.some((s) => s.id === created.id));
+// --- copying a configuration (1.5) --------------------------------------
+// A copy is the line-up and nothing else: names, roles and days are the run.
+const played = createSeason(config({ name: 'Played' }));
+played.players[0].name = 'Hazel';
+played.players[0].role = 'Toad';
+played.players[0].removed = { day: 2, reason: 'round-table' };
+played.days.push({ number: 2, status: 'generated', scenes: [{ id: 's' }], log: null });
+played.winner = 'Toad';
+
+const copyDraft = configDraftFrom(played);
+check('a draft copies the cast models in seat order',
+  copyDraft.players.map((p) => p.modelId).join() === played.players.map((p) => p.modelId).join());
+check('a draft copies the crew',
+  copyDraft.molly.modelId === 'm/molly' && copyDraft.editor.modelId === 'm/edit');
+check('a draft names itself a copy', copyDraft.name === 'Played (copy)');
+check('a draft carries no names, roles or removals',
+  !JSON.stringify(copyDraft).includes('Hazel') && !JSON.stringify(copyDraft).includes('Toad'));
+check('a draft validates as it stands', Object.keys(validateSeasonConfig(copyDraft)).length === 0);
+check('a draft of nothing is nothing', configDraftFrom(null) === null);
+
+const copy = duplicateSeason(played.id);
+check('a copy is a new season', copy.id !== played.id);
+check('a copy has its own player ids', copy.players.every((p) => !played.players.some((q) => q.id === p.id)));
+check('a copy starts unplayed', copy.days.length === 1 && copy.days[0].number === 1
+  && copy.players.every((p) => p.name === null && !p.role && !p.removed) && !copy.winner);
+check('a copy keeps the same models', copy.players.every((p, i) => p.modelId === played.players[i].modelId));
+check('a copy of an editor-less season keeps it off', (() => {
+  const off = createSeason(config({ name: 'Uncut', editor: { enabled: false } }));
+  const cloned = configDraftFrom(off);
+  deleteSeason(off.id);
+  return cloned.editor.enabled === false;
+})());
+check('copying nothing makes nothing', duplicateSeason('season_nope') === null);
+
+// Files are opt-in (1.10): nothing is written to disk until a folder is picked.
+check('no folder is connected until one is chosen', folderStatus().connected === false);
+check('the store says whether a folder is even possible here',
+  typeof folderStatus().supported === 'boolean');
+deleteSeason(copy.id);
+deleteSeason(played.id);
+
 check('delete works', deleteSeason(created.id) && getSeasons().length === before);
 
 check('day 1 has 8 phases starting with arrival', phasesForDay(1).length === 8 && phasesForDay(1)[0].id === 'arrival');
@@ -153,8 +198,141 @@ check('nothing shares a spot at the Round Table', (() => {
 })());
 check('the chimney does not stand on anyone', (() => {
   const evening = buildScene({ phase: phasesForDay(2).find((p) => p.id === 'evening'), players });
-  const chimney = evening.props.find((p) => p.label === 'chimney');
+  const chimney = evening.objects.find((o) => o.id === 'chimney-stack');
   return evening.occupants.every((o) => Math.hypot(o.x - chimney.x, o.y - chimney.y) > 1.4);
+})());
+
+// --- locations as vector structures (1.15) ------------------------------
+const everyObject = Object.values(LOCATIONS).flatMap((l) => l.objects);
+check('every location declares walls and objects',
+  Object.values(LOCATIONS).every((l) => Array.isArray(l.walls) && Array.isArray(l.objects)));
+check('every object has an id, a kind and a name',
+  everyObject.every((o) => o.id && OBJECT_KINDS.includes(o.kind) && o.name && o.shape));
+check('object ids are unique across the castle',
+  new Set(everyObject.map((o) => o.id)).size === everyObject.length);
+check('the four kinds the spec names are all used', (() => {
+  const used = new Set(everyObject.map((o) => o.kind));
+  return ['furniture', 'plant', 'decoration', 'door'].every((k) => used.has(k));
+})());
+check('every interior is walled', ['castle-hall', 'chimney-room', 'castle-nook', 'secret-chamber']
+  .every((id) => wallsOf(id).length === 2));
+check('walls are polylines with a height',
+  Object.values(LOCATIONS).flatMap((l) => l.walls)
+    .every((w) => w.id && w.name && w.points.length >= 2 && w.height > 0));
+// The camera looks down +x+y, so a wall on a near edge would hide the cast.
+check('walls only ever run along the far edges',
+  Object.values(LOCATIONS).flatMap((l) => l.walls)
+    .every((w) => w.points.every(([x, y]) => x === 0 || y === 0)));
+check('a wall sorts behind everything standing on the floor',
+  wallDepth([[0, 0], [12, 0]]) < depth(1, 1));
+check('a wall renders one face per segment', (() => {
+  const node = wall([[0, 0], [5, 0], [5, 4]], 3);
+  return node.querySelectorAll('.iso-wall-face').length === 2
+    && node.querySelectorAll('.iso-wall-edge').length === 3;
+})());
+check('an object can be found by id anywhere', findObject('pond-round-table')?.locationId === 'the-pond');
+check('an unknown object id finds nothing', findObject('the-moon') === null);
+check('objects describe themselves with their ids for a prompt',
+  describeObjects(objectsOf('the-pond')).includes('the Round Table (id: pond-round-table)'));
+check('an empty room describes itself without crashing', describeObjects([]).length > 0);
+check('a rendered object carries its id and kind', (() => {
+  const svg = renderScene(buildScene({ phase: phasesForDay(2).find((p) => p.id === 'round-table'), players }));
+  const table = svg.querySelector('[data-object="pond-round-table"]');
+  return table?.dataset.kind === 'furniture';
+})());
+check('the walls are drawn on stage', (() => {
+  const svg = renderScene(buildScene({ phase: phasesForDay(2)[0], players }));
+  return svg.querySelectorAll('.iso-wall').length === 2;
+})());
+check('a named object is highlighted when a beat points at it', (() => {
+  const built = buildScene({
+    phase: phasesForDay(2)[0], players, focusObjectIds: ['hall-long-table'],
+  });
+  const svg = renderScene(built);
+  return svg.querySelector('[data-object="hall-long-table"]').classList.contains('is-focus')
+    && !svg.querySelector('[data-object="hall-hearth"]').classList.contains('is-focus');
+})());
+check('boats still carry their own hull as an object', (() => {
+  const scene = buildScene({ phase: phasesForDay(1)[0], players });
+  return scene.objects.filter((o) => o.shape === 'boat').length === 2
+    && scene.objects.some((o) => o.id === 'boat-1-hull');
+})());
+
+// --- items (1.17) -------------------------------------------------------
+check('every item kind has a glyph', ITEM_KINDS.every((kind) => hasItemGlyph(kind)));
+check('an unknown kind has none', !hasItemGlyph('trebuchet'));
+check('no two kinds draw the same thing', (() => {
+  const drawn = ITEM_KINDS.map((kind) => itemGlyph(0, 0, kind).innerHTML);
+  return new Set(drawn).size === ITEM_KINDS.length;
+})());
+check('an item we cannot draw draws nothing', itemGlyph(0, 0, 'trebuchet') === null);
+check('normalizeKind accepts a known kind and rejects the rest',
+  normalizeKind(' Rope ') === 'rope' && normalizeKind('trebuchet') === null && normalizeKind(null) === null);
+
+const equipment = equipmentFor({
+  plan: [{ kind: 'rope', name: 'the long rope' }, { kind: 'trebuchet', name: 'nope' }, { kind: 'barrel', name: 'the barrel' }],
+  location: getLocation('the-grounds'),
+  roomId: 'the-grounds',
+});
+check('equipment drops kinds we cannot draw', equipment.length === 2);
+check('equipment keeps the names Molly invented', equipment[0].name === 'the long rope');
+check('equipment gets ids, a room and coordinates',
+  equipment.every((i) => i.id && i.roomId === 'the-grounds' && Number.isFinite(i.x) && Number.isFinite(i.y)));
+check('equipment starts on the ground, holding nothing back',
+  equipment.every((i) => i.holderId === null && i.conceals === null));
+check('too much equipment is capped', equipmentFor({
+  plan: Array.from({ length: 9 }, () => ({ kind: 'rope', name: 'a rope' })),
+  location: getLocation('the-grounds'), roomId: 'the-grounds',
+}).length === MAX_COMPETITION_ITEMS);
+// The layout rule, which is easy to break and only visible in a screenshot:
+// equal `y` is a diagonal on screen, so a readable row is one of equal depth,
+// laid past the cast so nothing is ever drawn over it.
+const fullField = equipmentFor({
+  plan: Array.from({ length: 5 }, (_, i) => ({ kind: 'ball', name: 'ball ' + i })),
+  location: getLocation('the-grounds'), roomId: 'the-grounds',
+});
+check('items do not sit on top of one another',
+  fullField.every((a, i, all) => all.every((b, j) => i === j || Math.hypot(a.x - b.x, a.y - b.y) > 1.2)));
+check('a full field of items reads as one horizontal row',
+  new Set(fullField.map((i) => (i.x + i.y).toFixed(3))).size === 1);
+check('the items stay on the floor', (() => {
+  const { w, h } = getLocation('the-grounds').grid;
+  return fullField.every((i) => i.x >= 0 && i.x <= w && i.y >= 0 && i.y <= h);
+})());
+check('nothing the cast or the field owns is drawn in front of the equipment', (() => {
+  const grounds = getLocation('the-grounds');
+  const shallowest = Math.min(...fullField.map((i) => depth(i.x, i.y)));
+  const anchors = grounds.anchors(12).map((a) => depth(a.x, a.y));
+  const props = grounds.objects.map((o) => depth(o.x, o.y));
+  return Math.max(...anchors, ...props) < shallowest;
+})());
+// Measured on screen, which is where "bunched" is visible: a full field has to
+// span more than the width of a frog per item.
+check('the items are spread across the field, not bunched',
+  Math.abs(project(fullField.at(-1).x, fullField.at(-1).y).sx - project(fullField[0].x, fullField[0].y).sx) > 200);
+check('a row of items is level on screen',
+  new Set(fullField.map((i) => project(i.x, i.y).sy.toFixed(1))).size === 1);
+check('a single item is still on the field', (() => {
+  const one = equipmentFor({
+    plan: [{ kind: 'key', name: 'the key' }], location: getLocation('the-grounds'), roomId: 'the-grounds',
+  })[0];
+  return one.x > 0 && one.x < 15 && one.y > 0 && one.y < 11;
+})());
+check('items reach the stage, and a carried one rides with its holder', (() => {
+  const built = buildScene({
+    phase: phasesForDay(2).find((p) => p.id === 'competition'),
+    players,
+    items: [
+      { id: 'item-1', kind: 'rope', name: 'the rope', roomId: 'the-grounds', x: 6, y: 2, holderId: null },
+      { id: 'item-2', kind: 'ball', name: 'the ball', roomId: 'the-grounds', x: 8, y: 2, holderId: players[0].id },
+      { id: 'item-3', kind: 'bell', name: 'a bell', roomId: 'the-grounds', x: 9, y: 2, holderId: 'ghost' },
+    ],
+  });
+  const carried = built.items.find((i) => i.id === 'item-2');
+  const holder = built.occupants.find((o) => o.id === players[0].id);
+  return built.items.length === 2                       // the ghost's bell is dropped
+    && Math.abs(carried.x - holder.x) < 1 && Math.abs(carried.y - holder.y) < 1
+    && renderScene(built).querySelectorAll('.iso-item').length === 2;
 })());
 
 // --- emotions (1.16) ---------------------------------------------------
