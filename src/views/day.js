@@ -77,6 +77,8 @@ export function dayView({ params }) {
   };
 
   let playTimer = null;
+  /** Ticks once a second while a model call is outstanding. */
+  let waitTimer = null;
   /** Replaced while a divider drag is in flight; see renderDivider. */
   let endDrag = () => {};
   const root = el('section', { class: 'page player-page' });
@@ -202,18 +204,55 @@ export function dayView({ params }) {
     if (!session) return;
     state.generating = true;
     render();
-    if (mode === 'step') await session.step();
-    else if (mode === 'phase') await session.phase();
-    else await session.run();
-    if (session.finished) {
+    startWaitTicker();
+    // Whatever happens in there, the pill must stop saying "generating…". An
+    // early return here once left the view claiming to be busy for good.
+    try {
+      if (mode === 'step') await session.step();
+      else if (mode === 'phase') await session.phase();
+      else await session.run();
+    } catch (err) {
+      state.error = err;
+    } finally {
+      stopWaitTicker();
       state.generating = false;
-      state.status = session.error ? day.status : 'generated';
-      persist(session.error ? null : 'generated');
-    } else {
-      state.generating = false;
-      persist('generating');
+      if (session.finished) {
+        state.status = session.error || state.error ? day.status : 'generated';
+        persist(session.error || state.error ? null : 'generated');
+      } else {
+        persist('generating');
+      }
+      render();
     }
-    render();
+  }
+
+  /**
+   * While a model is being waited on, re-render once a second so the status line
+   * can count the seconds. Without it a call that never comes back is
+   * indistinguishable from a finished day that forgot to say so.
+   */
+  function startWaitTicker() {
+    stopWaitTicker();
+    waitTimer = setInterval(() => {
+      if (state.session?.inFlight) render();
+    }, 1000);
+  }
+
+  function stopWaitTicker() {
+    clearInterval(waitTimer);
+    waitTimer = null;
+  }
+
+  /**
+   * "generating…" on its own is the same word for a day that is working and a
+   * day that is wedged on one model. Naming the model and the wait tells them
+   * apart without opening devtools.
+   */
+  function waitingLabel() {
+    const call = state.session?.inFlight;
+    if (!call) return 'generating…';
+    const seconds = Math.round((Date.now() - call.startedAt) / 1000);
+    return seconds < 5 ? `${call.model}…` : `${call.model} — ${seconds}s`;
   }
 
   function stopGeneration() {
@@ -226,6 +265,7 @@ export function dayView({ params }) {
   // The view must not keep generating or playing once it is gone.
   root.addEventListener('view:teardown', () => {
     stopPlayback();
+    stopWaitTicker();
     state.session?.stop();
     endDrag();
   });
@@ -496,7 +536,7 @@ export function dayView({ params }) {
       el(
         'span',
         { class: 'transport-position' },
-        state.generating ? el('span', { class: 'pulse' }, 'generating… ') : null,
+        state.generating ? el('span', { class: 'pulse' }, `${waitingLabel()} `) : null,
         total ? `scene ${state.cursor + 1} / ${total}` : 'no scenes',
       ),
     );
@@ -588,9 +628,14 @@ export function dayView({ params }) {
     function renderEntryRow(entry) {
       const invisible = isInvisible(entry.roomId);
       const open = state.expanded.has(entry.id);
+      // Never trust an entry's text to be a string. It is built from a model's
+      // answer, and one row with a missing `text` used to throw here on every
+      // frame — which froze the whole player mid-day, a long way from the model
+      // that actually misbehaved. A bad line shows as a bad line, nothing more.
+      const body = typeof entry.text === 'string' ? entry.text : `(no text — ${typeof entry.text})`;
       const full = entry.kind === 'say' && entry.toId
-        ? `→ ${nameOf(entry.toId)}: ${entry.text}`
-        : entry.text;
+        ? `→ ${nameOf(entry.toId)}: ${body}`
+        : body;
       const long = full.length > SHORT_TEXT;
       const expandable = Boolean(entry.detail) || long;
 

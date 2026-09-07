@@ -2,7 +2,7 @@
 <link rel="stylesheet" href="../assets/styles.css">
 <body><pre id="out">running…</pre><div id="host"></div>
 <script type="module">
-import { createSeason, getSeason, getDay } from '../src/store.js';
+import { createSeason, getSeason, getDay, saveDayProgress } from '../src/store.js';
 import { dayView } from '../src/views/day.js';
 
 const out = [];
@@ -169,6 +169,34 @@ if (divider) {
   const capped = parseInt(settled.style.getPropertyValue('--log-w'), 10);
   check('the stage keeps a usable width',
     capped <= Math.max(220, Math.min(900, settled.getBoundingClientRect().width - 360)));
+}
+
+// A log row built from a model answer that was missing a field used to throw
+// here on every frame, which froze the whole player mid-day with no error
+// anywhere. One bad line must cost one bad line.
+{
+  const stored = getDay(season.id, 1);
+  saveDayProgress(season.id, 1, {
+    log: {
+      ...stored.log,
+      entries: [...stored.log.entries, {
+        id: 'e-broken', kind: 'say', roomId: 'castle-hall', actorId: null, actorName: 'Ghost',
+        toId: null, emotion: null, text: undefined, detail: null, time: '08:00', audience: [],
+      }],
+    },
+  });
+  const host2 = document.createElement('div');
+  document.body.append(host2);
+  let threw = null;
+  try {
+    host2.append(dayView({ params: { seasonId: season.id, dayNumber: '1' }, rerender() {} }));
+  } catch (err) {
+    threw = err;
+  }
+  check('a log entry with no text does not break the player', !threw);
+  check('the broken row still renders',
+    !threw && Boolean(host2.querySelector('[data-entry="e-broken"]')));
+  host2.remove();
 }
 
 const failures = out.filter((l) => l.startsWith('FAIL')).length;
