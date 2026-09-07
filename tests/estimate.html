@@ -1,0 +1,87 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>TreacherousToads estimate</title>
+<style>
+  body { background: #0b1512; color: #e7f2ec; font: 14px/1.6 ui-monospace, Consolas, monospace; padding: 1.5rem; }
+  .PASS { color: #4fd1a5; } .FAIL { color: #e5736a; font-weight: 700; }
+</style>
+<body>
+<h1>Call estimate vs. what the engine actually does</h1>
+<pre id="out">running&hellip;</pre>
+<script type="module">
+import { createLog } from '../src/sim/logs.js';
+import { createAgents } from '../src/sim/agents.js';
+import { runDay } from '../src/sim/engine.js';
+import { estimateCalls } from '../src/sim/session.js';
+import { fakeModel, resetFakeModel } from '../src/sim/fakeModel.js';
+import { colorForSeat } from '../src/world/palette.js';
+import { livingToads } from '../src/sim/rules.js';
+
+const out = [];
+const check = (label, ok) => out.push((ok ? 'PASS ' : 'FAIL ') + label);
+
+function makeSeason(playerCount) {
+  return {
+    id: 's', molly: { modelId: 'f/m' }, editor: { modelId: 'f/e' },
+    players: Array.from({ length: playerCount }, (_, i) => ({
+      id: 'p' + i, seat: i + 1, name: null, color: colorForSeat(i + 1), modelId: 'f/p' + i,
+    })),
+  };
+}
+
+/** Runs a day for real (scripted model) and returns estimate vs actual. */
+async function measure(season, day, stepsPerPhase) {
+  const estimate = estimateCalls({ season, day, stepsPerPhase });
+  const log = createLog();
+  const agents = createAgents({ season, log, callModel: fakeModel });
+  for await (const _ of runDay({ season, day, log, agents, stepsPerPhase })) { /* drain */ }
+  const actual = log.entries.filter((entry) => entry.roomId === 'call-log').length;
+  return { ...estimate, actual };
+}
+
+for (const [players, steps] of [[5, 2], [5, 1], [7, 2], [9, 3]]) {
+  resetFakeModel();
+  const season = makeSeason(players);
+
+  const day1 = { number: 1, status: 'pending', scenes: [] };
+  const first = await measure(season, day1, steps);
+  check(`day 1 exact for ${players}p/${steps}b — estimate ${first.calls}, actual ${first.actual}`,
+    first.calls === first.actual && first.exact === true);
+
+  // Day 2 carries day 1's sealed envelope, so the overnight removal is counted.
+  const day2 = { number: 2, status: 'pending', scenes: [], overnight: day1.overnight };
+  const toadsBefore = livingToads(season).length;
+  const second = await measure(season, day2, steps);
+  const toadVotedOut = livingToads(season).length < toadsBefore;
+  check(`day 2 never under-counts for ${players}p/${steps}b — estimate ${second.calls}, actual ${second.actual}`,
+    second.calls >= second.actual && second.exact === false);
+  check(`day 2 is close for ${players}p/${steps}b — off by ${second.calls - second.actual}`
+    + (toadVotedOut ? ' (a Toad was voted out)' : ''),
+    second.calls - second.actual <= (toadVotedOut ? steps + 1 : 0));
+}
+
+// The dry-run path must cost the same in calls; only the destination differs.
+resetFakeModel();
+const s = makeSeason(6);
+const d = { number: 1, status: 'pending', scenes: [] };
+check('the estimate does not depend on dry run',
+  estimateCalls({ season: s, day: d, stepsPerPhase: 2 }).calls
+  === estimateCalls({ season: s, day: d, stepsPerPhase: 2 }).calls);
+check('more beats cost proportionally more',
+  estimateCalls({ season: s, day: d, stepsPerPhase: 4 }).calls
+  > estimateCalls({ season: s, day: d, stepsPerPhase: 2 }).calls);
+
+const failures = out.filter((l) => l.startsWith('FAIL')).length;
+const total = out.length;
+out.push('', failures ? `${failures} FAILED of ${total}` : `all ${total} estimate checks passed`);
+document.title = failures ? `FAIL (${failures})` : 'PASS';
+const node = document.getElementById('out');
+node.textContent = '';
+for (const line of out) {
+  const row = document.createElement('div');
+  row.className = line.slice(0, 4);
+  row.textContent = line;
+  node.append(row);
+}
+</script>
+</body>

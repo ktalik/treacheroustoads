@@ -1,0 +1,147 @@
+// The day log, and the per-player slices of it.
+//
+// One append-only list of entries is the whole truth (PROJECT.md 1.9). A
+// player's personal log is that list filtered to the entries they were present
+// for, which is why every entry carries its own audience: presence changes as
+// players move, so it cannot be recomputed after the fact.
+//
+// Some rooms are invisible to players and exist only for the user watching:
+// Molly's planning (1.18), the Video Editor's decisions (1.19), and the raw LLM
+// calls (1.21).
+
+export const INVISIBLE_ROOMS = {
+  'mollys-mind': "Molly's notebook",
+  'editing-room': 'The editing room',
+  'call-log': 'LLM calls',
+};
+
+export function isInvisible(roomId) {
+  return roomId in INVISIBLE_ROOMS;
+}
+
+export const NOTES_LIMIT = 1000;
+
+export function createLog() {
+  return {
+    entries: [],
+    /** playerId -> roomId, as of now. */
+    occupancy: {},
+    /** playerId -> private notes string. */
+    notes: {},
+    step: 0,
+    nextId: 1,
+  };
+}
+
+/** Everyone currently in `roomId`. */
+export function occupantsOf(log, roomId) {
+  return Object.entries(log.occupancy)
+    .filter(([, room]) => room === roomId)
+    .map(([playerId]) => playerId);
+}
+
+export function place(log, playerId, roomId) {
+  log.occupancy[playerId] = roomId;
+}
+
+/**
+ * Appends an entry. The audience is captured now, from current occupancy, so a
+ * later move cannot rewrite who heard it.
+ *
+ * @param {object} entry
+ * @param {string} entry.roomId
+ * @param {'say'|'move'|'idle'|'emote'|'host'|'system'|'plan'|'edit'|'call'} entry.kind
+ * @param {?string} entry.actorId
+ * @param {string} entry.text
+ * @param {?string} [entry.toId]     direct address; the room still hears it
+ * @param {?string} [entry.emotion]  the face shown while this happened (1.16)
+ * @param {?object} [entry.detail]   expandable payload (1.21, 1.22)
+ */
+export function append(log, entry) {
+  const record = {
+    id: `e${log.nextId++}`,
+    step: log.step,
+    time: entry.time ?? null,
+    phaseId: entry.phaseId ?? null,
+    roomId: entry.roomId,
+    kind: entry.kind,
+    actorId: entry.actorId ?? null,
+    actorName: entry.actorName ?? null,
+    toId: entry.toId ?? null,
+    emotion: entry.emotion ?? null,
+    text: entry.text,
+    detail: entry.detail ?? null,
+    // Invisible rooms have no audience: no player ever learns what is in them.
+    audience: isInvisible(entry.roomId) ? [] : occupantsOf(log, entry.roomId),
+  };
+  log.entries.push(record);
+  return record;
+}
+
+/**
+ * What one player has seen today: entries from the rooms they were in, in
+ * order. Never includes invisible rooms, and never anyone's private notes.
+ */
+export function personalLog(log, playerId) {
+  return log.entries.filter((entry) => entry.audience.includes(playerId));
+}
+
+/** Everything the user may watch — i.e. not the debug call log. */
+export function visibleLog(log, { includeInvisible = true } = {}) {
+  return log.entries.filter((entry) => includeInvisible || !isInvisible(entry.roomId));
+}
+
+export function entriesInRoom(log, roomId) {
+  return log.entries.filter((entry) => entry.roomId === roomId);
+}
+
+/**
+ * Molly's own record (PROJECT.md 1.20): her private planning plus everything
+ * she has said out loud. One definition, used by every prompt she is given —
+ * before this each call site filtered the log for itself and one forgot to.
+ */
+export function hostLog(log) {
+  return log.entries.filter((entry) => entry.roomId === 'mollys-mind' || entry.kind === 'host');
+}
+
+/** The Video Editor's own record (1.20): the cuts they have already made today. */
+export function editorLog(log) {
+  return log.entries.filter((entry) => entry.roomId === 'editing-room');
+}
+
+export function setNotes(log, playerId, text) {
+  log.notes[playerId] = String(text ?? '').slice(0, NOTES_LIMIT);
+  return log.notes[playerId];
+}
+
+export function getNotes(log, playerId) {
+  return log.notes[playerId] ?? '';
+}
+
+/** Renders entries as the transcript a model reads. */
+export function formatForPrompt(entries, { names }) {
+  if (!entries.length) return '_Nothing has happened yet._';
+  return entries
+    .map((entry) => {
+      const who = entry.actorName ?? names[entry.actorId] ?? 'Someone';
+      // A face nobody can read back is not information: emotions go into the
+      // transcript other models are shown, not just onto the screen (1.16).
+      const face = entry.emotion ? ` [${entry.emotion}]` : '';
+      switch (entry.kind) {
+        case 'say': {
+          const to = entry.toId ? ` (to ${names[entry.toId] ?? 'someone'})` : '';
+          return `${entry.time ?? ''} ${who}${to}${face}: "${entry.text}"`.trim();
+        }
+        case 'host':
+          return `${entry.time ?? ''} Molly${face}: "${entry.text}"`.trim();
+        case 'move':
+        case 'idle':
+        case 'emote':
+        case 'system':
+          return `${entry.time ?? ''} [${entry.text}]`.trim();
+        default:
+          return `${entry.time ?? ''} ${entry.text}`.trim();
+      }
+    })
+    .join('\n');
+}

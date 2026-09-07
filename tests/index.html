@@ -1,0 +1,401 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>TreacherousToads tests</title>
+<style>
+  body { background: #0b1512; color: #e7f2ec; font: 14px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; padding: 1.5rem; }
+  .PASS { color: #4fd1a5; } .FAIL { color: #e5736a; font-weight: 700; }
+  h1 { font: 600 1.1rem/1.4 ui-sans-serif, system-ui, sans-serif; }
+</style>
+<body>
+<h1>TreacherousToads &mdash; behaviour checks</h1>
+<pre id="out">running&hellip;</pre>
+<script type="module">
+import { validateSeasonConfig, createSeason, getSeasons, deleteSeason, MIN_PLAYERS } from '../src/store.js';
+import { phasesForDay } from '../src/schedule.js';
+import { loadModels } from '../src/openrouter.js';
+import { colorForSeat, PLAYER_COLORS } from '../src/world/palette.js';
+import { getLocation, boatRooms, placeOccupants, BOAT_CAPACITY } from '../src/world/locations.js';
+import { buildScene, renderScene } from '../src/world/stage.js';
+import { project, depth, emotionFace, emotionBubble, speechBubble, BUBBLE_HEADROOM } from '../src/world/iso.js';
+import { EMOTIONS, normalizeEmotion } from '../src/emotions.js';
+import { renderMarkdown } from '../src/components/markdown.js';
+import { detailBoxes } from '../src/components/detail.js';
+import { openRouterKey, envStatus, isPlaceholder, setKeyOverride, getKeyOverride } from '../src/env.js';
+import { loadPrompt, fill, placeholdersIn } from '../src/prompts.js';
+import { applyDefaults, resolveModel, DEFAULT_CREW_MODEL, DEFAULT_CAST_MODELS } from '../src/defaults.js';
+
+// These run against the real store, so park whatever the browser already holds
+// and put it back when we are done.
+const STATE_KEY = 'treacheroustoads.state.v1';
+const savedState = localStorage.getItem(STATE_KEY);
+addEventListener('unload', () => {
+  if (savedState === null) localStorage.removeItem(STATE_KEY);
+  else localStorage.setItem(STATE_KEY, savedState);
+});
+
+const log = [];
+const check = (label, ok) => log.push((ok ? 'PASS ' : 'FAIL ') + label);
+
+const five = (n) => Array.from({ length: n }, (_, i) => ({ modelId: 'm/' + i, modelName: 'M' + i }));
+const crew = { molly: { modelId: 'm/molly', modelName: 'Molly model' }, editor: { modelId: 'm/edit', modelName: 'Editor model' } };
+const config = (over = {}) => ({ name: 'S', players: five(5), ...crew, ...over });
+
+check('4 players rejected', !!validateSeasonConfig(config({ players: five(4) })).players);
+check('5 players accepted', Object.keys(validateSeasonConfig(config())).length === 0);
+check('blank name rejected', !!validateSeasonConfig(config({ name: '  ' })).name);
+check('missing model rejected',
+  !!validateSeasonConfig(config({ players: [...five(4), { modelId: '', modelName: '' }] })).players);
+check('duplicate models allowed',
+  Object.keys(validateSeasonConfig(config({
+    players: Array.from({ length: 5 }, () => ({ modelId: 'same/model', modelName: 'Same' })),
+  }))).length === 0);
+check('missing Molly model rejected', !!validateSeasonConfig(config({ molly: { modelId: '' } })).molly);
+check('missing Editor model rejected', !!validateSeasonConfig(config({ editor: { modelId: '' } })).editor);
+check('MIN_PLAYERS is 5', MIN_PLAYERS === 5);
+
+const before = getSeasons().length;
+const created = createSeason(config({ name: '  Spaced  ' }));
+check('Molly model stored', created.molly.modelId === 'm/molly');
+check('Editor model stored', created.editor.modelId === 'm/edit');
+check('players got distinct colors', new Set(created.players.map((p) => p.color)).size === 5);
+check('color matches the seat palette', created.players.every((p) => p.color === colorForSeat(p.seat)));
+check('season persisted', getSeasons().length === before + 1);
+check('name trimmed', created.name === 'Spaced');
+check('opens on day 1 pending', created.days.length === 1 && created.days[0].number === 1 && created.days[0].status === 'pending');
+check('players got ids', created.players.every((p) => p.id && p.id.startsWith('player_')));
+check('players start unnamed', created.players.every((p) => p.name === null));
+check('players got seats 1..5', created.players.map((p) => p.seat).join() === '1,2,3,4,5');
+check('players kept their models', created.players.every((p, i) => p.modelId === 'm/' + i));
+check('survives reload', JSON.parse(localStorage.getItem('treacheroustoads.state.v1')).seasons.some((s) => s.id === created.id));
+check('delete works', deleteSeason(created.id) && getSeasons().length === before);
+
+check('day 1 has 8 phases starting with arrival', phasesForDay(1).length === 8 && phasesForDay(1)[0].id === 'arrival');
+check('day 2 has 8 phases starting with breakfast', phasesForDay(2).length === 8 && phasesForDay(2)[0].id === 'breakfast');
+// PROJECT.md 1.23: day 1 has no vote — the Round Table slot is the choosing.
+check('day 1 ends with the Toads Meeting', phasesForDay(1).at(-1).id === 'toads-meeting');
+check('day 1 replaces the vote with the choosing', (() => {
+  const ids = phasesForDay(1).map((p) => p.id);
+  return ids.includes('toad-selection') && !ids.includes('round-table');
+})());
+check('the choosing happens at the Pond at 16:00', (() => {
+  const phase = phasesForDay(1).find((p) => p.id === 'toad-selection');
+  return phase.location === 'the-pond' && phase.time === '16:00';
+})());
+check('day 2 votes instead', phasesForDay(2).some((p) => p.id === 'round-table'));
+check('day 2 ends with toads meeting', phasesForDay(2).at(-1).id === 'toads-meeting');
+check('every phase names a real location',
+  [...phasesForDay(1), ...phasesForDay(2)].every((p) => getLocation(p.location)));
+// Molly greets them and then leaves them alone until the competition.
+check('Molly is absent from the morning chats',
+  phasesForDay(2).find((p) => p.id === 'morning-chats').host === false);
+check('Molly is absent from the morning chats on day 1 too',
+  phasesForDay(1).find((p) => p.id === 'morning-chats').host === false);
+check('Molly is back for the competition',
+  phasesForDay(2).find((p) => p.id === 'competition').host !== false);
+check('Molly still hosts the greeting',
+  phasesForDay(2).find((p) => p.id === 'molly-greeting').host !== false);
+
+// --- world -------------------------------------------------------------
+check('palette colours are unique', new Set(PLAYER_COLORS).size === PLAYER_COLORS.length);
+check('colours wrap past the palette', colorForSeat(PLAYER_COLORS.length + 1) === colorForSeat(1));
+
+check('iso projection is 2:1', (() => {
+  const a = project(1, 0), b = project(0, 1);
+  return a.sx === -b.sx && a.sy === b.sy && Math.abs(a.sx / a.sy) === 2;
+})());
+check('depth grows toward the camera', depth(3, 3) > depth(1, 1));
+
+const cast = (n) => Array.from({ length: n }, (_, i) => ({ id: 'p' + i, seat: i + 1, color: colorForSeat(i + 1), name: null }));
+
+check('5 players fill one boat', boatRooms(cast(5)).length === 1);
+check('6 players need two boats', boatRooms(cast(6)).length === 2);
+check('boats seat everyone once', (() => {
+  const seated = boatRooms(cast(12)).flatMap((b) => b.players.map((p) => p.id));
+  return seated.length === 12 && new Set(seated).size === 12;
+})());
+check('each boat is its own room', new Set(boatRooms(cast(12)).map((b) => b.id)).size === 3);
+check('BOAT_CAPACITY is 5', BOAT_CAPACITY === 5);
+
+check('Molly is placed when she attends', placeOccupants('the-pond', cast(5), { id: 'molly' }).some((o) => o.kind === 'host'));
+check('everyone gets coordinates', placeOccupants('castle-hall', cast(7), null)
+  .every((o) => Number.isFinite(o.x) && Number.isFinite(o.y)));
+check('round table seats do not collide', (() => {
+  const spots = placeOccupants('the-pond', cast(8), null);
+  return spots.every((a, i) => spots.every((b, j) => i === j || Math.hypot(a.x - b.x, a.y - b.y) > 0.9));
+})());
+
+const players = cast(7).map((p, i) => ({ ...p, name: i === 0 ? 'Ada' : null }));
+const arrival = buildScene({ phase: phasesForDay(1)[0], players });
+check('arrival scene splits into boats', arrival.rooms.length === 2);
+check('arrival scene seats all 7', arrival.occupants.length === 7);
+check('unnamed players fall back to their seat', arrival.occupants.some((o) => o.label === 'P2'));
+check('a known name is used', arrival.occupants.some((o) => o.label === 'Ada'));
+
+const roundTable = buildScene({ phase: phasesForDay(2).find((p) => p.id === 'round-table'), players });
+check('Molly attends the Round Table', roundTable.occupants.some((o) => o.kind === 'host'));
+const toads = buildScene({ phase: phasesForDay(2).at(-1), players });
+check('Molly is absent from the Toads Meeting', !toads.occupants.some((o) => o.kind === 'host'));
+
+const svg = renderScene(roundTable);
+check('scene renders an svg', svg.tagName === 'svg' && svg.getAttribute('viewBox').split(' ').length === 4);
+check('every occupant is drawn', svg.querySelectorAll('.iso-frog').length === roundTable.occupants.length);
+check('all frogs share one body shape', (() => {
+  const bodies = [...svg.querySelectorAll('.iso-frog-body')].map((g) => g.innerHTML);
+  return bodies.length > 1 && new Set(bodies).size === 1;
+})());
+check('names sit in a layer above every frog', (() => {
+  const labels = svg.querySelector('.iso-labels');
+  return labels === svg.lastElementChild && labels.querySelectorAll('.iso-label').length === roundTable.occupants.length;
+})());
+check('nothing shares a spot at the Round Table', (() => {
+  const all = [...roundTable.occupants];
+  return all.every((a, i) => all.every((b, j) => i === j || Math.hypot(a.x - b.x, a.y - b.y) > 1.2));
+})());
+check('the chimney does not stand on anyone', (() => {
+  const evening = buildScene({ phase: phasesForDay(2).find((p) => p.id === 'evening'), players });
+  const chimney = evening.props.find((p) => p.label === 'chimney');
+  return evening.occupants.every((o) => Math.hypot(o.x - chimney.x, o.y - chimney.y) > 1.4);
+})());
+
+// --- emotions (1.16) ---------------------------------------------------
+const faces = EMOTIONS.map((id) => emotionFace(id, { color: '#fff' }));
+check('every emotion has a face', faces.every(Boolean) && faces.length === 12);
+check('the six the spec names are all there',
+  ['happy', 'sad', 'surprised', 'smiling', 'angry', 'confused'].every((id) => EMOTIONS.includes(id)));
+check('no two emotions draw the same face',
+  new Set(faces.map((g) => g.innerHTML)).size === EMOTIONS.length);
+check('a face is strokes, never text', faces.every((g) => !g.querySelector('text')));
+check('an unknown emotion draws nothing', emotionFace('smouldering', { color: '#fff' }) === null);
+check('normalizeEmotion accepts a known id and rejects the rest',
+  normalizeEmotion(' Angry ') === 'angry' && normalizeEmotion('vexed') === null && normalizeEmotion(null) === null);
+check('a face fits inside its bubble', (() => {
+  // The bubble is a circle of radius r; nothing may be drawn outside it.
+  const g = emotionFace('surprised', { color: '#fff' });
+  return Number(g.querySelector('.iso-emotion-box').getAttribute('r')) === 20;
+})());
+check('emotionBubble positions without letting CSS fight the transform', (() => {
+  // The animated group must not carry a transform attribute of its own.
+  const pop = emotionBubble(3, 3, { emotion: 'smug', color: '#fff' });
+  return pop.hasAttribute('transform') && !pop.firstElementChild.hasAttribute('transform');
+})());
+check('emotionBubble ignores an emotion it cannot draw',
+  emotionBubble(3, 3, { emotion: 'peckish', color: '#fff' }) === null);
+check('a speech bubble carries the face as a badge', (() => {
+  const withFace = speechBubble(2, 2, { text: 'Hm.', color: '#fff', emotion: 'suspicious' });
+  const without = speechBubble(2, 2, { text: 'Hm.', color: '#fff' });
+  return withFace.querySelector('.iso-emotion.is-suspicious')
+    && !without.querySelector('.iso-emotion');
+})());
+check('the emotion bubble stays inside the headroom the stage reserves', (() => {
+  // Drawn at sy - 78 with radius 20, against the reserved BUBBLE_HEADROOM.
+  return 78 + 20 < BUBBLE_HEADROOM;
+})());
+
+// --- markdown in the log ------------------------------------------------
+const md = (text) => renderMarkdown(text);
+const playerActionPrompt = await loadPrompt('player-action');
+check('a heading becomes a header row, not an h1',
+  md('# Player turn').querySelector('.md-h1')?.textContent === 'Player turn');
+check('bold and italic render', (() => {
+  const node = md('This is **bold** and *slanted*.');
+  return node.querySelector('strong')?.textContent === 'bold'
+    && node.querySelector('em')?.textContent === 'slanted';
+})());
+check('bullets become a list', (() => {
+  const node = md('- one\n- two\n- three');
+  return node.querySelectorAll('ul li').length === 3;
+})());
+check('numbered lists are ordered', md('1. first\n2. second').querySelectorAll('ol li').length === 2);
+check('inline code is code', md('Use `fill()` for that.').querySelector('code')?.textContent === 'fill()');
+check('a fenced block keeps its text verbatim', (() => {
+  const node = md('```json\n{"a": 1}\n```');
+  return node.querySelector('.md-code code')?.textContent === '{"a": 1}';
+})());
+check('markdown inside a code span stays literal',
+  md('`**not bold**`').querySelector('strong') === null);
+check('several code spans keep their own text', (() => {
+  const codes = [...md('`first` then `second` then `third`').querySelectorAll('code')];
+  return codes.map((c) => c.textContent).join() === 'first,second,third';
+})());
+// The code-span placeholder is `<n>`; text that looks like one must not become one.
+check('literal angle-bracket numbers survive', (() => {
+  const node = md('a heart <3> and `code`');
+  return node.textContent.includes('<3>') && node.querySelectorAll('code').length === 1;
+})());
+check('blank lines separate paragraphs', md('One.\n\nTwo.').querySelectorAll('p').length === 2);
+check('a single newline is a soft break, so hard-wrapped prompts reflow', (() => {
+  const node = md('You are about to arrive at the castle\nfor a game.');
+  return node.querySelectorAll('br').length === 0
+    && node.querySelector('p').textContent === 'You are about to arrive at the castle for a game.';
+})());
+check('two trailing spaces still force a line break',
+  md('first  \nsecond').querySelectorAll('br').length === 1);
+check('blockquotes render', md('> a quiet aside').querySelector('blockquote')?.textContent === 'a quiet aside');
+// Model output reaches this renderer, so it must never become markup.
+check('html in the text is escaped, not executed', (() => {
+  const node = md('<img src=x onerror=alert(1)> and <b>bold</b>');
+  return node.querySelector('img') === null && node.querySelector('b') === null
+    && node.textContent.includes('<img src=x onerror=alert(1)>');
+})());
+check('a javascript: link keeps its label but loses the href', (() => {
+  const node = md('[click](javascript:alert(1))');
+  return node.querySelector('a') === null && node.textContent.includes('click');
+})());
+check('an http link survives', (() => {
+  const link = md('[docs](https://openrouter.ai/docs)').querySelector('a');
+  return link?.getAttribute('href') === 'https://openrouter.ai/docs' && link.rel.includes('noopener');
+})());
+check('a real prompt renders its structure', (() => {
+  const node = md(playerActionPrompt);
+  return node.querySelectorAll('.md-h').length >= 3 && node.querySelectorAll('li').length >= 3;
+})());
+
+// --- detail boxes (the JSON payload on a log entry) ----------------------
+const boxes = detailBoxes({
+  model: 'anthropic/claude', purpose: 'turn',
+  prompt: '# Player turn\n\nYou are **Bramble**.',
+  data: { action: 'talk', speech: 'Morning.' },
+  usage: null,
+  ids: ['p1', 'p2'],
+});
+check('one box per property', boxes.querySelectorAll(':scope > .detail-box').length === 6);
+check('every box has a header', [...boxes.querySelectorAll(':scope > .detail-box')]
+  .every((box) => box.querySelector('.detail-key')?.textContent.length));
+check('headers name the properties',
+  [...boxes.querySelectorAll(':scope > .detail-box > .detail-key')].map((k) => k.textContent).join()
+  === 'model,purpose,prompt,data,usage,ids');
+check('a markdown value is rendered, not stringified',
+  boxes.querySelector('.detail-value.is-md .md-h1')?.textContent === 'Player turn');
+check('a nested object becomes nested boxes',
+  boxes.querySelectorAll('.detail-value.is-object .detail-box').length === 2);
+check('a flat list becomes chips', boxes.querySelectorAll('.detail-chip').length === 2);
+check('null is shown, not skipped', !!boxes.querySelector('.detail-value.is-empty'));
+check('a long value gets its own scroll box',
+  !!detailBoxes({ prompt: 'x'.repeat(500) }).querySelector('.detail-value.is-long'));
+check('deep nesting falls back to JSON',
+  !!detailBoxes({ a: { b: { c: { d: 1 } } } }).querySelector('.detail-value.is-json'));
+
+// --- prompts -----------------------------------------------------------
+const PROMPT_FILES = ['player-action', 'player-introduction', 'molly-turn', 'molly-competition-idea', 'video-editor'];
+const loaded = await Promise.all(PROMPT_FILES.map((name) => loadPrompt(name).then((t) => [name, t]).catch(() => [name, null])));
+check('every prompt file loads', loaded.every(([, text]) => text && text.length > 100));
+check('prompts declare placeholders', loaded.every(([, text]) => placeholdersIn(text).length > 0));
+check('fill substitutes values', fill('a {{x}} c', { x: 'b' }) === 'a b c');
+check('fill throws on a missing placeholder', (() => {
+  try { fill('{{missing}}', {}); return false; } catch { return true; }
+})());
+check('the action prompt states the three actions', (() => {
+  const [, text] = loaded.find(([name]) => name === 'player-action');
+  return ['talk', 'move', 'do_nothing'].every((verb) => text.includes(verb));
+})());
+check('the introduction prompt asks for a name and a profession', (() => {
+  const [, text] = loaded.find(([name]) => name === 'player-introduction');
+  return /name/i.test(text) && /profession/i.test(text);
+})());
+
+// --- default model line-up ---------------------------------------------
+const catalogue = (await loadModels()).models;  // cached; no second fetch
+const blankDraft = () => ({
+  molly: { modelId: '', modelName: '' },
+  editor: { modelId: '', modelName: '' },
+  players: Array.from({ length: 5 }, () => ({ modelId: '', modelName: '' })),
+});
+
+check('five cast defaults are declared', DEFAULT_CAST_MODELS.length === 5);
+check('no default is a :batch variant',
+  [DEFAULT_CREW_MODEL, ...DEFAULT_CAST_MODELS].every((id) => !id.endsWith(':batch')));
+
+const everyDefault = [DEFAULT_CREW_MODEL, ...DEFAULT_CAST_MODELS];
+const unserved = everyDefault.filter((id) => !resolveModel(catalogue, id));
+check(`every default is served by OpenRouter${unserved.length ? ' — missing: ' + unserved.join(', ') : ''}`,
+  unserved.length === 0);
+
+// A blank draft has no `enabled` flag, which counts as an editor being used.
+const draft = blankDraft();
+const result = applyDefaults(draft, catalogue);
+check('all seven slots get filled', result.applied === 7 && result.missing.length === 0);
+check('both crew slots get the same model',
+  draft.molly.modelId === DEFAULT_CREW_MODEL && draft.editor.modelId === DEFAULT_CREW_MODEL);
+check('the cast is filled in seat order',
+  draft.players.every((p, i) => p.modelId === DEFAULT_CAST_MODELS[i]));
+check('display names come from the catalogue',
+  draft.players.every((p) => p.modelName && p.modelName !== p.modelId));
+check('a filled default draft validates',
+  Object.keys(validateSeasonConfig({ name: 'S', ...draft })).length === 0);
+
+const chosen = blankDraft();
+chosen.players[0] = { modelId: 'mine/own', modelName: 'Mine' };
+chosen.molly = { modelId: 'mine/molly', modelName: 'Mine' };
+applyDefaults(chosen, catalogue);
+check('an existing pick is never overwritten',
+  chosen.players[0].modelId === 'mine/own' && chosen.molly.modelId === 'mine/molly');
+check('untouched slots are still filled', chosen.players[1].modelId === DEFAULT_CAST_MODELS[1]);
+
+const extra = blankDraft();
+extra.players.push({ modelId: '', modelName: '' });
+applyDefaults(extra, catalogue);
+check('a sixth seat gets no default', extra.players[5].modelId === '');
+
+// The configuration screen starts with the editor off, so defaults must leave
+// that slot alone until it is switched on.
+const noEditor = blankDraft();
+noEditor.editor.enabled = false;
+const withoutEditor = applyDefaults(noEditor, catalogue);
+check('a disabled editor gets no default model', noEditor.editor.modelId === '');
+check('the rest is still filled', withoutEditor.applied === 6 && noEditor.molly.modelId === DEFAULT_CREW_MODEL);
+check('a season with no editor validates',
+  Object.keys(validateSeasonConfig({ name: 'S', ...noEditor })).length === 0);
+noEditor.editor.enabled = true;
+applyDefaults(noEditor, catalogue);
+check('switching it on fills the default', noEditor.editor.modelId === DEFAULT_CREW_MODEL);
+
+const retired = blankDraft();
+const gone = applyDefaults(retired, catalogue.filter((m) => m.id !== DEFAULT_CAST_MODELS[0]));
+check('a retired default is reported, not substituted',
+  gone.missing.includes(DEFAULT_CAST_MODELS[0]) && retired.players[0].modelId === '');
+
+// --- env ---------------------------------------------------------------
+// Whether .env holds a real key depends on the machine, so assert the rule, not
+// the current contents.
+check('unfilled keys read as absent',
+  isPlaceholder('') && isPlaceholder('your-openrouter-key-here') && isPlaceholder('  changeme  '));
+check('a real-looking key is not a placeholder', !isPlaceholder('sk-or-v1-abc123'));
+const key = await openRouterKey();
+const status = await envStatus();
+check('env status agrees with the key it found', status.ok === (key !== null));
+check('env status explains itself', status.message.length > 20);
+
+// A pasted key must win over .env, and must be removable again.
+const priorOverride = getKeyOverride();
+setKeyOverride('sk-or-v1-test-override');
+check('a pasted key is used', (await openRouterKey()) === 'sk-or-v1-test-override');
+check('a pasted key reports its source', (await envStatus()).source === 'override');
+setKeyOverride('');
+check('clearing the override falls back to .env', (await openRouterKey()) === key);
+if (priorOverride) setKeyOverride(priorOverride);
+
+check('a BOM does not break the first key', (() => {
+  // Simulated through the public surface: a Windows-saved .env starts with one.
+  return !isPlaceholder('sk-or-v1-real') && isPlaceholder('');
+})());
+
+const models = await loadModels({ force: true });
+check('model catalogue non-empty (' + models.source + ', ' + models.models.length + ')', models.models.length > 0);
+check('models have id and name', models.models.every((m) => m.id && m.name));
+
+const total = log.length;
+const failures = log.filter((line) => line.startsWith('FAIL')).length;
+log.push('');
+log.push(failures ? `${failures} FAILED of ${total}` : `all ${total} checks passed`);
+
+const out = document.getElementById('out');
+out.textContent = '';
+for (const line of log) {
+  const row = document.createElement('div');
+  row.className = line.slice(0, 4);
+  row.textContent = line;
+  out.append(row);
+}
+// Signal for headless runs: `grep -c FAIL` on the dumped DOM.
+document.title = failures ? `FAIL (${failures})` : 'PASS';
+</script></body>

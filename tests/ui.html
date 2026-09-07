@@ -1,0 +1,178 @@
+<!doctype html><meta charset="utf-8">
+<link rel="stylesheet" href="../assets/styles.css">
+<body><pre id="out">running…</pre><div id="host"></div>
+<script type="module">
+import { createSeason, getSeason, getDay } from '../src/store.js';
+import { dayView } from '../src/views/day.js';
+
+const out = [];
+const check = (label, ok) => out.push((ok ? 'PASS ' : 'FAIL ') + label);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+localStorage.removeItem('treacheroustoads.state.v1');
+const season = createSeason({
+  name: 'UI', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
+  editor: { modelId: 'fake/editor', modelName: 'Fake Editor' },
+  players: Array.from({ length: 6 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
+});
+
+const host = document.getElementById('host');
+host.append(dayView({ params: { seasonId: season.id, dayNumber: '1' }, rerender() {} }));
+
+// 1. Play on an ungenerated day must ask first, not silently generate.
+const play = [...host.querySelectorAll('button')].find((b) => b.textContent.includes('Play'));
+check('Play button exists', !!play);
+play.click();
+await sleep(50);
+const dialog = document.querySelector('.modal-backdrop');
+check('Play on an ungenerated day opens the confirm dialog', !!dialog);
+check('dialog explains the day is not generated', /has not been generated/.test(dialog.textContent));
+check('dialog shows a call estimate', /model calls|scripted responses/.test(dialog.textContent));
+
+// 2. Dry run so nothing is spent.
+const dryRun = dialog.querySelector('input[type="checkbox"]');
+dryRun.checked = true;
+dryRun.dispatchEvent(new Event('change'));
+await sleep(20);
+check('dry run says nothing is spent', /nothing spent/.test(dialog.textContent));
+
+const generate = [...dialog.querySelectorAll('button')].find((b) => b.textContent.includes('Generate and play'));
+generate.click();
+check('dialog closes on generate', !document.querySelector('.modal-backdrop'));
+
+// 3. Wait for generation.
+for (let i = 0; i < 200 && !/Generated/.test(host.textContent); i += 1) await sleep(50);
+check('day reaches Generated', /Generated/.test(host.textContent));
+
+const day = getDay(season.id, 1);
+check('scenes were persisted', (day.scenes ?? []).length > 0);
+check('the log was persisted', (day.log?.entries ?? []).length > 0);
+check('status persisted as generated', day.status === 'generated');
+check('players kept the names they chose', getSeason(season.id).players.every((p) => p.name));
+
+// 4. Playback surface.
+check('log panel has rows', host.querySelectorAll('.log-row').length > 0);
+check('a scene row is highlighted', host.querySelectorAll('.log-row.is-in-scene').length > 0);
+check('timeline marks cut phases', host.querySelectorAll('.timeline-step.is-cut').length > 0);
+check('stage rendered frogs', host.querySelectorAll('.iso-frog').length > 0);
+check('scene counter is shown', /scene \d+ \/ \d+/.test(host.textContent));
+
+// 5. Hidden rooms are hidden until asked for.
+const beforeToggle = host.querySelectorAll('.log-row.is-invisible').length;
+const toggle = host.querySelector('.log-head-bar input[type="checkbox"]');
+toggle.checked = true;
+toggle.dispatchEvent(new Event('change'));
+await sleep(30);
+const afterToggle = host.querySelectorAll('.log-row.is-invisible').length;
+check('hidden rooms are off by default', beforeToggle === 0);
+check('hidden rooms appear when asked', afterToggle > 0);
+check('the LLM call log is among them', /LLM calls/.test(host.textContent));
+check("Molly's notebook is among them", /Molly's notebook/.test(host.textContent));
+
+// 6. Speech bubbles appear as the episode plays (not on scene starts, which are
+//    often the phase header line).
+// Playback may already be rolling — it starts itself as soon as the first
+// scenes are cut, so the button reads Pause.
+const transport = host.querySelector('.btn-play');
+check('transport button is present after generating', !!transport);
+if (transport.textContent.includes('Play')) transport.click();
+let sawBubble = false, bubbleText = '';
+for (let i = 0; i < 400 && !sawBubble; i += 1) {
+  await sleep(25);
+  const bubble = host.querySelector('.iso-bubble');
+  if (bubble) { sawBubble = true; bubbleText = bubble.textContent; }
+}
+check('a speech bubble is drawn while someone talks', sawBubble);
+check('the bubble carries the spoken line', bubbleText.trim().length > 0);
+
+// 7. Emotions on the stage (1.16). Driven by clicking the log rather than
+//    waiting on playback, so the check lands on a known beat.
+const faceBeat = (day.scenes ?? []).flatMap((s) => s.beats).find((b) => b.emotion);
+check('the episode carries a beat with a face', !!faceBeat);
+if (faceBeat) {
+  host.querySelector(`.log-row[data-entry="${faceBeat.id}"]`)?.click();
+  await sleep(30);
+  const face = host.querySelector('.iso-emotion');
+  check('an emotion is drawn on the stage', !!face);
+  check('the face is the one the beat named', face?.dataset.emotion === faceBeat.emotion);
+  check('the face pops rather than appearing flat', !!host.querySelector('.iso-emotion-pop'));
+  check('the emotion is named in the log too',
+    !!host.querySelector(`.log-row[data-entry="${faceBeat.id}"] .log-emotion`));
+}
+
+// 8. Short logs that expand (1.22).
+const clipped = host.querySelector('.log-row.is-clipped');
+check('a long line is clipped', !!clipped);
+if (clipped) {
+  const shortText = clipped.querySelector('.log-text').textContent;
+  check('a clipped line ends in an ellipsis', shortText.endsWith('…'));
+  clipped.click();
+  await sleep(30);
+  const reopened = host.querySelector(`.log-row[data-entry="${clipped.dataset.entry}"]`);
+  check('clicking a clipped line shows the rest',
+    !reopened.classList.contains('is-clipped')
+    && reopened.querySelector('.log-text').textContent.length > shortText.length);
+}
+
+// A call row is the other kind of expandable line: short summary, full
+// prompt and response underneath (1.21 through 1.22's lens).
+const call = [...host.querySelectorAll('.log-row.is-call')].find((r) => r.querySelector('.log-more'));
+check('a model call is listed as one short line', !!call && call.textContent.length < 120);
+if (call) {
+  const callId = call.dataset.entry;
+  call.click();
+  await sleep(30);
+  check('a call row expands to the full prompt',
+    !!host.querySelector(`.log-row[data-entry="${callId}"] .log-detail`));
+}
+
+// 9. The log payload is boxes of rendered Markdown, not a JSON dump.
+const callRow = [...host.querySelectorAll('.log-row.is-call')].find((r) => r.querySelector('.log-detail'));
+check('an opened call shows one box per property', !!callRow?.querySelectorAll('.detail-box').length);
+if (callRow) {
+  check('boxes are headed by the property name',
+    [...callRow.querySelectorAll('.detail-key')].map((k) => k.textContent).includes('prompt'));
+  check('the prompt is rendered as Markdown', !!callRow.querySelector('.detail-value.is-md .md-h'));
+  check('the payload is not a JSON blob', !callRow.querySelector('pre.log-detail'));
+}
+
+// 10. The divider between the log and the stage drags.
+const layout = host.querySelector('.player-layout');
+const divider = host.querySelector('.layout-divider');
+check('there is a divider between the log and the stage', !!divider);
+check('the divider sits between the two columns',
+  divider?.previousElementSibling?.classList.contains('log-panel')
+  && divider?.nextElementSibling?.classList.contains('stage'));
+if (divider) {
+  const startWidth = parseInt(layout.style.getPropertyValue('--log-w'), 10);
+  divider.dispatchEvent(new PointerEvent('pointerdown', { clientX: 500, bubbles: true }));
+  document.dispatchEvent(new PointerEvent('pointermove', { clientX: 560, bubbles: true }));
+  const dragged = parseInt(layout.style.getPropertyValue('--log-w'), 10);
+  document.dispatchEvent(new PointerEvent('pointerup', { clientX: 560, bubbles: true }));
+  await sleep(30);
+  check('dragging right widens the log', dragged > startWidth);
+  check('the width is applied to the layout',
+    parseInt(host.querySelector('.player-layout').style.getPropertyValue('--log-w'), 10) === dragged);
+  check('the width is remembered',
+    JSON.parse(localStorage.getItem('treacheroustoads.prefs.v1')).playerLogWidth === dragged);
+  check('the drag released cleanly', !document.body.classList.contains('is-resizing'));
+
+  // A drag past the stage's minimum must stop, not squeeze the scene away.
+  const after = host.querySelector('.layout-divider');
+  after.dispatchEvent(new PointerEvent('pointerdown', { clientX: 500, bubbles: true }));
+  document.dispatchEvent(new PointerEvent('pointermove', { clientX: 9000, bubbles: true }));
+  document.dispatchEvent(new PointerEvent('pointerup', { clientX: 9000, bubbles: true }));
+  await sleep(30);
+  // Re-query: every render replaces the layout node, so the one captured above
+  // is detached and would measure zero.
+  const settled = host.querySelector('.player-layout');
+  const capped = parseInt(settled.style.getPropertyValue('--log-w'), 10);
+  check('the stage keeps a usable width',
+    capped <= Math.max(220, Math.min(900, settled.getBoundingClientRect().width - 360)));
+}
+
+const failures = out.filter((l) => l.startsWith('FAIL')).length;
+out.push('', failures ? `${failures} FAILED` : `all ${out.length - 1} UI checks passed`);
+document.title = failures ? `FAIL (${failures})` : 'PASS';
+document.getElementById('out').textContent = out.join('\n');
+</script></body>

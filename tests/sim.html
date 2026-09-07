@@ -1,0 +1,174 @@
+<!doctype html><meta charset="utf-8"><body><pre id="out">running…</pre><script type="module">
+import { createLog, personalLog, visibleLog, getNotes, NOTES_LIMIT, isInvisible, hostLog, editorLog, formatForPrompt } from '../src/sim/logs.js';
+import { createAgents } from '../src/sim/agents.js';
+import { runDay, roomsForPhase, applyAction, toScenes } from '../src/sim/engine.js';
+import { EMOTIONS } from '../src/emotions.js';
+import { fakeModel, resetFakeModel } from '../src/sim/fakeModel.js';
+import { colorForSeat } from '../src/world/palette.js';
+
+const out = [];
+const say = (s) => out.push(s);
+
+const season = {
+  id: 's1', name: 'Sim', molly: { modelId: 'fake/molly' }, editor: { modelId: 'fake/editor' },
+  players: Array.from({ length: 7 }, (_, i) => ({
+    id: 'p' + i, seat: i + 1, name: null, color: colorForSeat(i + 1), modelId: 'fake/p' + i,
+    role: i < 2 ? 'Toad' : 'Frog',
+  })),
+};
+const day = { number: 1, status: 'pending', scenes: [] };
+
+resetFakeModel();
+const log = createLog();
+const agents = createAgents({ season, log, callModel: fakeModel });
+
+let phases = 0, entries = 0, sceneCount = 0;
+const scenes = [];
+const t0 = performance.now();
+for await (const event of runDay({ season, day, log, agents, stepsPerPhase: 1 })) {
+  if (event.type === 'phase') phases++;
+  if (event.type === 'entry') entries++;
+  if (event.type === 'scenes') { sceneCount += event.scenes.length; scenes.push(...event.scenes); }
+}
+say(`phases=${phases} entries=${entries} scenes=${sceneCount} ms=${Math.round(performance.now() - t0)}`);
+
+// --- what the loop must guarantee ---
+const check = (label, ok) => say((ok ? 'PASS ' : 'FAIL ') + label);
+
+check('every player chose a name', season.players.every((p) => p.name && p.name.length));
+check('names are unique', new Set(season.players.map((p) => p.name)).size === 7);
+check('every player chose a profession', season.players.every((p) => p.profession));
+
+const p0 = personalLog(log, 'p0');
+check('personal log is non-empty', p0.length > 0);
+check('personal log is a subset of the day log', p0.length < log.entries.length);
+check('personal log never contains invisible rooms', p0.every((e) => !isInvisible(e.roomId)));
+check('a player never sees the other boat', (() => {
+  const boats = new Set(p0.filter((e) => e.roomId.startsWith('boat-')).map((e) => e.roomId));
+  return boats.size <= 1;
+})());
+check('boat 2 members are absent from boat 1 talk', (() => {
+  const boat1 = log.entries.filter((e) => e.roomId === 'boat-1' && e.kind === 'say');
+  return boat1.every((e) => !e.audience.includes('p6'));
+})());
+
+check('notes are recorded', season.players.some((p) => getNotes(log, p.id).length > 0));
+check('notes respect the limit', season.players.every((p) => getNotes(log, p.id).length <= NOTES_LIMIT));
+
+check("Molly's plan is in an invisible room", log.entries.some((e) => e.roomId === 'mollys-mind' && e.kind === 'plan'));
+check('editor decisions are logged invisibly', log.entries.some((e) => e.roomId === 'editing-room' && e.kind === 'edit'));
+check('every LLM call is logged', log.entries.filter((e) => e.roomId === 'call-log').length > 20);
+check('call log keeps prompt and response', log.entries.filter((e) => e.roomId === 'call-log')
+  .every((e) => e.detail && 'prompt' in e.detail));
+
+check('players moved between rooms', log.entries.some((e) => e.kind === 'move'));
+check('nobody moved out of a boat', (() => {
+  const boatMoves = log.entries.filter((e) => e.kind === 'move' && e.roomId.startsWith('boat-'));
+  return boatMoves.length === 0;
+})());
+check('do_nothing happened', log.entries.some((e) => e.kind === 'idle'));
+
+check('scenes reference real log entries', scenes.every((s) => s.logIds.every((id) => log.entries.some((e) => e.id === id))));
+check('scenes carry beats and a caption', scenes.every((s) => s.beats.length && typeof s.caption === 'string'));
+check('scenes never cite an invisible room', scenes.every((s) => !isInvisible(s.roomId)));
+// 1.6: concurrent rooms must reach the episode sequentially. A scene stages one
+// room, so every beat in it has to come from that room.
+check('a scene never mixes two rooms', scenes.every((s) => s.beats.every((b) => {
+  const entry = log.entries.find((e) => e.id === b.id);
+  return entry.roomId === s.roomId;
+})));
+check('scene ids are unique', new Set(scenes.map((s) => s.id)).size === scenes.length);
+check('an editor cut spanning two boats becomes two shots, in order', (() => {
+  // The stand-in editor only ever keeps the first beats of a batch, so the
+  // split is proved directly rather than through a whole generated day.
+  const batch = [
+    { id: 'e1', roomId: 'boat-1', kind: 'say', actorId: 'p0', text: 'One.', audience: ['p0'] },
+    { id: 'e2', roomId: 'boat-2', kind: 'say', actorId: 'p6', text: 'Two.', audience: ['p6'] },
+    { id: 'e3', roomId: 'boat-2', kind: 'say', actorId: 'p6', text: 'Three.', audience: ['p6'] },
+    { id: 'e4', roomId: 'boat-1', kind: 'say', actorId: 'p0', text: 'Four.', audience: ['p0'] },
+  ];
+  const split = toScenes({
+    cut: [{ log_ids: ['e1', 'e2', 'e3', 'e4'], camera: 'wide', focus: [], caption: 'Both boats.' }],
+    batch,
+    phase: { id: 'arrival' },
+  });
+  return split.length === 3
+    && split.map((s) => s.roomId).join() === 'boat-1,boat-2,boat-1'
+    && split[1].beats.length === 2
+    && split.every((s) => s.caption === 'Both boats.')
+    && new Set(split.map((s) => s.id)).size === 3;
+})());
+
+// --- emotions (1.16) ---------------------------------------------------
+check('players emoted', log.entries.some((e) => e.kind === 'emote'));
+check('an emote reads as a line of its own', log.entries
+  .filter((e) => e.kind === 'emote')
+  .every((e) => e.emotion && e.text.includes('looks ' + e.emotion)));
+check('every logged emotion is one we can draw', log.entries
+  .filter((e) => e.emotion)
+  .every((e) => EMOTIONS.includes(e.emotion)));
+check('a face rides along with speech too',
+  log.entries.some((e) => e.kind === 'say' && e.emotion));
+check('Molly wears a face', log.entries.some((e) => e.kind === 'host' && e.emotion));
+check('emotions reach the room, not just the screen', (() => {
+  const emote = log.entries.find((e) => e.kind === 'emote');
+  return emote.audience.length > 1 && emote.audience.includes(emote.actorId);
+})());
+check('emotions are readable in the transcript a model gets', (() => {
+  const said = log.entries.find((e) => e.kind === 'say' && e.emotion);
+  return formatForPrompt([said], { names: agents.names }).includes(`[${said.emotion}]`);
+})());
+check('the face travels to the episode', (() => {
+  const beats = scenes.flatMap((s) => s.beats);
+  return beats.length > 0 && beats.every((b) => 'emotion' in b);
+})());
+check('an emotion we cannot draw is dropped, not shown', (() => {
+  const probe = createLog();
+  probe.occupancy = { px: 'room' };
+  const room = { id: 'room', name: 'Room', sealed: false };
+  applyAction({
+    log: probe, phase: { id: 'p', time: '08:00' }, room, rooms: [room],
+    player: { id: 'px' }, names: { px: 'Probe' },
+    action: { action: 'talk', speech: 'Hello.', emotion: 'incandescent' },
+  });
+  return probe.entries[0].emotion === null;
+})());
+check('emote without a usable emotion falls back to silence', (() => {
+  const probe = createLog();
+  probe.occupancy = { px: 'room' };
+  const room = { id: 'room', name: 'Room', sealed: false };
+  applyAction({
+    log: probe, phase: { id: 'p', time: '08:00' }, room, rooms: [room],
+    player: { id: 'px' }, names: { px: 'Probe' },
+    action: { action: 'emote', emotion: null },
+  });
+  return probe.entries[0].kind === 'idle';
+})());
+
+// --- Molly and the editor read their own logs (1.20) --------------------
+check('the host log is her planning plus what she said aloud', (() => {
+  const mine = hostLog(log);
+  return mine.length > 0
+    && mine.every((e) => e.roomId === 'mollys-mind' || e.kind === 'host')
+    && mine.some((e) => e.roomId === 'mollys-mind')
+    && mine.some((e) => e.kind === 'host');
+})());
+check('the host log never leaks a player conversation',
+  hostLog(log).every((e) => e.kind !== 'say'));
+check('the editor log is the cuts already made',
+  editorLog(log).length > 0 && editorLog(log).every((e) => e.roomId === 'editing-room'));
+check("Molly's competition plan was written with her log in hand", (() => {
+  const call = log.entries.find((e) => e.roomId === 'call-log' && e.detail?.purpose === 'competition plan');
+  return call.detail.prompt.includes('What you have on your mind');
+})());
+
+check('8 phases ran', phases === 8);
+check('boats only on day 1', roomsForPhase({ rooms: 'boats' }, season.players).length === 2
+  && roomsForPhase({ location: 'the-pond' }, season.players).length === 1);
+
+const failures = out.filter((l) => l.startsWith('FAIL')).length;
+say('');
+say(failures ? `${failures} FAILED` : 'all sim checks passed');
+document.title = failures ? `FAIL (${failures})` : 'PASS';
+document.getElementById('out').textContent = out.join('\n');
+</script></body>

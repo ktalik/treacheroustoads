@@ -1,0 +1,211 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>TreacherousToads game rules</title>
+<style>
+  body { background: #0b1512; color: #e7f2ec; font: 14px/1.6 ui-monospace, Consolas, monospace; padding: 1.5rem; }
+  .PASS { color: #4fd1a5; } .FAIL { color: #e5736a; font-weight: 700; }
+</style>
+<body>
+<h1>Game rules &mdash; two days end to end</h1>
+<pre id="out">running&hellip;</pre>
+<script type="module">
+import { createLog, isInvisible } from '../src/sim/logs.js';
+import { createAgents } from '../src/sim/agents.js';
+import { runDay } from '../src/sim/engine.js';
+import { fakeModel, resetFakeModel } from '../src/sim/fakeModel.js';
+import { tallyVotes, toadCountFor, applyToadsChoice, winner, livingPlayers, livingToads, livingFrogs, remove, hasEditor }
+  from '../src/sim/rules.js';
+import { estimateCalls } from '../src/sim/session.js';
+import { isInvisible as invisible } from '../src/sim/logs.js';
+import { colorForSeat } from '../src/world/palette.js';
+import { phasesForDay } from '../src/schedule.js';
+
+const out = [];
+const check = (label, ok) => out.push((ok ? 'PASS ' : 'FAIL ') + label);
+
+// --- pure rules --------------------------------------------------------
+check('a small cast gets two Toads', toadCountFor(6) === 2 && toadCountFor(7) === 2);
+check('a larger cast gets three', toadCountFor(8) === 3 && toadCountFor(12) === 3);
+
+check('a clear plurality decides', (() => {
+  const r = tallyVotes([{ targetId: 'a' }, { targetId: 'a' }, { targetId: 'b' }]);
+  return r.decided === 'a' && r.tally.a === 2;
+})());
+check('a tie decides nothing and names the leaders', (() => {
+  const r = tallyVotes([{ targetId: 'a' }, { targetId: 'b' }]);
+  return r.decided === null && r.leaders.length === 2;
+})());
+check('empty votes decide nothing', tallyVotes([]).decided === null);
+
+check('The Pond Shield absorbs one night and is spent', (() => {
+  const season = { players: [{ id: 'a', pondShield: true }] };
+  const first = applyToadsChoice(season, 'a');
+  const second = applyToadsChoice(season, 'a');
+  return first.shielded && !first.removedId && !second.shielded && second.removedId === 'a';
+})());
+
+check('Frogs win when the last Toad goes', (() => {
+  const season = { players: [{ id: 'a', role: 'Toad' }, { id: 'b', role: 'Frog' }, { id: 'c', role: 'Frog' }] };
+  remove(season, 'a', { day: 2, reason: 'round-table' });
+  return winner(season) === 'Frog';
+})());
+check('Toads win once they are not outnumbered', (() => {
+  const season = { players: [{ id: 'a', role: 'Toad' }, { id: 'b', role: 'Frog' }, { id: 'c', role: 'Frog' }] };
+  check2(winner(season) === null, 'game continues while Frogs lead');
+  remove(season, 'b', { day: 2, reason: 'toads' });
+  return winner(season) === 'Toad';
+})());
+function check2(ok, label) { check(label, ok); }
+
+// --- a whole season, two days -----------------------------------------
+const season = {
+  id: 's1', name: 'Rules', molly: { modelId: 'fake/molly' }, editor: { modelId: 'fake/editor' },
+  players: Array.from({ length: 7 }, (_, i) => ({
+    id: 'p' + i, seat: i + 1, name: null, color: colorForSeat(i + 1), modelId: 'fake/p' + i,
+  })),
+};
+
+resetFakeModel();
+const log = createLog();
+const agents = createAgents({ season, log, callModel: fakeModel });
+
+const day1 = { number: 1, status: 'pending', scenes: [] };
+const events1 = [];
+for await (const event of runDay({ season, day: day1, log, agents, stepsPerPhase: 1 })) events1.push(event);
+
+const toads = season.players.filter((p) => p.role === 'Toad');
+check('day 1 assigned exactly two Toads', toads.length === 2);
+check('everyone else is a Frog', season.players.filter((p) => p.role === 'Frog').length === 5);
+check('the choosing was announced', events1.some((e) => e.type === 'roles'));
+check('roles were decided in a hidden room', (() => {
+  const entry = log.entries.find((e) => e.detail?.toads);
+  return entry && isInvisible(entry.roomId);
+})());
+check('no player ever saw the roles', log.entries
+  .filter((e) => e.detail?.toads || /A hand on/.test(e.text))
+  .every((e) => e.audience.length === 0));
+check('nobody was voted out on day 1', season.players.every((p) => !p.removed));
+check('day 1 sealed an envelope', Boolean(day1.overnight?.targetId));
+check('the sealed name is a Frog', (() => {
+  const target = season.players.find((p) => p.id === day1.overnight.targetId);
+  return target.role === 'Frog';
+})());
+check('only Toads attended the Toads Meeting', (() => {
+  const chamber = log.entries.filter((e) => e.roomId === 'secret-chamber' && e.kind === 'say');
+  return chamber.length > 0 && chamber.every((e) => toads.some((t) => t.id === e.actorId));
+})());
+check('the meeting was closed to Frogs', (() => {
+  const chamber = log.entries.filter((e) => e.roomId === 'secret-chamber');
+  const frogIds = season.players.filter((p) => p.role === 'Frog').map((p) => p.id);
+  return chamber.every((e) => !e.audience.some((id) => frogIds.includes(id)));
+})());
+
+// --- day 2: the overnight removal, then a real vote --------------------
+const sealed = day1.overnight.targetId;
+const day2 = { number: 2, status: 'pending', scenes: [], overnight: day1.overnight };
+const log2 = createLog();
+const agents2 = createAgents({ season, log: log2, callModel: fakeModel });
+const events2 = [];
+for await (const event of runDay({ season, day: day2, log: log2, agents: agents2, stepsPerPhase: 1 })) events2.push(event);
+
+const overnightVictim = season.players.find((p) => p.id === sealed);
+check('the sealed player was removed overnight', Boolean(overnightVictim.removed));
+check('the overnight removal is attributed to the Toads', overnightVictim.removed.reason === 'toads');
+check('Molly announced it at the greeting', log2.entries.some((e) =>
+  e.phaseId === 'molly-greeting' && /taken by the Toads/.test(e.text)));
+
+check('day 2 held a vote', events2.some((e) => e.type === 'removal'));
+const votedOut = events2.find((e) => e.type === 'removal');
+check('the voted-out player is removed', season.players.find((p) => p.id === votedOut.playerId).removed.reason === 'round-table');
+check('every living player cast one vote', (() => {
+  const ballots = log2.entries.filter((e) => e.roomId === 'mollys-mind' && / wrote /.test(e.text));
+  return ballots.length === livingPlayers(season).length + 1; // +1: the one just removed
+})());
+check('ballots were written in secret', log2.entries
+  .filter((e) => / wrote /.test(e.text)).every((e) => e.audience.length === 0));
+check('votes were then read out to the room', log2.entries
+  .some((e) => e.detail?.vote === true && e.audience.length > 0));
+check('nobody voted for themselves', log2.entries
+  .filter((e) => e.detail?.vote === true)
+  .every((e) => e.actorId !== e.detail.targetId));
+check('the exit door reveal happened', log2.entries.some((e) => /I was a (Frog|Toad)\./.test(e.text)));
+check('Molly had the final word on the role', (() => {
+  const verdict = log2.entries.find((e) => e.detail && 'actual' in e.detail);
+  return verdict && verdict.detail.actual === (season.players.find((p) => p.id === votedOut.playerId).role);
+})());
+check('a lie at the door is corrected', (() => {
+  const verdict = log2.entries.find((e) => e.detail && 'actual' in e.detail);
+  return verdict.detail.claimed === verdict.detail.actual
+    ? /That is true/.test(verdict.text)
+    : /That is not true/.test(verdict.text);
+})());
+check('two players are gone after day 2', season.players.filter((p) => p.removed).length === 2);
+check('the removed are absent from later phases', (() => {
+  const goneIds = season.players.filter((p) => p.removed).map((p) => p.id);
+  const evening = log2.entries.filter((e) => e.phaseId === 'evening');
+  return evening.every((e) => !goneIds.includes(e.actorId));
+})());
+check('day 2 sealed a fresh envelope', Boolean(day2.overnight?.targetId) && day2.overnight.targetId !== sealed);
+check('day 2 used the standard schedule', phasesForDay(2).some((p) => p.id === 'round-table'));
+
+// --- the Video Editor is optional ---------------------------------------
+check('an editor with a model is on', hasEditor({ editor: { enabled: true, modelId: 'x' } }));
+check('an editor switched off is off', !hasEditor({ editor: { enabled: false } }));
+check('a season from before the flag counts as on', hasEditor({ editor: { modelId: 'x' } }));
+check('no model means no editor', !hasEditor({ editor: { enabled: true, modelId: '' } }));
+
+resetFakeModel();
+const uncutSeason = {
+  id: 'u', name: 'Uncut', molly: { modelId: 'fake/molly' }, editor: { enabled: false },
+  players: Array.from({ length: 6 }, (_, i) => ({
+    id: 'u' + i, seat: i + 1, name: null, color: colorForSeat(i + 1), modelId: 'fake/p' + i,
+  })),
+};
+const uncutDay = { number: 1, status: 'pending', scenes: [] };
+const uncutLog = createLog();
+const uncutAgents = createAgents({ season: uncutSeason, log: uncutLog, callModel: fakeModel });
+const uncutScenes = [];
+for await (const e of runDay({ season: uncutSeason, day: uncutDay, log: uncutLog, agents: uncutAgents, stepsPerPhase: 1 })) {
+  if (e.type === 'scenes') uncutScenes.push(...e.scenes);
+}
+
+const visibleEntries = uncutLog.entries.filter((e) => !invisible(e.roomId));
+const kept = new Set(uncutScenes.flatMap((s) => s.logIds));
+check(`every visible beat reaches the episode (${kept.size} of ${visibleEntries.length})`,
+  visibleEntries.every((e) => kept.has(e.id)));
+check('nothing invisible leaks into the episode',
+  uncutLog.entries.filter((e) => invisible(e.roomId)).every((e) => !kept.has(e.id)));
+check('uncut scenes are marked as such', uncutScenes.every((s) => s.uncut === true));
+check('a scene never mixes two rooms', uncutScenes.every((s) => {
+  const rooms = new Set(s.logIds.map((id) => uncutLog.entries.find((e) => e.id === id).roomId));
+  return rooms.size === 1 && [...rooms][0] === s.roomId;
+}));
+check('the boats become separate shots',
+  new Set(uncutScenes.filter((s) => s.roomId.startsWith('boat-')).map((s) => s.roomId)).size === 2);
+check('beats keep their order', uncutScenes.every((s) => {
+  const idx = s.logIds.map((id) => uncutLog.entries.findIndex((e) => e.id === id));
+  return idx.every((v, i) => i === 0 || v > idx[i - 1]);
+}));
+check('the editing room records that nothing was cut',
+  uncutLog.entries.some((e) => e.roomId === 'editing-room' && /Uncut/.test(e.text)));
+check('no editor model was ever called',
+  uncutLog.entries.filter((e) => e.roomId === 'call-log').every((e) => e.detail?.purpose !== 'cut'));
+
+const withEditor = { ...uncutSeason, editor: { enabled: true, modelId: 'fake/e' } };
+const est = (season) => estimateCalls({ season, day: { number: 1 }, stepsPerPhase: 1 }).calls;
+check('turning the editor off costs 8 fewer calls', est(withEditor) - est(uncutSeason) === 8);
+
+const failures = out.filter((l) => l.startsWith('FAIL')).length;
+const total = out.length;
+out.push('', failures ? `${failures} FAILED of ${total}` : `all ${total} game checks passed`);
+document.title = failures ? `FAIL (${failures})` : 'PASS';
+const node = document.getElementById('out');
+node.textContent = '';
+for (const line of out) {
+  const row = document.createElement('div');
+  row.className = line.slice(0, 4);
+  row.textContent = line;
+  node.append(row);
+}
+</script>
+</body>

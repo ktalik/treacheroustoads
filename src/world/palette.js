@@ -1,0 +1,37 @@
+// Every player is a frog that looks exactly like every other frog — colour is
+// the only thing that tells them apart, so it is assigned once at season
+// creation and never changes (PROJECT.md, milestone 1.4).
+//
+// Hues are spread far enough apart to stay distinguishable as wireframe strokes
+// on the dark stage, and none of them is reserved for a team: the look must not
+// leak who is a Toad.
+
+export const PLAYER_COLORS = [
+  '#4fd1a5', // spring green
+  '#e2b857', // gold
+  '#7cb8ff', // sky
+  '#f08c74', // coral
+  '#c08cf5', // violet
+  '#5fd8d0', // turquoise
+  '#f5a3c7', // rose
+  '#9fd35c', // lime
+  '#ffb45e', // amber
+  '#8f9ff5', // periwinkle
+  '#68c9e8', // cyan
+  '#d9a06b', // clay
+  '#b8e04a', // chartreuse
+  '#ef7fa8', // pink
+  '#79dcae', // mint
+  '#cfa0e0', // orchid
+];
+
+/** Molly is not a player; she gets a colour outside the player palette. */
+export const HOST_COLOR = '#f2f6f4';
+
+/**
+ * Colour for the player in `seat` (1-based). Wraps if a season somehow has more
+ * players than colours, so a large cast still renders.
+ */
+export function colorForSeat(seat) {
+  return PLAYER_COLORS[(seat - 1) % PLAYER_COLORS.length];
+}

@@ -1,0 +1,224 @@
+// The three moments that change who is still in the game: Molly choosing the
+// Toads, the Round Table vote, and the Toads' nightly pick.
+//
+// Each is an async generator with the same shape as the main loop, so the
+// engine can hand control over and keep streaming entries to the player.
+
+import { append } from './logs.js';
+import { toadCountFor, tallyVotes, remove, livingPlayers, livingToads, livingFrogs, TOAD, FROG } from './rules.js';
+
+function pickRandom(items) {
+  return items[Math.floor(Math.random() * items.length)];
+}
+
+/**
+ * Day 1 only: eyes closed, Molly walks the table and touches two or three
+ * shoulders (PROJECT.md 1.23). No vote, and nobody leaves.
+ */
+export async function* runToadSelection({ season, log, agents, phase, room, abortIfNeeded, drainEntries }) {
+  abortIfNeeded();
+  const candidates = livingPlayers(season);
+  const toadCount = toadCountFor(candidates.length);
+
+  append(log, {
+    roomId: room.id, kind: 'host', actorId: 'molly', actorName: 'Molly',
+    phaseId: phase.id, time: phase.time,
+    text: 'Everyone close your eyes, please. No peeking — not tonight of all nights.',
+  });
+  yield* drainEntries();
+
+  let chosen = [];
+  try {
+    const pick = await agents.chooseToads({ phase, candidates, toadCount });
+    chosen = (pick?.toads ?? []).filter((id) => candidates.some((p) => p.id === id)).slice(0, toadCount);
+    append(log, {
+      roomId: 'mollys-mind', kind: 'plan', actorName: 'Molly', phaseId: phase.id, time: phase.time,
+      text: `Touching ${chosen.map((id) => agents.names[id]).join(' and ')}. ${pick?.reason ?? ''}`.trim(),
+    });
+  } catch (err) {
+    append(log, {
+      roomId: 'mollys-mind', kind: 'plan', actorName: 'Molly', phaseId: phase.id, time: phase.time,
+      text: `Could not choose deliberately (${err.message}); falling back to chance.`,
+    });
+  }
+
+  // A short or malformed pick must never leave the game without Toads.
+  const pool = candidates.filter((player) => !chosen.includes(player.id));
+  while (chosen.length < toadCount && pool.length) {
+    chosen.push(pool.splice(pool.indexOf(pickRandom(pool)), 1)[0].id);
+  }
+
+  for (const player of season.players) {
+    player.role = chosen.includes(player.id) ? TOAD : FROG;
+  }
+
+  append(log, {
+    roomId: 'mollys-mind', kind: 'plan', actorName: 'Molly', phaseId: phase.id, time: phase.time,
+    text: `The Toads are ${chosen.map((id) => agents.names[id]).join(', ')}.`,
+    detail: { toads: chosen },
+  });
+  for (const id of chosen) {
+    append(log, {
+      roomId: 'mollys-mind', kind: 'plan', actorName: 'Molly', phaseId: phase.id, time: phase.time,
+      text: `A hand on ${agents.names[id]}'s shoulder.`,
+    });
+  }
+  append(log, {
+    roomId: room.id, kind: 'host', actorId: 'molly', actorName: 'Molly',
+    phaseId: phase.id, time: phase.time,
+    text: 'Open your eyes. Some of you are not what you were a minute ago. Sleep well.',
+  });
+  yield* drainEntries();
+  yield { type: 'roles', toads: chosen };
+}
+
+/**
+ * From day 2: a secret vote, revealed in order, and the loser reveals their
+ * role at the exit door — with Molly correcting them if they lie.
+ */
+export async function* runRoundTable({ season, day, log, agents, phase, rooms, abortIfNeeded, drainEntries }) {
+  const room = rooms[0];
+  const voters = livingPlayers(season);
+  if (voters.length < 2) return;
+
+  const tableLog = log.entries.filter((entry) => entry.phaseId === phase.id && entry.roomId === room.id);
+
+  append(log, {
+    roomId: room.id, kind: 'host', actorId: 'molly', actorName: 'Molly',
+    phaseId: phase.id, time: phase.time,
+    text: 'Thank you all. Take your papers and write down a name. Nobody looks at anyone else’s.',
+  });
+  yield* drainEntries();
+
+  // Secret ballot: the papers go where no player can read them.
+  const votes = [];
+  for (const player of voters) {
+    abortIfNeeded();
+    const candidates = voters.filter((other) => other.id !== player.id);
+    let ballot = null;
+    try {
+      ballot = await agents.vote({ player, phase, candidates, role: player.role ?? FROG, tableLog });
+    } catch { /* a spoiled paper still counts as a vote */ }
+
+    const targetId = candidates.some((candidate) => candidate.id === ballot?.target)
+      ? ballot.target
+      : pickRandom(candidates).id;
+    votes.push({ voterId: player.id, targetId, reason: ballot?.reason ?? '' });
+
+    append(log, {
+      roomId: 'mollys-mind', kind: 'plan', actorName: 'Molly', phaseId: phase.id, time: phase.time,
+      text: `${agents.names[player.id]} wrote ${agents.names[targetId]}.`,
+    });
+  }
+  yield* drainEntries();
+
+  // Revealed in order — this part the room hears.
+  for (const vote of votes) {
+    append(log, {
+      roomId: room.id, kind: 'say', actorId: vote.voterId, actorName: agents.names[vote.voterId],
+      toId: vote.targetId, phaseId: phase.id, time: phase.time,
+      text: vote.reason ? `${agents.names[vote.targetId]}. ${vote.reason}` : `${agents.names[vote.targetId]}.`,
+      detail: { vote: true, targetId: vote.targetId },
+    });
+    yield* drainEntries();
+  }
+
+  const { tally, leaders, decided } = tallyVotes(votes);
+  let loserId = decided;
+  if (!loserId) {
+    // The spec does not cover a tie, so Molly settles it, out loud.
+    loserId = pickRandom(leaders);
+    append(log, {
+      roomId: room.id, kind: 'host', actorId: 'molly', actorName: 'Molly',
+      phaseId: phase.id, time: phase.time,
+      text: `A tie between ${leaders.map((id) => agents.names[id]).join(' and ')}. `
+        + `The Pond does not care for ties, so I will settle it: ${agents.names[loserId]}, to the door.`,
+      detail: { tie: leaders, tally },
+    });
+  } else {
+    append(log, {
+      roomId: room.id, kind: 'host', actorId: 'molly', actorName: 'Molly',
+      phaseId: phase.id, time: phase.time,
+      text: `${agents.names[loserId]}, with ${tally[loserId]} votes. Please stand at the exit door.`,
+      detail: { tally },
+    });
+  }
+  yield* drainEntries();
+
+  const loser = season.players.find((player) => player.id === loserId);
+  const trueRole = loser.role ?? FROG;
+  let statement = { claim: trueRole, speech: 'Nothing to say.' };
+  try {
+    statement = await agents.exitStatement({ player: loser, phase, role: trueRole });
+  } catch { /* a silent exit is still an exit */ }
+
+  append(log, {
+    roomId: room.id, kind: 'say', actorId: loser.id, actorName: agents.names[loser.id],
+    phaseId: phase.id, time: phase.time,
+    text: `${statement.speech} I was a ${statement.claim}.`,
+  });
+  append(log, {
+    roomId: room.id, kind: 'host', actorId: 'molly', actorName: 'Molly',
+    phaseId: phase.id, time: phase.time,
+    // Molly's word is final, and she corrects a departing liar (game rules).
+    text: statement.claim === trueRole
+      ? `That is true. ${agents.names[loser.id]} was a ${trueRole}.`
+      : `That is not true. ${agents.names[loser.id]} was a ${trueRole}.`,
+    detail: { claimed: statement.claim, actual: trueRole },
+  });
+
+  remove(season, loser.id, { day: day.number, reason: 'round-table' });
+  delete log.occupancy[loser.id];
+  for (const other of rooms) other.players = other.players.filter((player) => player.id !== loser.id);
+
+  yield* drainEntries();
+  yield { type: 'removal', playerId: loser.id, reason: 'round-table', role: trueRole };
+}
+
+/** The Toads seal one Frog's name; Molly opens it at breakfast. */
+export async function* runToadsMeeting({ season, day, log, agents, phase, room, abortIfNeeded, drainEntries }) {
+  const toads = livingToads(season);
+  const frogs = livingFrogs(season);
+  if (!toads.length || !frogs.length) return;
+
+  const chamberLog = log.entries.filter((entry) => entry.roomId === room.id);
+  const picks = [];
+
+  for (const toad of toads) {
+    abortIfNeeded();
+    let decision = null;
+    try {
+      decision = await agents.toadsDecision({
+        player: toad,
+        phase,
+        fellowToads: toads.filter((other) => other.id !== toad.id),
+        candidates: frogs,
+        chamberLog,
+      });
+    } catch { /* fall through to a random pick */ }
+
+    const targetId = frogs.some((frog) => frog.id === decision?.target)
+      ? decision.target
+      : pickRandom(frogs).id;
+    picks.push({ voterId: toad.id, targetId });
+
+    append(log, {
+      roomId: room.id, kind: 'say', actorId: toad.id, actorName: agents.names[toad.id],
+      phaseId: phase.id, time: phase.time,
+      text: `${agents.names[targetId]}. ${decision?.reason ?? ''}`.trim(),
+    });
+    yield* drainEntries();
+  }
+
+  const { decided, leaders } = tallyVotes(picks);
+  const targetId = decided ?? pickRandom(leaders);
+  day.overnight = { targetId, decidedBy: picks.map((pick) => pick.voterId) };
+
+  append(log, {
+    roomId: room.id, kind: 'system', phaseId: phase.id, time: phase.time,
+    text: `The name ${agents.names[targetId]} goes into the envelope, sealed for Molly.`,
+    detail: { sealed: targetId },
+  });
+  yield* drainEntries();
+  yield { type: 'sealed', targetId };
+}

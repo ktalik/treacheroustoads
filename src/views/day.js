@@ -1,0 +1,770 @@
+// The dashboard player: an episode of one day, played back scene by scene,
+// with the day's full log beside it.
+//
+// Covers PROJECT.md 1.3 (Play on an ungenerated day asks to generate, then
+// generates and plays in parallel), 1.11 (log panel, highlighted and
+// autoscrolled), 1.12 (speech bubbles) and the step/batch/continuous controls
+// of 1.10.
+
+import { el, mount, append } from '../dom.js';
+import { getSeason, getDay, saveDayProgress, savePlayers, saveOutcome, getPref, setPref } from '../store.js';
+import { detailBoxes } from '../components/detail.js';
+import { phasesForDay } from '../schedule.js';
+import { buildScene, renderScene } from '../world/stage.js';
+import { speechBubble, emotionBubble } from '../world/iso.js';
+import { createSession, estimateCalls } from '../sim/session.js';
+import { DEFAULT_STEPS_PER_PHASE } from '../sim/engine.js';
+import { isInvisible, INVISIBLE_ROOMS } from '../sim/logs.js';
+import { hasEditor } from '../sim/rules.js';
+import { envStatus, setKeyOverride, getKeyOverride } from '../env.js';
+
+const BEAT_MS = 5200;
+const MIN_BEAT_MS = 3000;
+/**
+ * Characters of a log line shown before it is clipped and made expandable
+ * (1.22). Tuned against the log column, not against the sentence — at 150 a
+ * clipped row was still six lines tall and read as no shorter at all — and set
+ * to roughly what a speech bubble itself holds (2 lines of ~34), so the log
+ * shows about as much as the stage does and the rest is one click away.
+ */
+const SHORT_TEXT = 70;
+
+// The log column is draggable; these are px because the type scale is 156% and
+// a rem-based width would swallow the stage (see CLAUDE.md, "Fitting the window").
+const LOG_WIDTH_PREF = 'playerLogWidth';
+const DEFAULT_LOG_WIDTH = 380;
+const MIN_LOG_WIDTH = 220;
+const MAX_LOG_WIDTH = 900;
+const MIN_STAGE_WIDTH = 360;
+
+export function dayView({ params }) {
+  const season = getSeason(params.seasonId);
+  const day = season ? getDay(season.id, params.dayNumber) : null;
+
+  if (!season || !day) {
+    return el(
+      'section',
+      { class: 'page' },
+      el(
+        'div',
+        { class: 'card empty-state' },
+        el('h2', {}, 'No such day'),
+        el('a', { class: 'btn btn-ghost', href: '#/' }, 'Back to seasons'),
+      ),
+    );
+  }
+
+  const phases = phasesForDay(day.number);
+  const phaseById = new Map(phases.map((phase) => [phase.id, phase]));
+
+  const state = {
+    scenes: [...(day.scenes ?? [])],
+    entries: [...(day.log?.entries ?? [])],
+    cursor: 0,
+    beat: 0,
+    playing: false,
+    session: null,
+    generating: false,
+    status: day.status,
+    error: null,
+    logOpen: true,
+    showInvisible: false,
+    removals: [],
+    winner: season.winner ?? null,
+    expanded: new Set(),
+    logWidth: Number(getPref(LOG_WIDTH_PREF, DEFAULT_LOG_WIDTH)) || DEFAULT_LOG_WIDTH,
+    dragging: false,
+  };
+
+  let playTimer = null;
+  /** Replaced while a divider drag is in flight; see renderDivider. */
+  let endDrag = () => {};
+  const root = el('section', { class: 'page player-page' });
+
+  // ---------------------------------------------------------------- playback
+
+  function stopPlayback() {
+    state.playing = false;
+    if (playTimer) clearTimeout(playTimer);
+    playTimer = null;
+  }
+
+  function currentScene() {
+    return state.scenes[state.cursor] ?? null;
+  }
+
+  function beatDuration(beat) {
+    return Math.max(MIN_BEAT_MS, Math.min(BEAT_MS, 800 + (beat?.text?.length ?? 0) * 90));
+  }
+
+  function advance() {
+    const scene = currentScene();
+    if (!scene) {
+      // Caught up with generation — wait for more scenes rather than stopping.
+      if (state.generating) {
+        playTimer = setTimeout(advance, 500);
+        return;
+      }
+      stopPlayback();
+      render();
+      return;
+    }
+
+    if (state.beat < scene.beats.length - 1) {
+      state.beat += 1;
+    } else if (state.cursor < state.scenes.length - 1) {
+      state.cursor += 1;
+      state.beat = 0;
+    } else if (state.generating) {
+      playTimer = setTimeout(advance, 500);
+      return;
+    } else {
+      stopPlayback();
+      render();
+      return;
+    }
+
+    render();
+    playTimer = setTimeout(advance, beatDuration(currentScene()?.beats[state.beat]));
+  }
+
+  function play() {
+    if (!state.scenes.length) return;
+    state.playing = true;
+    render();
+    playTimer = setTimeout(advance, beatDuration(currentScene()?.beats[state.beat]));
+  }
+
+  function goToScene(index, beat = 0) {
+    stopPlayback();
+    state.cursor = Math.max(0, Math.min(state.scenes.length - 1, index));
+    state.beat = beat;
+    render();
+  }
+
+  // -------------------------------------------------------------- generation
+
+  function persist(status) {
+    saveDayProgress(season.id, day.number, {
+      scenes: state.scenes,
+      log: state.session?.log,
+      status,
+    });
+    savePlayers(season.id, season.players);
+    // Roles, removals and the sealed envelope are decided mid-run, so they are
+    // written back on every save rather than only at the end.
+    saveOutcome(season.id, {
+      players: season.players,
+      overnight: day.overnight ?? null,
+      dayNumber: day.number,
+      winner: state.winner,
+    });
+  }
+
+  function onEvent(event) {
+    if (event.type === 'entry') {
+      state.entries.push(event.entry);
+    } else if (event.type === 'scenes') {
+      const first = state.scenes.length === 0;
+      state.scenes.push(...event.scenes);
+      persist('generating');
+      // The first scenes are the cue to start rolling (1.3).
+      if (first && !state.playing) play();
+    } else if (event.type === 'error') {
+      state.error = event.error;
+      state.generating = false;
+      stopPlayback();
+    } else if (event.type === 'removal') {
+      state.removals.push(event);
+    } else if (event.type === 'done') {
+      state.generating = false;
+      state.status = 'generated';
+      state.winner = event.winner ?? null;
+      persist('generated');
+    }
+    render();
+  }
+
+  async function startGeneration({ dryRun, stepsPerPhase, mode }) {
+    state.error = null;
+    state.scenes = [];
+    state.entries = [];
+    state.cursor = 0;
+    state.beat = 0;
+    state.generating = true;
+    state.session = createSession({ season, day, dryRun, stepsPerPhase, onEvent });
+    render();
+    await runMode(mode);
+  }
+
+  async function runMode(mode) {
+    const session = state.session;
+    if (!session) return;
+    state.generating = true;
+    render();
+    if (mode === 'step') await session.step();
+    else if (mode === 'phase') await session.phase();
+    else await session.run();
+    if (session.finished) {
+      state.generating = false;
+      state.status = session.error ? day.status : 'generated';
+      persist(session.error ? null : 'generated');
+    } else {
+      state.generating = false;
+      persist('generating');
+    }
+    render();
+  }
+
+  function stopGeneration() {
+    state.session?.stop();
+    state.generating = false;
+    persist('generating');
+    render();
+  }
+
+  // The view must not keep generating or playing once it is gone.
+  root.addEventListener('view:teardown', () => {
+    stopPlayback();
+    state.session?.stop();
+    endDrag();
+  });
+
+  // ------------------------------------------------------------------ dialog
+
+  function openGenerateDialog() {
+    let stepsPerPhase = DEFAULT_STEPS_PER_PHASE;
+    let dryRun = false;
+
+    const estimate = el('p', { class: 'muted small' });
+    function updateEstimate() {
+      const { calls, exact } = estimateCalls({ season, day, stepsPerPhase });
+      const count = exact ? `${calls}` : `about ${calls}`;
+      const who = hasEditor(season) ? 'the cast, Molly and the Video Editor' : 'the cast and Molly';
+      estimate.textContent = dryRun
+        ? `Dry run — ${count} scripted responses, no API calls, nothing spent.`
+        : `${exact ? calls : `About ${calls}`} model calls`
+          + `${exact ? '' : ' (the Round Table decides the exact number)'}`
+          + ` across ${who}.`
+          + (hasEditor(season) ? '' : ' No editor, so the episode keeps every beat.');
+    }
+    updateEstimate();
+
+    const keyNote = el('p', { class: 'muted small' });
+    // Shown only when there is no usable key: some dev servers (PyCharm's, for
+    // one) refuse to serve .env, and a pasted key keeps that from being fatal.
+    const keyField = el('div', { class: 'key-fallback', hidden: true });
+
+    function refreshKeyNote() {
+      envStatus().then((status) => {
+        keyNote.textContent = status.message;
+        keyNote.className = status.ok ? 'muted small' : 'error';
+        keyField.hidden = status.ok;
+      });
+    }
+    refreshKeyNote();
+
+    const keyInput = el('input', {
+      type: 'password',
+      placeholder: 'sk-or-v1-…',
+      autocomplete: 'off',
+      value: getKeyOverride() ?? '',
+    });
+    append(keyField, [
+      el('span', { class: 'field-label' }, 'Or paste an OpenRouter key (kept in this browser only)'),
+      el(
+        'form',
+        {
+          class: 'key-row',
+          // A password field outside a form makes Chrome complain; submitting
+          // is not wanted either, so the form exists only to hold the input.
+          onsubmit: (event) => { event.preventDefault(); setKeyOverride(keyInput.value); refreshKeyNote(); },
+        },
+        keyInput,
+        el(
+          'button',
+          {
+            class: 'btn btn-ghost',
+            type: 'button',
+            onclick: () => { setKeyOverride(keyInput.value); refreshKeyNote(); updateEstimate(); },
+          },
+          'Use key',
+        ),
+      ),
+    ]);
+
+    const dialog = el(
+      'div',
+      { class: 'modal-backdrop', onclick: (event) => { if (event.target === dialog) close(); } },
+      el(
+        'div',
+        { class: 'modal card', role: 'dialog', 'aria-modal': 'true' },
+        el('h2', {}, `Day ${day.number} has not been generated`),
+        el(
+          'p',
+          {},
+          'Generating runs the simulation — every player, Molly and the Video Editor is a separate '
+          + 'model call — and the episode starts playing as soon as the first scenes are cut.',
+        ),
+        el(
+          'label',
+          { class: 'field' },
+          el('span', { class: 'field-label' }, 'Beats per phase'),
+          el('input', {
+            type: 'number', min: '1', max: '6', value: String(stepsPerPhase),
+            oninput: (event) => {
+              stepsPerPhase = Math.max(1, Math.min(6, Number(event.target.value) || 1));
+              updateEstimate();
+            },
+          }),
+        ),
+        el(
+          'label',
+          { class: 'checkline' },
+          el('input', {
+            type: 'checkbox',
+            onchange: (event) => { dryRun = event.target.checked; updateEstimate(); },
+          }),
+          el('span', {}, 'Dry run — use a scripted stand-in model instead of calling OpenRouter'),
+        ),
+        estimate,
+        keyNote,
+        keyField,
+        el(
+          'div',
+          { class: 'modal-actions' },
+          el('button', { class: 'btn btn-ghost', onclick: close }, 'Cancel'),
+          el(
+            'button',
+            {
+              class: 'btn btn-ghost',
+              title: 'Generate one phase, then stop',
+              onclick: () => { close(); startGeneration({ dryRun, stepsPerPhase, mode: 'phase' }); },
+            },
+            'One phase',
+          ),
+          el(
+            'button',
+            {
+              class: 'btn btn-primary',
+              onclick: () => { close(); startGeneration({ dryRun, stepsPerPhase, mode: 'run' }); },
+            },
+            'Generate and play',
+          ),
+        ),
+      ),
+    );
+
+    function close() {
+      dialog.remove();
+    }
+    document.body.append(dialog);
+  }
+
+  // ------------------------------------------------------------------ render
+
+  function stageFor(scene) {
+    const phase = phaseById.get(scene?.phaseId) ?? phases[0];
+    if (!scene) return { built: buildScene({ phase, players: season.players }), phase };
+
+    // Only the frogs who were in that room are on camera.
+    const present = new Set(scene.beats.flatMap((beat) => beat.audience ?? []));
+    for (const beat of scene.beats) if (beat.actorId) present.add(beat.actorId);
+    const cast = season.players.filter((player) => present.has(player.id));
+
+    return {
+      built: buildScene({
+        phase,
+        players: cast.length ? cast : season.players,
+        roomId: scene.roomId.startsWith('boat-') ? null : scene.roomId,
+      }),
+      phase,
+    };
+  }
+
+  function renderStage() {
+    const scene = currentScene();
+    const { built, phase } = stageFor(scene);
+    if (!built) return el('div', { class: 'stage-frame' });
+
+    const svg = renderScene(built);
+
+    // Speech bubble over whoever is speaking (1.12), and the face they are
+    // wearing (1.16) — which rides on the bubble when they are also talking.
+    const beat = scene?.beats[state.beat];
+    const actor = beat && built.occupants.find(
+      (occupant) => occupant.id === beat.actorId || (beat.kind === 'host' && occupant.kind === 'host'),
+    );
+    if (actor && (beat.kind === 'say' || beat.kind === 'host')) {
+      svg.append(
+        speechBubble(actor.x, actor.y, {
+          text: beat.text,
+          color: actor.color,
+          to: beat.toId ? nameOf(beat.toId) : null,
+          emotion: beat.emotion,
+        }),
+      );
+    } else if (actor && beat.emotion) {
+      const pop = emotionBubble(actor.x, actor.y, { emotion: beat.emotion, color: actor.color });
+      if (pop) svg.append(pop);
+    }
+
+    return el(
+      'div',
+      { class: 'stage-frame' + (state.playing ? ' is-playing' : '') },
+      svg,
+      el(
+        'div',
+        { class: 'stage-caption' },
+        el('div', { class: 'stage-where' }, built.location.name),
+        el('div', { class: 'stage-time' }, `${phase.time} · ${phase.title}`),
+        scene
+          ? el(
+              'p',
+              { class: 'stage-summary' },
+              el('span', { class: `camera-tag is-${scene.camera}` }, scene.camera),
+              ' ',
+              scene.caption,
+            )
+          : el('p', { class: 'stage-summary' }, phase.summary),
+      ),
+      !state.scenes.length &&
+        el(
+          'div',
+          { class: 'stage-note' },
+          state.generating
+            ? 'Generating — the first scenes will start playing as soon as the editor cuts them.'
+            : 'This day has not been generated yet.',
+        ),
+    );
+  }
+
+  function nameOf(id) {
+    if (id === 'molly') return 'Molly';
+    const player = season.players.find((candidate) => candidate.id === id);
+    return player?.name ?? (player ? `Player ${player.seat}` : 'someone');
+  }
+
+  function renderTransport() {
+    const total = state.scenes.length;
+    const generated = state.status === 'generated';
+
+    return el(
+      'div',
+      { class: 'transport' },
+      el(
+        'button',
+        { class: 'btn btn-ghost', onclick: () => goToScene(state.cursor - 1), disabled: state.cursor === 0 },
+        '⏮',
+      ),
+      el(
+        'button',
+        {
+          class: 'btn btn-primary btn-play',
+          onclick: () => {
+            if (!total && !state.generating) return openGenerateDialog();
+            if (state.playing) { stopPlayback(); render(); } else play();
+          },
+        },
+        state.playing ? '⏸ Pause' : '▶ Play',
+      ),
+      el(
+        'button',
+        {
+          class: 'btn btn-ghost',
+          onclick: () => goToScene(state.cursor + 1),
+          disabled: state.cursor >= total - 1,
+        },
+        '⏭',
+      ),
+
+      state.session && !state.session.finished &&
+        el(
+          'div',
+          { class: 'gen-controls' },
+          el('span', { class: 'muted small' }, 'Generate:'),
+          el('button', { class: 'btn btn-ghost btn-sm', disabled: state.generating, onclick: () => runMode('step') }, 'Step'),
+          el('button', { class: 'btn btn-ghost btn-sm', disabled: state.generating, onclick: () => runMode('phase') }, 'Phase'),
+          el('button', { class: 'btn btn-ghost btn-sm', disabled: state.generating, onclick: () => runMode('run') }, 'To end'),
+          state.generating &&
+            el('button', { class: 'btn btn-ghost btn-sm btn-danger', onclick: stopGeneration }, 'Stop'),
+        ),
+
+      generated && !state.generating &&
+        el('button', { class: 'btn btn-ghost btn-sm', onclick: openGenerateDialog }, 'Regenerate'),
+
+      el(
+        'span',
+        { class: 'transport-position' },
+        state.generating ? el('span', { class: 'pulse' }, 'generating… ') : null,
+        total ? `scene ${state.cursor + 1} / ${total}` : 'no scenes',
+      ),
+    );
+  }
+
+  /**
+   * The drag handle between the log and the stage.
+   *
+   * The move and release listeners go on `document`, not on the handle: the
+   * layout is rebuilt on every beat, so the handle this pointerdown started on
+   * may be gone before the drag ends. Only the width in `state` survives, and
+   * every render re-applies it.
+   */
+  function renderDivider() {
+    return el('div', {
+      class: 'layout-divider' + (state.dragging ? ' is-dragging' : ''),
+      role: 'separator',
+      'aria-orientation': 'vertical',
+      'aria-label': 'Resize the day log',
+      tabindex: '0',
+      title: 'Drag to resize · double-click to reset',
+      onpointerdown: (event) => {
+        event.preventDefault();
+        const startX = event.clientX;
+        const startWidth = state.logWidth;
+        state.dragging = true;
+        document.body.classList.add('is-resizing');
+
+        const onMove = (move) => setLogWidth(startWidth + (move.clientX - startX));
+        const onUp = () => {
+          endDrag();
+          setPref(LOG_WIDTH_PREF, state.logWidth);
+          render();
+        };
+        // Held so teardown can drop them if the view goes away mid-drag.
+        endDrag = () => {
+          document.removeEventListener('pointermove', onMove);
+          document.removeEventListener('pointerup', onUp);
+          document.body.classList.remove('is-resizing');
+          state.dragging = false;
+          endDrag = () => {};
+        };
+        document.addEventListener('pointermove', onMove);
+        document.addEventListener('pointerup', onUp);
+      },
+      ondblclick: () => {
+        setLogWidth(DEFAULT_LOG_WIDTH);
+        setPref(LOG_WIDTH_PREF, state.logWidth);
+      },
+      // Keyboard users get the same control, in 24px steps.
+      onkeydown: (event) => {
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+        event.preventDefault();
+        setLogWidth(state.logWidth + (event.key === 'ArrowRight' ? 24 : -24));
+        setPref(LOG_WIDTH_PREF, state.logWidth);
+      },
+    });
+  }
+
+  /**
+   * Sets the column width without a full re-render: during a drag the CSS
+   * variable is written straight to the layout, so the stage does not rebuild
+   * its SVG on every pointer move.
+   */
+  function setLogWidth(px) {
+    const layout = root.querySelector('.player-layout');
+    const available = layout ? layout.getBoundingClientRect().width : window.innerWidth;
+    // Always leave the stage a usable width, whatever the window.
+    const max = Math.max(MIN_LOG_WIDTH, Math.min(MAX_LOG_WIDTH, available - MIN_STAGE_WIDTH));
+    state.logWidth = Math.round(Math.max(MIN_LOG_WIDTH, Math.min(max, px)));
+    layout?.style.setProperty('--log-w', `${state.logWidth}px`);
+  }
+
+  function renderLogPanel() {
+    if (!state.logOpen) {
+      return el(
+        'aside',
+        { class: 'log-panel is-collapsed' },
+        el('button', { class: 'btn btn-ghost btn-sm', onclick: () => { state.logOpen = true; render(); } }, '›  Log'),
+      );
+    }
+
+    const scene = currentScene();
+    const activeIds = new Set(scene?.logIds ?? []);
+    const activeBeatId = scene?.beats[state.beat]?.id;
+
+    // A row is one line by default and opens for the rest (1.22): the full
+    // speech, and whatever structured payload the entry carries.
+    function renderEntryRow(entry) {
+      const invisible = isInvisible(entry.roomId);
+      const open = state.expanded.has(entry.id);
+      const full = entry.kind === 'say' && entry.toId
+        ? `→ ${nameOf(entry.toId)}: ${entry.text}`
+        : entry.text;
+      const long = full.length > SHORT_TEXT;
+      const expandable = Boolean(entry.detail) || long;
+
+      const classes = [
+        'log-row',
+        `is-${entry.kind}`,
+        invisible && 'is-invisible',
+        long && !open && 'is-clipped',
+        activeIds.has(entry.id) && 'is-in-scene',
+        entry.id === activeBeatId && 'is-current',
+      ].filter(Boolean).join(' ');
+
+      const who = entry.actorName ?? (entry.actorId ? nameOf(entry.actorId) : null);
+
+      return el(
+        'div',
+        {
+          class: classes,
+          dataset: { entry: entry.id },
+          onclick: () => {
+            if (expandable) {
+              if (open) state.expanded.delete(entry.id);
+              else state.expanded.add(entry.id);
+            }
+            // Jump the player to the scene this line belongs to.
+            const index = state.scenes.findIndex((candidate) => candidate.logIds.includes(entry.id));
+            if (index >= 0) {
+              const beat = state.scenes[index].beats.findIndex((b) => b.id === entry.id);
+              goToScene(index, Math.max(0, beat));
+            } else {
+              render();
+            }
+          },
+        },
+        el(
+          'div',
+          { class: 'log-head' },
+          el('span', { class: 'log-time' }, entry.time ?? ''),
+          invisible ? el('span', { class: 'log-room' }, INVISIBLE_ROOMS[entry.roomId]) : null,
+          who ? el('span', { class: 'log-who', style: colorFor(entry.actorId) }, who) : null,
+          entry.emotion ? el('span', { class: 'log-emotion' }, entry.emotion) : null,
+          expandable ? el('span', { class: 'log-more' }, open ? '−' : '+') : null,
+        ),
+        el('div', { class: 'log-text' }, long && !open ? `${full.slice(0, SHORT_TEXT).trimEnd()}…` : full),
+        open && entry.detail
+          ? el('div', { class: 'log-detail' }, detailBoxes(entry.detail))
+          : null,
+      );
+    }
+
+    // Collapsing runs of call-log rows was tried and dropped: a call sits
+    // immediately before the beat it produced, so 88 of 103 runs in a dry run
+    // are a single row and grouping saves almost nothing. The checkbox above
+    // is what keeps the debug channel out of the way.
+    const rows = state.entries
+      .filter((entry) => state.showInvisible || !isInvisible(entry.roomId))
+      .map(renderEntryRow);
+
+    const list = el('div', { class: 'log-list' }, rows);
+
+    // Jump the log to whatever is on screen now (1.11). Deliberately not a
+    // smooth scroll: the list is rebuilt on every render, so it starts at the
+    // top and an animated scroll would replay the whole day on each beat.
+    queueMicrotask(() => {
+      const current = list.querySelector('.log-row.is-current') ?? list.querySelector('.log-row.is-in-scene');
+      if (!current) return;
+      const listBox = list.getBoundingClientRect();
+      const rowBox = current.getBoundingClientRect();
+      list.scrollTop += rowBox.top - listBox.top - (listBox.height - rowBox.height) / 2;
+    });
+
+    return el(
+      'aside',
+      { class: 'log-panel' },
+      el(
+        'header',
+        { class: 'log-head-bar' },
+        el('strong', {}, 'Day log'),
+        el(
+          'label',
+          { class: 'checkline small' },
+          el('input', {
+            type: 'checkbox',
+            checked: state.showInvisible,
+            onchange: (event) => { state.showInvisible = event.target.checked; render(); },
+          }),
+          el('span', {}, 'Hidden rooms'),
+        ),
+        el('button', { class: 'btn btn-ghost btn-sm', onclick: () => { state.logOpen = false; render(); } }, '‹'),
+      ),
+      state.entries.length ? list : el('p', { class: 'muted small' }, 'Nothing logged yet.'),
+    );
+  }
+
+  function colorFor(actorId) {
+    if (actorId === 'molly') return 'color:#f2f6f4';
+    const player = season.players.find((candidate) => candidate.id === actorId);
+    return player ? `color:${player.color}` : '';
+  }
+
+  function render() {
+    mount(
+      root,
+      el(
+        'div',
+        {},
+        el(
+          'div',
+          { class: 'page-head' },
+          el(
+            'div',
+            {},
+            el('h1', {}, `Day ${day.number}`),
+            el(
+              'p',
+              { class: 'muted' },
+              `${season.name} · ${season.players.length} players · `,
+              el(
+                'span',
+                { class: `pill ${state.status === 'generated' ? 'pill-ok' : 'pill-warn'}` },
+                state.status === 'generated' ? 'Generated' : state.generating ? 'Generating' : 'Not generated',
+              ),
+            ),
+          ),
+          el('a', { class: 'btn btn-ghost', href: `#/seasons/${season.id}` }, 'Back to season'),
+        ),
+
+        state.error &&
+          el('div', { class: 'card error-card' }, el('strong', {}, 'Generation failed. '), state.error.message),
+
+        el(
+          'div',
+          {
+            class: 'player-layout' + (state.logOpen ? '' : ' is-log-collapsed'),
+            // The width lives in state and is re-applied on every render, because
+            // the whole layout is rebuilt on each beat.
+            style: `--log-w:${state.logWidth}px`,
+          },
+          renderLogPanel(),
+          state.logOpen ? renderDivider() : null,
+          el('div', { class: 'stage' }, renderStage(), renderTransport(), renderTimeline()),
+        ),
+      ),
+    );
+  }
+
+  function renderTimeline() {
+    const scene = currentScene();
+    const activePhase = scene?.phaseId ?? null;
+    const cutPhases = new Set(state.scenes.map((item) => item.phaseId));
+
+    return el(
+      'ol',
+      { class: 'timeline' },
+      phases.map((phase) =>
+        el(
+          'li',
+          {
+            class: 'timeline-step'
+              + (phase.id === activePhase ? ' is-current' : '')
+              + (cutPhases.has(phase.id) ? ' is-cut' : ''),
+            title: `${phase.time} — ${phase.title}`,
+            onclick: () => {
+              const index = state.scenes.findIndex((candidate) => candidate.phaseId === phase.id);
+              if (index >= 0) goToScene(index);
+            },
+          },
+          el('span', { class: 'timeline-time' }, phase.time),
+          el('span', { class: 'timeline-title' }, phase.title),
+        ),
+      ),
+    );
+  }
+
+  render();
+  return root;
+}

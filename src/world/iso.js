@@ -1,0 +1,440 @@
+// Isometric wireframe primitives. Everything the simulation draws is vector,
+// stroke-first, and built here from tile coordinates (PROJECT.md milestone 1.4).
+
+import { normalizeEmotion } from '../emotions.js';
+
+export const SVG_NS = 'http://www.w3.org/2000/svg';
+
+// Half-width and half-height of one floor tile, plus the screen height of one
+// unit of elevation. A 2:1 ratio gives the standard isometric look.
+export const TILE_HALF_W = 26;
+export const TILE_HALF_H = 13;
+export const UNIT_Z = 20;
+
+/** Headroom a two-line speech bubble needs above a frog, in screen units. */
+export const BUBBLE_HEADROOM = 58 + 2 * 24 + 2 * 13;
+
+/** SVG element helper — createElement does not work in the SVG namespace. */
+export function s(tag, props = {}, ...children) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (value === null || value === undefined || value === false) continue;
+    node.setAttribute(key, String(value));
+  }
+  for (const child of children.flat(Infinity)) {
+    if (child === null || child === undefined || child === false) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
+/** Tile space -> screen space. `z` is elevation in tile-height units. */
+export function project(x, y, z = 0) {
+  return {
+    sx: (x - y) * TILE_HALF_W,
+    sy: (x + y) * TILE_HALF_H - z * UNIT_Z,
+  };
+}
+
+function pt(x, y, z = 0) {
+  const { sx, sy } = project(x, y, z);
+  return `${sx.toFixed(1)},${sy.toFixed(1)}`;
+}
+
+/**
+ * Depth key for painter's-algorithm sorting. Higher draws later (in front).
+ * Anything sharing a tile is separated by its elevation.
+ */
+export function depth(x, y, z = 0) {
+  return x + y + z * 0.01;
+}
+
+/** The floor: a wireframe grid with an outlined edge. */
+export function floor(w, h, ground = 'stone') {
+  const lines = [];
+  for (let x = 0; x <= w; x += 1) {
+    lines.push(s('line', { class: 'iso-grid', x1: project(x, 0).sx, y1: project(x, 0).sy, x2: project(x, h).sx, y2: project(x, h).sy }));
+  }
+  for (let y = 0; y <= h; y += 1) {
+    lines.push(s('line', { class: 'iso-grid', x1: project(0, y).sx, y1: project(0, y).sy, x2: project(w, y).sx, y2: project(w, y).sy }));
+  }
+
+  const edge = s('polygon', {
+    class: `iso-floor is-${ground}`,
+    points: [pt(0, 0), pt(w, 0), pt(w, h), pt(0, h)].join(' '),
+  });
+
+  return s('g', { class: 'iso-ground' }, edge, ...lines, ...groundTexture(w, h, ground));
+}
+
+/** A little character per ground type, drawn inside the floor outline. */
+function groundTexture(w, h, ground) {
+  if (ground === 'water') {
+    // Ripples running along the tile grid.
+    return Array.from({ length: Math.floor(h) }, (_, i) => {
+      const y = i + 0.5;
+      const x0 = 0.6 + ((i * 1.7) % 2);
+      return s('path', {
+        class: 'iso-ripple',
+        d: `M ${pt(x0, y)} L ${pt(x0 + 1.6, y)} M ${pt(x0 + 2.8, y)} L ${pt(x0 + 4.1, y)}`
+          + ` M ${pt(Math.min(w - 1.4, x0 + 5.6), y)} L ${pt(Math.min(w - 0.2, x0 + 6.8), y)}`,
+      });
+    });
+  }
+  if (ground === 'grass') {
+    const blades = [];
+    for (let i = 0; i < 34; i += 1) {
+      // Deterministic scatter: the same field every render.
+      const x = ((i * 5.13) % (w - 1)) + 0.5;
+      const y = ((i * 3.41) % (h - 1)) + 0.5;
+      const { sx, sy } = project(x, y);
+      blades.push(s('path', { class: 'iso-blade', d: `M ${sx.toFixed(1)},${sy.toFixed(1)} l -3,-7 m 3,7 l 3,-7` }));
+    }
+    return blades;
+  }
+  return [];
+}
+
+/** A rectangular block: top face plus the two faces the camera can see. */
+export function box(x, y, w, h, height, color) {
+  const x0 = x - w / 2;
+  const y0 = y - h / 2;
+  const x1 = x + w / 2;
+  const y1 = y + h / 2;
+  const stroke = color ? { stroke: color } : {};
+
+  return s(
+    'g',
+    { class: 'iso-solid', ...stroke },
+    s('polygon', { class: 'iso-face is-left', points: [pt(x0, y1, height), pt(x1, y1, height), pt(x1, y1), pt(x0, y1)].join(' ') }),
+    s('polygon', { class: 'iso-face is-right', points: [pt(x1, y0, height), pt(x1, y1, height), pt(x1, y1), pt(x1, y0)].join(' ') }),
+    s('polygon', { class: 'iso-face is-top', points: [pt(x0, y0, height), pt(x1, y0, height), pt(x1, y1, height), pt(x0, y1, height)].join(' ') }),
+  );
+}
+
+/** A cylinder: the Round Table, and anything else round with a height. */
+export function disc(x, y, r, height, color) {
+  const top = project(x, y, height);
+  const base = project(x, y, 0);
+  const rx = r * TILE_HALF_W;
+  const ry = r * TILE_HALF_H;
+  const stroke = color ? { stroke: color } : {};
+
+  return s(
+    'g',
+    { class: 'iso-solid', ...stroke },
+    s('path', {
+      class: 'iso-face is-left',
+      d: `M ${(top.sx - rx).toFixed(1)},${top.sy.toFixed(1)}`
+        + ` A ${rx.toFixed(1)},${ry.toFixed(1)} 0 0 0 ${(top.sx + rx).toFixed(1)},${top.sy.toFixed(1)}`
+        + ` L ${(base.sx + rx).toFixed(1)},${base.sy.toFixed(1)}`
+        + ` A ${rx.toFixed(1)},${ry.toFixed(1)} 0 0 1 ${(base.sx - rx).toFixed(1)},${base.sy.toFixed(1)} Z`,
+    }),
+    s('ellipse', { class: 'iso-face is-top', cx: top.sx.toFixed(1), cy: top.sy.toFixed(1), rx: rx.toFixed(1), ry: ry.toFixed(1) }),
+  );
+}
+
+/** A thin upright: pillars, torch posts, jetty piles. */
+export function post(x, y, height = 2.2) {
+  const base = project(x, y);
+  const top = project(x, y, height);
+  return s(
+    'g',
+    { class: 'iso-solid' },
+    s('line', { class: 'iso-edge', x1: base.sx, y1: base.sy, x2: top.sx, y2: top.sy }),
+    s('ellipse', { class: 'iso-face is-top', cx: top.sx.toFixed(1), cy: top.sy.toFixed(1), rx: 7, ry: 3.5 }),
+  );
+}
+
+/** A doorway marker on the floor — the exit door at the Pond, among others. */
+export function door(x, y, w = 1.8, h = 0.35) {
+  return s('polygon', {
+    class: 'iso-door',
+    points: [pt(x - w / 2, y - h / 2), pt(x + w / 2, y - h / 2), pt(x + w / 2, y + h / 2), pt(x - w / 2, y + h / 2)].join(' '),
+  });
+}
+
+/** Reeds at the water's edge. */
+export function reed(x, y) {
+  const { sx, sy } = project(x, y);
+  return s('path', {
+    class: 'iso-reed',
+    d: `M ${sx},${sy} l -4,-22 m 4,22 l 1,-27 m -1,27 l 6,-19`,
+  });
+}
+
+/** A fire: concentric arcs, no fill, still reads as flame in wireframe. */
+export function fire(x, y) {
+  const { sx, sy } = project(x, y);
+  return s(
+    'g',
+    { class: 'iso-fire' },
+    s('path', { d: `M ${sx - 9},${sy} q 9,-22 18,0 q -9,8 -18,0 Z` }),
+    s('path', { d: `M ${sx - 4},${sy - 2} q 4,-12 8,0 q -4,5 -8,0 Z` }),
+  );
+}
+
+/** A rowing boat, seen from the same angle as everything else. */
+export function boat(x, y, w = 4.6, h = 1.9) {
+  const x0 = x - w / 2;
+  const x1 = x + w / 2;
+  const y0 = y - h / 2;
+  const y1 = y + h / 2;
+  const lip = 0.42;
+
+  return s(
+    'g',
+    { class: 'iso-boat' },
+    s('polygon', {
+      class: 'iso-hull',
+      points: [pt(x0, y), pt(x + w * 0.1, y0), pt(x1, y), pt(x + w * 0.1, y1)].join(' '),
+    }),
+    s('polygon', {
+      class: 'iso-gunwale',
+      points: [pt(x0, y, lip), pt(x + w * 0.1, y0, lip), pt(x1, y, lip), pt(x + w * 0.1, y1, lip)].join(' '),
+    }),
+    s('line', { class: 'iso-edge', x1: project(x0, y).sx, y1: project(x0, y).sy, x2: project(x0, y, lip).sx, y2: project(x0, y, lip).sy }),
+    s('line', { class: 'iso-edge', x1: project(x1, y).sx, y1: project(x1, y).sy, x2: project(x1, y, lip).sx, y2: project(x1, y, lip).sy }),
+  );
+}
+
+/** A supply crate. */
+export function crate(x, y) {
+  return box(x, y, 1.1, 1.1, 0.9);
+}
+
+/**
+ * One frog. Every frog is drawn from exactly the same path data — the shape can
+ * never hint at who is a Toad — and is told apart only by `color` and `label`.
+ */
+export function frog(x, y, { color, dimmed = false, host = false } = {}) {
+  const { sx, sy } = project(x, y);
+  // Sized against the tile, so a frog stays about a tile wide whatever the
+  // room. Molly is a touch bigger than the players.
+  const scale = (host ? 1.62 : 1.45) * (TILE_HALF_W / 26);
+  const cls = ['iso-frog', dimmed && 'is-dimmed', host && 'is-host'].filter(Boolean).join(' ');
+
+  const body = s(
+    'g',
+    { class: 'iso-frog-body' },
+    // Haunches and feet.
+    s('path', { d: 'M -13,-4 q -5,4 -3,8 M 13,-4 q 5,4 3,8' }),
+    s('path', { d: 'M -16,4 l -5,2 m 5,-2 l -4,4 M 16,4 l 5,2 m -5,-2 l 4,4' }),
+    // Body.
+    s('ellipse', { cx: 0, cy: -8, rx: 13, ry: 9 }),
+    // Head.
+    s('path', { d: 'M -10,-15 q 10,-9 20,0 q -10,5 -20,0 Z' }),
+    // Eyes — same on every frog.
+    s('circle', { cx: -5.4, cy: -17.4, r: 3.1 }),
+    s('circle', { cx: 5.4, cy: -17.4, r: 3.1 }),
+    s('circle', { class: 'iso-frog-pupil', cx: -5.4, cy: -17.4, r: 1 }),
+    s('circle', { class: 'iso-frog-pupil', cx: 5.4, cy: -17.4, r: 1 }),
+  );
+
+  return s(
+    'g',
+    { class: cls, transform: `translate(${sx.toFixed(1)}, ${sy.toFixed(1)})`, stroke: color, fill: 'none' },
+    s(
+      'g',
+      { transform: `scale(${scale.toFixed(3)})` },
+      s('ellipse', { class: 'iso-shadow', cx: 0, cy: 2, rx: 15, ry: 7 }),
+      body,
+    ),
+  );
+}
+
+// --------------------------------------------------------------- emotions
+
+/** The radius the faces below are drawn against; every other size scales to it. */
+export const EMOTION_BUBBLE_R = 20;
+/**
+ * The face that rides on a speech bubble when a frog talks and emotes at once.
+ * Barely smaller than the standalone one: at r=14 the strokes collapsed into a
+ * blob next to 18px bubble text.
+ */
+export const EMOTION_BADGE_R = 19;
+
+/**
+ * The face for one emotion, in the design radius above. Strokes only — the
+ * whole world is wireframe and an emoji glyph would sit outside the language.
+ *
+ * Every id in `EMOTIONS` must appear here; `tests/index.html` asserts it, and
+ * that each face is drawn differently.
+ */
+function faceShapes(emotion) {
+  const dot = (cx, cy, r = 1.8) => s('circle', { class: 'iso-emotion-pupil', cx, cy, r });
+  const line = (d) => s('path', { d });
+
+  switch (emotion) {
+    case 'happy':
+      return [line('M -9,-6 q 3,-4 6,0'), line('M 3,-6 q 3,-4 6,0'), line('M -8,2 q 8,9 16,0')];
+    case 'sad':
+      return [dot(-5, -5), dot(5, -5), line('M -10,-11 l 6,3'), line('M 10,-11 l -6,3'),
+        line('M -7,9 q 7,-7 14,0')];
+    case 'surprised':
+      return [s('circle', { cx: -5, cy: -5, r: 3.2 }), s('circle', { cx: 5, cy: -5, r: 3.2 }),
+        s('circle', { cx: 0, cy: 6, r: 3.4 })];
+    case 'smiling':
+      return [dot(-5, -5), dot(5, -5), line('M -6,3 q 6,5 12,0')];
+    case 'angry':
+      return [dot(-5, -4), dot(5, -4), line('M -11,-11 l 7,4'), line('M 11,-11 l -7,4'),
+        line('M -8,9 q 8,-8 16,0')];
+    case 'confused':
+      return [dot(-5, -5), line('M 2,-5 l 7,0'), line('M -7,5 q 3.5,-4 7,0 q 3.5,4 7,0'),
+        line('M 8,-14 q 5,-3 5,1 q 0,3 -3,4')];
+    case 'suspicious':
+      return [line('M -10,-5 l 9,0'), line('M 1,-5 l 9,0'), dot(-5, -4, 1.4), dot(5, -4, 1.4),
+        line('M 1,-11 q 4,-4 9,-1'), line('M -5,7 l 10,0')];
+    case 'thoughtful':
+      return [dot(-5, -6, 1.7), dot(5, -6, 1.7), line('M -4,7 l 8,-2'),
+        s('circle', { cx: 11, cy: 9, r: 1.4 }), s('circle', { cx: 14, cy: 12.5, r: 1 })];
+    case 'amused':
+      return [line('M -9,-6 q 3,-4 6,0'), dot(5, -5), line('M -6,3 q 8,6 13,-2')];
+    case 'nervous':
+      return [dot(-5, -5, 1.5), dot(5, -5, 1.5), line('M -7,7 q 3,-3 6,0 q 3,3 6,0'),
+        line('M 12,-8 q 3.5,4.5 0,6.5 q -3.5,-2 0,-6.5')];
+    case 'relieved':
+      return [line('M -9,-5 q 3,4 6,0'), line('M 3,-5 q 3,4 6,0'), line('M -6,4 q 6,4 12,0'),
+        line('M 11,2 q 4,1 6,-1')];
+    case 'smug':
+      return [line('M -10,-4 q 4.5,-3 9,0'), line('M 1,-4 q 4.5,-3 9,0'), dot(-5, -4, 1.2),
+        dot(5, -4, 1.2), line('M -5,5 q 6,5 11,-3'), line('M -11,-11 q 5,-3 9,-1')];
+    default:
+      return [];
+  }
+}
+
+/**
+ * One emotion as a round bubble, drawn at the local origin. Returns null for
+ * anything that is not a known emotion, so a bad model answer draws nothing
+ * rather than an empty box.
+ */
+export function emotionFace(emotion, { color, r = EMOTION_BUBBLE_R, tail = false } = {}) {
+  const id = normalizeEmotion(emotion);
+  if (!id) return null;
+  const scale = r / EMOTION_BUBBLE_R;
+
+  return s(
+    'g',
+    { class: `iso-emotion is-${id}`, stroke: color, fill: 'none', 'data-emotion': id },
+    s('circle', { class: 'iso-emotion-box', cx: 0, cy: 0, r }),
+    // An open V rather than a filled triangle: a solid tail would need to hide
+    // the circle's stroke behind it, and nothing else here is filled.
+    tail ? s('path', { class: 'iso-emotion-tail', d: `M ${-0.3 * r},${0.85 * r} l ${0.1 * r},${0.55 * r} l ${0.4 * r},${-0.4 * r}` }) : null,
+    s('g', { class: 'iso-emotion-face', transform: `scale(${scale.toFixed(3)})` }, faceShapes(id)),
+  );
+}
+
+/**
+ * An emotion popping up over a frog's head (PROJECT.md 1.16), for a beat where
+ * nobody is speaking. Sits inside the headroom a speech bubble already reserves.
+ */
+export function emotionBubble(x, y, { emotion, color } = {}) {
+  const face = emotionFace(emotion, { color, tail: true });
+  if (!face) return null;
+  const { sx, sy } = project(x, y);
+  // Two nested groups on purpose: a CSS `transform` animation overrides an SVG
+  // `transform` attribute on the same element, which would snap the bubble to
+  // the origin. The outer group positions, the inner one animates.
+  return s(
+    'g',
+    { transform: `translate(${sx.toFixed(1)}, ${(sy - 78).toFixed(1)})` },
+    s('g', { class: 'iso-emotion-pop' }, face),
+  );
+}
+
+/**
+ * A speech bubble above a frog (PROJECT.md 1.12). Wraps to a fixed width and
+ * grows downward from a fixed top edge, so a long line never leaves the frame.
+ *
+ * `emotion` rides on the box's bottom-left corner rather than stacking above
+ * it: a second bubble overhead would need headroom the viewBox does not have.
+ */
+export const BUBBLE_MAX_LINES = 2;
+
+export function speechBubble(x, y, { text, color, to = null, maxChars = 34, emotion = null } = {}) {
+  const { sx, sy } = project(x, y);
+  const lines = wrap(to ? `→ ${to}: ${text}` : text, maxChars);
+  // Tuned to the 18px bubble text in styles.css — change both together.
+  const lineHeight = 24;
+  const padX = 17;
+  const padY = 13;
+  const width = Math.max(140, Math.min(maxChars, longest(lines)) * 11.1 + padX * 2);
+  const height = lines.length * lineHeight + padY * 2;
+  // Sit clear of the frog's head, which reaches about 55px above the anchor.
+  const top = sy - 58 - height;
+
+  return s(
+    'g',
+    { class: 'iso-bubble', transform: `translate(${sx.toFixed(1)}, 0)` },
+    s('path', {
+      class: 'iso-bubble-box',
+      stroke: color,
+      d: `M ${-width / 2},${top} h ${width} a 7,7 0 0 1 7,7 v ${height - 14}`
+        + ` a 7,7 0 0 1 -7,7 h ${-(width / 2 - 8)} l -8,11 l -3,-11 h ${-(width / 2 - 3)}`
+        + ` a 7,7 0 0 1 -7,-7 v ${-(height - 14)} a 7,7 0 0 1 7,-7 z`,
+    }),
+    ...lines.map((line, index) =>
+      s(
+        'text',
+        {
+          class: 'iso-bubble-text',
+          x: 0,
+          y: (top + padY + 17 + index * lineHeight).toFixed(1),
+          'text-anchor': 'middle',
+        },
+        line,
+      ),
+    ),
+    (() => {
+      const face = emotionFace(emotion, { color, r: EMOTION_BADGE_R });
+      if (!face) return null;
+      return s(
+        'g',
+        { transform: `translate(${(-width / 2).toFixed(1)}, ${(top + height - 6).toFixed(1)})` },
+        s('g', { class: 'iso-emotion-pop' }, face),
+      );
+    })(),
+  );
+}
+
+function longest(lines) {
+  return lines.reduce((max, line) => Math.max(max, line.length), 0);
+}
+
+function wrap(text, maxChars) {
+  const words = String(text ?? '').split(/\s+/).filter(Boolean);
+  const lines = [];
+  let line = '';
+  for (const word of words) {
+    if (!line.length) line = word;
+    else if (line.length + word.length + 1 <= maxChars) line += ` ${word}`;
+    else { lines.push(line); line = word; }
+  }
+  if (line) lines.push(line);
+  if (lines.length > BUBBLE_MAX_LINES) {
+    lines.length = BUBBLE_MAX_LINES;
+    lines[BUBBLE_MAX_LINES - 1] = `${lines[BUBBLE_MAX_LINES - 1].slice(0, maxChars - 1)}…`;
+  }
+  return lines;
+}
+
+/**
+ * A frog's name tag. Drawn separately from the frog so every tag can sit in a
+ * layer above every body — otherwise a frog in front hides the name behind it.
+ */
+export function frogLabel(x, y, { color, label, host = false } = {}) {
+  const { sx, sy } = project(x, y);
+  const scale = (host ? 1.62 : 1.45) * (TILE_HALF_W / 26);
+  return s(
+    'text',
+    {
+      class: 'iso-label',
+      x: sx.toFixed(1),
+      y: (sy + 12 * scale + 16).toFixed(1),
+      'text-anchor': 'middle',
+      fill: color,
+    },
+    label,
+  );
+}

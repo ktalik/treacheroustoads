@@ -1,0 +1,11 @@
+.env
+
+# PyCharm project settings, except the shared run configuration.
+.idea/*
+!.idea/runConfigurations/
+
+# Crash artefacts from the Git Bash shell.
+bash.exe.stackdump
+
+# Per-machine Claude Code settings; .claude/settings.json is the shared one.
+.claude/settings.local.json

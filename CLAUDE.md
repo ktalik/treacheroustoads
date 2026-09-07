@@ -1,0 +1,297 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project state
+
+Milestone 1 progress — `PROJECT.md` carries `[DONE]` / `[PARTIAL]` markers, and is the source of truth. **Its numbering has shifted before** (a new point 5 was inserted after this table was first written), so re-read the list rather than trusting remembered numbers.
+
+| Point | Status |
+|---|---|
+| 1, 2, 3, 4, 6, 7, 8, 9 | `[DONE]` — dashboard, config, generation, world, concurrency, editor, OpenRouter, the loop |
+| 11, 12, 13, 14, 16, 18, 19, 20, 21, 22, 23 | `[DONE]` |
+| 10 | `[PARTIAL]` — step/batch/continuous done; files and resume not |
+| 5, 15, 17 | not started |
+
+The game now plays end to end: Molly picks Toads on day 1, the Round Table votes from day
+2, the Toads take someone each night, and a season ends when one side wins.
+
+A new day carries `status: 'pending'` and no scenes until it is generated.
+
+Not a git repo. Do not assume `git` history exists.
+
+## Commands
+
+No build step, no package manager, no dependencies. ES modules need a real origin, so `file://` will not work — serve the directory:
+
+```sh
+py -m http.server 8777 --bind 127.0.0.1     # `python` is the Windows Store stub here; use `py`
+```
+
+There is a PyCharm run configuration for exactly this — **Serve TreacherousToads (8777)**
+in `.idea/runConfigurations/` — so the server can be started from the toolbar. It runs
+`http.server` as a module against the project's interpreter, with the project root as the
+working directory.
+
+**Do not serve this from PyCharm's built-in server.** It refuses to serve dotfiles, so
+`.env` returns 404 and generation fails with "No OpenRouter API key" even when the key is
+there. `py -m http.server` serves it. The generate dialog now names the URL it tried and
+the status it got, and offers a paste-in key as a fallback.
+
+- App: <http://127.0.0.1:8777/index.html>
+- Tests: four pages, all self-checking — `tests/index.html` (store, schedule, world, prompts, env),
+  `tests/sim.html` (the simulation loop), `tests/ui.html` (the day player end to end), `tests/game.html` (two full days of game rules).
+  See `tests/README.md`. **They never call OpenRouter** — they inject `fakeModel`, so running
+  them is free. Green means pass; the `<title>` becomes `PASS` or `FAIL (n)`.
+
+There is no Node in this environment. To check a change without a browser window, render headlessly and read the DOM:
+
+```sh
+CHROME="/c/Program Files (x86)/Google/Chrome/Application/chrome.exe"
+"$CHROME" --headless=new --disable-gpu --user-data-dir=/tmp/tt-profile \
+  --enable-logging=stderr --log-level=0 --virtual-time-budget=15000 \
+  --dump-dom "http://127.0.0.1:8777/tests/"
+```
+
+Uncaught JS errors show up on stderr as `INFO:CONSOLE` lines — grep for those; a silently empty `#app` almost always means a module failed to parse.
+
+**Chrome caches the test page across runs in the same `--user-data-dir`.** If the check count does not move after you add a check, you are reading a stale render: use a fresh profile directory or append `?v=$RANDOM`.
+
+To run a single check, comment out the others in `tests/index.html`; the checks are plain sequential statements, not a framework.
+
+### Writing files from Bash
+
+Heredocs in this environment collapse `\\` to `\`, which silently corrupts regex literals and escaped strings in JS. Use the Write/Edit tools for any file containing a double backslash. Single `\uXXXX` escapes survive intact.
+
+## Workflow
+
+`PROJECT.md` is the source of truth, written and owned by Konrad. Claude implements the entire project.
+
+Work proceeds **milestone by milestone**. For each unit of work:
+1. Read the relevant milestone points in `PROJECT.md`.
+2. Plan a detailed iteration covering one or more milestone points — group points by size so an iteration fits comfortably in context.
+3. Implement that iteration.
+
+Do not invent milestones or scope. If the spec is ambiguous, state the assumption and proceed; if two readings produce materially different systems, ask.
+
+## Domain model
+
+The game (a Mafia/Traitors variant) is what the code simulates, so the domain vocabulary is load-bearing throughout:
+
+- **Frogs** — faithful players. Win by staying faithful and never appearing deceptive.
+- **Toads** — deceptive players. Chosen by the host from the Frogs on the evening of day 1 (2 or 3 of them). Win by surviving while passing as Frogs.
+- **Molly, The Keeper of The Pond** — the host. Molly's rulings are final (notably, she corrects a departing player who misstates their role).
+- **The Castle** — main location. **The Pond** — site of the Round Table. **The Chimney Room** — evening gathering.
+- **The Pond Shield** — optional item won in a competition; blocks one Toads Meeting removal. Its holder may keep it secret, so it is hidden state.
+
+### The day as the core structure
+
+A **season** contains **days**; one **episode** covers one full day. The day schedule in `PROJECT.md` is a fixed sequence of phases (Breakfast → Molly greeting → Morning chats → Competition → Afternoon → Round Table → Evening → Toads Meeting), and it is the backbone of both the simulation and the playback timeline. It lives in `src/schedule.js` as data — `phasesForDay(n)` is the single source of truth, used by both the player and (eventually) generation. Add phase behaviour there, not inline in a view.
+
+**Molly does not attend every phase.** `host: false` on a phase keeps her off the stage and
+out of the room's audience. She hosts the greeting, the competition and the Round Table;
+the morning chats, the evening and the Toads Meeting happen without her — she greets the
+players and then leaves them alone until the competition.
+
+Two phases carry the game's state transitions:
+- **Round Table (4:00pm)** — open nomination (players self-select speaking order, silence is allowed, Molly may cut off off-topic discussion or call time at 5:00pm), then a secret written vote revealed in order. Plurality leaves; role revealed at the exit door.
+- **Toads Meeting (7:00pm)** — Toads-only; their sealed decision is revealed at the *next* morning's breakfast, not immediately.
+
+Day 1 is special: arrival by boats of five (chat opportunity), no breakfast, Molly's introduction, and Toads selected that evening.
+
+### Players are configured as models, not characters
+
+A player is **an OpenRouter model in a numbered seat** — that is all season configuration collects. Players **choose their own names during the first day**, so `player.name` is `null` until the game sets it, and every view must fall back to `Player {seat}`. Do not reintroduce a name field in configuration or seed placeholder names. Two seats may share the same model; that is a legitimate matchup, not a validation error.
+
+## Architecture
+
+Dependency-free vanilla ES modules — the spec asks for HTML+JS playable locally, and nothing so far has needed more.
+
+Views are **functions returning a DOM node**, not components. `src/app.js` mounts one at a time and fires a `view:teardown` event on the outgoing node; any view holding a timer or interval must listen for it (see `views/day.js`, which would otherwise keep playing after navigation).
+
+| File | Responsibility |
+|---|---|
+| `src/app.js` | Route table, mount/teardown, breadcrumbs |
+| `src/router.js` | Hash routing, `:param` capture |
+| `src/store.js` | Season CRUD + validation, `localStorage` persistence |
+| `src/openrouter.js` | Model catalogue: fetch, 24h cache, offline fallback |
+| `src/llm.js` | OpenRouter chat completions — every LLM call goes here |
+| `src/env.js` | Reads `.env` at runtime; `openRouterKey()` returns null for a placeholder |
+| `src/schedule.js` | The day's phases, each naming a location (see above) |
+| `src/emotions.js` | The twelve emotions, and the one place a model's answer is validated |
+| `src/world/palette.js` | The fixed per-seat player colours |
+| `src/world/locations.js` | Rooms, props, and where occupants stand — pure coordinates |
+| `src/world/iso.js` | Isometric projection and the wireframe primitives |
+| `src/world/stage.js` | `buildScene` (data) + `renderScene` (SVG) |
+| `src/views/*.js` | One file per route |
+| `src/components/modelPicker.js` | Searchable model combobox |
+| `src/components/markdown.js` | The Markdown subset the prompts use, rendered to DOM |
+| `src/components/detail.js` | A log entry's payload as one box per property |
+| `src/defaults.js` | The model line-up a new season starts with |
+
+### Fitting the window
+
+**The owner's real viewport is about 1536 x 718 CSS px** — a 1920x1080 screen at 1.25 device
+pixel ratio, minus Chrome's chrome. Headless screenshots at 1920x1080 are misleading; check
+against ~718px of height, or drive the real browser.
+
+The day player is a **fixed-height app, not a scrolling document**: `body` is a flex column,
+`body:has(.player-page)` sets `height: 100dvh; overflow: hidden`, and the layout hands the
+remaining space to the scene. Three things this depends on:
+
+- `.player-layout` must be `align-items: stretch` on this page — the base rule uses `start`,
+  which lets the stage column size to its content and overflow the row.
+- Every ancestor of the scene needs `min-height: 0`, or a grid `1fr` row refuses to shrink.
+- The caption is absolutely positioned over the scene's empty bottom-left corner, and the
+  log list scrolls inside its own panel.
+
+Dialogs cap at `calc(100dvh - 2rem)` with sticky actions, so the buttons stay reachable.
+
+**Layout sizes must not be in `rem`.** With the type scale at 156%, `18rem` is 450px — the
+log column swallowed the stage. Widths and max-heights are in px or vw; only text is in rem.
+
+**The log column is draggable.** `.layout-divider` sits between the two grid columns and
+writes `--log-w` on `.player-layout`; the width lives in view state and is re-applied on
+every render, because the whole layout is rebuilt on each beat. The pointermove/pointerup
+listeners go on `document`, not the handle — the handle the drag started on is gone by the
+next beat. The width persists through `getPref`/`setPref` in `store.js` (key
+`treacheroustoads.prefs.v1`), which is kept apart from season data.
+
+### Layout and type scale
+
+The shell spans the **full viewport width** (`.app` has no max-width) — season cards flow
+into an auto-fill grid, and the player's log column is `clamp(18rem, 24vw, 30rem)` so it
+grows with the window without swallowing the stage.
+
+`html { font-size: 156% }` is the single type-scale knob: everything in the UI is sized in
+`rem`, so changing that one value rescales the whole interface. **In-scene SVG text is the
+exception** — `.iso-label`, `.iso-room-label` and `.iso-bubble-text` are in SVG user units
+and are scaled by hand. If you change `.iso-bubble-text`, update the geometry constants in
+`speechBubble()` (`lineHeight`, `padX`, `padY`, the per-character width) in the same edit,
+or the text will overflow its box.
+
+### The isometric world
+
+All simulation graphics are stroke-first SVG built from tile coordinates. `project(x, y, z)` is a 2:1 isometric projection; `depth(x, y)` gives the painter's-algorithm sort key (bigger = nearer the camera).
+
+Three rules learned by looking at the output — break them and the stage stops reading:
+
+- **A frog is about 2.5 tiles wide once projected.** Anchor spacing below that overlaps. Rows use `gapX >= 2.6`; rings need enough radius that the arc step clears it.
+- **Depth sorts whole objects.** A frog whose `x + y` is below a big prop's gets painted over by it, so the cast has to stand *in front of* the long table, not level with it.
+- **Rings leave a gap at the top** (`{ gapTop: true }`) because that is where Molly stands and where the tall props sit.
+
+Names are drawn in a single `.iso-labels` layer above every body — per-frog labels get hidden by whoever stands in front.
+
+Every frog is generated from identical path data and differs only by stroke colour: the silhouette must never hint at who is a Toad. `tests/index.html` asserts this.
+
+### Emotions
+
+`src/emotions.js` holds the twelve ids; `iso.js` draws a stroke face for each. Adding an id
+without adding a face is a test failure, not a blank bubble. Three things to keep in mind:
+
+- **An emotion is an action *and* a modifier.** `emote` is a beat where the face is the
+  move; `emotion` is also a field on `talk`/`move`/`do_nothing`, and Molly's turn carries
+  one too. Both end as `emotion` on the log entry, which `formatForPrompt` renders as
+  `Hazel [suspicious]: "…"` — other players read faces, they are not just decoration.
+- **The badge rides on the speech bubble, it never stacks above it.** Stacking needs about
+  48px more than `BUBBLE_HEADROOM` reserves, and raising that zooms every scene out.
+  Standalone the bubble sits at `sy - 78` with r=20, inside the headroom that already exists.
+- **A CSS `transform` animation overrides an SVG `transform` attribute on the same
+  element.** The pop is therefore two nested groups: outer positions, inner animates. Put
+  them on one element and the bubble snaps to the origin.
+
+### LLM access
+
+`src/llm.js` is the only place that calls a model. It reads the key through `src/env.js`, which fetches `.env` from the served root — no build step, so the key is readable by anything that can reach the dev server. `.env` is gitignored; `.env.example` is the template. `openRouterKey()` returns `null` for a missing file or an unfilled placeholder — treat that as "ask the user to fill in `.env`", never as a retryable error.
+
+**Generation calls models for real**, and every call spends the user's money — do not run one to "check it works" without asking. See **Spending money** below: `fakeModel` answers every schema, and the UI exposes it as "dry run".
+
+**Persistence** is `localStorage` under `treacheroustoads.state.v1`, reached only through `store.js` — a future backend swap should be a one-file change. `openrouter.js` caches the catalogue separately under `treacheroustoads.models.v1`.
+
+**Default models** (`src/defaults.js`) pre-fill the configuration screen once the catalogue
+loads. They are resolved by id against the live list — a retired model leaves its slot empty
+and is named in the status line, never silently substituted — and only empty slots are
+touched, so a user's pick is never overwritten. Avoid `:batch` ids there; they run through
+the batch API and are useless for an interactive run.
+
+**The OpenRouter catalogue** comes from the public `GET https://openrouter.ai/api/v1/models` (no API key needed — ~430 models). The hardcoded list in `openrouter.js` is an offline fallback only; it goes stale, so never treat it as the catalogue.
+
+### Simulation
+
+`src/sim/` runs a day. `runDay()` in `engine.js` is an **async generator**: the UI pulls
+from it, which is what makes "step / phase / run to end" one code path and lets playback
+start on the first cut scenes while generation continues.
+
+- **Every log entry stores its own `audience`, captured when appended.** A player's
+  personal log is the entries they were present for. People move, so presence cannot be
+  recomputed later — never try to derive it from current occupancy.
+- **Invisible rooms** (`mollys-mind`, `editing-room`, `call-log`) are ordinary entries with
+  an empty audience, filtered at the edges. Molly's planning, the editor's decisions and
+  every LLM call live there.
+- **Rooms run concurrently; players inside a room run in turn**, so each hears the one
+  before while the boats genuinely overlap.
+- Prompts are Markdown in `prompts/`, filled with `{{placeholder}}`. `fill()` throws on a
+  missing key — a silently empty prompt section is worse than a crash.
+
+### Game rules
+
+`src/sim/rules.js` holds the decisions (toad count, tallying, the Pond Shield, win
+conditions) and `src/sim/ceremonies.js` the three moments that change who is playing:
+
+- **Day 1 has no vote** (point 23). Molly touches 2 or 3 shoulders at the Round Table; the
+  roles land in `mollys-mind`, which no player can read.
+- **From day 2** the Round Table takes secret ballots (written to `mollys-mind`), reads
+  them out in order as room speech, and removes the plurality. The departing player may
+  lie about their role at the exit door; Molly's correction is final.
+- **The Toads Meeting** is Toads-only and seals a name that Molly opens at the next
+  greeting.
+
+### The Video Editor is optional
+
+**A new season starts with no editor** — the checkbox on the configuration screen is off
+by default, so the episode keeps every beat unless the user opts in. Switching it on
+applies the default model at that moment, since `applyDefaults` skipped the slot while it
+was off.
+
+`hasEditor(season)` in `rules.js` is the single check — a season with `editor.enabled ===
+false`, or no model, has none. A season created before the flag existed has no `enabled`
+field and counts as **on**, so old seasons keep working.
+
+With no editor, `passthroughScenes()` in `engine.js` becomes the cut: every visible beat
+reaches the episode, in order, grouped into shots by room. The grouping matters — a scene
+names the one room the player stages, so a phase spanning the hall and the quiet corner,
+or several boats, has to become several shots or the camera shows the wrong place.
+Invisible rooms stay out either way, and no editor model is called, which saves one call
+per phase.
+
+Two rules that bite if forgotten:
+
+- **`alive` must be recomputed every phase.** Both the vote and the night remove people
+  mid-day; a day-level snapshot puts them back in the room.
+- **Validate every model answer against the living cast.** A vote for a hallucinated or
+  dead id falls back to a random legal choice — a bad answer must never stall the day or
+  remove someone who is not in the game.
+
+### Spending money
+
+`src/llm.js` is the only path to a live model, and the owner's real key is in `.env`
+(or pasted into the browser, which wins over `.env` when set).
+**Never run a non-dry-run generation to check something works.** `src/sim/fakeModel.js`
+answers every schema; the UI exposes it as "dry run", and all three test suites use it.
+The generate dialog shows the estimated call count before the user agrees.
+
+### Still to build
+
+- **The Pond Shield is never awarded.** The rule works and is tested, but no competition
+  hands one out — that arrives with point 17's item actions.
+- **Competitions are still conversation**, not tasks with objects to pick up and use.
+- **Point 10's persistence**: logs and episode to files, resume from disk on restart,
+  replacing `localStorage`.
+- Points 5 (copy a season config), 15 (locations as vector structures referenced in logs),
+  17 (competition item actions).
+- **Ceremonies have no faces.** The vote, the exit statement and the Toads' decision are
+  the most charged moments of the day and none of them carries an emotion — each would
+  need its own schema field (see `.claude/iterations/05-faces-and-shorter-logs.md`).
+
+Keep event generation and scene presentation separate: an episode is "day events" *plus*
+"how they are presented on camera."
