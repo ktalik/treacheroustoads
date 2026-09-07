@@ -1,14 +1,83 @@
 <!doctype html><meta charset="utf-8"><body><pre id="out">running…</pre><script type="module">
 import { createLog, personalLog, visibleLog, getNotes, NOTES_LIMIT, isInvisible, hostLog, editorLog,
   formatForPrompt, seedItems, itemsIn, carriedBy } from '../src/sim/logs.js';
-import { createAgents } from '../src/sim/agents.js';
+import { createAgents, actionSchema, SCHEMA_FOR_PURPOSE } from '../src/sim/agents.js';
 import { runDay, roomsForPhase, applyAction, toScenes } from '../src/sim/engine.js';
 import { EMOTIONS } from '../src/emotions.js';
 import { fakeModel, resetFakeModel } from '../src/sim/fakeModel.js';
 import { colorForSeat } from '../src/world/palette.js';
+import { chat, schemaViolations } from '../src/llm.js';
+import { createSession } from '../src/sim/session.js';
+import { setKeyOverride } from '../src/env.js';
 
 const out = [];
-const say = (s) => out.push(s);
+// Written through on every line: a suite that stalls still shows how far it got.
+const say = (s) => { out.push(s); document.getElementById('out').textContent = out.join('\n'); };
+
+// Two schemas to check answers against: one all-required-strings, one where
+// null is a legitimate answer.
+const INTRO_SCHEMA = {
+  name: 'player_introduction',
+  schema: {
+    type: 'object',
+    required: ['name', 'profession', 'speech'],
+    properties: {
+      name: { type: 'string' }, profession: { type: 'string' }, speech: { type: 'string' },
+    },
+  },
+};
+const NULLABLE_SCHEMA = {
+  name: 'nullable',
+  schema: {
+    type: 'object',
+    required: ['speech', 'emotion'],
+    properties: { speech: { type: ['string', 'null'] }, emotion: { type: ['string', 'null'] } },
+  },
+};
+
+function freshSeason() {
+  return {
+    id: 's2', name: 'Stub', molly: { modelId: 'stub/model' }, editor: { enabled: false, modelId: null },
+    players: Array.from({ length: 5 }, (_, i) => ({
+      id: 'q' + i, seat: i + 1, name: null, color: colorForSeat(i + 1), modelId: 'stub/model',
+    })),
+  };
+}
+
+/**
+ * Runs `body` with OpenRouter answering `payload` (or never answering, with
+ * `hang`). Only the completions endpoint is stubbed — the prompts still have to
+ * be fetched for real, which is half of what these checks are exercising.
+ */
+async function withStubbedOpenRouter(payload, body, { hang = false } = {}) {
+  const realFetch = window.fetch;
+  setKeyOverride('sk-or-v1-stub-key-not-a-real-one');
+  window.fetch = (input, init) => {
+    const url = typeof input === 'string' ? input : input.url;
+    if (!url.includes('openrouter.ai/api/v1/chat/completions')) return realFetch(input, init);
+    // A hanging request still has to honour its signal, the way fetch does —
+    // that is exactly the mechanism the timeout relies on.
+    if (hang) {
+      return new Promise((_, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(new DOMException('The user aborted a request.', 'AbortError'));
+        }, { once: true });
+      });
+    }
+    return Promise.resolve(new Response(JSON.stringify(payload), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    }));
+  };
+  try {
+    const value = await body();
+    return { rejected: false, value };
+  } catch (error) {
+    return { rejected: true, error };
+  } finally {
+    window.fetch = realFetch;
+    setKeyOverride('');
+  }
+}
 
 const season = {
   id: 's1', name: 'Sim', molly: { modelId: 'fake/molly' }, editor: { modelId: 'fake/editor' },
@@ -277,6 +346,96 @@ check("Molly's competition plan was written with her log in hand", (() => {
 check('8 phases ran', phases === 8);
 check('boats only on day 1', roomsForPhase({ rooms: 'boats' }, season.players).length === 2
   && roomsForPhase({ location: 'the-pond' }, season.players).length === 1);
+
+// --- a day must fail loudly, never silently stop (the "stuck on generating…" bug) ---
+
+// A schema is a request, not a promise: a provider that ignores `strict` can
+// answer with JSON that is missing fields the code goes on to read.
+check('a missing required field is caught',
+  schemaViolations({ name: 'Reed', profession: 'sculler' }, INTRO_SCHEMA).join() === 'speech');
+check('a null in a non-nullable field is caught',
+  schemaViolations({ name: null, profession: 'x', speech: 'hi' }, INTRO_SCHEMA).join() === 'name');
+check('a nullable field is allowed to be null',
+  schemaViolations({ speech: null, emotion: null }, NULLABLE_SCHEMA).length === 0);
+check('a complete answer passes',
+  schemaViolations({ name: 'Reed', profession: 'sculler', speech: 'hi' }, INTRO_SCHEMA).length === 0);
+
+// The guard and the schemas have to agree, or a legitimate answer gets rejected
+// as malformed. Every answer the scripted model gives is checked against the
+// schema it was asked for — including the item action shape, where `item` is
+// null for every action that does not handle anything.
+check('the scripted model never violates a schema it was asked for', (() => {
+  const answered = log.entries.filter((e) => e.roomId === 'call-log' && e.detail?.data);
+  const checked = answered
+    .map((e) => {
+      // A turn's schema depends on whether that phase offered anything to
+      // handle, which is exactly what the presence of `item` reflects.
+      const schema = e.detail.purpose === 'turn'
+        ? actionSchema({ items: 'item' in e.detail.data })
+        : SCHEMA_FOR_PURPOSE[e.detail.purpose];
+      return schema ? schemaViolations(e.detail.data, schema) : null;
+    })
+    .filter(Boolean);
+  return checked.length > 20 && checked.every((missing) => missing.length === 0);
+})());
+check('an item action with nothing to handle still passes',
+  schemaViolations(
+    { action: 'talk', speech: 'hello', to: null, target_room: null, item: null, emotion: null, notes: null },
+    actionSchema({ items: true }),
+  ).length === 0);
+
+// Every shape of bad answer must reject rather than resolve with a null.
+const badAnswers = [
+  ['a 200 carrying an error object', { error: { code: 502, message: 'upstream died' } }],
+  ['an empty message', { choices: [{ message: { content: '' }, finish_reason: 'length' }] }],
+  ['a structured answer that is not an object', { choices: [{ message: { content: '"just a string"' } }] }],
+  ['a structured answer missing a field', { choices: [{ message: { content: '{"name":"Reed"}' } }] }],
+];
+for (const [label, payload] of badAnswers) {
+  const settled = await withStubbedOpenRouter(payload, () => chat({
+    model: 'stub/model', messages: [{ role: 'user', content: 'x' }], schema: INTRO_SCHEMA,
+  }));
+  check(`chat() rejects ${label}`, settled.rejected);
+}
+
+// A provider that never answers must not stop the day for ever.
+{
+  const settled = await withStubbedOpenRouter(null, () => chat({
+    model: 'stub/model', messages: [{ role: 'user', content: 'x' }], timeoutMs: 60,
+  }), { hang: true });
+  check('chat() times out instead of hanging', settled.rejected && settled.error.name === 'TimeoutError');
+}
+
+// The view throwing must not take generation down with it. Before this, a
+// render() that threw escaped the pump, so the view never cleared its
+// "generating…" flag and the screen froze mid-day with no error at all.
+{
+  const s = createSession({
+    season: freshSeason(), day: { number: 1 }, dryRun: true, stepsPerPhase: 1,
+    onEvent: () => { throw new TypeError('the view is broken'); },
+  });
+  let rejected = false;
+  await s.run().catch(() => { rejected = true; });
+  check('a view that throws never rejects the session', !rejected);
+  check('a view that throws still lets the day finish', s.finished);
+}
+
+// A failed call writes the row that explains itself; that row has to arrive.
+{
+  const seen = [];
+  const s = createSession({
+    season: freshSeason(), day: { number: 1 }, dryRun: false, stepsPerPhase: 1,
+    onEvent: (e) => seen.push(e),
+  });
+  await withStubbedOpenRouter({ error: { code: 502, message: 'upstream died' } }, () => s.run());
+  const failedRow = seen.find((e) => e.type === 'entry' && e.entry.roomId === 'call-log'
+    && String(e.entry.text).includes('FAILED'));
+  check('the failing call reaches the log', Boolean(failedRow));
+  check('the failure names the cause', Boolean(failedRow) && failedRow.entry.text.includes('upstream died'));
+  check('the session reports the error', Boolean(s.error) && s.finished);
+  check('every entry handed to the view carries text',
+    seen.filter((e) => e.type === 'entry').every((e) => typeof e.entry.text === 'string'));
+}
 
 const failures = out.filter((l) => l.startsWith('FAIL')).length;
 say('');

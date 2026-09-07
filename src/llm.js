@@ -8,6 +8,17 @@ import { openRouterKey, envStatus } from './env.js';
 
 const CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions';
 
+/**
+ * How long one completion may take before we give up on it.
+ *
+ * A non-streaming OpenRouter request holds the connection open for as long as
+ * the upstream provider takes, and a queued or wedged provider simply never
+ * answers. Without a deadline the whole day stops on that one call with no
+ * error and no way to tell a slow model from a dead one, so every request
+ * carries one.
+ */
+export const CALL_TIMEOUT_MS = 180_000;
+
 export class MissingKeyError extends Error {
   /** `detail` explains which URL was tried and what came back, so the message
    *  is something the user can act on rather than a dead end. */
@@ -25,6 +36,53 @@ export class OpenRouterError extends Error {
   }
 }
 
+/** A call that ran out of time. Distinct from an abort, which the user asked for. */
+export class TimeoutError extends Error {
+  constructor(model, ms) {
+    super(`${model} did not answer within ${Math.round(ms / 1000)}s — the provider never responded.`);
+    this.name = 'TimeoutError';
+  }
+}
+
+/**
+ * A model answered, but not with anything usable. Carries what came back so the
+ * call log can show it: "the model said nothing" is a diagnosis, not a mystery.
+ */
+export class EmptyResponseError extends Error {
+  constructor(model, reason) {
+    super(`${model} returned no usable content (${reason}).`);
+    this.name = 'EmptyResponseError';
+  }
+}
+
+/**
+ * Checks a parsed answer against the schema we asked for.
+ *
+ * A JSON schema is a request, not a guarantee: `strict` is honoured by the
+ * provider, not by OpenRouter, so a model can answer with well-formed JSON that
+ * is missing half the contract. Every caller then reads `undefined` off it and
+ * puts that into a log entry, and the crash surfaces in the log renderer, a
+ * long way from the model that caused it. Checking here keeps the blame where
+ * it belongs — and the required-field list is already sitting in the schema.
+ *
+ * Only presence and non-null-ness are checked, and only for fields the schema
+ * declares as a plain string. A field typed `['string', 'null']` is allowed to
+ * be null: that is the schema saying "nothing" is a legitimate answer.
+ *
+ * @returns {string[]} the offending field names, empty when the answer is fine.
+ */
+export function schemaViolations(data, schema) {
+  const body = schema?.schema ?? schema;
+  const required = body?.required;
+  if (!Array.isArray(required)) return [];
+  return required.filter((field) => {
+    const declared = body.properties?.[field]?.type;
+    const nullable = Array.isArray(declared) ? declared.includes('null') : declared === 'null';
+    if (!Object.hasOwn(data, field)) return true;
+    return !nullable && (data[field] === null || data[field] === undefined);
+  });
+}
+
 /**
  * One chat completion.
  *
@@ -34,9 +92,12 @@ export class OpenRouterError extends Error {
  * @param {?object} options.schema    JSON schema for a structured response
  * @param {number}  [options.temperature]
  * @param {?AbortSignal} [options.signal]
+ * @param {number}  [options.timeoutMs]
  * @returns {Promise<{text: string, data: ?object, usage: ?object}>}
  */
-export async function chat({ model, messages, schema = null, temperature = 0.9, signal = null }) {
+export async function chat({
+  model, messages, schema = null, temperature = 0.9, signal = null, timeoutMs = CALL_TIMEOUT_MS,
+}) {
   const key = await openRouterKey();
   if (!key) throw new MissingKeyError((await envStatus()).message);
 
@@ -49,31 +110,75 @@ export async function chat({ model, messages, schema = null, temperature = 0.9, 
     };
   }
 
-  const response = await fetch(CHAT_URL, {
-    method: 'POST',
-    signal,
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${key}`,
-      // OpenRouter attributes traffic with these; both are optional.
-      'X-Title': 'TreacherousToads',
-    },
-    body: JSON.stringify(body),
-  });
+  // The caller's signal (the Stop button) and our own deadline both have to be
+  // able to cut the request, and we must be able to tell them apart afterwards:
+  // an abort is the user's decision, a timeout is a fault worth reporting.
+  const deadline = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; deadline.abort(); }, timeoutMs);
+  const onAbort = () => deadline.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
 
-  if (!response.ok) {
-    throw new OpenRouterError(response.status, (await response.text()).slice(0, 400));
+  let response;
+  try {
+    response = await fetch(CHAT_URL, {
+      method: 'POST',
+      signal: deadline.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${key}`,
+        // OpenRouter attributes traffic with these; both are optional.
+        'X-Title': 'TreacherousToads',
+      },
+      body: JSON.stringify(body),
+    });
+
+    if (!response.ok) {
+      throw new OpenRouterError(response.status, (await response.text()).slice(0, 400));
+    }
+  } catch (err) {
+    if (timedOut && err.name === 'AbortError') throw new TimeoutError(model, timeoutMs);
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
   }
 
   const payload = await response.json();
-  const text = payload.choices?.[0]?.message?.content ?? '';
+
+  // OpenRouter answers 200 with an `error` object when the upstream provider
+  // fails mid-request. Reading `choices` off that yields "" and a silent null
+  // answer downstream, so it is caught here where the cause is still legible.
+  if (payload.error) {
+    throw new OpenRouterError(payload.error.code ?? 200, payload.error.message ?? JSON.stringify(payload.error));
+  }
+
+  const choice = payload.choices?.[0];
+  const text = choice?.message?.content ?? '';
 
   let data = null;
-  if (schema && text) {
+  if (schema) {
+    if (!text.trim()) {
+      // A reasoning model that spent its whole budget thinking, or a refusal,
+      // leaves content empty. `finish_reason` usually says which.
+      throw new EmptyResponseError(model, choice?.finish_reason
+        ? `finish_reason: ${choice.finish_reason}`
+        : 'the response carried no message content');
+    }
     try {
       data = JSON.parse(text);
     } catch (err) {
       throw new Error(`Model ${model} returned invalid JSON for a structured request: ${err.message}`);
+    }
+    if (data === null || typeof data !== 'object' || Array.isArray(data)) {
+      throw new EmptyResponseError(model, `the structured answer was ${Array.isArray(data) ? 'an array' : typeof data}, not an object`);
+    }
+    const missing = schemaViolations(data, schema);
+    if (missing.length) {
+      throw new EmptyResponseError(
+        model,
+        `the answer had no ${missing.join(' or ')} — it said ${text.trim().slice(0, 160)}`,
+      );
     }
   }
 

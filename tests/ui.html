@@ -2,7 +2,7 @@
 <link rel="stylesheet" href="../assets/styles.css">
 <body><pre id="out">running…</pre><div id="host"></div><div id="host2"></div><div id="host3"></div><div id="host4"></div>
 <script type="module">
-import { createSeason, getSeason, getDay } from '../src/store.js';
+import { createSeason, getSeason, getDay, saveDayProgress } from '../src/store.js';
 import { dayView } from '../src/views/day.js';
 import { seasonFormView } from '../src/views/seasonForm.js';
 
@@ -172,7 +172,36 @@ if (divider) {
     capped <= Math.max(220, Math.min(900, settled.getBoundingClientRect().width - 360)));
 }
 
-// 11. Stop after one phase, then carry on where it stopped (1.10).
+// 11. One bad log line must cost one bad log line.
+// A log row built from a model answer that was missing a field used to throw
+// here on every frame, which froze the whole player mid-day with no error
+// anywhere. One bad line must cost one bad line.
+{
+  const stored = getDay(season.id, 1);
+  saveDayProgress(season.id, 1, {
+    log: {
+      ...stored.log,
+      entries: [...stored.log.entries, {
+        id: 'e-broken', kind: 'say', roomId: 'castle-hall', actorId: null, actorName: 'Ghost',
+        toId: null, emotion: null, text: undefined, detail: null, time: '08:00', audience: [],
+      }],
+    },
+  });
+  const brokenHost = document.createElement('div');
+  document.body.append(brokenHost);
+  let threw = null;
+  try {
+    brokenHost.append(dayView({ params: { seasonId: season.id, dayNumber: '1' }, rerender() {} }));
+  } catch (err) {
+    threw = err;
+  }
+  check('a log entry with no text does not break the player', !threw);
+  check('the broken row still renders',
+    !threw && Boolean(brokenHost.querySelector('[data-entry="e-broken"]')));
+  brokenHost.remove();
+}
+
+// 12. Stop after one phase, then carry on where it stopped (1.10).
 const paused = createSeason({
   name: 'Paused', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
   editor: { modelId: 'fake/editor', modelName: 'Fake Editor' },
@@ -234,7 +263,7 @@ check('the finished day covers every phase', (() => {
 check('the cast kept the names they chose before the pause',
   getSeason(paused.id).players.every((p) => p.name));
 
-// 12. Copying a configuration (1.5) opens the form with the line-up in place.
+// 13. Copying a configuration (1.5) opens the form with the line-up in place.
 const copyForm = document.getElementById('host4');
 copyForm.append(seasonFormView({ params: { seasonId: paused.id } }));
 await sleep(30);

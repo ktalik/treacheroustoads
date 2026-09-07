@@ -218,6 +218,24 @@ function itemActionBlock({ loose, carrying }) {
   ].join('\n');
 }
 
+/**
+ * The schema each kind of call asks for, keyed by the `purpose` its call-log row
+ * carries. `llm.js` checks every answer against the schema's own `required`
+ * list, so this is the contract between the two — exported so a test can hold
+ * real answers against it. A turn is absent because its schema depends on
+ * whether the phase offered items; use `actionSchema()`.
+ */
+export const SCHEMA_FOR_PURPOSE = {
+  introduction: INTRODUCTION_SCHEMA,
+  host: HOST_TURN_SCHEMA,
+  'competition plan': COMPETITION_SCHEMA,
+  cut: EPISODE_SCHEMA,
+  vote: VOTE_SCHEMA,
+  'choose toads': CHOOSE_TOADS_SCHEMA,
+  'exit statement': EXIT_SCHEMA,
+  'toads decision': TOADS_DECISION_SCHEMA,
+};
+
 const ROLE_BRIEFS = {
   Frog:
     '  You are faithful. You win by staying faithful and by never giving anyone reason to\n'

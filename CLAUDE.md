@@ -226,6 +226,42 @@ without adding a face is a test failure, not a blank bubble. Three things to kee
 
 **Generation calls models for real**, and every call spends the user's money — do not run one to "check it works" without asking. See **Spending money** below: `fakeModel` answers every schema, and the UI exposes it as "dry run".
 
+**A real run fails in ways a dry run never does**, and each one used to look like
+the day quietly stopping. The rule now is that a day must always fail *loudly*:
+
+- **Every request carries a deadline** (`CALL_TIMEOUT_MS`, 180s). A non-streaming
+  OpenRouter call holds the connection for as long as the provider takes, and a
+  queued one simply never answers — without a deadline the whole day waits for
+  ever with the UI still saying "generating…". The caller's abort signal and the
+  deadline are kept distinct: an abort is the user pressing Stop, a timeout is a
+  fault worth reporting.
+- **OpenRouter answers 200 with an `error` object** when the upstream provider
+  fails mid-request. Reading `choices` off that yields `""`, so `chat()` checks
+  for it explicitly.
+- **A JSON schema is a request, not a guarantee.** `strict` is honoured by the
+  provider, not by OpenRouter, so a model can return well-formed JSON missing
+  half the contract. `schemaViolations()` checks the parsed answer against the
+  `required` list that is already in the schema — which is why the check lives
+  in `llm.js` and covers every call site for free. A field typed
+  `['string', 'null']` is allowed to be null; a plain `string` is not.
+- **Never let an entry with a non-string `text` reach the log.** It renders
+  once, then throws in `renderEntryRow` on *every* subsequent frame — and that
+  crash is what actually froze the player, a long way from the model that caused
+  it. The renderer is now defensive as well, so one bad line costs one bad line.
+- **The view must not be able to stop generation.** `createSession` calls
+  `onEvent` through a guard: a `render()` that throws used to escape the pump, so
+  the caller's `await` rejected and the view never ran the line that clears its
+  "generating…" flag. A broken presentation is a bug to fix, not a reason to lose
+  the day.
+- **A failing call writes its own explanation** — the `FAILED` row in the call
+  log — and then throws, which skips the engine's next drain. The session flushes
+  whatever the log holds but has not yet shown, or the day stops exactly one line
+  short of its own reason.
+
+While a call is outstanding, `session.inFlight` names the model and when it
+started, and the transport line counts the seconds. "generating…" on its own is
+the same word for a day that is working and a day that is wedged.
+
 **Persistence** is two stores and they are not alternatives, both reached only through
 `store.js`. `localStorage` under `treacheroustoads.state.v1` is always written, so the app
 works the moment it loads and the tests need no picker. A **folder on disk** is opt-in

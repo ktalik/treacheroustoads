@@ -91,9 +91,27 @@ export function createSession({
     : { scenes: [], phaseIndex: 0 };
 
   const controller = new AbortController();
-  const callModel = dryRun
-    ? fakeModel
-    : ({ model, messages, schema }) => chat({ model, messages, schema, signal: controller.signal });
+
+  /**
+   * The call we are waiting on, or null.
+   *
+   * A call is only written to the log once it comes back, so while one is in
+   * flight the day looks identical to a day that has stopped. Holding the model
+   * and the start time here lets the view say which model it is waiting on and
+   * for how long — the difference between "slow" and "wedged" is visible.
+   */
+  let inFlight = null;
+
+  async function callModel({ model, messages, schema }) {
+    inFlight = { model, startedAt: Date.now() };
+    try {
+      return await (dryRun
+        ? fakeModel({ model, messages, schema })
+        : chat({ model, messages, schema, signal: controller.signal }));
+    } finally {
+      inFlight = null;
+    }
+  }
 
   const agents = createAgents({ season, log, callModel });
   const iterator = runDay({
@@ -105,6 +123,43 @@ export function createSession({
   let finished = false;
   let failure = null;
   let running = null;
+  /** Entry ids already handed to the view, so a failure can flush the rest. */
+  const seen = new Set();
+
+  /**
+   * Hands one event to the view without letting the view take generation down
+   * with it.
+   *
+   * The listener is a `render()`, and a render that throws used to escape the
+   * pump entirely: the caller's `await` rejected, so the view never ran the
+   * line that clears its "generating…" flag, and the screen froze mid-day with
+   * no error anywhere. A broken presentation is a bug to fix, not a reason to
+   * lose the day — so it is reported and the run carries on.
+   */
+  function emit(event) {
+    if (event.type === 'entry') seen.add(event.entry.id);
+    try {
+      onEvent?.(event);
+    } catch (err) {
+      console.error('[session] the view threw while handling', event.type, err);
+      return err;
+    }
+    return null;
+  }
+
+  /**
+   * Forwards anything the day wrote but never got to yield.
+   *
+   * A call that fails writes its own explanation first — the FAILED row in the
+   * call log, naming the model and the error — and then throws, which skips the
+   * engine's next drain. Without this the day stops exactly one line short of
+   * its own reason, and the last thing on screen is the previous call.
+   */
+  function flushUnseen() {
+    for (const entry of log.entries) {
+      if (!seen.has(entry.id)) emit({ type: 'entry', entry });
+    }
+  }
 
   async function pump(until) {
     if (finished || running) return;
@@ -113,14 +168,15 @@ export function createSession({
         for (;;) {
           const { value, done } = await iterator.next();
           if (done) { finished = true; break; }
-          onEvent?.(value);
+          emit(value);
           if (value.type === 'done') { finished = true; break; }
           if (until(value)) break;
         }
       } catch (err) {
+        flushUnseen();
         if (err.name !== 'AbortError') {
           failure = err;
-          onEvent?.({ type: 'error', error: err });
+          emit({ type: 'error', error: err });
         }
         finished = true;
       } finally {
@@ -140,6 +196,8 @@ export function createSession({
     get finished() { return finished; },
     get error() { return failure; },
     get busy() { return running !== null; },
+    /** `{model, startedAt}` while a model is being waited on, else null. */
+    get inFlight() { return inFlight; },
 
     /** Advance to the next batch of entries. */
     step: () => pump((event) => event.type === 'entry'),
