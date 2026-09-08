@@ -583,6 +583,46 @@ for (const [label, payload] of badAnswers) {
     seen.filter((e) => e.type === 'entry').every((e) => typeof e.entry.text === 'string'));
 }
 
+// A resumed run that stops must flush only what *it* wrote. The flush forwards
+// every entry the view has not been handed; on a resume the log already holds
+// the whole day up to the checkpoint and none of it has been handed over, so a
+// failure re-emitted the day from the top — the arrival by boats turning up
+// again underneath the competition that had just been generated.
+{
+  resetFakeModel();
+  const s = freshSeason();
+  const d = { number: 1, status: 'pending', scenes: [] };
+  const scenes = [];
+  const marks = [];
+  const first = createSession({
+    season: s, day: d, dryRun: true, actionsPerPhase: 8,
+    onEvent: (e) => {
+      if (e.type === 'scenes') scenes.push(...e.scenes);
+      if (e.type === 'checkpoint' && e.scope !== 'action') marks.push(e.checkpoint);
+    },
+  });
+  // Day 1: arrival, Molly's introduction, morning chats — so the resume lands
+  // on the competition, exactly where this was reported.
+  await first.phase(); await first.phase(); await first.phase();
+  d.checkpoint = marks[marks.length - 1];
+  d.log = {
+    entries: [...first.log.entries], notes: first.log.notes, occupancy: first.log.occupancy,
+    items: first.log.items, step: first.log.step, nextId: first.log.nextId,
+  };
+  const already = new Set(d.log.entries.map((entry) => entry.id));
+
+  const handed = [];
+  const resumed = createSession({
+    season: s, day: d, dryRun: false, actionsPerPhase: 8, resume: true, scenes,
+    onEvent: (e) => { if (e.type === 'entry') handed.push(e.entry.id); },
+  });
+  await withStubbedOpenRouter({ error: { code: 502, message: 'upstream died' } }, () => resumed.run());
+  check('a resume starts at the checkpoint’s phase', d.checkpoint.phaseIndex === 3);
+  check('a failed resume re-emits nothing the day already held',
+    handed.length > 0 && handed.every((id) => !already.has(id)));
+  check('a failed resume hands over each entry once', handed.length === new Set(handed).size);
+}
+
 const failures = out.filter((l) => l.startsWith('FAIL')).length;
 say('');
 say(failures ? `${failures} FAILED` : 'all sim checks passed');

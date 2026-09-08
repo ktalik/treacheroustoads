@@ -167,8 +167,18 @@ export function createSession({
   let finished = false;
   let failure = null;
   let running = null;
-  /** Entry ids already handed to the view, so a failure can flush the rest. */
-  const seen = new Set();
+  /**
+   * Entry ids already handed to the view, so a failure can flush the rest.
+   *
+   * **Seeded with whatever the rewind restored.** A resumed run starts with the
+   * whole day so far already in `log.entries` and already on the view's record,
+   * and none of it has passed through `emit`. Starting this set empty made
+   * `flushUnseen` treat the entire day as unflushed, so the first failure — or
+   * the user pressing Stop — appended a second copy of everything from the
+   * arrival by boats onwards, after the phase that had just been generated.
+   * This is the same guard the engine keeps as `emitted`.
+   */
+  const seen = new Set(log.entries.map((entry) => entry.id));
 
   /**
    * Hands one event to the view without letting the view take generation down
