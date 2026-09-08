@@ -663,14 +663,19 @@ export function applyAction({
       const fixture = room.objects?.find((object) => object.id === action.item) ?? null;
       const target = item && (item.holderId === player.id || item.roomId === room.id) ? item : fixture;
       if (!target) return fumble(`${name} looks for something to work with, and finds nothing.`);
-      const purpose = (action.speech ?? '').trim();
+      // The speech is its own entry, exactly as it is for `pick_up` and
+      // `put_down`. Folded into the act's text it was a `kind: 'act'` beat, and
+      // the player only bubbles `say` and `host` — so a whole speech went out
+      // as a caption, held for the minimum beat because `beatWordDurations`
+      // reads it as silent.
       const entry = append(log, {
         ...base,
         kind: 'act',
         objectIds: [target.id],
-        text: purpose ? `${name} works with ${target.name}: ${purpose}` : `${name} works with ${target.name}.`,
+        text: `${name} works with ${target.name}.`,
       });
       if (item === target) revealShield({ log, season, phase, room, player, item, names });
+      alsoSay({ log, base, action, canTalk });
       return entry;
     }
 

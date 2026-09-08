@@ -366,7 +366,9 @@ const handling = (() => {
   run({ action: 'pick_up', item: 'item-1' });
   const afterPickUp = probe.items['item-1'].holderId;
   run({ action: 'use', item: 'item-1', speech: 'round the far post' });
+  const used = probe.entries.slice(-2);
   run({ action: 'use', item: 'grounds-crate' });
+  const usedSilently = probe.entries.at(-1);
   run({ action: 'put_down', item: 'item-1' });
   // Copied, not referenced: the probe picks it up again a few lines below.
   const afterPutDown = { ...probe.items['item-1'] };
@@ -375,14 +377,21 @@ const handling = (() => {
   run({ action: 'pick_up', item: 'item-1', speech: 'Got it — pass me the end.' });
   const spoken = probe.entries.at(-1);
   run({ action: 'pick_up', item: 'item-1' }, { allowItems: false });
-  return { probe, afterPickUp, afterPutDown, spoken, texts: texts() };
+  return { probe, afterPickUp, afterPutDown, spoken, used, usedSilently, texts: texts() };
 })();
 
 check('picking up puts the item in the player’s hands', handling.afterPickUp === 'hx');
 check('using what you carry says what you were trying to do',
-  handling.texts.some((t) => /works with the long rope: round the far post/.test(t)));
-check('a fixture of the room can be used too',
-  handling.texts.some((t) => /works with the equipment crate/.test(t)));
+  handling.used[0].kind === 'act'
+  && /works with the long rope\.$/.test(handling.used[0].text));
+// The player only draws a bubble for `say` and `host`, and only those beats are
+// read out word by word. Folded into the act's text the speech was a caption
+// held for the minimum beat, so it has to be its own entry.
+check('what you say while using a prop is a spoken beat, not part of the act',
+  handling.used[1].kind === 'say' && handling.used[1].text === 'round the far post');
+check('using a prop in silence adds no empty speech',
+  handling.usedSilently.kind === 'act'
+  && /works with the equipment crate\.$/.test(handling.usedSilently.text));
 check('putting down returns the item to the room',
   handling.afterPutDown.holderId === null && handling.afterPutDown.roomId === 'field');
 check('reaching for an item that is not there is a wasted beat',
