@@ -1,32 +1,39 @@
 // What a half-generated day has to remember so it can be picked up again
-// (PROJECT.md 1.10: "when restarted, and file is loaded from disk, the
-// simulation generation continues from where it ended").
+// (PROJECT.md 1.10), and so a finished day can be remade from any line (2.2).
 //
-// The unit of resume is **one phase**. A phase is where the engine hands its
-// batch to the editor, where scenes are written out, and where every state
-// change the day makes — roles, removals, the sealed envelope — has either
-// happened completely or not at all. Resuming mid-phase would mean replaying
-// half a Round Table; resuming at a phase boundary is exact.
+// There are **two** units of resume, and they are not alternatives:
 //
-// So the engine takes a snapshot at the end of every phase, and a resume
-// restores that snapshot and rewinds the log and the episode to match. Anything
-// generated after the last complete phase is discarded and generated again.
+//   - **A phase boundary.** Everything a phase decides — roles, removals, the
+//     sealed envelope, the editor's cut — has either happened completely or not
+//     at all. This is what "carry on generating" comes back to, and the only
+//     place it is safe to land when a ceremony is involved.
+//   - **One action of the floor loop** (2.2). Regenerating "from this line"
+//     would be a lie if it silently restarted the whole phase, so the loop also
+//     snapshots after every action it completes. Ceremonies emit none, so a line
+//     inside a Round Table falls back to the last action before it and the whole
+//     ceremony is replayed — which is the only correct thing to do with a vote.
+//
+// A resume restores the snapshot and rewinds the log and the episode to match.
+// Anything generated after that point is discarded and generated again.
 
 /**
- * Everything mutable about a season and a day, as of the end of phase
- * `phaseIndex - 1`.
+ * Everything mutable about a season and a day, as of one moment in it.
  *
  * @param {object} options
  * @param {object} options.season
  * @param {object} options.day
  * @param {object} options.log
- * @param {number} options.phaseIndex  the phase a resume should start at
- * @param {number} options.sceneCount  scenes in the episode at this point
+ * @param {number} options.phaseIndex     the phase a resume should start at
+ * @param {number} options.sceneCount     scenes in the episode at this point
+ * @param {number} [options.actionsDone]  actions of that phase already taken;
+ *   above zero means resume *inside* the floor loop, skipping the phase's
+ *   opening (its header, Molly's plan, the equipment, the introductions)
  */
-export function snapshotDay({ season, day, log, phaseIndex, sceneCount }) {
+export function snapshotDay({ season, day, log, phaseIndex, sceneCount, actionsDone = 0 }) {
   return {
     phaseIndex,
     sceneCount,
+    actionsDone,
     // Entry ids are handed out by `append`, one per entry, so the count and the
     // next id move together and both are needed to rewind cleanly.
     entryCount: log.entries.length,
@@ -56,14 +63,40 @@ function cloneItems(items) {
   return out;
 }
 
+/** The numeric part of an entry id (`e17` -> 17), or null if it is not one. */
+export function entryNumber(entryId) {
+  const match = /^e(\d+)$/.exec(String(entryId ?? ''));
+  return match ? Number(match[1]) : null;
+}
+
+/**
+ * The latest checkpoint a run could restart from to remake `entryId` (2.2).
+ *
+ * A checkpoint's `nextId` is the id the *next* entry will be given, so a
+ * checkpoint qualifies when its `nextId` is at or below the line we want back:
+ * restoring it rewinds the log to just before that line. The last qualifying
+ * one is the closest, and null means the line is older than any snapshot —
+ * regenerate the whole day.
+ */
+export function checkpointForEntry(checkpoints, entryId) {
+  const target = entryNumber(entryId);
+  if (target === null) return null;
+  let best = null;
+  for (const checkpoint of checkpoints ?? []) {
+    if ((checkpoint?.nextId ?? Infinity) > target) continue;
+    if (!best || checkpoint.nextId >= best.nextId) best = checkpoint;
+  }
+  return best;
+}
+
 /**
  * Puts a season, a day and a log back to how they stood at a checkpoint, and
  * returns the episode trimmed to match.
  *
- * @returns {{scenes: Array, phaseIndex: number}}
+ * @returns {{scenes: Array, phaseIndex: number, actionsDone: number}}
  */
 export function restoreDay({ season, day, log, scenes = [], checkpoint }) {
-  if (!checkpoint) return { scenes: [...scenes], phaseIndex: 0 };
+  if (!checkpoint) return { scenes: [...scenes], phaseIndex: 0, actionsDone: 0 };
 
   for (const saved of checkpoint.players) {
     const player = season.players.find((candidate) => candidate.id === saved.id);
@@ -86,9 +119,34 @@ export function restoreDay({ season, day, log, scenes = [], checkpoint }) {
   log.items = cloneItems(checkpoint.items);
 
   return {
-    scenes: scenes.slice(0, checkpoint.sceneCount),
+    scenes: trimScenes(scenes.slice(0, checkpoint.sceneCount), checkpoint.nextId),
     phaseIndex: checkpoint.phaseIndex,
+    actionsDone: checkpoint.actionsDone ?? 0,
   };
+}
+
+/**
+ * Drops beats the rewind has just un-generated.
+ *
+ * With no Video Editor a shot is a stream that keeps growing (2.3), so a
+ * mid-phase checkpoint can land *inside* one: the shot was opened before the
+ * cut and is counted by `sceneCount`, but half its beats belong to the future
+ * we are throwing away. Slicing the scene list alone would leave them on
+ * camera, playing lines the log no longer holds.
+ */
+function trimScenes(scenes, nextId) {
+  const out = [];
+  for (const scene of scenes) {
+    const keep = (scene.beats ?? []).filter((beat) => {
+      const number = entryNumber(beat.id);
+      return number === null || number < nextId;
+    });
+    if (!keep.length) continue;
+    out.push(keep.length === scene.beats.length
+      ? scene
+      : { ...scene, beats: keep, logIds: keep.map((beat) => beat.id) });
+  }
+  return out;
 }
 
 /** Rebuilds a log object from what was persisted for a day. */

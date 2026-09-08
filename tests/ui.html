@@ -21,7 +21,7 @@ const host = document.getElementById('host');
 host.append(dayView({ params: { seasonId: season.id, dayNumber: '1' }, rerender() {} }));
 
 // 1. Play on an ungenerated day must ask first, not silently generate.
-const play = [...host.querySelectorAll('button')].find((b) => b.textContent.includes('Play'));
+const play = host.querySelector('.btn-play');
 check('Play button exists', !!play);
 play.click();
 await sleep(50);
@@ -57,6 +57,154 @@ check('a scene row is highlighted', host.querySelectorAll('.log-row.is-in-scene'
 check('timeline marks cut phases', host.querySelectorAll('.timeline-step.is-cut').length > 0);
 check('stage rendered frogs', host.querySelectorAll('.iso-frog').length > 0);
 check('scene counter is shown', /scene \d+ \/ \d+/.test(host.textContent));
+
+// 4b. The stage does not animate itself in (2.10). The whole layout is rebuilt
+//     on every beat, so any entry animation replays per line and reads as a
+//     blink rather than as a transition between scenes.
+{
+  const frame = host.querySelector('.stage-frame');
+  check('the stage has no entry animation', getComputedStyle(frame).animationName === 'none');
+  check('the stage is fully opaque from the first frame',
+    Number(getComputedStyle(frame).opacity) === 1);
+  const animated = [...host.querySelectorAll('.stage, .stage *')].filter(
+    (node) => getComputedStyle(node).animationName !== 'none',
+  );
+  // Only the emotion pop earns one: it is the beat, not the transition (1.16).
+  check(`nothing on the stage animates but the emotion pop (${animated.length} found)`,
+    animated.every((node) => node.classList.contains('iso-emotion-pop')));
+}
+
+// 4c. Per-line transport (2.1), in the order the spec asks for.
+{
+  const labels = [...host.querySelectorAll('.transport > button')].map((b) => b.textContent.trim());
+  check(`the transport reads [prev scene][prev line][Play][next line][next scene] (${labels.join(' ')})`,
+    labels[0] === '⏮' && labels[1] === '◀' && /Play|Pause/.test(labels[2])
+    && labels[3] === '▶' && labels[4] === '⏭');
+  check('Regenerate comes after them', labels.includes('Regenerate')
+    && labels.indexOf('Regenerate') > labels.indexOf('⏭'));
+  check('the position names the line as well as the scene',
+    /scene \d+ \/ \d+ · line \d+ \/ \d+/.test(host.textContent));
+
+  // Step forward line by line and make sure the log's highlight follows.
+  const nextLine = [...host.querySelectorAll('.transport > button')][3];
+  const startId = host.querySelector('.log-row.is-current')?.dataset.entry;
+  nextLine.click();
+  await sleep(20);
+  const afterOne = host.querySelector('.log-row.is-current')?.dataset.entry;
+  check('next line moves exactly one line', Boolean(afterOne) && afterOne !== startId);
+
+  const prevLine = [...host.querySelectorAll('.transport > button')][1];
+  prevLine.click();
+  await sleep(20);
+  check('previous line comes back to where it was',
+    host.querySelector('.log-row.is-current')?.dataset.entry === startId);
+
+  // Walking off the front of the first scene must stop, not wrap or throw.
+  for (let i = 0; i < 40; i += 1) {
+    [...host.querySelectorAll('.transport > button')][1].click();
+  }
+  await sleep(20);
+  check('stepping back past the first line stops there',
+    /scene 1 \/ \d+ · line 1 \/ \d+/.test(host.textContent));
+  check('previous line is disabled at the very start',
+    [...host.querySelectorAll('.transport > button')][1].disabled === true);
+
+  // And a line step crosses a scene boundary rather than stalling on it.
+  const firstSceneLines = getDay(season.id, 1).scenes[0].beats.length;
+  for (let i = 0; i < firstSceneLines; i += 1) {
+    [...host.querySelectorAll('.transport > button')][3].click();
+  }
+  await sleep(20);
+  check('stepping past the end of a scene moves into the next one',
+    /scene 2 \/ \d+ · line 1 \/ \d+/.test(host.textContent));
+}
+
+// 4d. Regenerate points at the line on screen once a day exists (2.2).
+{
+  [...host.querySelectorAll('.transport > button')].find((b) => b.textContent === 'Regenerate').click();
+  await sleep(30);
+  const regen = document.querySelector('.modal-backdrop');
+  check('Regenerate on a generated day asks about the line, not the day',
+    /Regenerate from this line/.test(regen.textContent));
+  check('the dialog quotes the line it is aimed at', !!regen.querySelector('.quoted-line'));
+  check('the dialog says how much is discarded and where it restarts',
+    /line\(s\) on camera/.test(regen.textContent) && /Everything before it is kept/.test(regen.textContent));
+  check('the dialog still offers the whole day',
+    [...regen.querySelectorAll('button')].some((b) => b.textContent === 'Whole day instead'));
+  check('the dialog offers a dry run', !!regen.querySelector('input[type="checkbox"]'));
+
+  // Actually do it, dry, and check the day comes back complete and consistent.
+  const target = host.querySelector('.log-row.is-current').dataset.entry;
+  const keptBefore = getDay(season.id, 1).log.entries
+    .filter((e) => Number(e.id.slice(1)) < Number(target.slice(1))).length;
+  const dry = regen.querySelector('input[type="checkbox"]');
+  dry.checked = true;
+  dry.dispatchEvent(new Event('change'));
+  [...regen.querySelectorAll('button')].find((b) => b.textContent === 'Regenerate from here').click();
+  for (let i = 0; i < 600 && !/Generated/.test(host.textContent); i += 1) await sleep(50);
+
+  const redone = getDay(season.id, 1);
+  check('regenerating from a line finishes the day', redone.status === 'generated');
+  check('the day still has lines from before the cut', redone.log.entries.length > keptBefore);
+  check('no entry id was reissued',
+    new Set(redone.log.entries.map((e) => e.id)).size === redone.log.entries.length);
+  check('no shot id was reissued',
+    new Set(redone.scenes.map((s) => s.id)).size === redone.scenes.length);
+  check('every beat on camera still exists in the log', (() => {
+    const ids = new Set(redone.log.entries.map((e) => e.id));
+    return redone.scenes.every((s) => s.beats.every((b) => ids.has(b.id)));
+  })());
+}
+
+// 4e. The Players popup (2.4).
+{
+  const button = [...host.querySelectorAll('.head-actions button')]
+    .find((b) => b.textContent === 'Players');
+  check('there is a Players button beside the title', !!button);
+  button.click();
+  await sleep(30);
+
+  const popup = document.querySelector('.popup');
+  check('it opens a popup', !!popup);
+  check('the popup lists every player',
+    popup.querySelectorAll('.popup-item').length === season.players.length);
+  check('one player starts selected', !!popup.querySelector('.popup-item.is-selected'));
+
+  // The right side is the selected player, and selecting another changes it.
+  const firstName = popup.querySelector('.popup-detail .popup-title').textContent;
+  const others = [...popup.querySelectorAll('.popup-item')]
+    .filter((row) => !row.classList.contains('is-selected'));
+  others[0].click();
+  await sleep(20);
+  const secondName = document.querySelector('.popup-detail .popup-title').textContent;
+  check('selecting a player on the left changes the right', firstName !== secondName);
+
+  const detail = document.querySelector('.popup-detail');
+  check('the details name the model', /fake\/p\d/.test(detail.textContent));
+  check('the details show the private notes', /Private notes/.test(detail.textContent));
+  check('the details show a personal log', /Personal log/.test(detail.textContent));
+  check('the personal log renders as log rows', detail.querySelectorAll('.log-row').length > 0);
+
+  // The point of a personal log: only what that player was present for.
+  const chosen = getSeason(season.id).players.find((p) => (p.name ?? `Player ${p.seat}`) === secondName);
+  const shown = [...detail.querySelectorAll('.log-row')].map((r) => r.dataset.entry);
+  const entries = getDay(season.id, 1).log.entries;
+  check('the personal log holds only what they were present for',
+    shown.every((id) => entries.find((e) => e.id === id).audience.includes(chosen.id)));
+  check('it holds everything they were present for',
+    entries.filter((e) => e.audience.includes(chosen.id)).length === shown.length);
+  check('it leaves out something another player saw',
+    entries.some((e) => e.audience.length && !e.audience.includes(chosen.id)));
+
+  // Roles are hidden state; the popup must not spoil the episode.
+  check('a role is not shown while hidden rooms are off', !/\bRole\b/.test(detail.textContent));
+
+  // Escape closes it, and the player underneath is untouched.
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  await sleep(20);
+  check('Escape closes the popup', !document.querySelector('.popup'));
+  check('the player is still there underneath', !!host.querySelector('.stage-frame'));
+}
 
 // 5. Hidden rooms are hidden until asked for.
 const beforeToggle = host.querySelectorAll('.log-row.is-invisible').length;
@@ -210,7 +358,7 @@ const paused = createSeason({
 const host2 = document.getElementById('host2');
 host2.append(dayView({ params: { seasonId: paused.id, dayNumber: '1' }, rerender() {} }));
 
-[...host2.querySelectorAll('button')].find((b) => b.textContent.includes('Play')).click();
+host2.querySelector('.btn-play').click();
 await sleep(30);
 const firstDialog = document.querySelector('.modal-backdrop');
 const dry = firstDialog.querySelector('input[type="checkbox"]');
@@ -263,7 +411,43 @@ check('the finished day covers every phase', (() => {
 check('the cast kept the names they chose before the pause',
   getSeason(paused.id).players.every((p) => p.name));
 
-// 13. Copying a configuration (1.5) opens the form with the line-up in place.
+// 13. No editor: the player says it plays as lines are written, and does (2.3).
+{
+  const uncut = createSeason({
+    name: 'Uncut', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
+    editor: { enabled: false, modelId: '', modelName: '' },
+    players: Array.from({ length: 5 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
+  });
+  const host5 = document.createElement('div');
+  document.body.append(host5);
+  host5.append(dayView({ params: { seasonId: uncut.id, dayNumber: '1' }, rerender() {} }));
+
+  host5.querySelector('.btn-play').click();
+  await sleep(30);
+  const uncutDialog = document.querySelector('.modal-backdrop');
+  check('with no editor the dialog promises the first line, not the first cut',
+    /without waiting for the phase to finish/.test(uncutDialog.textContent));
+  check('the estimate says every beat is kept and played as written',
+    /plays each one as it is written/.test(uncutDialog.textContent));
+
+  const uncutDry = uncutDialog.querySelector('input[type="checkbox"]');
+  uncutDry.checked = true;
+  uncutDry.dispatchEvent(new Event('change'));
+  [...uncutDialog.querySelectorAll('button')].find((b) => b.textContent === 'One phase').click();
+  for (let i = 0; i < 300 && !/Part-generated/.test(host5.textContent); i += 1) await sleep(50);
+
+  const uncutStored = getDay(uncut.id, 1);
+  check('one phase with no editor still produces shots', (uncutStored.scenes ?? []).length > 0);
+  check('every shot is marked uncut', uncutStored.scenes.every((s) => s.uncut === true));
+  check('the checkpoint counts the shots opened during the phase',
+    uncutStored.checkpoint.sceneCount === uncutStored.scenes.length);
+  check('no editor model was called',
+    uncutStored.log.entries.filter((e) => e.roomId === 'call-log')
+      .every((e) => e.detail?.purpose !== 'cut'));
+  host5.remove();
+}
+
+// 14. Copying a configuration (1.5) opens the form with the line-up in place.
 const copyForm = document.getElementById('host4');
 copyForm.append(seasonFormView({ params: { seasonId: paused.id } }));
 await sleep(30);

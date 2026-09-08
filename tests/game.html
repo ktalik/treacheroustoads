@@ -11,7 +11,7 @@
 <script type="module">
 import { createLog, isInvisible } from '../src/sim/logs.js';
 import { createAgents } from '../src/sim/agents.js';
-import { runDay } from '../src/sim/engine.js';
+import { runDay, passthroughScenes } from '../src/sim/engine.js';
 import { fakeModel, resetFakeModel } from '../src/sim/fakeModel.js';
 import { tallyVotes, toadCountFor, applyToadsChoice, winner, livingPlayers, livingToads, livingFrogs, remove, hasEditor,
   shieldHolder, awardShield } from '../src/sim/rules.js';
@@ -71,7 +71,7 @@ const agents = createAgents({ season, log, callModel: fakeModel });
 
 const day1 = { number: 1, status: 'pending', scenes: [] };
 const events1 = [];
-for await (const event of runDay({ season, day: day1, log, agents, stepsPerPhase: 1 })) events1.push(event);
+for await (const event of runDay({ season, day: day1, log, agents, actionsPerPhase: 8 })) events1.push(event);
 
 const toads = season.players.filter((p) => p.role === 'Toad');
 check('day 1 assigned exactly two Toads', toads.length === 2);
@@ -130,7 +130,7 @@ const day2 = { number: 2, status: 'pending', scenes: [], overnight: day1.overnig
 const log2 = createLog();
 const agents2 = createAgents({ season, log: log2, callModel: fakeModel });
 const events2 = [];
-for await (const event of runDay({ season, day: day2, log: log2, agents: agents2, stepsPerPhase: 1 })) events2.push(event);
+for await (const event of runDay({ season, day: day2, log: log2, agents: agents2, actionsPerPhase: 8 })) events2.push(event);
 
 const overnightVictim = season.players.find((p) => p.id === sealed);
 // The Shield is now actually awarded (PROJECT.md "Optional prizes"), so the
@@ -196,6 +196,103 @@ check('day 2 sealed an envelope of its own', (() => {
 })());
 check('day 2 used the standard schedule', phasesForDay(2).some((p) => p.id === 'round-table'));
 
+// --- the floor: a real conversational algorithm (2.5) --------------------
+
+// The rule the whole loop exists for. Two frogs may only speak in the same
+// round if they tied exactly — and then it is an interruption, on the record.
+check('never two voices in one room in one round, unless they tied', (() => {
+  // Only rounds of the floor loop: an introduction and a ceremony are not one,
+  // and each has its own step so they can be told apart.
+  const floorRounds = new Map();
+  for (const row of log.entries.filter((e) => e.roomId === 'the-floor')) {
+    floorRounds.set(`${row.phaseId}|${row.step}`, /interrupting/.test(row.text));
+  }
+  const voices = new Map();
+  for (const entry of log.entries) {
+    if (entry.kind !== 'say' || !entry.actorId) continue;
+    if (!floorRounds.has(`${entry.phaseId}|${entry.step}`)) continue;
+    const key = `${entry.phaseId}|${entry.step}|${entry.roomId}`;
+    voices.set(key, (voices.get(key) ?? new Set()).add(entry.actorId));
+  }
+  const crowded = [...voices].filter(([, who]) => who.size > 1);
+  return voices.size > 0 && crowded.every(([key]) => {
+    const [phaseId, step] = key.split('|');
+    return floorRounds.get(`${phaseId}|${step}`) === true;
+  });
+})());
+check('the floor is recorded where no player can read it', (() => {
+  const rows = log.entries.filter((e) => e.roomId === 'the-floor');
+  return rows.length > 0 && rows.every((e) => e.audience.length === 0);
+})());
+check('the floor names everyone it asked, and what they claimed', (() => {
+  const row = log.entries.find((e) => e.roomId === 'the-floor' && e.detail?.asked?.length);
+  return row && row.detail.asked.every((line) => /\d+ (speak|act|none)/.test(line));
+})());
+check('every acting frog was metaprompted first', (() => {
+  const asked = log.entries.filter((e) => e.roomId === 'call-log' && e.detail?.purpose === 'intent');
+  const turns = log.entries.filter((e) => e.roomId === 'call-log' && e.detail?.purpose === 'turn');
+  return asked.length > turns.length;
+})());
+check('a frog without the floor is never offered the word', (() => {
+  const turns = log.entries.filter((e) => e.roomId === 'call-log' && e.detail?.purpose === 'turn');
+  const muted = turns.filter((e) => /Someone else is speaking this beat/.test(e.detail.prompt));
+  // The ones told to hold their tongue must not have been given `talk` either.
+  return muted.length > 0 && muted.every((e) => !/^- `talk`/m.test(e.detail.prompt));
+})());
+check('a phase never spends more actions than it was given', (() => {
+  const acted = new Map();
+  for (const entry of log.entries) {
+    if (!entry.actorId || entry.actorId === 'molly') continue;
+    if (!['say', 'move', 'emote', 'idle', 'act'].includes(entry.kind)) continue;
+    // A move writes two entries and the Shield writes an extra one; count the
+    // floor's own record instead, which is one line per round.
+    acted.set(entry.phaseId, acted.get(entry.phaseId) ?? 0);
+  }
+  const spent = new Map();
+  for (const row of log.entries.filter((e) => e.roomId === 'the-floor')) {
+    spent.set(row.phaseId, (spent.get(row.phaseId) ?? 0) + (row.detail?.acting?.length ?? 0));
+  }
+  return spent.size > 0 && [...spent.values()].every((n) => n <= 8);
+})());
+check('frogs do interject each other when they tie',
+  log.entries.some((e) => e.roomId === 'the-floor' && /interrupting/.test(e.text)));
+check('somebody acted in a round without holding the floor',
+  log.entries.some((e) => e.roomId === 'call-log' && e.detail?.purpose === 'turn'
+    && /Someone else is speaking this beat/.test(e.detail.prompt)));
+
+// A silent room must end the phase, not be padded out with filler (2.5). The
+// stand-in never goes fully quiet by chance, so this drives it deliberately.
+check('a round where nobody wants the floor ends the phase', await (async () => {
+  const silentSeason = {
+    id: 'q', name: 'Quiet', molly: { modelId: 'fake/molly' }, editor: { enabled: false },
+    players: Array.from({ length: 5 }, (_, i) => ({
+      id: 'q' + i, seat: i + 1, name: 'Frog' + i, color: colorForSeat(i + 1), modelId: 'fake/p' + i,
+    })),
+  };
+  const silentLog = createLog();
+  let intentCalls = 0;
+  let turnCalls = 0;
+  const silentModel = async ({ model, messages, schema }) => {
+    if (schema?.name === 'player_intent') {
+      intentCalls += 1;
+      return { text: '', data: { act: false, urgency: 0, intent: 'none', because: 'Nothing.' }, model };
+    }
+    if (schema?.name === 'player_action') turnCalls += 1;
+    return fakeModel({ model, messages, schema });
+  };
+  const silentAgents = createAgents({ season: silentSeason, log: silentLog, callModel: silentModel });
+  const day = { number: 2, status: 'pending', scenes: [] };
+  for await (const _ of runDay({ season: silentSeason, day, log: silentLog, agents: silentAgents, actionsPerPhase: 10 })) { /* drain */ }
+
+  const phases = phasesForDay(2).length;
+  return turnCalls === 0
+    // Exactly one round of asking per phase, never ten.
+    && intentCalls <= phases * silentSeason.players.length
+    && silentLog.entries.some((e) => /the moment passes/.test(e.text))
+    && silentLog.entries.filter((e) => e.roomId === 'the-floor')
+      .every((e) => /nobody wants the floor/.test(e.text));
+})());
+
 // --- the Video Editor is optional ---------------------------------------
 check('an editor with a model is on', hasEditor({ editor: { enabled: true, modelId: 'x' } }));
 check('an editor switched off is off', !hasEditor({ editor: { enabled: false } }));
@@ -213,8 +310,51 @@ const uncutDay = { number: 1, status: 'pending', scenes: [] };
 const uncutLog = createLog();
 const uncutAgents = createAgents({ season: uncutSeason, log: uncutLog, callModel: fakeModel });
 const uncutScenes = [];
-for await (const e of runDay({ season: uncutSeason, day: uncutDay, log: uncutLog, agents: uncutAgents, stepsPerPhase: 1 })) {
-  if (e.type === 'scenes') uncutScenes.push(...e.scenes);
+/** The whole event sequence, so 2.3 can be checked on the *order* of it. */
+const uncutTrace = [];
+/** How big each shot was when it was handed over, vs. how big it ended up. */
+const sizeAtHandover = new Map();
+
+/**
+ * Watches how far the episode lags the log, live: the lag is measured while the
+ * day runs, because the shots handed over keep growing afterwards and a trace
+ * read at the end would show no lag at all.
+ *
+ * `settled` counts the moments the episode caught up completely. With an editor
+ * that can only happen once per phase; without one it should happen constantly.
+ */
+function lagWatcher() {
+  const handed = [];
+  let written = 0;
+  let lag = 0;
+  let settled = 0;
+  let worst = 0;
+  return {
+    get settled() { return settled; },
+    get worst() { return worst; },
+    saw(event) {
+      if (event.type === 'scenes') handed.push(...event.scenes);
+      if (event.type === 'entry' && !invisible(event.entry.roomId)) written += 1;
+      const onCamera = handed.reduce((n, shot) => n + shot.beats.length, 0);
+      const now = written - onCamera;
+      if (lag > 0 && now === 0) settled += 1;
+      worst = Math.max(worst, now);
+      lag = now;
+    },
+  };
+}
+
+const uncutLag = lagWatcher();
+for await (const e of runDay({ season: uncutSeason, day: uncutDay, log: uncutLog, agents: uncutAgents, actionsPerPhase: 8 })) {
+  uncutLag.saw(e);
+  uncutTrace.push({
+    type: e.type, phaseId: e.phase?.id ?? null, scenes: e.scenes ?? null,
+    sceneCount: e.checkpoint?.sceneCount ?? null,
+  });
+  if (e.type === 'scenes') {
+    for (const s of e.scenes) sizeAtHandover.set(s, s.beats.length);
+    uncutScenes.push(...e.scenes);
+  }
 }
 
 const visibleEntries = uncutLog.entries.filter((e) => !invisible(e.roomId));
@@ -239,9 +379,91 @@ check('the editing room records that nothing was cut',
 check('no editor model was ever called',
   uncutLog.entries.filter((e) => e.roomId === 'call-log').every((e) => e.detail?.purpose !== 'cut'));
 
+// --- 2.3: with no editor a line is playable as soon as it is written ------
+
+// The point of the change: shots must not all arrive at the end of the phase.
+check('shots arrive during a phase, not only at its end', (() => {
+  let sawScenes = false;
+  for (const e of uncutTrace) {
+    if (e.type === 'checkpoint') { sawScenes = false; continue; }
+    // A shot handed over, and then the phase carried on writing lines.
+    if (e.type === 'scenes') { sawScenes = true; continue; }
+    if (e.type === 'entry' && sawScenes) return true;
+  }
+  return false;
+})());
+
+const uncutPhaseCount = phasesForDay(1).length;
+check(`the episode catches up ${uncutLag.settled} times, not once per phase (${uncutPhaseCount})`,
+  uncutLag.settled > uncutPhaseCount * 2);
+// The lag is bounded by one drain — a burst of lines already written — never by
+// a phase, which is a burst of model calls still to be made.
+const biggestPhase = Math.max(...[...visibleEntries.reduce((counts, e) => {
+  counts.set(e.phaseId, (counts.get(e.phaseId) ?? 0) + 1);
+  return counts;
+}, new Map()).values()]);
+check(`the episode never waits for a whole phase (worst lag ${uncutLag.worst}, biggest phase ${biggestPhase})`,
+  uncutLag.worst > 0 && uncutLag.worst < biggestPhase);
+
+check('a shot handed over early keeps growing afterwards',
+  [...sizeAtHandover].some(([scene, size]) => scene.beats.length > size));
+
+// Streaming must not change the shape of the episode: the same phase cut in one
+// go has to produce the same shots, or a stored day would replay differently.
+check('streamed shots match the shape of a whole-phase cut', (() => {
+  const byPhase = new Map();
+  for (const entry of visibleEntries) {
+    if (!byPhase.has(entry.phaseId)) byPhase.set(entry.phaseId, []);
+    byPhase.get(entry.phaseId).push(entry);
+  }
+  for (const [phaseId, batch] of byPhase) {
+    const phase = phasesForDay(1).find((p) => p.id === phaseId);
+    const expected = passthroughScenes({ batch, phase });
+    const actual = uncutScenes.filter((s) => s.phaseId === phaseId);
+    if (expected.length !== actual.length) return false;
+    for (const [i, shot] of expected.entries()) {
+      if (shot.id !== actual[i].id || shot.roomId !== actual[i].roomId) return false;
+      if (shot.logIds.join() !== actual[i].logIds.join()) return false;
+    }
+  }
+  return byPhase.size > 0;
+})());
+
+// The scene count in a checkpoint has to include shots opened mid-phase, or a
+// resume would replay a phase that is already on camera.
+check('every checkpoint counts the shots opened before it', (() => {
+  let seen = 0;
+  let checkpoints = 0;
+  for (const e of uncutTrace) {
+    if (e.type === 'scenes') seen += e.scenes.length;
+    if (e.type !== 'checkpoint') continue;
+    checkpoints += 1;
+    if (e.sceneCount !== seen) return false;
+  }
+  return checkpoints > 0 && seen === uncutScenes.length;
+})());
+
 const withEditor = { ...uncutSeason, editor: { enabled: true, modelId: 'fake/e' } };
-const est = (season) => estimateCalls({ season, day: { number: 1 }, stepsPerPhase: 1 }).calls;
+const est = (season) => estimateCalls({ season, day: { number: 1 }, actionsPerPhase: 8 }).calls;
 check('turning the editor off costs 8 fewer calls', est(withEditor) - est(uncutSeason) === 8);
+
+// The same day with an editor, as the contrast: there the episode genuinely
+// cannot catch up until the phase is over, because that is when the cut exists.
+resetFakeModel();
+const cutSeason = {
+  ...withEditor,
+  players: withEditor.players.map((p) => ({ ...p, name: null, profession: null, role: null, removed: null, pondShield: false })),
+};
+const cutLog = createLog();
+const cutAgents = createAgents({ season: cutSeason, log: cutLog, callModel: fakeModel });
+const cutLag = lagWatcher();
+for await (const e of runDay({ season: cutSeason, day: { number: 1, status: 'pending', scenes: [] }, log: cutLog, agents: cutAgents, actionsPerPhase: 8 })) {
+  cutLag.saw(e);
+}
+check(`with an editor the episode catches up once per phase at best (${cutLag.settled} vs ${uncutLag.settled})`,
+  cutLag.settled <= uncutPhaseCount && uncutLag.settled > cutLag.settled);
+check(`with an editor a whole phase waits (worst ${cutLag.worst} vs ${uncutLag.worst})`,
+  cutLag.worst > uncutLag.worst);
 
 const failures = out.filter((l) => l.startsWith('FAIL')).length;
 const total = out.length;

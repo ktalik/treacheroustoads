@@ -101,8 +101,10 @@ A **season** contains **days**; one **episode** covers one full day. The day sch
 
 **Molly does not attend every phase.** `host: false` on a phase keeps her off the stage and
 out of the room's audience. She hosts the greeting, the competition and the Round Table;
-the morning chats, the evening and the Toads Meeting happen without her — she greets the
-players and then leaves them alone until the competition.
+the arrival by boats, the morning chats, the evening and the Toads Meeting happen without
+her — she waits at the castle, greets the players, and then leaves them alone until the
+competition. Miss the flag and she is silently placed in `rooms[0]`, which put her in boat
+one: listed as a passenger in every prompt and standing on the stage (2.6).
 
 Two phases carry the game's state transitions:
 - **Round Table (4:00pm)** — open nomination (players self-select speaking order, silence is allowed, Molly may cut off off-topic discussion or call time at 5:00pm), then a secret written vote revealed in order. Plurality leaves; role revealed at the exit door.
@@ -130,6 +132,7 @@ Views are **functions returning a DOM node**, not components. `src/app.js` mount
 | `src/env.js` | Reads `.env` at runtime; `openRouterKey()` returns null for a placeholder |
 | `src/schedule.js` | The day's phases, each naming a location (see above) |
 | `src/emotions.js` | The twelve emotions, and the one place a model's answer is validated |
+| `src/sim/intent.js` | Who acts next: urgency, one voice per room, the tie that interrupts |
 | `src/storage/files.js` | The folder on disk: FSA store, remembered handle, `memoryStore` |
 | `src/storage/vault.js` | The on-disk layout, and reading a whole vault back |
 | `src/world/palette.js` | The fixed per-seat player colours |
@@ -141,6 +144,7 @@ Views are **functions returning a DOM node**, not components. `src/app.js` mount
 | `src/components/modelPicker.js` | Searchable model combobox |
 | `src/components/markdown.js` | The Markdown subset the prompts use, rendered to DOM |
 | `src/components/detail.js` | A log entry's payload as one box per property |
+| `src/components/popup.js` | The title-bar popups: a master-detail modal shell |
 | `src/defaults.js` | The model line-up a new season starts with |
 
 ### Fitting the window
@@ -257,6 +261,17 @@ the day quietly stopping. The rule now is that a day must always fail *loudly*:
   log — and then throws, which skips the engine's next drain. The session flushes
   whatever the log holds but has not yet shown, or the day stops exactly one line
   short of its own reason.
+- **Never truncate a provider's refusal** (2.7). The useful half of an OpenRouter
+  error is the *end* of it — `metadata.raw` names the provider and says whether
+  to retry or attach your own key — so a `slice(0, 400)` cut off the only
+  actionable sentence. `OpenRouterError` now keeps `body` verbatim and
+  `readErrorBody()` pulls out `message`, `code`, `provider` and `raw`; the card
+  leads with the sentence, lists the fields, and puts the raw payload one click
+  away. The card must also wrap and cap its height — on a fixed-height page a
+  wall of JSON otherwise pushes the stage off screen.
+- **`fill()` names the prompt in its error.** A missing placeholder stops the
+  whole day, and "placeholder "floorNote" has no value" does not say which of
+  nine files asked for it (2.9).
 
 While a call is outstanding, `session.inFlight` names the model and when it
 started, and the transport line counts the seconds. "generating…" on its own is
@@ -302,20 +317,99 @@ start on the first cut scenes while generation continues.
 - **Every log entry stores its own `audience`, captured when appended.** A player's
   personal log is the entries they were present for. People move, so presence cannot be
   recomputed later — never try to derive it from current occupancy.
-- **Invisible rooms** (`mollys-mind`, `editing-room`, `call-log`) are ordinary entries with
-  an empty audience, filtered at the edges. Molly's planning, the editor's decisions and
-  every LLM call live there.
-- **Rooms run concurrently; players inside a room run in turn**, so each hears the one
-  before while the boats genuinely overlap.
+- **Invisible rooms** (`mollys-mind`, `editing-room`, `call-log`, `the-floor`) are ordinary
+  entries with an empty audience, filtered at the edges. Molly's planning, the editor's
+  decisions, every LLM call and every round of the floor live there.
+- **A phase is a floor loop, not a fixed number of turns** — see below.
 - Prompts are Markdown in `prompts/`, filled with `{{placeholder}}`. `fill()` throws on a
   missing key — a silently empty prompt section is worse than a crash.
 
+### Who acts next (2.5)
+
+`src/sim/intent.js` is the conversational algorithm, and it is pure — no log, no model, no
+engine, so the whole thing is testable from a list of numbers. Every round of a phase:
+
+1. **Everyone present is metaprompted** — "do you act, and how badly?" — answered as
+   `{act, urgency 0-100, intent: speak|act|none, because}`. Nobody hears an intent, so the
+   whole round goes out in one `Promise.all`. This is ~70% of a day's calls.
+2. **`chooseFloor()` decides who acts.** Non-speakers all act — three frogs can haul on the
+   same rope. Speakers contend: **one voice per room**, the highest urgency. An *exact*
+   tie means they all speak, in a random order, interrupting each other.
+3. **The chosen act one at a time, highest urgency first**, so each hears the one before
+   and the episode gets each line the moment it exists (2.3).
+
+Four things this rests on:
+
+- **`actionsPerPhase` is a total, not a per-player rate** (default 10, was 2 beats each).
+  It is spent across every room in the phase, so two boats share one budget. A small value
+  starves a multi-room phase — the tests use 8, not 1.
+- **A round where nobody wants the floor ends the phase.** That is the anti-babbling
+  mechanism, not an edge case: a quiet phase is meant to be quiet and to cost one round.
+- **`canTalk: false` is enforced twice.** `actionSchema({canTalk})` drops `talk` from the
+  enum, and `applyAction` refuses it anyway — a JSON schema is a request, not a guarantee,
+  and a provider ignoring the enum would put two voices in one room.
+- **A ceremony is not a round**, so the engine bumps `log.step` before dispatching one.
+  Everybody speaks at the Round Table because Molly said so, and the floor is not
+  answerable for those lines.
+
+The floor's own record (`the-floor`) carries what everyone claimed and who got it. It is
+the only thing that explains why a phase went the way it did, and no player may ever read
+it. `fakeModel` cycles through `INTENT_URGENCIES` chosen so a round reliably contains a
+clear winner, an exact tie, and somebody with nothing to say.
+
+**Cost.** Metaprompting everybody every round is expensive: 6 players at 10 actions/phase
+measured **313 calls for one day** (220 intent + 80 turn + the rest), against ~96 under the
+old step loop. `estimateCalls` therefore returns a **range** — `min` assumes every round
+fills the budget, `calls` assumes one action per round — and the generate dialog shows both
+before anything is spent.
+
+### The title-bar popups
+
+`src/components/popup.js` is a master-detail modal — a list on the left, the selected
+thing on the right — and it knows nothing about players. The spec says more popups are
+coming (2.4), so `day.js` holds a `POPUPS` registry and a new one is an entry plus an
+`open` function.
+
+- **The selection lives inside the popup, not in view state.** The player behind it
+  re-renders on every beat; a selection kept in `state` would be reset on every frame.
+- **The popup reads the log once, when it opens.** The user is reading, not watching.
+- **`renderEntryRow` is view-level, not a closure in the log panel**, because a personal
+  log has to render identically — same clipping, colours and expandable payload. It takes
+  `{activeIds, activeBeatId, jump}`; the popup passes none of them, because moving the
+  stage under a dialog someone is reading is not what clicking a line there means.
+- **Secret state rides `state.showInvisible`.** Role and the Pond Shield appear only when
+  the log panel's "hidden rooms" switch is on, the same gate as Molly's notebook —
+  otherwise opening the popup would spoil the episode for whoever is watching.
+
 ### Resuming a stopped run
 
-**The unit of resume is one phase** (`src/sim/checkpoint.js`). A phase is where the editor
-gets its batch, where scenes are written, and where every state change — roles, removals,
-the sealed envelope — has either happened completely or not at all; resuming mid-phase
-would mean replaying half a Round Table.
+There are **two units of resume** (`src/sim/checkpoint.js`), and they are not alternatives.
+
+**A phase** is where the editor gets its batch, where scenes are written, and where every
+state change — roles, removals, the sealed envelope — has either happened completely or
+not at all. That is what "carry on generating" comes back to.
+
+**One action of the floor loop** is the finer grain, added for 2.2: "regenerate from this
+line" would be a lie if it silently restarted the whole phase. The loop snapshots after
+every action it completes, and `checkpointForEntry()` finds the last one at or before a
+given entry id. Four things this rests on:
+
+- **Checkpoints carry a `scope`.** `session.phase()` and the view's save-on-checkpoint both
+  key off `scope !== 'action'` — writing the whole day log after every line would make
+  generation crawl. Action checkpoints are collected in memory and written out with the
+  next phase boundary, in `day.checkpoints`.
+- **Ceremonies emit none.** A line inside a Round Table falls back to the last action
+  before the ceremony, so the whole vote is replayed — the only correct thing to do with a
+  tally that has already been counted. The dialog says so when the rewind lands earlier
+  than the line the user picked.
+- **A mid-phase resume must not replay the phase's opening.** `resumingMidPhase` in
+  `runDay` skips the header, the overnight removal, Molly's plan, the equipment, the
+  introductions and her host turn — all of which are already in the log — and leaves
+  occupancy as the checkpoint restored it rather than putting everyone back at the door.
+- **A rewind can land inside a shot.** With no editor a shot is a stream that keeps growing
+  (2.3), so `restoreDay` trims each surviving scene's beats to entries below the
+  checkpoint's `nextId`, and `uncutCut(phase, startIndex)` numbers new shots past the ones
+  the phase already kept.
 
 So the engine yields `{type: 'checkpoint'}` at every phase boundary, snapshotting roles,
 removals, the Shield, the envelope, past competitions, occupancy, notes, items, and both
@@ -369,12 +463,30 @@ was off.
 false`, or no model, has none. A season created before the flag existed has no `enabled`
 field and counts as **on**, so old seasons keep working.
 
-With no editor, `passthroughScenes()` in `engine.js` becomes the cut: every visible beat
-reaches the episode, in order, grouped into shots by room. The grouping matters — a scene
-names the one room the player stages, so a phase spanning the hall and the quiet corner,
-or several boats, has to become several shots or the camera shows the wrong place.
-Invisible rooms stay out either way, and no editor model is called, which saves one call
-per phase.
+With no editor, `uncutCut()` in `engine.js` becomes the cut: every visible beat reaches
+the episode, in order, grouped into shots by room. The grouping matters — a scene names
+the one room the player stages, so a phase spanning the hall and the quiet corner, or
+several boats, has to become several shots or the camera shows the wrong place. Invisible
+rooms stay out either way, and no editor model is called, which saves one call per phase.
+
+**It is a stream, not a batch** (2.3). The editor path has to wait for the phase, because
+the phase *is* the batch it is given; the uncut path has nothing to wait for, so
+`drainEntries` cuts as it drains and the player is never more than one drain behind the
+log. Three things this rests on:
+
+- **`cut.add()` returns only the shots it had to open.** A beat belonging to the shot
+  already open is pushed into it *in place*, and the view holds that same object — the
+  player re-reads `scene.beats` on every frame, so a beat appended after the shot went out
+  reaches the screen with no second event.
+- **`sceneCount` moves as shots open, not at the phase end**, or a resumed day would
+  replay a phase already on camera. The cut is reset at every phase boundary so a
+  completed phase's last shot is never extended afterwards and the count stays true.
+- **Entries are yielded before the shot they belong to.** The player rebuilds the field
+  from the log (`itemsUpTo`), so a scene arriving ahead of its lines would stage an empty
+  field. `session.step()` therefore stops on `scenes` as well as `entry`.
+
+`passthroughScenes()` is the same cut taken in one go, kept because it is the shape a
+whole phase should produce — `tests/game.html` asserts the streamed shots match it exactly.
 
 Two rules that bite if forgotten:
 
@@ -394,13 +506,25 @@ The generate dialog shows the estimated call count before the user agrees.
 
 ### Still to build
 
-Milestone 1 is finished; everything below is milestone 2 or a gap noted along the way.
+Milestone 1 is finished, and so are milestone 2 points 1–7, 9 and 10. **`PROJECT.md` keeps
+growing** — points 11–16 were added while 4/6/7/9 were being built — so re-read it rather
+than trusting this list.
 
-- **Milestone 2** in `PROJECT.md`, which is still being written: per-line transport
-  buttons, regenerating from the selected line, playing uncut lines as soon as they exist
-  rather than waiting for the phase, the title-bar popups (players, notes, personal logs),
-  and the metaprompted "who acts next" loop that replaces beats-per-phase with
-  actions-per-phase. That last one reworks the step loop in `engine.js`.
+- **Milestone 2** in `PROJECT.md`: the karaoke speech bubbles (2.8), a model returning
+  non-JSON (2.11), and a run of fixes to the regenerate flow and the log panel (2.12–2.16).
+  Three of those are follow-ups on the 2.2 work: regenerate should keep the *selected* line
+  and restart at the next one (2.12), the log must not scroll to the top when generation
+  starts (2.13), and the whole-day path is too easy to hit by accident (2.16).
+- **`day.checkpoints` grows with the day.** One snapshot per action, each carrying the
+  cast, occupancy, notes and items — a few KB each, a couple of hundred KB over a day.
+  Written only at phase boundaries, so the write *frequency* is unchanged, but the day
+  file is bigger than it was. If it ever matters, thinning old ones (keep every action in
+  the last phase, every fifth before that) is the obvious lever.
+- **Streaming is per line now, except through a metaprompt round.** The floor loop acts one
+  frog at a time and drains after each, so the log and the episode both move per line. The
+  gap that remains is the round itself: everyone is asked at once, and nothing reaches the
+  screen while that batch is outstanding. The transport line names the model it is waiting
+  on, but a round of six looks like one long wait.
 - **A competition is not yet a task with a state machine.** Players pick things up, put
   them down and use them, and it is all logged — but nothing checks whether the rope
   actually got round the post, so the game is still won by talking about it.

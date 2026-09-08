@@ -12,16 +12,35 @@ const NAMES = ['Bramble', 'Cinder', 'Dill', 'Fennel', 'Gorse', 'Hazel', 'Juniper
 const PROFESSIONS = ['cartographer', 'lock keeper', 'baker', 'surveyor', 'ferryman', 'apiarist',
   'bell founder', 'archivist'];
 
-let counter = 0;
+/**
+ * The urgencies a stand-in cycles through, chosen so a round of five or six
+ * frogs reliably contains a clear winner, an exact tie (the interjection rule)
+ * and somebody with nothing to say.
+ */
+const INTENT_URGENCIES = [80, 45, 80, 0, 60, 25, 90, 45];
+
+/**
+ * One sequence per kind of call, not one for the whole day.
+ *
+ * Every branch below cycles through its options on `n`, and a single global
+ * counter made that cycle depend on how many *unrelated* calls the day happened
+ * to make. Since the floor loop (2.5) put a metaprompt in front of every turn,
+ * that count moved — and a check as reasonable as "Molly wears a face" started
+ * failing because her `n` no longer landed on a multiple of three. Per-schema
+ * counters make each branch's variety its own business.
+ */
+const counters = new Map();
 
 export function resetFakeModel() {
-  counter = 0;
+  counters.clear();
 }
 
 /** Drop-in replacement for llm.chat with the same `{model, messages, schema}` shape. */
 export async function fakeModel({ model, messages, schema }) {
   const prompt = messages.map((message) => message.content).join('\n');
-  const n = counter++;
+  const key = schema?.name ?? 'text';
+  const n = counters.get(key) ?? 0;
+  counters.set(key, n + 1);
 
   if (schema?.name === 'player_introduction') {
     const taken = [...prompt.matchAll(/do not reuse them: ([^.]*)\./g)].flatMap((m) =>
@@ -34,6 +53,21 @@ export async function fakeModel({ model, messages, schema }) {
       data: { name, profession, speech: `I'm ${name}. I was a ${profession}, for my sins.` },
       model,
     };
+  }
+
+  if (schema?.name === 'player_intent') {
+    // The floor loop (2.5) needs all of its branches exercised by a dry run:
+    // people who want the floor, people who want it exactly as much as someone
+    // else (the interjection rule), people doing something without speaking,
+    // and people with nothing to say at all.
+    const urgency = INTENT_URGENCIES[n % INTENT_URGENCIES.length];
+    if (urgency === 0) {
+      return { text: '', data: { act: false, urgency: 0, intent: 'none', because: 'Listening.' }, model };
+    }
+    // Every fourth willing frog acts rather than talks, so parallel non-speech
+    // actions and the "someone else has the floor" schema both get used.
+    const intent = n % 4 === 3 ? 'act' : 'speak';
+    return { text: '', data: { act: true, urgency, intent, because: `Stand-in intent ${n}.` }, model };
   }
 
   if (schema?.name === 'player_action') {
@@ -62,6 +96,16 @@ export async function fakeModel({ model, messages, schema }) {
     if (mode === 2 && /id: ([a-z-]+\d?)\)/.test(prompt) && !/you cannot move/.test(prompt)) {
       const target = prompt.match(/Only these are reachable: [^(]*\(id: ([^)]+)\)/);
       if (target) return { text: '', data: action('move', { target_room: target[1] }), model };
+    }
+    // Someone else has the floor this round, so `talk` is not on offer (2.5).
+    // A stand-in that answered with it anyway would quietly break the one-voice
+    // rule the whole loop exists to enforce.
+    if (!schema.schema.properties.action.enum.includes('talk')) {
+      return {
+        text: '',
+        data: action(n % 2 ? 'emote' : 'do_nothing', { emotion: EMOTIONS[n % EMOTIONS.length] }),
+        model,
+      };
     }
     return {
       text: '',

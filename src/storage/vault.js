@@ -46,6 +46,9 @@ export function episodeOf(day) {
     overnight: day.overnight ?? null,
     competition: day.competition ?? null,
     checkpoint: day.checkpoint ?? null,
+    // One per action of the floor loop, so a stored day can be regenerated from
+    // any line rather than only from a phase boundary (2.2).
+    checkpoints: day.checkpoints ?? [],
     scenes: day.scenes ?? [],
   };
 }

@@ -20,7 +20,7 @@ import {
 import { createLog } from '../src/sim/logs.js';
 import { createAgents } from '../src/sim/agents.js';
 import { runDay } from '../src/sim/engine.js';
-import { snapshotDay, restoreDay, logFromStored } from '../src/sim/checkpoint.js';
+import { snapshotDay, restoreDay, logFromStored, checkpointForEntry, entryNumber } from '../src/sim/checkpoint.js';
 import { createSession } from '../src/sim/session.js';
 import { fakeModel, resetFakeModel } from '../src/sim/fakeModel.js';
 import { colorForSeat } from '../src/world/palette.js';
@@ -46,20 +46,27 @@ async function generate(season, day, { stopAfter = Infinity } = {}) {
   const log = createLog();
   const agents = createAgents({ season, log, callModel: fakeModel });
   const scenes = [];
+  // Every checkpoint, action-scope included, is what a regenerate-from-line
+  // searches (2.2); `checkpoint` stays the last *phase* one, which is what a
+  // "carry on" resumes from and what `stopAfter` counts.
+  const checkpoints = [];
   let checkpoint = null;
   let done = false;
   let completed = 0;
 
-  for await (const event of runDay({ season, day, log, agents, stepsPerPhase: 1 })) {
+  for await (const event of runDay({ season, day, log, agents, actionsPerPhase: 8 })) {
     if (event.type === 'scenes') scenes.push(...event.scenes);
     if (event.type === 'checkpoint') {
-      checkpoint = event.checkpoint;
-      completed += 1;
-      if (completed >= stopAfter) break;
+      checkpoints.push(event.checkpoint);
+      if (event.scope !== 'action') {
+        checkpoint = event.checkpoint;
+        completed += 1;
+        if (completed >= stopAfter) break;
+      }
     }
     if (event.type === 'done') done = true;
   }
-  return { log, scenes, checkpoint, done };
+  return { log, scenes, checkpoint, checkpoints, done };
 }
 
 // --- the layout on disk -------------------------------------------------
@@ -183,7 +190,7 @@ check('the reloaded day is not finished', reloadedDay.status === 'generating');
 check('the reloaded day knows where it got to', reloadedDay.checkpoint.phaseIndex === 4);
 
 const session = createSession({
-  season: reloaded, day: reloadedDay, dryRun: true, stepsPerPhase: 1,
+  season: reloaded, day: reloadedDay, dryRun: true, actionsPerPhase: 8,
   resume: true, scenes: reloadedDay.scenes,
   onEvent(event) {
     if (event.type === 'scenes') session.scenes.push(...event.scenes);
@@ -223,13 +230,83 @@ const stepwise = makeSeason('Stepwise');
 const stepDay = stepwise.days[0];
 let stepCheckpoint = null;
 const stepSession = createSession({
-  season: stepwise, day: stepDay, dryRun: true, stepsPerPhase: 1,
+  season: stepwise, day: stepDay, dryRun: true, actionsPerPhase: 8,
   onEvent(event) { if (event.type === 'checkpoint') stepCheckpoint = event.checkpoint; },
 });
 await stepSession.phase();
 check('"one phase" stops on a checkpoint, not before it', stepCheckpoint?.phaseIndex === 1);
 await stepSession.phase();
 check('the next phase advances the checkpoint', stepCheckpoint.phaseIndex === 2);
+
+// --- regenerating from one line (2.2) -----------------------------------
+resetFakeModel();
+const redo = makeSeason('Redo');
+// No editor, so every line is on camera and a shot is a growing stream — which
+// is the case a rewind can land in the middle of.
+redo.editor = { enabled: false };
+const redoDay = redo.days[0];
+const full = await generate(redo, redoDay, {});
+check('the day to regenerate from finished', full.done);
+check('the floor loop snapshots far more often than the phases',
+  full.checkpoints.length > phasesForDay(1).length * 3);
+
+// Aim at a line well into the day, the way a user clicking the log would.
+const visible = full.log.entries.filter((e) => e.roomId !== 'call-log' && e.roomId !== 'the-floor'
+  && e.roomId !== 'mollys-mind' && e.roomId !== 'editing-room');
+const targetLine = visible[Math.floor(visible.length * 0.6)];
+const from = checkpointForEntry(full.checkpoints, targetLine.id);
+check('a line in the middle of the day has a checkpoint to come back to', Boolean(from));
+check('that checkpoint is at or before the line it is for',
+  from.nextId <= entryNumber(targetLine.id));
+check('it is the closest one, not just any', !full.checkpoints.some(
+  (one) => one.nextId > from.nextId && one.nextId <= entryNumber(targetLine.id)));
+
+const keptEntries = full.log.entries.filter((e) => entryNumber(e.id) < from.nextId);
+redoDay.status = 'generated';
+redoDay.scenes = full.scenes;
+redoDay.checkpoint = full.checkpoint;
+redoDay.log = {
+  entries: full.log.entries, notes: full.log.notes, occupancy: full.log.occupancy,
+  items: full.log.items, step: full.log.step, nextId: full.log.nextId,
+};
+
+const redoSession = createSession({
+  season: redo, day: redoDay, dryRun: true, actionsPerPhase: 8,
+  from, scenes: full.scenes,
+});
+check('the rewind keeps everything before the line, exactly',
+  redoSession.log.entries.length === keptEntries.length
+  && redoSession.log.entries.every((e, i) => e.id === keptEntries[i].id && e.text === keptEntries[i].text));
+check('the rewind trims the episode to match', redoSession.scenes.every(
+  (scene) => scene.beats.every((beat) => entryNumber(beat.id) < from.nextId)));
+check('a shot cut in half keeps its logIds in step with its beats',
+  redoSession.scenes.every((scene) => scene.logIds.length === scene.beats.length));
+
+const beforeCount = redoSession.log.entries.length;
+await redoSession.run();
+check('regenerating from a line finishes the day', redoSession.finished && !redoSession.error);
+check('it wrote new lines rather than stopping', redoSession.log.entries.length > beforeCount);
+check('the kept lines were never touched',
+  redoSession.log.entries.slice(0, beforeCount).every((e, i) => e.id === keptEntries[i].id));
+check('no entry id was reissued',
+  new Set(redoSession.log.entries.map((e) => e.id)).size === redoSession.log.entries.length);
+
+// The point of a mid-phase resume: the phase's opening must not run twice.
+check('the resumed phase did not replay its own header', (() => {
+  const headers = redoSession.log.entries.filter((e) => e.kind === 'system' && / — .*, /.test(e.text));
+  const perPhase = new Map();
+  for (const header of headers) perPhase.set(header.phaseId, (perPhase.get(header.phaseId) ?? 0) + 1);
+  return [...perPhase.values()].every((n) => n === 1);
+})());
+check('nobody introduced themselves a second time', (() => {
+  const intros = redoSession.log.entries.filter((e) => e.detail?.profession);
+  return new Set(intros.map((e) => e.actorId)).size === intros.length;
+})());
+check('the competition equipment was not laid out twice',
+  redoSession.log.entries.filter((e) => /Waiting on the field/.test(e.text)).length <= 1);
+check('the day still has its Toads and its envelope',
+  redo.players.filter((p) => p.role === 'Toad').length === 2
+  && Boolean(redoDay.overnight?.targetId));
 
 const failures = out.filter((l) => l.startsWith('FAIL')).length;
 const total = out.length;

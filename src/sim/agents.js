@@ -9,6 +9,7 @@ import { append, editorLog, formatForPrompt, getNotes, hostLog, NOTES_LIMIT, occ
 import { EMOTIONS } from '../emotions.js';
 import { ITEM_KINDS } from '../world/items.js';
 import { describeObjects } from '../world/locations.js';
+import { MAX_URGENCY, normalizeIntent } from './intent.js';
 
 const EMOTION_FIELD = {
   type: ['string', 'null'],
@@ -23,10 +24,16 @@ export const ITEM_ACTIONS = ['pick_up', 'put_down', 'use'];
 /**
  * The action schema for one turn. Item actions are offered only where there is
  * something to act on — a player must not be able to pocket the Round Table.
+ *
+ * `canTalk: false` takes `talk` out of the enum altogether. Somebody else has
+ * the floor this round (2.5), and the cheapest way to stop a model talking over
+ * them is not to offer the word — a prompt asking nicely gets ignored, and an
+ * answer thrown away afterwards has already cost a call.
  */
-export function actionSchema({ items = false } = {}) {
+export function actionSchema({ items = false, canTalk = true } = {}) {
+  const base = canTalk ? BASE_ACTIONS : BASE_ACTIONS.filter((action) => action !== 'talk');
   const properties = {
-    action: { type: 'string', enum: items ? [...BASE_ACTIONS, ...ITEM_ACTIONS] : BASE_ACTIONS },
+    action: { type: 'string', enum: items ? [...base, ...ITEM_ACTIONS] : base },
     speech: { type: ['string', 'null'], description: 'What you say aloud, if talking.' },
     to: { type: ['string', 'null'], description: 'Player id you address directly, or null for the room.' },
     target_room: { type: ['string', 'null'], description: 'Room id to move to, if moving.' },
@@ -49,6 +56,35 @@ export function actionSchema({ items = false } = {}) {
     },
   };
 }
+
+/**
+ * The metaprompt (2.5): "do you perform an action?", asked of everyone in the
+ * room before anyone acts. Tiny on purpose — the answer is three numbers and a
+ * note to self, and it is asked far more often than a turn is taken.
+ */
+const INTENT_SCHEMA = {
+  name: 'player_intent',
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['act', 'urgency', 'intent', 'because'],
+    properties: {
+      act: { type: 'boolean', description: 'True if you want to do something right now.' },
+      urgency: {
+        type: 'integer',
+        minimum: 0,
+        maximum: MAX_URGENCY,
+        description: 'How badly you want it, 0-100. About you, not about the room.',
+      },
+      intent: {
+        type: 'string',
+        enum: ['speak', 'act', 'none'],
+        description: 'speak = say something aloud; act = do something without speaking; none = listen.',
+      },
+      because: { type: 'string', description: 'One short line to yourself. Nobody else ever sees it.' },
+    },
+  },
+};
 
 const HOST_TURN_SCHEMA = {
   name: 'host_turn',
@@ -219,6 +255,36 @@ function itemActionBlock({ loose, carrying }) {
 }
 
 /**
+ * What the metaprompt needs to know about the field: enough to tell "I want to
+ * pick that up" from "I want to say something", and no more.
+ */
+function intentItemsNote({ loose, carrying }) {
+  const held = carrying.length
+    ? `You are carrying ${carrying.map((item) => item.name).join(' and ')}.`
+    : 'Your hands are empty.';
+  const onGround = loose.length ? loose.map((item) => item.name).join(', ') : 'nothing loose';
+  return `- The competition is on. ${held} Lying about: ${onGround}.`;
+}
+
+/**
+ * Who has the floor, said at the top of the turn (2.5).
+ *
+ * The player who won the round is told so, because knowing the room is waiting
+ * changes what is worth saying. A player who did not is told they can still do
+ * something — `talk` is not in their schema, and being told why beats being
+ * told nothing and finding the word missing.
+ */
+function floorNote({ canTalk, interjecting }) {
+  if (interjecting) {
+    return 'You and someone else both had to speak, and you have both started at once. '
+      + 'Say your piece anyway — this is an interruption and it will sound like one.';
+  }
+  if (canTalk) return 'You have the floor. The room is listening.';
+  return 'Someone else is speaking this beat, and talking over them would be rude. '
+    + 'You can still move, react, or handle what is in front of you — or let it pass.';
+}
+
+/**
  * The schema each kind of call asks for, keyed by the `purpose` its call-log row
  * carries. `llm.js` checks every answer against the schema's own `required`
  * list, so this is the contract between the two — exported so a test can hold
@@ -226,6 +292,7 @@ function itemActionBlock({ loose, carrying }) {
  * whether the phase offered items; use `actionSchema()`.
  */
 export const SCHEMA_FOR_PURPOSE = {
+  intent: INTENT_SCHEMA,
   introduction: INTRODUCTION_SCHEMA,
   host: HOST_TURN_SCHEMA,
   'competition plan': COMPETITION_SCHEMA,
@@ -321,12 +388,60 @@ export function createAgents({ season, log, callModel }) {
       return data;
     },
 
+    /**
+     * The metaprompt (2.5): does this player want to act, and how badly?
+     *
+     * Cheap by design — the same context as a turn, but the answer is a number.
+     * A model that fails or refuses is treated as having nothing to say, which
+     * is the safe direction: a broken answer must never force a beat.
+     */
+    async playerIntent({
+      player, roomId, roomName, locationName, phase, role, fellowToads = [],
+      loose = [], carrying = [], canUseItems = false,
+    }) {
+      const entries = log.entries.filter((entry) => entry.audience.includes(player.id));
+      const prompt = await renderPrompt('player-intent', {
+        playerName: names[player.id],
+        professionClause: player.profession ? `, ${player.profession}` : '',
+        role,
+        roleBrief: (ROLE_BRIEFS[role] ?? '')
+          + (role === 'Toad' && fellowToads.length
+            ? `\n  The other Toads are: ${fellowToads.map((p) => names[p.id]).join(', ')}.`
+            : ''),
+        time: phase.time,
+        phaseTitle: phase.title,
+        roomName,
+        locationName,
+        roomPeers: peersIn(roomId, player.id),
+        itemsNote: canUseItems ? intentItemsNote({ loose, carrying }) : '',
+        personalLog: formatForPrompt(entries, { names }),
+        notes: getNotes(log, player.id) || '_You have not written anything down yet._',
+      });
+
+      const { data } = await call({
+        who: names[player.id],
+        model: player.modelId,
+        prompt,
+        schema: INTENT_SCHEMA,
+        phase,
+        purpose: 'intent',
+      });
+      return normalizeIntent(data);
+    },
+
     async playerTurn({
       player, roomId, roomName, locationName, phase, reachableRooms, role, fellowToads = [],
       fixtures = [], loose = [], carrying = [], canUseItems = false,
+      canTalk = true, interjecting = false,
     }) {
       const entries = log.entries.filter((entry) => entry.audience.includes(player.id));
       const prompt = await renderPrompt('player-action', {
+        floorNote: floorNote({ canTalk, interjecting }),
+        talkAction: canTalk
+          ? '- `talk` — say something out loud. Everyone in the room hears it, including when you\n'
+            + '  address one person directly. Keep it to one or two sentences, the way people actually\n'
+            + '  speak. Do not narrate your own thoughts or actions.\n'
+          : '',
         playerName: names[player.id],
         professionClause: player.profession ? `, ${player.profession}` : '',
         role,
@@ -357,7 +472,7 @@ export function createAgents({ season, log, callModel }) {
         who: names[player.id],
         model: player.modelId,
         prompt,
-        schema: actionSchema({ items: canUseItems }),
+        schema: actionSchema({ items: canUseItems, canTalk }),
         phase,
         purpose: 'turn',
       });

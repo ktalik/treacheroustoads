@@ -95,7 +95,7 @@ const agents = createAgents({ season, log, callModel: fakeModel });
 let phases = 0, entries = 0, sceneCount = 0;
 const scenes = [];
 const t0 = performance.now();
-for await (const event of runDay({ season, day, log, agents, stepsPerPhase: 1 })) {
+for await (const event of runDay({ season, day, log, agents, actionsPerPhase: 8 })) {
   if (event.type === 'phase') phases++;
   if (event.type === 'entry') entries++;
   if (event.type === 'scenes') { sceneCount += event.scenes.length; scenes.push(...event.scenes); }
@@ -130,6 +130,19 @@ check('editor decisions are logged invisibly', log.entries.some((e) => e.roomId 
 check('every LLM call is logged', log.entries.filter((e) => e.roomId === 'call-log').length > 20);
 check('call log keeps prompt and response', log.entries.filter((e) => e.roomId === 'call-log')
   .every((e) => e.detail && 'prompt' in e.detail));
+
+// --- Molly is not on the boats (2.6) ------------------------------------
+const boatEntries = log.entries.filter((e) => e.roomId.startsWith('boat-'));
+check('the boats actually ran', boatEntries.length > 0);
+check('Molly never hears anything said in a boat',
+  boatEntries.every((e) => !(e.audience ?? []).includes('molly')));
+check('Molly never says anything in a boat',
+  boatEntries.every((e) => e.actorId !== 'molly' && e.actorName !== 'Molly'));
+check('no passenger is told Molly is aboard', log.entries
+  .filter((e) => e.roomId === 'call-log' && e.detail?.purpose === 'introduction')
+  .every((e) => !/Molly \(id: molly\)/.test(e.detail.prompt)));
+check('she is still there once they land', log.entries.some(
+  (e) => e.phaseId === 'molly-introduction' && e.actorId === 'molly'));
 
 check('players moved between rooms', log.entries.some((e) => e.kind === 'move'));
 check('nobody moved out of a boat', (() => {
@@ -411,7 +424,7 @@ for (const [label, payload] of badAnswers) {
 // "generating…" flag and the screen froze mid-day with no error at all.
 {
   const s = createSession({
-    season: freshSeason(), day: { number: 1 }, dryRun: true, stepsPerPhase: 1,
+    season: freshSeason(), day: { number: 1 }, dryRun: true, actionsPerPhase: 8,
     onEvent: () => { throw new TypeError('the view is broken'); },
   });
   let rejected = false;
@@ -424,7 +437,7 @@ for (const [label, payload] of badAnswers) {
 {
   const seen = [];
   const s = createSession({
-    season: freshSeason(), day: { number: 1 }, dryRun: false, stepsPerPhase: 1,
+    season: freshSeason(), day: { number: 1 }, dryRun: false, actionsPerPhase: 8,
     onEvent: (e) => seen.push(e),
   });
   await withStubbedOpenRouter({ error: { code: 502, message: 'upstream died' } }, () => s.run());

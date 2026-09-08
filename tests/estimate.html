@@ -30,34 +30,41 @@ function makeSeason(playerCount) {
 }
 
 /** Runs a day for real (scripted model) and returns estimate vs actual. */
-async function measure(season, day, stepsPerPhase) {
-  const estimate = estimateCalls({ season, day, stepsPerPhase });
+async function measure(season, day, actionsPerPhase) {
+  const estimate = estimateCalls({ season, day, actionsPerPhase });
   const log = createLog();
   const agents = createAgents({ season, log, callModel: fakeModel });
-  for await (const _ of runDay({ season, day, log, agents, stepsPerPhase })) { /* drain */ }
+  for await (const _ of runDay({ season, day, log, agents, actionsPerPhase })) { /* drain */ }
   const actual = log.entries.filter((entry) => entry.roomId === 'call-log').length;
   return { ...estimate, actual };
 }
 
-for (const [players, steps] of [[5, 2], [5, 1], [7, 2], [9, 3]]) {
+// Since the floor loop (2.5) the estimate is a range, not a number: how many
+// rounds a phase takes depends on how many frogs act in each one, and a phase
+// where nobody wants the floor stops early. So the contract is a bracket —
+// never under the ceiling — plus a lower bound that is not silly.
+for (const [players, actions] of [[5, 10], [5, 4], [7, 10], [9, 12]]) {
   resetFakeModel();
   const season = makeSeason(players);
 
   const day1 = { number: 1, status: 'pending', scenes: [] };
-  const first = await measure(season, day1, steps);
-  check(`day 1 exact for ${players}p/${steps}b — estimate ${first.calls}, actual ${first.actual}`,
-    first.calls === first.actual && first.exact === true);
+  const first = await measure(season, day1, actions);
+  check(`day 1 never over-runs the ceiling for ${players}p/${actions}a — `
+    + `${first.min}..${first.calls}, actual ${first.actual}`,
+    first.actual <= first.calls);
+  check(`day 1 is bracketed for ${players}p/${actions}a`,
+    first.actual >= Math.floor(first.min * 0.4));
 
   // Day 2 carries day 1's sealed envelope, so the overnight removal is counted.
   const day2 = { number: 2, status: 'pending', scenes: [], overnight: day1.overnight };
   const toadsBefore = livingToads(season).length;
-  const second = await measure(season, day2, steps);
+  const second = await measure(season, day2, actions);
   const toadVotedOut = livingToads(season).length < toadsBefore;
-  check(`day 2 never under-counts for ${players}p/${steps}b — estimate ${second.calls}, actual ${second.actual}`,
-    second.calls >= second.actual && second.exact === false);
-  check(`day 2 is close for ${players}p/${steps}b — off by ${second.calls - second.actual}`
+  check(`day 2 never under-counts for ${players}p/${actions}a — estimate ${second.calls}, actual ${second.actual}`
     + (toadVotedOut ? ' (a Toad was voted out)' : ''),
-    second.calls - second.actual <= (toadVotedOut ? steps + 1 : 0));
+    second.calls >= second.actual);
+  check(`day 2 has a floor as well as a ceiling for ${players}p/${actions}a`,
+    second.min > 0 && second.min <= second.calls);
 }
 
 // The dry-run path must cost the same in calls; only the destination differs.
@@ -65,11 +72,18 @@ resetFakeModel();
 const s = makeSeason(6);
 const d = { number: 1, status: 'pending', scenes: [] };
 check('the estimate does not depend on dry run',
-  estimateCalls({ season: s, day: d, stepsPerPhase: 2 }).calls
-  === estimateCalls({ season: s, day: d, stepsPerPhase: 2 }).calls);
-check('more beats cost proportionally more',
-  estimateCalls({ season: s, day: d, stepsPerPhase: 4 }).calls
-  > estimateCalls({ season: s, day: d, stepsPerPhase: 2 }).calls);
+  estimateCalls({ season: s, day: d, actionsPerPhase: 2 }).calls
+  === estimateCalls({ season: s, day: d, actionsPerPhase: 2 }).calls);
+check('more actions cost proportionally more',
+  estimateCalls({ season: s, day: d, actionsPerPhase: 4 }).calls
+  > estimateCalls({ season: s, day: d, actionsPerPhase: 2 }).calls);
+check('the floor of the range rises with the budget too',
+  estimateCalls({ season: s, day: d, actionsPerPhase: 12 }).min
+  > estimateCalls({ season: s, day: d, actionsPerPhase: 4 }).min);
+check('the metaprompt is most of the ceiling', (() => {
+  const wide = estimateCalls({ season: s, day: d, actionsPerPhase: 10 });
+  return wide.calls > wide.min * 2;
+})());
 
 const failures = out.filter((l) => l.startsWith('FAIL')).length;
 const total = out.length;

@@ -9,13 +9,15 @@
 import { el, mount, append } from '../dom.js';
 import { getSeason, getDay, saveDayProgress, savePlayers, saveOutcome, getPref, setPref } from '../store.js';
 import { detailBoxes } from '../components/detail.js';
+import { openPopup } from '../components/popup.js';
 import { phasesForDay } from '../schedule.js';
 import { buildScene, renderScene } from '../world/stage.js';
 import { findObject } from '../world/locations.js';
 import { speechBubble, emotionBubble } from '../world/iso.js';
 import { createSession, estimateCalls } from '../sim/session.js';
-import { DEFAULT_STEPS_PER_PHASE } from '../sim/engine.js';
+import { DEFAULT_ACTIONS_PER_PHASE } from '../sim/engine.js';
 import { isInvisible, INVISIBLE_ROOMS } from '../sim/logs.js';
+import { checkpointForEntry, entryNumber } from '../sim/checkpoint.js';
 import { hasEditor } from '../sim/rules.js';
 import { envStatus, setKeyOverride, getKeyOverride } from '../env.js';
 
@@ -70,6 +72,8 @@ export function dayView({ params }) {
     // Where a stopped run got to, so it can be picked up rather than restarted
     // (1.10). Survives a reload because it is stored with the day.
     checkpoint: day.checkpoint ?? null,
+    // One snapshot per action, so any line can be regenerated from (2.2).
+    checkpoints: [...(day.checkpoints ?? [])],
     error: null,
     logOpen: true,
     showInvisible: false,
@@ -148,6 +152,45 @@ export function dayView({ params }) {
     render();
   }
 
+  /** The line on screen right now, or null before anything is generated. */
+  function currentBeat() {
+    return currentScene()?.beats[state.beat] ?? null;
+  }
+
+  /**
+   * One line back or forward, across scene boundaries (2.1).
+   *
+   * The transport used to move a whole scene at a time, which with no editor is
+   * a whole room's worth of talk. Stepping a line is what the log panel already
+   * does on click; these are the same move without having to find the row.
+   */
+  function stepLine(delta) {
+    stopPlayback();
+    let cursor = state.cursor;
+    let beat = state.beat + delta;
+    while (beat < 0) {
+      if (cursor === 0) { beat = 0; break; }
+      cursor -= 1;
+      beat += state.scenes[cursor].beats.length;
+    }
+    while (beat > (state.scenes[cursor]?.beats.length ?? 1) - 1) {
+      if (cursor >= state.scenes.length - 1) { beat = state.scenes[cursor].beats.length - 1; break; }
+      beat -= state.scenes[cursor].beats.length;
+      cursor += 1;
+    }
+    state.cursor = cursor;
+    state.beat = Math.max(0, beat);
+    render();
+  }
+
+  /** True when there is a line before / after the one on screen. */
+  function hasLine(delta) {
+    if (!state.scenes.length) return false;
+    if (delta < 0) return state.cursor > 0 || state.beat > 0;
+    return state.cursor < state.scenes.length - 1
+      || state.beat < (currentScene()?.beats.length ?? 1) - 1;
+  }
+
   // -------------------------------------------------------------- generation
 
   function persist(status) {
@@ -156,6 +199,7 @@ export function dayView({ params }) {
       log: state.session?.log,
       status,
       checkpoint: state.checkpoint,
+      checkpoints: state.checkpoints,
       competition: day.competition ?? null,
     });
     savePlayers(season.id, season.players);
@@ -179,9 +223,15 @@ export function dayView({ params }) {
       // The first scenes are the cue to start rolling (1.3).
       if (first && !state.playing) play();
     } else if (event.type === 'checkpoint') {
-      // A phase finished cleanly: this is the point a stopped run comes back to.
-      state.checkpoint = event.checkpoint;
-      persist('generating');
+      // Every checkpoint joins the list a "regenerate from this line" searches
+      // (2.2). Only a phase boundary is written to disk: saving the whole day
+      // log after every single line would make generation crawl.
+      state.checkpoints.push(event.checkpoint);
+      if (event.scope !== 'action') {
+        // A phase finished cleanly: the point a stopped run comes back to.
+        state.checkpoint = event.checkpoint;
+        persist('generating');
+      }
     } else if (event.type === 'error') {
       state.error = event.error;
       state.generating = false;
@@ -203,13 +253,20 @@ export function dayView({ params }) {
    * generated after that point is discarded and made again. Without it, the day
    * starts over from breakfast.
    */
-  async function startGeneration({ dryRun, stepsPerPhase, mode, resume = false }) {
+  async function startGeneration({ dryRun, actionsPerPhase, mode, resume = false, from = null }) {
     state.error = null;
     state.session = createSession({
-      season, day, dryRun, stepsPerPhase, onEvent,
+      season, day, dryRun, actionsPerPhase, onEvent,
       resume,
+      from,
       scenes: state.scenes,
     });
+    // Anything the rewind un-generated must stop being offered as a place to
+    // rewind to, or a second regenerate would aim at a line that no longer
+    // exists (2.2).
+    if (from) {
+      state.checkpoints = state.checkpoints.filter((one) => one.nextId <= from.nextId);
+    }
     state.scenes = [...state.session.scenes];
     state.entries = [...state.session.log.entries];
     state.cursor = Math.max(0, Math.min(state.cursor, state.scenes.length - 1));
@@ -304,25 +361,131 @@ export function dayView({ params }) {
     };
   }
 
-  function openGenerateDialog() {
-    let stepsPerPhase = DEFAULT_STEPS_PER_PHASE;
+  /**
+   * Regenerating from the line on screen (2.2).
+   *
+   * The finest point the engine can restart from is one completed action, so
+   * the rewind lands on the last checkpoint at or before this line. For a line
+   * inside a ceremony — a vote, an exit statement — that is the action before
+   * the ceremony began, and the whole ceremony is replayed, which is the only
+   * honest thing to do with a vote that has already been counted.
+   */
+  function openRegenerateDialog() {
+    const beat = currentBeat();
+    const from = beat ? checkpointForEntry(state.checkpoints, beat.id) : null;
+    // Nothing to rewind to: the line predates every snapshot, so the only
+    // honest offer is the whole day.
+    if (!from) return openGenerateDialog();
+
+    const target = entryNumber(beat.id);
+    const losing = state.entries.filter((entry) => (entryNumber(entry.id) ?? 0) >= from.nextId);
+    const spoken = losing.filter((entry) => !isInvisible(entry.roomId)).length;
+    const phase = phases[from.phaseIndex] ?? phases.at(-1);
+    const exact = from.nextId === target;
+
     let dryRun = false;
-    const resume = resumePoint();
+    let actionsPerPhase = DEFAULT_ACTIONS_PER_PHASE;
 
     const estimate = el('p', { class: 'muted small' });
     function updateEstimate() {
-      const { calls, exact } = estimateCalls({
-        season, day, stepsPerPhase, fromPhase: resume?.phaseIndex ?? 0,
+      const { calls, min } = estimateCalls({
+        season, day, actionsPerPhase, fromPhase: from.phaseIndex,
       });
-      const count = exact ? `${calls}` : `about ${calls}`;
+      estimate.textContent = dryRun
+        ? `Dry run — ${min} to ${calls} scripted responses, nothing spent.`
+        : `Between ${min} and ${calls} model calls to remake the rest of the day.`;
+    }
+    updateEstimate();
+
+    const dialog = el(
+      'div',
+      { class: 'modal-backdrop', onclick: (event) => { if (event.target === dialog) close(); } },
+      el(
+        'div',
+        { class: 'modal card', role: 'dialog', 'aria-modal': 'true' },
+        el('h2', {}, 'Regenerate from this line?'),
+        el('blockquote', { class: 'quoted-line' },
+          typeof beat.text === 'string' ? beat.text : '(no text)'),
+        el(
+          'p',
+          {},
+          `Everything from here on is discarded and made again — ${spoken} line(s) on camera, `
+          + `starting inside ${phase.time} — ${phase.title}. Everything before it is kept.`,
+        ),
+        // The engine restarts on a completed action, so a line in the middle of
+        // a ceremony rewinds further than the user pointed. Say so rather than
+        // quietly doing something else.
+        !exact && el(
+          'p',
+          { class: 'muted small' },
+          'The nearest point the simulation can restart from is a little before this line, '
+          + 'so the few beats just above it are remade too.',
+        ),
+        el(
+          'label',
+          { class: 'checkline' },
+          el('input', {
+            type: 'checkbox',
+            onchange: (event) => { dryRun = event.target.checked; updateEstimate(); },
+          }),
+          el('span', {}, 'Dry run — use a scripted stand-in model instead of calling OpenRouter'),
+        ),
+        estimate,
+        el(
+          'div',
+          { class: 'modal-actions' },
+          el('button', { class: 'btn btn-ghost', onclick: close }, 'Cancel'),
+          el(
+            'button',
+            {
+              class: 'btn btn-ghost',
+              title: 'Throw the whole day away and start from breakfast instead',
+              onclick: () => { close(); openGenerateDialog({ startOver: true }); },
+            },
+            'Whole day instead',
+          ),
+          el(
+            'button',
+            {
+              class: 'btn btn-primary',
+              onclick: () => {
+                close();
+                startGeneration({ dryRun, actionsPerPhase, mode: 'run', from });
+              },
+            },
+            'Regenerate from here',
+          ),
+        ),
+      ),
+    );
+
+    function close() { dialog.remove(); }
+    document.body.append(dialog);
+  }
+
+  function openGenerateDialog({ startOver = false } = {}) {
+    let actionsPerPhase = DEFAULT_ACTIONS_PER_PHASE;
+    let dryRun = false;
+    const resume = startOver ? null : resumePoint();
+
+    const estimate = el('p', { class: 'muted small' });
+    function updateEstimate() {
+      const { calls, min } = estimateCalls({
+        season, day, actionsPerPhase, fromPhase: resume?.phaseIndex ?? 0,
+      });
       const who = hasEditor(season) ? 'the cast, Molly and the Video Editor' : 'the cast and Molly';
       const rest = resume ? ' for the rest of the day' : '';
+      // A range, and it has to look like one: every round asks the whole room
+      // whether it wants to act, and how many rounds a phase takes is not
+      // knowable in advance (2.5).
       estimate.textContent = dryRun
-        ? `Dry run — ${count} scripted responses${rest}, no API calls, nothing spent.`
-        : `${exact ? calls : `About ${calls}`} model calls${rest}`
-          + `${exact ? '' : ' (the Round Table decides the exact number)'}`
-          + ` across ${who}.`
-          + (hasEditor(season) ? '' : ' No editor, so the episode keeps every beat.');
+        ? `Dry run — ${min} to ${calls} scripted responses${rest}, no API calls, nothing spent.`
+        : `Between ${min} and ${calls} model calls${rest}, across ${who}. `
+          + 'Most of them are the one-line question every frog is asked each round; '
+          + 'a quiet phase ends early and costs less.'
+          + (hasEditor(season)
+            ? ''
+            : ' No editor, so the episode keeps every beat and plays each one as it is written.');
     }
     updateEstimate();
 
@@ -385,19 +548,28 @@ export function dayView({ params }) {
             ? `The last complete phase was ${resume.after.title}. Carrying on picks the day up at `
               + `${resume.next.time} — ${resume.next.title}, keeping everything already generated.`
             : 'Generating runs the simulation — every player, Molly and the Video Editor is a separate '
-              + 'model call — and the episode starts playing as soon as the first scenes are cut.',
+              + 'model call — and the episode starts playing '
+              + (hasEditor(season)
+                ? 'as soon as the first scenes are cut.'
+                : 'on the first line, without waiting for the phase to finish.'),
         ),
         el(
           'label',
           { class: 'field' },
-          el('span', { class: 'field-label' }, 'Beats per phase'),
+          el('span', { class: 'field-label' }, 'Actions per phase'),
           el('input', {
-            type: 'number', min: '1', max: '6', value: String(stepsPerPhase),
+            type: 'number', min: '1', max: '40', value: String(actionsPerPhase),
             oninput: (event) => {
-              stepsPerPhase = Math.max(1, Math.min(6, Number(event.target.value) || 1));
+              actionsPerPhase = Math.max(1, Math.min(40, Number(event.target.value) || 1));
               updateEstimate();
             },
           }),
+          el(
+            'span',
+            { class: 'muted small' },
+            'The most (player, action) pairs a phase may spend, counted across every room in '
+            + 'it. A phase ends early when nobody wants the floor.',
+          ),
         ),
         el(
           'label',
@@ -425,7 +597,7 @@ export function dayView({ params }) {
                   if (!confirm(`Discard the ${state.scenes.length} scene(s) already generated and start day ${day.number} again?`)) return;
                   close();
                   state.checkpoint = null;
-                  startGeneration({ dryRun, stepsPerPhase, mode: 'run' });
+                  startGeneration({ dryRun, actionsPerPhase, mode: 'run' });
                 },
               },
               'Start over',
@@ -435,7 +607,7 @@ export function dayView({ params }) {
             {
               class: 'btn btn-ghost',
               title: 'Generate one phase, then stop',
-              onclick: () => { close(); startGeneration({ dryRun, stepsPerPhase, mode: 'phase', resume: Boolean(resume) }); },
+              onclick: () => { close(); startGeneration({ dryRun, actionsPerPhase, mode: 'phase', resume: Boolean(resume) }); },
             },
             'One phase',
           ),
@@ -443,7 +615,7 @@ export function dayView({ params }) {
             'button',
             {
               class: 'btn btn-primary',
-              onclick: () => { close(); startGeneration({ dryRun, stepsPerPhase, mode: 'run', resume: Boolean(resume) }); },
+              onclick: () => { close(); startGeneration({ dryRun, actionsPerPhase, mode: 'run', resume: Boolean(resume) }); },
             },
             resume ? 'Carry on' : 'Generate and play',
           ),
@@ -553,7 +725,9 @@ export function dayView({ params }) {
           'div',
           { class: 'stage-note' },
           state.generating
-            ? 'Generating — the first scenes will start playing as soon as the editor cuts them.'
+            ? (hasEditor(season)
+              ? 'Generating — the first scenes will start playing as soon as the editor cuts them.'
+              : 'Generating — the first lines will start playing as soon as they are written.')
             : 'This day has not been generated yet.',
         ),
     );
@@ -565,6 +739,128 @@ export function dayView({ params }) {
     return player?.name ?? (player ? `Player ${player.seat}` : 'someone');
   }
 
+  /**
+   * A failure, whole (2.7).
+   *
+   * The message used to be one line of text in a card, which for an OpenRouter
+   * refusal is a wall of JSON on a single unwrapped row — the half that says
+   * *what to do about it* was off the right-hand edge. Now the sentence leads,
+   * the parsed fields sit under it, and the raw payload is one click away.
+   */
+  function renderError(error) {
+    const detail = error.detail ?? null;
+    const body = typeof error.body === 'string' ? error.body : null;
+    const showingBody = state.expanded.has('error-body');
+
+    return el(
+      'div',
+      { class: 'card error-card' },
+      el('div', { class: 'error-head' }, el('strong', {}, 'Generation failed.')),
+      el('p', { class: 'error-message' }, error.message ?? String(error)),
+      detail && el(
+        'div',
+        { class: 'error-detail' },
+        detailBoxes(Object.fromEntries(
+          Object.entries(detail).filter(([, value]) => value !== null && value !== ''),
+        )),
+      ),
+      body && body !== error.message && el(
+        'button',
+        {
+          class: 'btn btn-ghost btn-sm',
+          onclick: () => {
+            if (showingBody) state.expanded.delete('error-body');
+            else state.expanded.add('error-body');
+            render();
+          },
+        },
+        showingBody ? '− Hide the raw response' : `+ Show the raw response (${body.length} chars)`,
+      ),
+      showingBody && body && el('pre', { class: 'error-body' }, body),
+    );
+  }
+
+  // ------------------------------------------------------------- the popups
+
+  /**
+   * The buttons beside the title (2.4). A registry, because the spec says more
+   * are coming — a new popup is one entry here and one `open` function.
+   */
+  const POPUPS = [
+    { id: 'players', label: 'Players', title: 'Players', open: openPlayersPopup },
+  ];
+
+  /**
+   * A player's own view of the day: what they were present for, and what they
+   * wrote down. Both come straight from the log — `personalLog` filters on the
+   * audience each entry captured when it was appended, which is why presence
+   * can be shown for a day generated in another session.
+   */
+  function openPlayersPopup() {
+    // The popup is opened over a page that re-renders every beat, so it reads
+    // the log once, here. A snapshot is right: the user is reading, not watching.
+    const notes = state.session?.log?.notes ?? day.log?.notes ?? {};
+
+    openPopup({
+      title: 'Players',
+      items: season.players,
+      selectedId: currentBeat()?.actorId ?? null,
+      empty: 'This season has no players yet.',
+      renderItem: (player) => el(
+        'div',
+        {},
+        el('span', { class: 'popup-swatch', style: `background:${player.color}` }),
+        el('span', { class: 'popup-name' }, nameOf(player.id)),
+        player.removed ? el('span', { class: 'popup-gone' }, 'left') : null,
+      ),
+      renderDetail: (player) => renderPlayerDetail(player, notes[player.id] ?? ''),
+    });
+  }
+
+  function renderPlayerDetail(player, notes) {
+    const seen = state.entries.filter((entry) => (entry.audience ?? []).includes(player.id));
+    // Role and the Shield are hidden state — the whole game turns on nobody
+    // knowing them. They ride the same switch that reveals Molly's notebook in
+    // the log, so watching an episode does not spoil it.
+    const secrets = state.showInvisible;
+
+    return el(
+      'div',
+      {},
+      el('h3', { class: 'popup-title', style: `color:${player.color}` }, nameOf(player.id)),
+      el(
+        'div',
+        { class: 'popup-facts' },
+        fact('Seat', String(player.seat)),
+        fact('Model', player.modelId || '—'),
+        player.profession ? fact('Was', player.profession) : null,
+        fact('Status', player.removed
+          ? `Left on day ${player.removed.day} (${player.removed.reason})`
+          : 'In the castle'),
+        secrets && player.role ? fact('Role', player.role) : null,
+        secrets && player.pondShield ? fact('Holding', 'The Pond Shield') : null,
+      ),
+
+      el('h4', { class: 'popup-section' }, 'Private notes'),
+      el(
+        'p',
+        { class: notes ? 'popup-notes' : 'popup-notes is-empty' },
+        notes || 'Nothing written down yet.',
+      ),
+
+      el('h4', { class: 'popup-section' }, `Personal log — ${seen.length} line(s) they were present for`),
+      seen.length
+        ? el('div', { class: 'popup-log' }, seen.map((entry) => renderEntryRow(entry)))
+        : el('p', { class: 'muted' }, 'They have not been in the room for anything yet.'),
+    );
+  }
+
+  function fact(label, value) {
+    return el('div', { class: 'popup-fact' },
+      el('span', { class: 'popup-fact-key' }, label),
+      el('span', { class: 'popup-fact-value' }, value));
+  }
+
   function renderTransport() {
     const total = state.scenes.length;
     const generated = state.status === 'generated';
@@ -572,10 +868,22 @@ export function dayView({ params }) {
     return el(
       'div',
       { class: 'transport' },
+      // [prev scene] [prev line] [Play] [next line] [next scene] [Regenerate] (2.1).
       el(
         'button',
-        { class: 'btn btn-ghost', onclick: () => goToScene(state.cursor - 1), disabled: state.cursor === 0 },
+        {
+          class: 'btn btn-ghost', title: 'Previous scene',
+          onclick: () => goToScene(state.cursor - 1), disabled: state.cursor === 0,
+        },
         '⏮',
+      ),
+      el(
+        'button',
+        {
+          class: 'btn btn-ghost btn-line', title: 'Previous line',
+          onclick: () => stepLine(-1), disabled: !hasLine(-1),
+        },
+        '◀',
       ),
       el(
         'button',
@@ -591,7 +899,15 @@ export function dayView({ params }) {
       el(
         'button',
         {
-          class: 'btn btn-ghost',
+          class: 'btn btn-ghost btn-line', title: 'Next line',
+          onclick: () => stepLine(1), disabled: !hasLine(1),
+        },
+        '▶',
+      ),
+      el(
+        'button',
+        {
+          class: 'btn btn-ghost', title: 'Next scene',
           onclick: () => goToScene(state.cursor + 1),
           disabled: state.cursor >= total - 1,
         },
@@ -623,14 +939,26 @@ export function dayView({ params }) {
           '⟳ Carry on generating',
         ),
 
-      generated && !state.generating &&
-        el('button', { class: 'btn btn-ghost btn-sm', onclick: openGenerateDialog }, 'Regenerate'),
+      // Regenerate means the whole day only while there is no day (2.2). Once
+      // something exists, the line on screen is what the user is pointing at.
+      !state.generating && (total || generated) &&
+        el(
+          'button',
+          {
+            class: 'btn btn-ghost btn-sm btn-regen',
+            title: 'Discard everything from the line on screen onward and make it again',
+            onclick: openRegenerateDialog,
+          },
+          'Regenerate',
+        ),
 
       el(
         'span',
         { class: 'transport-position' },
         state.generating ? el('span', { class: 'pulse' }, `${waitingLabel()} `) : null,
-        total ? `scene ${state.cursor + 1} / ${total}` : 'no scenes',
+        total
+          ? `scene ${state.cursor + 1} / ${total} · line ${state.beat + 1} / ${currentScene()?.beats.length ?? 1}`
+          : 'no scenes',
       ),
     );
   }
@@ -703,6 +1031,83 @@ export function dayView({ params }) {
     layout?.style.setProperty('--log-w', `${state.logWidth}px`);
   }
 
+  /**
+   * One log line: clipped to a line by default, opening for the rest (1.22).
+   *
+   * View-level rather than a closure inside the log panel, because a player's
+   * personal log in the Players popup (2.4) has to render identically — same
+   * clipping, same colours, same expandable payload. `activeIds` and
+   * `activeBeatId` mark what the stage is showing; the popup passes neither.
+   */
+  function renderEntryRow(entry, { activeIds = null, activeBeatId = null, jump = false } = {}) {
+    const invisible = isInvisible(entry.roomId);
+    const open = state.expanded.has(entry.id);
+    // Never trust an entry's text to be a string. It is built from a model's
+    // answer, and one row with a missing `text` used to throw here on every
+    // frame — which froze the whole player mid-day, a long way from the model
+    // that actually misbehaved. A bad line shows as a bad line, nothing more.
+    const body = typeof entry.text === 'string' ? entry.text : `(no text — ${typeof entry.text})`;
+    const full = entry.kind === 'say' && entry.toId
+      ? `→ ${nameOf(entry.toId)}: ${body}`
+      : body;
+    const long = full.length > SHORT_TEXT;
+    const expandable = Boolean(entry.detail) || long;
+
+    const classes = [
+      'log-row',
+      `is-${entry.kind}`,
+      invisible && 'is-invisible',
+      long && !open && 'is-clipped',
+      activeIds?.has(entry.id) && 'is-in-scene',
+      activeBeatId && entry.id === activeBeatId && 'is-current',
+    ].filter(Boolean).join(' ');
+
+    const who = entry.actorName ?? (entry.actorId ? nameOf(entry.actorId) : null);
+    // Only handling beats name their object in the row. The phase header
+    // references the whole room, which belongs in its expanded payload.
+    const named = entry.kind === 'act' ? (entry.objectIds ?? []).map(objectName) : [];
+
+    return el(
+      'div',
+      {
+        class: classes,
+        dataset: { entry: entry.id },
+        onclick: () => {
+          if (expandable) {
+            if (open) state.expanded.delete(entry.id);
+            else state.expanded.add(entry.id);
+          }
+          // Jump the player to the scene this line belongs to. Not from the
+          // popup: moving the stage under a dialog the user is reading, and
+          // closing it for them, is not what clicking a line there means.
+          const index = jump
+            ? state.scenes.findIndex((candidate) => candidate.logIds.includes(entry.id))
+            : -1;
+          if (index >= 0) {
+            const beat = state.scenes[index].beats.findIndex((b) => b.id === entry.id);
+            goToScene(index, Math.max(0, beat));
+          } else {
+            render();
+          }
+        },
+      },
+      el(
+        'div',
+        { class: 'log-head' },
+        el('span', { class: 'log-time' }, entry.time ?? ''),
+        invisible ? el('span', { class: 'log-room' }, INVISIBLE_ROOMS[entry.roomId]) : null,
+        who ? el('span', { class: 'log-who', style: colorFor(entry.actorId) }, who) : null,
+        entry.emotion ? el('span', { class: 'log-emotion' }, entry.emotion) : null,
+        named.length ? el('span', { class: 'log-object' }, named.join(' · ')) : null,
+        expandable ? el('span', { class: 'log-more' }, open ? '−' : '+') : null,
+      ),
+      el('div', { class: 'log-text' }, long && !open ? `${full.slice(0, SHORT_TEXT).trimEnd()}…` : full),
+      open && entry.detail
+        ? el('div', { class: 'log-detail' }, detailBoxes(entry.detail))
+        : null,
+    );
+  }
+
   function renderLogPanel() {
     if (!state.logOpen) {
       return el(
@@ -716,80 +1121,13 @@ export function dayView({ params }) {
     const activeIds = new Set(scene?.logIds ?? []);
     const activeBeatId = scene?.beats[state.beat]?.id;
 
-    // A row is one line by default and opens for the rest (1.22): the full
-    // speech, and whatever structured payload the entry carries.
-    function renderEntryRow(entry) {
-      const invisible = isInvisible(entry.roomId);
-      const open = state.expanded.has(entry.id);
-      // Never trust an entry's text to be a string. It is built from a model's
-      // answer, and one row with a missing `text` used to throw here on every
-      // frame — which froze the whole player mid-day, a long way from the model
-      // that actually misbehaved. A bad line shows as a bad line, nothing more.
-      const body = typeof entry.text === 'string' ? entry.text : `(no text — ${typeof entry.text})`;
-      const full = entry.kind === 'say' && entry.toId
-        ? `→ ${nameOf(entry.toId)}: ${body}`
-        : body;
-      const long = full.length > SHORT_TEXT;
-      const expandable = Boolean(entry.detail) || long;
-
-      const classes = [
-        'log-row',
-        `is-${entry.kind}`,
-        invisible && 'is-invisible',
-        long && !open && 'is-clipped',
-        activeIds.has(entry.id) && 'is-in-scene',
-        entry.id === activeBeatId && 'is-current',
-      ].filter(Boolean).join(' ');
-
-      const who = entry.actorName ?? (entry.actorId ? nameOf(entry.actorId) : null);
-      // Only handling beats name their object in the row. The phase header
-      // references the whole room, which belongs in its expanded payload.
-      const named = entry.kind === 'act' ? (entry.objectIds ?? []).map(objectName) : [];
-
-      return el(
-        'div',
-        {
-          class: classes,
-          dataset: { entry: entry.id },
-          onclick: () => {
-            if (expandable) {
-              if (open) state.expanded.delete(entry.id);
-              else state.expanded.add(entry.id);
-            }
-            // Jump the player to the scene this line belongs to.
-            const index = state.scenes.findIndex((candidate) => candidate.logIds.includes(entry.id));
-            if (index >= 0) {
-              const beat = state.scenes[index].beats.findIndex((b) => b.id === entry.id);
-              goToScene(index, Math.max(0, beat));
-            } else {
-              render();
-            }
-          },
-        },
-        el(
-          'div',
-          { class: 'log-head' },
-          el('span', { class: 'log-time' }, entry.time ?? ''),
-          invisible ? el('span', { class: 'log-room' }, INVISIBLE_ROOMS[entry.roomId]) : null,
-          who ? el('span', { class: 'log-who', style: colorFor(entry.actorId) }, who) : null,
-          entry.emotion ? el('span', { class: 'log-emotion' }, entry.emotion) : null,
-          named.length ? el('span', { class: 'log-object' }, named.join(' · ')) : null,
-          expandable ? el('span', { class: 'log-more' }, open ? '−' : '+') : null,
-        ),
-        el('div', { class: 'log-text' }, long && !open ? `${full.slice(0, SHORT_TEXT).trimEnd()}…` : full),
-        open && entry.detail
-          ? el('div', { class: 'log-detail' }, detailBoxes(entry.detail))
-          : null,
-      );
-    }
-
-    // Collapsing runs of call-log rows was tried and dropped: a call sits
-    // immediately before the beat it produced, so 88 of 103 runs in a dry run
-    // are a single row and grouping saves almost nothing. The checkbox above
-    // is what keeps the debug channel out of the way.
     const rows = state.entries
       .filter((entry) => state.showInvisible || !isInvisible(entry.roomId))
-      .map(renderEntryRow);
+      // Collapsing runs of call-log rows was tried and dropped: a call sits
+      // immediately before the beat it produced, so 88 of 103 runs in a dry run
+      // are a single row and grouping saves almost nothing. The checkbox above
+      // is what keeps the debug channel out of the way.
+      .map((entry) => renderEntryRow(entry, { activeIds, activeBeatId, jump: true }));
 
     const list = el('div', { class: 'log-list' }, rows);
 
@@ -872,11 +1210,20 @@ export function dayView({ params }) {
               ),
             ),
           ),
-          el('a', { class: 'btn btn-ghost', href: `#/seasons/${season.id}` }, 'Back to season'),
+          el(
+            'div',
+            { class: 'head-actions' },
+            // Small buttons beside the title, one per popup (2.4).
+            POPUPS.map((popup) => el(
+              'button',
+              { class: 'btn btn-ghost btn-sm', title: popup.title, onclick: popup.open },
+              popup.label,
+            )),
+            el('a', { class: 'btn btn-ghost', href: `#/seasons/${season.id}` }, 'Back to season'),
+          ),
         ),
 
-        state.error &&
-          el('div', { class: 'card error-card' }, el('strong', {}, 'Generation failed. '), state.error.message),
+        state.error && renderError(state.error),
 
         el(
           'div',

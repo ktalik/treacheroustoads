@@ -78,6 +78,10 @@ export const FIRST_DAY_PHASES = [
     id: 'arrival',
     location: 'the-river',
     rooms: 'boats',
+    // Molly is at the castle, not in a boat (2.6). Without this she was placed
+    // in the first boat: silent, but listed as a passenger in everyone's prompt
+    // and standing on the stage, which is not the arrival the spec describes.
+    host: false,
     time: '08:00',
     title: 'Arrival by boats',
     summary:

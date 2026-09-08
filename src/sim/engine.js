@@ -1,12 +1,23 @@
-// Runs a day, one simulation step at a time (PROJECT.md 1.7 and 1.9).
+// Runs a day, one action at a time (PROJECT.md 1.7, 1.9 and 2.5).
 //
 // `runDay` is an async generator so the UI owns the pacing: it can pull one
 // step, one phase, or drain to the end, and it can stop between pulls. Every
 // pull yields what just happened, which is what lets generation and playback
 // run in parallel (1.3).
 //
+// A phase is a **floor loop** (2.5), not a fixed number of turns. Each round
+// asks everyone present the one cheap question — "do you act, and how badly?" —
+// and `intent.js` turns the answers into who actually acts. The people chosen
+// act one at a time in urgency order, so each hears the one before, and a round
+// where nobody wants anything ends the phase rather than padding it out.
+//
 // It also yields a `checkpoint` at the end of every phase. That is the unit a
 // stopped run resumes from (1.10) — see `checkpoint.js`.
+//
+// `scenes` events arrive at two different rhythms. With a Video Editor there is
+// one per phase, because the editor is given the phase as a batch. With no
+// editor there is nothing to wait for, so they arrive as the lines are written
+// (2.3) and the player is never a whole phase behind the simulation.
 
 import {
   append, place, occupantsOf, setNotes, isInvisible,
@@ -22,8 +33,14 @@ import {
 } from './rules.js';
 import { snapshotDay } from './checkpoint.js';
 import { runToadSelection, runRoundTable, runToadsMeeting } from './ceremonies.js';
+import { chooseFloor } from './intent.js';
 
-export const DEFAULT_STEPS_PER_PHASE = 2;
+/**
+ * Actions in one phase (2.5) — pairs of (player, action), counted across every
+ * room the phase runs in. Not turns: a round where nobody wants the floor costs
+ * nothing from this budget and ends the phase instead.
+ */
+export const DEFAULT_ACTIONS_PER_PHASE = 10;
 
 /** The one phase where the field is covered in things to handle (1.17). */
 export const ITEM_PHASE = 'competition';
@@ -66,16 +83,18 @@ export function roomsForPhase(phase, players) {
   return rooms;
 }
 
-function shuffle(items, seed) {
-  // Deterministic order per step so a re-run of the same day is reproducible.
-  const out = [...items];
-  let state = seed;
-  for (let i = out.length - 1; i > 0; i -= 1) {
-    state = (state * 1103515245 + 12345) & 0x7fffffff;
-    const j = state % (i + 1);
-    [out[i], out[j]] = [out[j], out[i]];
-  }
-  return out;
+/**
+ * What one player can handle right now — the same answer for the metaprompt and
+ * for the turn, so a frog cannot be asked "do you want to pick that up?" and
+ * then be offered a different field when they say yes.
+ */
+function itemContext({ log, phase, roomId, playerId }) {
+  const canUseItems = phase.id === ITEM_PHASE && itemsIn(log, roomId).length > 0;
+  return {
+    canUseItems,
+    loose: canUseItems ? loose(log, roomId) : [],
+    carrying: canUseItems ? carriedBy(log, playerId) : [],
+  };
 }
 
 /**
@@ -84,15 +103,15 @@ function shuffle(items, seed) {
  * @param {object} options.day
  * @param {object} options.log       from createLog()
  * @param {object} options.agents    from createAgents()
- * @param {number} [options.stepsPerPhase]
+ * @param {number} [options.actionsPerPhase]
  * @param {number} [options.startPhase]   resume: the first phase to run (1.10)
  * @param {number} [options.startScenes]  resume: scenes already in the episode
  * @param {?AbortSignal} [options.signal]
  * @yields {{type: 'phase'|'entry'|'scenes'|'checkpoint'|'done', ...}}
  */
 export async function* runDay({
-  season, day, log, agents, stepsPerPhase = DEFAULT_STEPS_PER_PHASE, signal = null,
-  startPhase = 0, startScenes = 0,
+  season, day, log, agents, actionsPerPhase = DEFAULT_ACTIONS_PER_PHASE, signal = null,
+  startPhase = 0, startScenes = 0, startAction = 0, startShots = 0,
 }) {
   const phases = phasesForDay(day.number);
   const roleOf = (player) => (player.role === TOAD ? TOAD : 'Frog');
@@ -102,54 +121,96 @@ export async function* runDay({
   let sceneCount = startScenes;
   /** Everything appended since we last handed the batch to the editor. */
   let pending = [];
+  const editor = hasEditor(season);
+  /** No editor: the phase's cut, built line by line. Reset at every phase. */
+  let cut = null;
+  /** The phase currently running, for the cut and the events it yields. */
+  let currentPhase = null;
 
   function abortIfNeeded() {
     if (signal?.aborted) throw new DOMException('Generation stopped', 'AbortError');
   }
 
-  /** Yields any entries appended since the last drain. */
+  /**
+   * Yields any entries appended since the last drain, and — when there is no
+   * Video Editor — the shots they opened.
+   *
+   * With an editor the visible ones pile up in `pending` until the phase ends,
+   * because that is the batch the editor is given. With no editor there is
+   * nothing to wait for: the cut *is* the day, so a line goes on camera the
+   * moment it is written (2.3) instead of at the end of the phase.
+   */
   function* drainEntries() {
+    const fresh = [];
     for (const entry of log.entries) {
       if (emitted.has(entry.id)) continue;
       emitted.add(entry.id);
-      if (!isInvisible(entry.roomId)) pending.push(entry);
+      if (!isInvisible(entry.roomId)) fresh.push(entry);
       yield { type: 'entry', entry };
     }
+    if (!fresh.length) return;
+    if (editor) {
+      pending.push(...fresh);
+      return;
+    }
+    // Entries first, then the shot: the player rebuilds the field from the log,
+    // so a scene must never arrive before the lines it is made of.
+    const opened = cut.add(fresh);
+    if (!opened.length) return;
+    sceneCount += opened.length;
+    yield { type: 'scenes', scenes: opened, phase: currentPhase };
   }
 
   for (const [index, phase] of phases.entries()) {
     if (index < startPhase) continue;
     abortIfNeeded();
+    currentPhase = phase;
+    /**
+     * Picking a phase up in the middle of its floor loop (2.2). Everything the
+     * phase opened with — the header, the overnight removal, Molly's plan, the
+     * equipment, the introductions, her host turn — has already happened and is
+     * still in the log, so it must not happen twice. Only the first phase of a
+     * run can be resumed this way; every phase after it starts properly.
+     */
+    const resumingMidPhase = index === startPhase && startAction > 0;
+    // A phase boundary is a hard cut: the last shot of the previous one is
+    // closed and never extended again, so the checkpoint's scene count holds.
+    cut = editor ? null : uncutCut(phase, index === startPhase ? startShots : 0);
     // Recomputed every phase: the Round Table and the night both remove people.
     const alive = livingPlayers(season);
     const rooms = roomsForPhase(phase, alive);
 
-    // Put everyone where the phase says they are (1.4).
-    log.occupancy = {};
-    for (const room of rooms) for (const player of room.players) place(log, player.id, room.id);
-    if (phase.host !== false) place(log, 'molly', rooms[0].id);
+    if (!resumingMidPhase) {
+      // Put everyone where the phase says they are (1.4). On a mid-phase resume
+      // the checkpoint's occupancy is the truth — people have already moved.
+      log.occupancy = {};
+      for (const room of rooms) for (const player of room.players) place(log, player.id, room.id);
+      if (phase.host !== false) place(log, 'molly', rooms[0].id);
+    }
 
     yield { type: 'phase', phase, rooms };
 
-    // The header names the room as a structure, not just a name (1.15), so the
-    // log can be read back against what was actually standing there.
-    append(log, {
-      roomId: rooms[0].id,
-      kind: 'system',
-      phaseId: phase.id,
-      time: phase.time,
-      text: `${phase.time} — ${phase.title}, ${rooms[0].locationName}`,
-      objectIds: rooms[0].objects.map((object) => object.id),
-      detail: {
-        location: rooms[0].locationId,
-        walls: wallsOf(rooms[0].locationId).map((structure) => structure.name),
-        objects: rooms[0].objects.map((object) => `${object.name} (${object.kind})`),
-      },
-    });
-    yield* drainEntries();
+    if (!resumingMidPhase) {
+      // The header names the room as a structure, not just a name (1.15), so the
+      // log can be read back against what was actually standing there.
+      append(log, {
+        roomId: rooms[0].id,
+        kind: 'system',
+        phaseId: phase.id,
+        time: phase.time,
+        text: `${phase.time} — ${phase.title}, ${rooms[0].locationName}`,
+        objectIds: rooms[0].objects.map((object) => object.id),
+        detail: {
+          location: rooms[0].locationId,
+          walls: wallsOf(rooms[0].locationId).map((structure) => structure.name),
+          objects: rooms[0].objects.map((object) => `${object.name} (${object.kind})`),
+        },
+      });
+      yield* drainEntries();
+    }
 
     // Whoever the Toads sealed last night leaves before the day starts.
-    if (phase.id === 'molly-greeting' && day.overnight?.targetId) {
+    if (!resumingMidPhase && phase.id === 'molly-greeting' && day.overnight?.targetId) {
       const outcome = applyToadsChoice(season, day.overnight.targetId);
       if (outcome.shielded) {
         append(log, {
@@ -169,7 +230,7 @@ export async function* runDay({
     }
 
     // Molly plans the day's competition where no player can hear (1.18).
-    if (phase.id === 'molly-greeting' || phase.id === 'molly-introduction') {
+    if (!resumingMidPhase && (phase.id === 'molly-greeting' || phase.id === 'molly-introduction')) {
       abortIfNeeded();
       const idea = await agents.competitionIdea({
         phase,
@@ -195,12 +256,12 @@ export async function* runDay({
     }
 
     // The equipment goes out on the field, and the Shield goes into one of it.
-    if (phase.id === ITEM_PHASE) {
+    if (!resumingMidPhase && phase.id === ITEM_PHASE) {
       yield* layOutEquipment({ season, day, log, agents, phase, room: rooms[0], drainEntries });
     }
 
     // Day 1 in the boats: everyone chooses a name and a profession (1.13).
-    if (phase.rooms === 'boats') {
+    if (!resumingMidPhase && phase.rooms === 'boats') {
       for (const room of rooms) {
         for (const player of room.players) {
           abortIfNeeded();
@@ -225,7 +286,7 @@ export async function* runDay({
     }
 
     // Molly hosts the phases she attends.
-    if (phase.host !== false && HOST_TASKS[phase.id]) {
+    if (!resumingMidPhase && phase.host !== false && HOST_TASKS[phase.id]) {
       abortIfNeeded();
       const said = await agents.mollyTurn({
         roomId: rooms[0].id,
@@ -246,56 +307,129 @@ export async function* runDay({
       yield* drainEntries();
     }
 
-    // The step loop. Rooms run concurrently; within a room players speak in
-    // turn so each hears the one before (1.6).
-    for (let step = 0; step < stepsPerPhase; step += 1) {
+    // The floor loop (2.5). Every round, everyone present is asked whether they
+    // want to act and how badly; `chooseFloor` decides who actually does. The
+    // phase runs until its budget of actions is spent, or until a round comes
+    // back with nobody wanting anything — silence ends a phase, it does not get
+    // padded out with filler.
+    let actions = resumingMidPhase ? startAction : 0;
+    while (actions < actionsPerPhase) {
       abortIfNeeded();
       log.step += 1;
 
-      await Promise.all(
-        rooms.map(async (room) => {
-          const present = occupantsOf(log, room.id)
-            .map((id) => alive.find((player) => player.id === id))
-            .filter(Boolean);
+      const present = rooms.flatMap((room) => occupantsOf(log, room.id)
+        .map((id) => ({ room, player: alive.find((player) => player.id === id) }))
+        .filter((seat) => seat.player));
+      if (!present.length) break;
 
-          for (const player of shuffle(present, log.step * 31 + roomSeed(room.id))) {
-            abortIfNeeded();
-            if (log.occupancy[player.id] !== room.id) continue; // moved away mid-step
+      // Nobody hears an intent, so the whole round is asked at once — which is
+      // where the wall-clock cost of metaprompting everybody goes.
+      const intents = await Promise.all(present.map(async ({ room, player }) => ({
+        playerId: player.id,
+        roomId: room.id,
+        ...(await agents.playerIntent({
+          player,
+          roomId: room.id,
+          roomName: room.name,
+          locationName: room.locationName,
+          phase,
+          role: roleOf(player),
+          fellowToads: roleOf(player) === TOAD
+            ? livingToads(season).filter((other) => other.id !== player.id)
+            : [],
+          ...itemContext({ log, phase, roomId: room.id, playerId: player.id }),
+        })),
+      })));
 
-            const reachable = room.sealed
-              ? []
-              : rooms.filter((other) => other.id !== room.id).map((other) => ({ id: other.id, name: other.name }));
-            const canUseItems = phase.id === ITEM_PHASE && itemsIn(log, room.id).length > 0;
+      const floor = chooseFloor(intents, { seed: log.step * 7919, limit: actionsPerPhase - actions });
 
-            const action = await agents.playerTurn({
-              player,
-              roomId: room.id,
-              roomName: room.name,
-              locationName: room.locationName,
-              phase,
-              reachableRooms: reachable,
-              role: roleOf(player),
-              fellowToads: roleOf(player) === TOAD
-                ? livingToads(season).filter((other) => other.id !== player.id)
-                : [],
-              fixtures: room.objects,
-              loose: canUseItems ? loose(log, room.id) : [],
-              carrying: canUseItems ? carriedBy(log, player.id) : [],
-              canUseItems,
-            });
-
-            applyAction({
-              log, phase, room, rooms, player, action, names: agents.names,
-              season, allowItems: canUseItems,
-            });
-          }
-        }),
-      );
-
+      // The round on the record, where no player can read it (2.5).
+      append(log, {
+        roomId: 'the-floor',
+        kind: 'plan',
+        actorName: 'The floor',
+        phaseId: phase.id,
+        time: phase.time,
+        text: floor.length
+          ? `Round ${log.step}: ${floor.map((slot) => `${agents.names[slot.playerId]} `
+            + `${slot.urgency}${slot.canTalk ? ' (speaks)' : ''}${slot.interjecting ? ', interrupting' : ''}`).join(', ')}`
+          : `Round ${log.step}: nobody wants the floor.`,
+        detail: {
+          asked: intents.map((one) => `${agents.names[one.playerId]} ${one.urgency} ${one.intent}`
+            + (one.because ? ` — ${one.because}` : '')),
+          acting: floor.map((slot) => agents.names[slot.playerId]),
+        },
+      });
       yield* drainEntries();
+
+      if (!floor.length) {
+        append(log, {
+          roomId: rooms[0].id, kind: 'system', phaseId: phase.id, time: phase.time,
+          text: 'Nobody has anything they want to say, and the moment passes.',
+        });
+        yield* drainEntries();
+        break;
+      }
+
+      // Highest urgency first, one at a time, so each player hears the one
+      // before — and so the episode gets each line the moment it exists (2.3).
+      for (const slot of floor) {
+        abortIfNeeded();
+        const player = alive.find((one) => one.id === slot.playerId);
+        const room = rooms.find((one) => one.id === log.occupancy[slot.playerId]);
+        // They were given the floor and then walked out of the room on it.
+        if (!player || !room) continue;
+
+        const reachable = room.sealed
+          ? []
+          : rooms.filter((other) => other.id !== room.id).map((other) => ({ id: other.id, name: other.name }));
+        const items = itemContext({ log, phase, roomId: room.id, playerId: player.id });
+
+        const action = await agents.playerTurn({
+          player,
+          roomId: room.id,
+          roomName: room.name,
+          locationName: room.locationName,
+          phase,
+          reachableRooms: reachable,
+          role: roleOf(player),
+          fellowToads: roleOf(player) === TOAD
+            ? livingToads(season).filter((other) => other.id !== player.id)
+            : [],
+          fixtures: room.objects,
+          canTalk: slot.canTalk,
+          interjecting: slot.interjecting,
+          ...items,
+        });
+
+        applyAction({
+          log, phase, room, rooms, player, action, names: agents.names,
+          season, allowItems: items.canUseItems, canTalk: slot.canTalk,
+        });
+        actions += 1;
+        yield* drainEntries();
+
+        // One action, complete and on the record: the finest grain a run can be
+        // restarted from (2.2). Marked `action` so "generate one phase" and the
+        // view's save-on-checkpoint both keep working off phase boundaries —
+        // saving the whole day log after every line would be unusable.
+        yield {
+          type: 'checkpoint',
+          scope: 'action',
+          phase,
+          checkpoint: snapshotDay({
+            season, day, log, phaseIndex: index, sceneCount, actionsDone: actions,
+          }),
+        };
+      }
     }
 
     // --- the moments that change who is still in the game ---
+
+    // A ceremony is not a round of the floor: everybody speaks, in a fixed
+    // order, because Molly said so. Giving it its own step keeps the log honest
+    // about which lines the floor loop is answerable for.
+    log.step += 1;
 
     if (phase.id === 'toad-selection') {
       yield* runToadSelection({ season, log, agents, phase, room: rooms[0], abortIfNeeded, drainEntries });
@@ -306,40 +440,42 @@ export async function* runDay({
     }
 
     // Hand the phase to the editor and let the player start showing it (1.7).
-    if (pending.length) {
+    if (editor && pending.length) {
       abortIfNeeded();
       const batch = pending;
       pending = [];
-      let scenes;
-      if (hasEditor(season)) {
-        const cut = await agents.cut({ batch, phase });
-        scenes = toScenes({ cut, batch, phase, knownPlayerIds: new Set(season.players.map((p) => p.id)) });
-        for (const scene of scenes) {
-          append(log, {
-            roomId: 'editing-room',
-            kind: 'edit',
-            actorName: 'Video Editor',
-            phaseId: phase.id,
-            time: phase.time,
-            text: `Kept ${scene.logIds.length} beat(s) as ${scene.camera}: ${scene.caption}`,
-            detail: scene,
-          });
-        }
-      } else {
-        // No editor: the episode is the day, uncut.
-        scenes = passthroughScenes({ batch, phase });
+      const decisions = await agents.cut({ batch, phase });
+      const scenes = toScenes({
+        cut: decisions, batch, phase, knownPlayerIds: new Set(season.players.map((p) => p.id)),
+      });
+      for (const scene of scenes) {
         append(log, {
           roomId: 'editing-room',
           kind: 'edit',
-          actorName: 'No editor',
+          actorName: 'Video Editor',
           phaseId: phase.id,
           time: phase.time,
-          text: `Uncut: all ${batch.length} beat(s) kept across ${scenes.length} shot(s).`,
+          text: `Kept ${scene.logIds.length} beat(s) as ${scene.camera}: ${scene.caption}`,
+          detail: scene,
         });
       }
       yield* drainEntries();
       sceneCount += scenes.length;
       yield { type: 'scenes', scenes, phase };
+    } else if (!editor && cut.shots.length) {
+      // Nothing to hand over — the shots went out as they were written. All
+      // that is left is to say so on the record, where the editor's decisions
+      // would otherwise be.
+      append(log, {
+        roomId: 'editing-room',
+        kind: 'edit',
+        actorName: 'No editor',
+        phaseId: phase.id,
+        time: phase.time,
+        text: `Uncut: all ${cut.beatCount} beat(s) kept across ${cut.shots.length} shot(s), `
+          + 'each one playable as soon as it was written.',
+      });
+      yield* drainEntries();
     }
 
     // The phase is complete and everything it decided is on the record: this is
@@ -347,6 +483,7 @@ export async function* runDay({
     // that produced no scenes, so "generate one phase" always lands on one.
     yield {
       type: 'checkpoint',
+      scope: 'phase',
       phase,
       checkpoint: snapshotDay({ season, day, log, phaseIndex: index + 1, sceneCount }),
     };
@@ -399,13 +536,6 @@ function* layOutEquipment({ season, day, log, agents, phase, room, drainEntries 
   yield* drainEntries();
 }
 
-/** Stable numeric seed per room, so speaking order is reproducible. */
-function roomSeed(roomId) {
-  let hash = 0;
-  for (const char of roomId) hash = (hash * 31 + char.charCodeAt(0)) & 0x7fffffff;
-  return hash;
-}
-
 export const HOST_TASKS = {
   'molly-introduction':
     'Welcome everyone to the castle and set the game up. They have just stepped off the boats.',
@@ -441,8 +571,17 @@ function hostTaskFor(phase, day) {
   return task;
 }
 
-/** Turns one action into log entries, occupancy changes and item moves. */
-export function applyAction({ log, phase, room, rooms, player, action, names, season = null, allowItems = false }) {
+/**
+ * Turns one action into log entries, occupancy changes and item moves.
+ *
+ * `canTalk: false` is enforced here as well as in the schema (2.5). A JSON
+ * schema is a request, not a guarantee — a provider that ignores the narrowed
+ * enum would otherwise put two voices in one room, which is the one thing the
+ * floor loop exists to prevent.
+ */
+export function applyAction({
+  log, phase, room, rooms, player, action, names, season = null, allowItems = false, canTalk = true,
+}) {
   const time = phase.time;
   // An emotion is both an action of its own and something that can ride along
   // with any other one (1.16) — people talk and look angry at the same time.
@@ -459,6 +598,7 @@ export function applyAction({ log, phase, room, rooms, player, action, names, se
 
   switch (action?.action) {
     case 'talk': {
+      if (!canTalk) return fumble(`${name} opens their mouth and lets it go.`);
       const speech = (action.speech ?? '').trim();
       if (!speech) return append(log, { ...base, kind: 'idle', text: `${name} says nothing.` });
       const toId = action.to && action.to !== player.id && names[action.to] ? action.to : null;
@@ -501,7 +641,7 @@ export function applyAction({ log, phase, room, rooms, player, action, names, se
         detail: { itemMove: { id: item.id, holderId: player.id, roomId: room.id } },
       });
       revealShield({ log, season, phase, room, player, item, names });
-      alsoSay({ log, base, action });
+      alsoSay({ log, base, action, canTalk });
       return entry;
     }
     case 'put_down': {
@@ -515,7 +655,7 @@ export function applyAction({ log, phase, room, rooms, player, action, names, se
         ...base, kind: 'act', objectIds: [item.id], text: `${name} puts ${item.name} down.`,
         detail: { itemMove: { id: item.id, holderId: null, roomId: room.id } },
       });
-      alsoSay({ log, base, action });
+      alsoSay({ log, base, action, canTalk });
       return entry;
     }
     case 'use': {
@@ -540,9 +680,9 @@ export function applyAction({ log, phase, room, rooms, player, action, names, se
 }
 
 /** A line said while doing something, so a handled prop can still carry speech. */
-function alsoSay({ log, base, action }) {
+function alsoSay({ log, base, action, canTalk = true }) {
   const speech = (action?.speech ?? '').trim();
-  if (speech) append(log, { ...base, kind: 'say', text: speech });
+  if (speech && canTalk) append(log, { ...base, kind: 'say', text: speech });
 }
 
 /**
@@ -578,29 +718,60 @@ function revealShield({ log, season, phase, room, player, item, names }) {
  * Consecutive beats are grouped by room, because a scene names the one room the
  * player stages — a phase that spans the hall and the quiet corner, or several
  * boats, has to become several shots or the camera would show the wrong room.
+ *
+ * It is a **stream, not a batch** (2.3). `add()` returns only the shots it had
+ * to open; a beat that belongs in the shot already open is pushed into it *in
+ * place*. The caller was handed that same object, and the player reads
+ * `scene.beats` on every frame, so beats appended after the shot went out reach
+ * the screen without a second event. That is what lets a line play the moment
+ * it exists rather than when the phase ends.
  */
+export function uncutCut(phase, startIndex = 0) {
+  const shots = [];
+  let open = null;
+  let beatCount = 0;
+
+  return {
+    get shots() { return shots; },
+    /** Visible beats cut so far this phase — for the record, not for playback. */
+    get beatCount() { return beatCount; },
+
+    /** @returns {Array} the shots this batch had to open, in order. */
+    add(entries) {
+      const opened = [];
+      for (const entry of entries) {
+        beatCount += 1;
+        if (open && open.roomId === entry.roomId) {
+          open.logIds.push(entry.id);
+          open.beats.push(toBeat(entry));
+          continue;
+        }
+        open = {
+          // Numbered past whatever the phase already kept, so a mid-phase
+          // resume (2.2) cannot hand out an id the episode is already using.
+          id: `${phase.id}-r${startIndex + shots.length + 1}`,
+          phaseId: phase.id,
+          roomId: entry.roomId,
+          camera: 'wide',
+          focusIds: [],
+          caption: phase.title,
+          uncut: true,
+          logIds: [entry.id],
+          beats: [toBeat(entry)],
+        };
+        shots.push(open);
+        opened.push(open);
+      }
+      return opened;
+    },
+  };
+}
+
+/** The same cut, taken in one go — the shape a whole phase would have made. */
 export function passthroughScenes({ batch, phase }) {
-  const scenes = [];
-  for (const entry of batch) {
-    const current = scenes.at(-1);
-    if (current && current.roomId === entry.roomId) {
-      current.logIds.push(entry.id);
-      current.beats.push(toBeat(entry));
-      continue;
-    }
-    scenes.push({
-      id: `${phase.id}-r${scenes.length + 1}`,
-      phaseId: phase.id,
-      roomId: entry.roomId,
-      camera: 'wide',
-      focusIds: [],
-      caption: phase.title,
-      uncut: true,
-      logIds: [entry.id],
-      beats: [toBeat(entry)],
-    });
-  }
-  return scenes;
+  const cut = uncutCut(phase);
+  cut.add(batch);
+  return cut.shots;
 }
 
 function toBeat(entry) {

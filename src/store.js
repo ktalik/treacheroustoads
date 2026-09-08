@@ -320,7 +320,7 @@ export function makeDay(number) {
  * the raw day log behind them, and the checkpoint a stopped run resumes from
  * (1.10). Called at every phase boundary, so a stopped run keeps what it got.
  */
-export function saveDayProgress(seasonId, dayNumber, { scenes, log, status, checkpoint, competition }) {
+export function saveDayProgress(seasonId, dayNumber, { scenes, log, status, checkpoint, checkpoints, competition }) {
   const day = getDay(seasonId, dayNumber);
   if (!day) return null;
   if (scenes) day.scenes = scenes;
@@ -336,6 +336,8 @@ export function saveDayProgress(seasonId, dayNumber, { scenes, log, status, chec
     };
   }
   if (checkpoint !== undefined) day.checkpoint = checkpoint;
+  // Every action's snapshot, so a finished day can be remade from any line (2.2).
+  if (checkpoints !== undefined) day.checkpoints = checkpoints;
   if (competition !== undefined) day.competition = competition;
   if (status) day.status = status;
   if (status === 'generated') day.generatedAt = new Date().toISOString();

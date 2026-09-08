@@ -25,7 +25,9 @@ import { EMOTIONS, normalizeEmotion } from '../src/emotions.js';
 import { renderMarkdown } from '../src/components/markdown.js';
 import { detailBoxes } from '../src/components/detail.js';
 import { openRouterKey, envStatus, isPlaceholder, setKeyOverride, getKeyOverride } from '../src/env.js';
-import { loadPrompt, fill, placeholdersIn } from '../src/prompts.js';
+import { loadPrompt, fill, placeholdersIn, renderPrompt } from '../src/prompts.js';
+import { readErrorBody, OpenRouterError } from '../src/llm.js';
+import { chooseFloor, normalizeIntent, MAX_URGENCY } from '../src/sim/intent.js';
 import { applyDefaults, resolveModel, DEFAULT_CREW_MODEL, DEFAULT_CAST_MODELS } from '../src/defaults.js';
 
 // These run against the real store, so park whatever the browser already holds
@@ -137,6 +139,11 @@ check('Molly is absent from the morning chats on day 1 too',
   phasesForDay(1).find((p) => p.id === 'morning-chats').host === false);
 check('Molly is back for the competition',
   phasesForDay(2).find((p) => p.id === 'competition').host !== false);
+// She waits at the castle; the boats are the players' own (2.6).
+check('Molly is not on the boats',
+  phasesForDay(1).find((p) => p.id === 'arrival').host === false);
+check('Molly is there to introduce the game once they land',
+  phasesForDay(1).find((p) => p.id === 'molly-introduction').host !== false);
 check('Molly still hosts the greeting',
   phasesForDay(2).find((p) => p.id === 'molly-greeting').host !== false);
 
@@ -453,14 +460,153 @@ check('a long value gets its own scroll box',
 check('deep nesting falls back to JSON',
   !!detailBoxes({ a: { b: { c: { d: 1 } } } }).querySelector('.detail-value.is-json'));
 
+// --- a failure, whole (2.7) ---------------------------------------------
+// The real body the owner hit: the useful half is `metadata.raw`, which the
+// old 400-character cap cut off mid-sentence.
+const RATE_LIMIT_BODY = JSON.stringify({
+  error: {
+    message: 'Provider returned error',
+    code: 429,
+    metadata: {
+      raw: 'qwen/qwen3.7-flash is temporarily rate-limited upstream. Please retry shortly, '
+        + 'or add your own key to accumulate your rate limits: '
+        + 'https://openrouter.ai/settings/integrations',
+      provider_name: 'Alibaba',
+      is_byok: false,
+      provider_error_code: 'insufficient_quota',
+      limit_source: 'upstream_provider_shared_pool',
+      remedy_hint: 'Retry after a short wait, or attach your own provider key.',
+    },
+  },
+});
+
+check('an error body yields a readable summary',
+  /Provider returned error/.test(readErrorBody(RATE_LIMIT_BODY).summary));
+check('the summary keeps the half that says what to do',
+  /temporarily rate-limited upstream/.test(readErrorBody(RATE_LIMIT_BODY).summary));
+check('the provider is pulled out on its own',
+  readErrorBody(RATE_LIMIT_BODY).detail.provider === 'Alibaba'
+  && readErrorBody(RATE_LIMIT_BODY).detail.code === 429);
+check('a body that is not JSON comes back as itself',
+  readErrorBody('<html>502 Bad Gateway</html>').summary === '<html>502 Bad Gateway</html>');
+check('a body that is not JSON has nothing to pull apart',
+  readErrorBody('nope').detail === null);
+
+const rateLimit = new OpenRouterError(429, RATE_LIMIT_BODY);
+check('an OpenRouterError keeps the whole body, not a slice',
+  rateLimit.body === RATE_LIMIT_BODY && rateLimit.body.length > 400);
+check('the last field of the payload survives',
+  /remedy_hint/.test(rateLimit.body) && /attach your own provider key/.test(rateLimit.body));
+check('its message leads with the sentence, not the JSON',
+  rateLimit.message.startsWith('OpenRouter responded 429:')
+  && !rateLimit.message.includes('{"error"'));
+check('the error still says which status it was', rateLimit.status === 429);
+
+// --- who acts next (2.5) -----------------------------------------------
+const say = (playerId, urgency, roomId = 'hall', intent = 'speak') =>
+  ({ playerId, roomId, act: true, urgency, intent });
+
+check('a willing answer survives normalising', (() => {
+  const one = normalizeIntent({ act: true, urgency: 70, intent: 'speak', because: 'x' });
+  return one.act && one.urgency === 70 && one.intent === 'speak';
+})());
+check('urgency is clamped to the scale',
+  normalizeIntent({ act: true, urgency: 500, intent: 'speak' }).urgency === MAX_URGENCY
+  && normalizeIntent({ act: true, urgency: -5, intent: 'speak' }).urgency === 0);
+check('a nonsense urgency is nothing, not a crash',
+  normalizeIntent({ act: true, urgency: 'loads', intent: 'speak' }).act === false);
+check('zero urgency is not acting',
+  normalizeIntent({ act: true, urgency: 0, intent: 'speak' }).act === false);
+check('intent none overrides an eager act flag',
+  normalizeIntent({ act: true, urgency: 90, intent: 'none' }).act === false);
+check('a missing answer is silence, not an error',
+  normalizeIntent(undefined).act === false && normalizeIntent(null).intent === 'none');
+
+check('nobody willing means nobody acts',
+  chooseFloor([{ playerId: 'a', roomId: 'hall', act: false, urgency: 0, intent: 'none' }]).length === 0);
+check('the loudest voice in a room takes the floor alone', (() => {
+  const floor = chooseFloor([say('a', 80), say('b', 40), say('c', 10)]);
+  return floor.length === 1 && floor[0].playerId === 'a' && floor[0].canTalk === true;
+})());
+check('an exact tie means they interject each other', (() => {
+  const floor = chooseFloor([say('a', 80), say('b', 80), say('c', 40)]);
+  return floor.length === 2 && floor.every((slot) => slot.canTalk)
+    && floor.filter((slot) => slot.interjecting).length === 1;
+})());
+check('a tie is broken randomly, not by seat order', (() => {
+  const orders = new Set();
+  for (let seed = 0; seed < 40; seed += 1) {
+    orders.add(chooseFloor([say('a', 80), say('b', 80)], { seed }).map((s) => s.playerId).join());
+  }
+  return orders.size === 2;
+})());
+check('the same seed always gives the same order',
+  chooseFloor([say('a', 80), say('b', 80)], { seed: 7 }).map((s) => s.playerId).join()
+  === chooseFloor([say('a', 80), say('b', 80)], { seed: 7 }).map((s) => s.playerId).join());
+check('each room gets its own speaker', (() => {
+  const floor = chooseFloor([say('a', 80), say('b', 40), say('c', 30, 'kitchen'), say('d', 20, 'kitchen')]);
+  return floor.length === 2
+    && new Set(floor.map((slot) => slot.roomId)).size === 2
+    && floor.every((slot) => slot.canTalk);
+})());
+check('a tie in one room does not silence another', (() => {
+  const floor = chooseFloor([say('a', 80), say('b', 80), say('c', 30, 'kitchen')]);
+  return floor.length === 3 && floor.filter((s) => s.roomId === 'hall').length === 2;
+})());
+check('doing things happens in parallel, unlike speaking', (() => {
+  const floor = chooseFloor([
+    say('a', 80, 'hall', 'act'), say('b', 70, 'hall', 'act'), say('c', 60, 'hall', 'act'),
+  ]);
+  return floor.length === 3 && floor.every((slot) => slot.canTalk === false);
+})());
+check('a doer and a speaker share the same room and beat', (() => {
+  const floor = chooseFloor([say('a', 80), say('b', 70), say('c', 60, 'hall', 'act')]);
+  return floor.length === 2
+    && floor.find((s) => s.playerId === 'a').canTalk === true
+    && floor.find((s) => s.playerId === 'c').canTalk === false;
+})());
+check('actions come out highest urgency first', (() => {
+  const floor = chooseFloor([
+    say('a', 30, 'hall', 'act'), say('b', 90, 'hall', 'act'), say('c', 60, 'hall', 'act'),
+  ]);
+  return floor.map((slot) => slot.urgency).join() === '90,60,30';
+})());
+check('the phase budget caps a round', (() => {
+  const floor = chooseFloor([
+    say('a', 90, 'hall', 'act'), say('b', 80, 'hall', 'act'), say('c', 70, 'hall', 'act'),
+  ], { limit: 2 });
+  return floor.length === 2 && floor[0].urgency === 90;
+})());
+check('a spent budget lets nobody act',
+  chooseFloor([say('a', 90)], { limit: 0 }).length === 0);
+
 // --- prompts -----------------------------------------------------------
-const PROMPT_FILES = ['player-action', 'player-introduction', 'molly-turn', 'molly-competition-idea', 'video-editor'];
+const PROMPT_FILES = ['player-action', 'player-intent', 'player-introduction', 'molly-turn',
+  'molly-competition-idea', 'video-editor'];
 const loaded = await Promise.all(PROMPT_FILES.map((name) => loadPrompt(name).then((t) => [name, t]).catch(() => [name, null])));
 check('every prompt file loads', loaded.every(([, text]) => text && text.length > 100));
 check('prompts declare placeholders', loaded.every(([, text]) => placeholdersIn(text).length > 0));
 check('fill substitutes values', fill('a {{x}} c', { x: 'b' }) === 'a b c');
 check('fill throws on a missing placeholder', (() => {
   try { fill('{{missing}}', {}); return false; } catch { return true; }
+})());
+// A missing placeholder stops the whole day, so the message has to say which
+// of nine prompt files wanted it (2.9).
+check('the error names the prompt as well as the placeholder', (() => {
+  try { fill('{{floorNote}}', {}, 'player-action'); return false; } catch (err) {
+    return /player-action/.test(err.message) && /floorNote/.test(err.message);
+  }
+})());
+check('an unnamed fill still says which placeholder', (() => {
+  try { fill('{{x}}', {}); return false; } catch (err) { return /"x"/.test(err.message); }
+})());
+check('renderPrompt names the file it was filling', await (async () => {
+  try {
+    await renderPrompt('player-action', {});
+    return false;
+  } catch (err) {
+    return /player-action/.test(err.message);
+  }
 })());
 check('the action prompt states the three actions', (() => {
   const [, text] = loaded.find(([name]) => name === 'player-action');
@@ -470,6 +616,21 @@ check('the introduction prompt asks for a name and a profession', (() => {
   const [, text] = loaded.find(([name]) => name === 'player-introduction');
   return /name/i.test(text) && /profession/i.test(text);
 })());
+
+// The metaprompt (2.5) is the one prompt whose job is to talk frogs *out* of
+// acting, so the guidance against forced babbling is part of its contract.
+const intentPrompt = loaded.find(([name]) => name === 'player-intent')[1];
+check('the metaprompt asks for an urgency out of 100', /0-100|100/.test(intentPrompt));
+check('the metaprompt offers all three intents',
+  ['speak', 'act', 'none'].every((word) => intentPrompt.includes(`"${word}"`)));
+check('the metaprompt warns that interrupting is rude', /rude/i.test(intentPrompt));
+check('the metaprompt says silence is normal', /[Ss]ilence is normal/.test(intentPrompt));
+check('the metaprompt discourages acting to fill the air',
+  /has been a while/i.test(intentPrompt) && /repeat yourself/i.test(intentPrompt));
+check('the metaprompt explains that only one frog holds the floor',
+  /[Oo]nly one frog can hold the floor/.test(intentPrompt));
+check('the action prompt has a slot for who has the floor',
+  placeholdersIn(loaded.find(([name]) => name === 'player-action')[1]).includes('floorNote'));
 
 // --- default model line-up ---------------------------------------------
 const catalogue = (await loadModels()).models;  // cached; no second fetch

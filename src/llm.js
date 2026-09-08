@@ -28,12 +28,56 @@ export class MissingKeyError extends Error {
   }
 }
 
+/**
+ * A refusal from OpenRouter, with the whole body kept (2.7).
+ *
+ * The interesting part of one of these is usually the last thing in it —
+ * `metadata.raw` naming the provider and telling you to retry, or to add your
+ * own key. Truncating the body cut that off, so `message` now leads with the
+ * readable summary and `body` holds the payload verbatim for the UI to show.
+ */
 export class OpenRouterError extends Error {
   constructor(status, body) {
-    super(`OpenRouter responded ${status}: ${body}`);
+    const { summary, detail } = readErrorBody(body);
+    super(`OpenRouter responded ${status}: ${summary}`);
     this.name = 'OpenRouterError';
     this.status = status;
+    /** The response exactly as it arrived, however long. */
+    this.body = typeof body === 'string' ? body : JSON.stringify(body);
+    /** Parsed fields worth showing on their own, when the body was JSON. */
+    this.detail = detail;
   }
+}
+
+/**
+ * Pulls the human sentence out of an OpenRouter error body.
+ *
+ * The shape is `{error: {message, code, metadata: {raw, provider_name, ...}}}`,
+ * where `message` is often the useless half ("Provider returned error") and
+ * `metadata.raw` is the half that says what to do about it. Both are kept.
+ */
+export function readErrorBody(body) {
+  const text = typeof body === 'string' ? body : JSON.stringify(body ?? '');
+  let parsed = null;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { summary: text, detail: null };
+  }
+  const error = parsed?.error ?? parsed;
+  if (!error || typeof error !== 'object') return { summary: text, detail: null };
+
+  const raw = error.metadata?.raw;
+  const parts = [error.message, typeof raw === 'string' ? raw : null].filter(Boolean);
+  return {
+    summary: parts.length ? parts.join(' — ') : text,
+    detail: {
+      message: error.message ?? null,
+      code: error.code ?? null,
+      provider: error.metadata?.provider_name ?? null,
+      raw: typeof raw === 'string' ? raw : null,
+    },
+  };
 }
 
 /** A call that ran out of time. Distinct from an abort, which the user asked for. */
@@ -134,7 +178,9 @@ export async function chat({
     });
 
     if (!response.ok) {
-      throw new OpenRouterError(response.status, (await response.text()).slice(0, 400));
+      // The whole body, not a slice of it: what the provider actually said is
+      // the point of showing an error at all (2.7).
+      throw new OpenRouterError(response.status, await response.text());
     }
   } catch (err) {
     if (timedOut && err.name === 'AbortError') throw new TimeoutError(model, timeoutMs);
@@ -150,7 +196,8 @@ export async function chat({
   // fails mid-request. Reading `choices` off that yields "" and a silent null
   // answer downstream, so it is caught here where the cause is still legible.
   if (payload.error) {
-    throw new OpenRouterError(payload.error.code ?? 200, payload.error.message ?? JSON.stringify(payload.error));
+    // Hand it the whole object, so `metadata.raw` survives here too.
+    throw new OpenRouterError(payload.error.code ?? 200, JSON.stringify({ error: payload.error }));
   }
 
   const choice = payload.choices?.[0];

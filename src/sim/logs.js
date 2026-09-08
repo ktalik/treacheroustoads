@@ -6,13 +6,17 @@
 // players move, so it cannot be recomputed after the fact.
 //
 // Some rooms are invisible to players and exist only for the user watching:
-// Molly's planning (1.18), the Video Editor's decisions (1.19), and the raw LLM
-// calls (1.21).
+// Molly's planning (1.18), the Video Editor's decisions (1.19), the raw LLM
+// calls (1.21), and the floor — who wanted to act this round (2.5).
 
 export const INVISIBLE_ROOMS = {
   'mollys-mind': "Molly's notebook",
   'editing-room': 'The editing room',
   'call-log': 'LLM calls',
+  // Who wanted to act each round, and who got it (2.5). The urgencies are the
+  // one thing that explains why a phase went the way it did, and no player may
+  // ever see what anyone else claimed.
+  'the-floor': 'Who acts next',
 };
 
 export function isInvisible(roomId) {

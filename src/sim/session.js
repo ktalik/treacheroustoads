@@ -7,7 +7,7 @@
 import { createLog } from './logs.js';
 import { createAgents } from './agents.js';
 import { restoreDay, logFromStored } from './checkpoint.js';
-import { runDay, DEFAULT_STEPS_PER_PHASE, HOST_TASKS } from './engine.js';
+import { runDay, DEFAULT_ACTIONS_PER_PHASE, HOST_TASKS } from './engine.js';
 import { fakeModel } from './fakeModel.js';
 import { chat } from '../llm.js';
 import { phasesForDay } from '../schedule.js';
@@ -18,19 +18,46 @@ import { toadCountFor, livingPlayers, livingToads, hasEditor } from './rules.js'
  * agreeing. This walks the same phase sequence `runDay` does and counts the
  * same calls — if you add a call to the engine, add it here too.
  *
- * Day 1 is exact. From day 2 the count depends on who the Round Table votes
- * out: removing a Toad shrinks that night's meeting. The walk assumes a Frog
- * leaves, which is the larger number, so the estimate never comes in under.
+ * Since 2.5 this is a **range**, and a wide one. A phase is a loop of "ask
+ * everybody whether they want to act, then let the winners act", and how many
+ * rounds that takes depends entirely on how many people act each round:
  *
- * @returns {{calls: number, exact: boolean}}
+ *   - cheapest: every round fills the phase's whole budget at once, so the
+ *     phase costs `ceil(budget / present)` rounds of metaprompting.
+ *   - dearest: one action per round, so the phase costs `budget` rounds.
+ *
+ * A phase can also come in under the cheapest figure, because a round where
+ * nobody wants the floor ends it early. `calls` is the upper bound, so the
+ * estimate never comes in under; `min` is the lower one, so a user is not told
+ * to expect six hundred calls for a day that will probably take two hundred.
+ *
+ * Day 1 is exact in its cast. From day 2 the count depends on who the Round
+ * Table votes out: removing a Toad shrinks that night's meeting. The walk
+ * assumes a Frog leaves, which is the larger number.
+ *
+ * @returns {{calls: number, min: number, exact: false, castKnown: boolean}}
  */
-export function estimateCalls({ season, day, stepsPerPhase = DEFAULT_STEPS_PER_PHASE, fromPhase = 0 }) {
+export function estimateCalls({ season, day, actionsPerPhase = DEFAULT_ACTIONS_PER_PHASE, fromPhase = 0 }) {
   const phases = phasesForDay(day.number).slice(fromPhase);
   let alive = livingPlayers(season).length;
   let toads = livingToads(season).length;
   let calls = 0;
+  let min = 0;
   let exact = true;
   const editor = hasEditor(season);
+  /** Both ends of one phase's floor loop, for a room holding `present` people. */
+  const floorCost = (present) => {
+    if (present <= 0 || actionsPerPhase <= 0) return { min: 0, max: 0 };
+    // Each round costs one metaprompt per person; each action costs one turn.
+    const mostPerRound = Math.min(present, actionsPerPhase);
+    return {
+      min: Math.ceil(actionsPerPhase / mostPerRound) * present + actionsPerPhase,
+      max: actionsPerPhase * present + actionsPerPhase,
+    };
+  };
+
+  /** A cost that does not depend on how the floor loop plays out. */
+  const both = (n) => { calls += n; min += n; };
 
   for (const phase of phases) {
     // The sealed name leaves before the day starts — unless they are carrying
@@ -42,35 +69,38 @@ export function estimateCalls({ season, day, stepsPerPhase = DEFAULT_STEPS_PER_P
     }
 
     // Molly plans the competition where nobody can hear.
-    if (phase.id === 'molly-greeting' || phase.id === 'molly-introduction') calls += 1;
+    if (phase.id === 'molly-greeting' || phase.id === 'molly-introduction') both(1);
 
     // Day 1 in the boats: a name and a profession each.
-    if (phase.rooms === 'boats') calls += alive;
+    if (phase.rooms === 'boats') both(alive);
 
     // Molly only speaks in the phases she has something to do.
-    if (phase.host !== false && HOST_TASKS[phase.id]) calls += 1;
+    if (phase.host !== false && HOST_TASKS[phase.id]) both(1);
 
-    // The step loop — the Toads Meeting is Toads only.
-    calls += (phase.id === 'toads-meeting' ? toads : alive) * stepsPerPhase;
+    // The floor loop — the Toads Meeting is Toads only.
+    const floor = floorCost(phase.id === 'toads-meeting' ? toads : alive);
+    calls += floor.max;
+    min += floor.min;
 
     // The ceremonies.
     if (phase.id === 'toad-selection') {
-      calls += 1;
+      both(1);
       toads = toadCountFor(alive);
     }
     if (phase.id === 'round-table') {
-      calls += alive + 1; // one ballot each, then the statement at the door
+      both(alive + 1); // one ballot each, then the statement at the door
       alive -= 1;
       // Whether that was a Toad is not knowable until the votes are read.
       exact = false;
     }
-    if (phase.id === 'toads-meeting') calls += toads;
+    if (phase.id === 'toads-meeting') both(toads);
 
     // One editor cut per phase — none at all when the editor is off.
-    if (editor) calls += 1;
+    if (editor) both(1);
   }
 
-  return { calls, exact };
+  // The floor loop makes every day a range, whatever the cast does.
+  return { calls, min, exact: false, castKnown: exact };
 }
 
 /**
@@ -82,13 +112,18 @@ export function estimateCalls({ season, day, stepsPerPhase = DEFAULT_STEPS_PER_P
  * returns the trimmed version a resume should keep.
  */
 export function createSession({
-  season, day, dryRun = false, stepsPerPhase = DEFAULT_STEPS_PER_PHASE, onEvent,
-  resume = false, scenes = [],
+  season, day, dryRun = false, actionsPerPhase = DEFAULT_ACTIONS_PER_PHASE, onEvent,
+  resume = false, scenes = [], from = null,
 }) {
-  const log = resume ? logFromStored(day.log) : createLog();
-  const restored = resume
-    ? restoreDay({ season, day, log, scenes, checkpoint: day.checkpoint })
-    : { scenes: [], phaseIndex: 0 };
+  // `from` is a specific checkpoint to rewind to — how "regenerate from this
+  // line" (2.2) is expressed. Without it, a resume picks up where the last run
+  // stopped, which is the day's own checkpoint (1.10).
+  const checkpoint = from ?? (resume ? day.checkpoint : null);
+  const rewinding = Boolean(from) || resume;
+  const log = rewinding ? logFromStored(day.log) : createLog();
+  const restored = rewinding
+    ? restoreDay({ season, day, log, scenes, checkpoint })
+    : { scenes: [], phaseIndex: 0, actionsDone: 0 };
 
   const controller = new AbortController();
 
@@ -115,9 +150,14 @@ export function createSession({
 
   const agents = createAgents({ season, log, callModel });
   const iterator = runDay({
-    season, day, log, agents, stepsPerPhase, signal: controller.signal,
+    season, day, log, agents, actionsPerPhase, signal: controller.signal,
     startPhase: restored.phaseIndex,
     startScenes: restored.scenes.length,
+    startAction: restored.actionsDone,
+    // Shots the resumed phase already kept, so the cut numbers past them.
+    startShots: restored.scenes.filter(
+      (scene) => scene.phaseId === phasesForDay(day.number)[restored.phaseIndex]?.id,
+    ).length,
   });
 
   let finished = false;
@@ -199,14 +239,20 @@ export function createSession({
     /** `{model, startedAt}` while a model is being waited on, else null. */
     get inFlight() { return inFlight; },
 
-    /** Advance to the next batch of entries. */
-    step: () => pump((event) => event.type === 'entry'),
     /**
-     * Advance until the current phase is complete. That is the checkpoint, not
-     * the scenes: a phase that produced nothing worth cutting still ends, and
-     * stopping before the checkpoint would leave nothing to resume from.
+     * Advance one beat: the next log entry, or the cut that puts the entries
+     * just drained on camera. Without the second half, stepping through a day
+     * with no editor would write lines the player could not yet show (2.3).
      */
-    phase: () => pump((event) => event.type === 'checkpoint'),
+    step: () => pump((event) => event.type === 'entry' || event.type === 'scenes'),
+    /**
+     * Advance until the current phase is complete. That is the phase-scope
+     * checkpoint, not the scenes: a phase that produced nothing worth cutting
+     * still ends, and stopping before the checkpoint would leave nothing to
+     * resume from. The floor loop's per-action checkpoints (2.2) are a finer
+     * grain for regenerating, never a place "one phase" should stop.
+     */
+    phase: () => pump((event) => event.type === 'checkpoint' && event.scope !== 'action'),
     /** Run to the end of the day. */
     run: () => pump(() => false),
 
