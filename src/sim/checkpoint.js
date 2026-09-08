@@ -70,20 +70,24 @@ export function entryNumber(entryId) {
 }
 
 /**
- * The latest checkpoint a run could restart from to remake `entryId` (2.2).
+ * The latest checkpoint a run can restart from while **keeping** `entryId`
+ * itself (2.2, 2.12).
  *
- * A checkpoint's `nextId` is the id the *next* entry will be given, so a
- * checkpoint qualifies when its `nextId` is at or below the line we want back:
- * restoring it rewinds the log to just before that line. The last qualifying
- * one is the closest, and null means the line is older than any snapshot —
- * regenerate the whole day.
+ * A checkpoint's `nextId` is the id the *next* entry will be given, and
+ * restoring it keeps every entry numbered below that. So a checkpoint qualifies
+ * when `nextId <= target + 1`: the selected line stays on the record and
+ * generation carries on from the one after it, which is what "regenerate from
+ * here" means to someone who picked a line they were happy with.
+ *
+ * The last qualifying one is the closest. Null means the line is older than any
+ * snapshot — there is nothing to restart from but the beginning.
  */
 export function checkpointForEntry(checkpoints, entryId) {
   const target = entryNumber(entryId);
   if (target === null) return null;
   let best = null;
   for (const checkpoint of checkpoints ?? []) {
-    if ((checkpoint?.nextId ?? Infinity) > target) continue;
+    if ((checkpoint?.nextId ?? Infinity) > target + 1) continue;
     if (!best || checkpoint.nextId >= best.nextId) best = checkpoint;
   }
   return best;

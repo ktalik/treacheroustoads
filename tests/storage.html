@@ -253,13 +253,39 @@ check('the floor loop snapshots far more often than the phases',
 // Aim at a line well into the day, the way a user clicking the log would.
 const visible = full.log.entries.filter((e) => e.roomId !== 'call-log' && e.roomId !== 'the-floor'
   && e.roomId !== 'mollys-mind' && e.roomId !== 'editing-room');
-const targetLine = visible[Math.floor(visible.length * 0.6)];
+// Aim at a line that sits on an action boundary, which is the case 2.12 is
+// about: there the selected line can be kept exactly. A line in the middle of
+// an action rewinds to the boundary before it and is remade — the engine has
+// no finer restart point, and the dialog says so.
+const midCheckpoint = full.checkpoints[Math.floor(full.checkpoints.length * 0.6)];
+const targetLine = full.log.entries.find((e) => entryNumber(e.id) === midCheckpoint.nextId - 1);
+check('there is a line sitting exactly on an action boundary', Boolean(targetLine));
 const from = checkpointForEntry(full.checkpoints, targetLine.id);
 check('a line in the middle of the day has a checkpoint to come back to', Boolean(from));
-check('that checkpoint is at or before the line it is for',
-  from.nextId <= entryNumber(targetLine.id));
+// 2.12: the selected line survives — the rewind starts after it, not at it.
+check('the checkpoint keeps the line it was asked about',
+  from.nextId <= entryNumber(targetLine.id) + 1);
 check('it is the closest one, not just any', !full.checkpoints.some(
-  (one) => one.nextId > from.nextId && one.nextId <= entryNumber(targetLine.id)));
+  (one) => one.nextId > from.nextId && one.nextId <= entryNumber(targetLine.id) + 1));
+check('a line that is itself a checkpoint boundary is kept, not remade', (() => {
+  // The strongest form: when a snapshot was taken right after this line, that
+  // is the one we must land on, so the line stays and nothing before it moves.
+  const boundary = full.checkpoints.find((one) => one.nextId > 3);
+  const at = full.log.entries.find((e) => entryNumber(e.id) === boundary.nextId - 1);
+  return at && checkpointForEntry(full.checkpoints, at.id).nextId === boundary.nextId;
+})());
+check('checkpointForEntry never returns one that would drop the line', (() => {
+  for (const entry of visible) {
+    const pick = checkpointForEntry(full.checkpoints, entry.id);
+    if (pick && pick.nextId > entryNumber(entry.id) + 1) return false;
+  }
+  return true;
+})());
+check('a line older than every snapshot has nothing to restart from',
+  checkpointForEntry(full.checkpoints, 'e1') === null);
+check('a nonsense id is not a restart point either',
+  checkpointForEntry(full.checkpoints, 'nope') === null
+  && checkpointForEntry(full.checkpoints, null) === null);
 
 const keptEntries = full.log.entries.filter((e) => entryNumber(e.id) < from.nextId);
 redoDay.status = 'generated';
@@ -277,6 +303,8 @@ const redoSession = createSession({
 check('the rewind keeps everything before the line, exactly',
   redoSession.log.entries.length === keptEntries.length
   && redoSession.log.entries.every((e, i) => e.id === keptEntries[i].id && e.text === keptEntries[i].text));
+check('the selected line itself is still there afterwards (2.12)',
+  redoSession.log.entries.some((e) => e.id === targetLine.id));
 check('the rewind trims the episode to match', redoSession.scenes.every(
   (scene) => scene.beats.every((beat) => entryNumber(beat.id) < from.nextId)));
 check('a shot cut in half keeps its logIds in step with its beats',

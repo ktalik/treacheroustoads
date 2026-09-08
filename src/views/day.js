@@ -92,11 +92,19 @@ export function dayView({ params }) {
     // Which word of the current line is lit (2.8). Survives a re-render, so a
     // generation event does not snap the highlight back to the start.
     word: 0,
+    // The log list is rebuilt every render, so its scroll offset lives here.
+    logScroll: 0,
     logWidth: Number(getPref(LOG_WIDTH_PREF, DEFAULT_LOG_WIDTH)) || DEFAULT_LOG_WIDTH,
     dragging: false,
   };
 
   let playTimer = null;
+  /**
+   * Set by the three things that move the playhead on purpose — playback, a
+   * jump to a scene, a line step — and consumed by the next render, which is
+   * the only time the log panel is allowed to scroll itself (2.13, 2.15).
+   */
+  let followLog = false;
   /** Steps the speech bubble's highlight from word to word (2.8). */
   let wordTimer = null;
   /** Ticks once a second while a model call is outstanding. */
@@ -190,6 +198,7 @@ export function dayView({ params }) {
 
     // A new line starts unspoken, and its karaoke starts with it.
     state.word = 0;
+    followLog = true;
     render();
     startKaraoke();
     playTimer = setTimeout(advance, beatDuration(currentBeat()));
@@ -206,6 +215,7 @@ export function dayView({ params }) {
 
   function goToScene(index, beat = 0) {
     stopPlayback();
+    followLog = true;
     state.cursor = Math.max(0, Math.min(state.scenes.length - 1, index));
     state.beat = beat;
     // Paused on a line, the whole line is readable — the highlight is for
@@ -243,6 +253,7 @@ export function dayView({ params }) {
     state.cursor = cursor;
     state.beat = Math.max(0, beat);
     state.word = 0;
+    followLog = true;
     render();
   }
 
@@ -425,27 +436,61 @@ export function dayView({ params }) {
     };
   }
 
+  /** Lines already on the record, visible ones only. Zero means an empty day. */
+  function generatedLines() {
+    return state.entries.filter((entry) => !isInvisible(entry.roomId)).length;
+  }
+
+  /** Whether this day holds anything a regenerate could destroy (2.16). */
+  function dayHasContent() {
+    return state.entries.length > 0 || state.scenes.length > 0;
+  }
+
+  /**
+   * The one gate every path that throws a whole day away has to pass (2.16).
+   *
+   * A day was lost twice because "regenerate from here" quietly became
+   * "regenerate everything" when there was no checkpoint to land on, and
+   * because the whole-day dialog decided it was looking at an ungenerated day
+   * from `state.checkpoint` alone — which stays null until the *first phase*
+   * finishes, however many lines are already written.
+   */
+  function confirmDiscardDay() {
+    if (!dayHasContent()) return true;
+    return confirm(
+      `Discard the whole of day ${day.number} and start again from the beginning?\n\n`
+      + `${generatedLines()} line(s) already generated will be lost. `
+      + 'To keep them, cancel and use Regenerate on the line you want to restart from.',
+    );
+  }
+
   /**
    * Regenerating from the line on screen (2.2).
    *
    * The finest point the engine can restart from is one completed action, so
-   * the rewind lands on the last checkpoint at or before this line. For a line
-   * inside a ceremony — a vote, an exit statement — that is the action before
-   * the ceremony began, and the whole ceremony is replayed, which is the only
-   * honest thing to do with a vote that has already been counted.
+   * the rewind lands on the last checkpoint that still keeps this line. For a
+   * line inside a ceremony — a vote, an exit statement — that is the action
+   * before the ceremony began, and the whole ceremony is replayed, which is the
+   * only honest thing to do with a vote that has already been counted.
    */
   function openRegenerateDialog() {
     const beat = currentBeat();
     const from = beat ? checkpointForEntry(state.checkpoints, beat.id) : null;
-    // Nothing to rewind to: the line predates every snapshot, so the only
-    // honest offer is the whole day.
-    if (!from) return openGenerateDialog();
+
+    // An empty day has nothing to lose, so the whole-day dialog is the right
+    // one. A day with lines in it must never be sent there behind the user's
+    // back — that is exactly how a day got wiped (2.16).
+    if (!from) {
+      if (!dayHasContent()) return openGenerateDialog();
+      return openNoRestartPointDialog();
+    }
 
     const target = entryNumber(beat.id);
+    // The selected line is kept; everything after it goes (2.12).
     const losing = state.entries.filter((entry) => (entryNumber(entry.id) ?? 0) >= from.nextId);
     const spoken = losing.filter((entry) => !isInvisible(entry.roomId)).length;
     const phase = phases[from.phaseIndex] ?? phases.at(-1);
-    const exact = from.nextId === target;
+    const exact = from.nextId === target + 1;
 
     let dryRun = false;
     let actionsPerPhase = DEFAULT_ACTIONS_PER_PHASE;
@@ -473,8 +518,8 @@ export function dayView({ params }) {
         el(
           'p',
           {},
-          `Everything from here on is discarded and made again — ${spoken} line(s) on camera, `
-          + `starting inside ${phase.time} — ${phase.title}. Everything before it is kept.`,
+          `This line is kept. Everything after it is discarded and made again — `
+          + `${spoken} line(s) on camera, starting inside ${phase.time} — ${phase.title}.`,
         ),
         // The engine restarts on a completed action, so a line in the middle of
         // a ceremony rewinds further than the user pointed. Say so rather than
@@ -502,9 +547,13 @@ export function dayView({ params }) {
           el(
             'button',
             {
-              class: 'btn btn-ghost',
-              title: 'Throw the whole day away and start from breakfast instead',
-              onclick: () => { close(); openGenerateDialog({ startOver: true }); },
+              class: 'btn btn-ghost btn-danger',
+              title: 'Throw the whole day away and start from the beginning instead',
+              onclick: () => {
+                if (!confirmDiscardDay()) return;
+                close();
+                openGenerateDialog({ startOver: true });
+              },
             },
             'Whole day instead',
           ),
@@ -523,6 +572,69 @@ export function dayView({ params }) {
       ),
     );
 
+    function close() { dialog.remove(); }
+    document.body.append(dialog);
+  }
+
+  /**
+   * "Regenerate" on a day that has lines but no snapshot to restart from (2.16).
+   *
+   * This used to silently open the whole-day dialog, which then announced that
+   * the day "has not been generated" — because it read `state.checkpoint`, and
+   * that stays null until the first phase completes however many lines exist.
+   * One more click and the day was gone. Now it says what is actually true and
+   * makes the destructive option look destructive.
+   */
+  function openNoRestartPointDialog() {
+    const resume = resumePoint();
+    const dialog = el(
+      'div',
+      { class: 'modal-backdrop', onclick: (event) => { if (event.target === dialog) close(); } },
+      el(
+        'div',
+        { class: 'modal card', role: 'dialog', 'aria-modal': 'true' },
+        el('h2', {}, 'No restart point for this line'),
+        el(
+          'p',
+          {},
+          `Day ${day.number} has ${generatedLines()} line(s), but the simulation never got far `
+          + 'enough to leave a snapshot at or before this one — the day stopped before its first '
+          + 'action completed, or it was generated before snapshots existed.',
+        ),
+        el(
+          'p',
+          { class: 'muted small' },
+          resume
+            ? `You can carry on from after ${resume.after.title}, which keeps everything so far.`
+            : 'The only restart point is the beginning of the day, which throws away what is there.',
+        ),
+        el(
+          'div',
+          { class: 'modal-actions' },
+          el('button', { class: 'btn btn-ghost', onclick: close }, 'Cancel'),
+          el(
+            'button',
+            {
+              class: 'btn btn-ghost btn-danger',
+              onclick: () => {
+                if (!confirmDiscardDay()) return;
+                close();
+                openGenerateDialog({ startOver: true });
+              },
+            },
+            'Start the day again',
+          ),
+          resume && el(
+            'button',
+            {
+              class: 'btn btn-primary',
+              onclick: () => { close(); openGenerateDialog(); },
+            },
+            'Carry on instead',
+          ),
+        ),
+      ),
+    );
     function close() { dialog.remove(); }
     document.body.append(dialog);
   }
@@ -602,9 +714,20 @@ export function dayView({ params }) {
       el(
         'div',
         { class: 'modal card', role: 'dialog', 'aria-modal': 'true' },
+        // Never claim the day is empty when it is not (2.16). `resume` only
+        // knows about completed *phases*; the lines on the record are the truth
+        // about whether there is anything here to lose.
         el('h2', {}, resume
           ? `Day ${day.number} stopped part-way`
-          : `Day ${day.number} has not been generated`),
+          : dayHasContent()
+            ? `Day ${day.number} already has ${generatedLines()} line(s)`
+            : `Day ${day.number} has not been generated`),
+        !resume && dayHasContent() && el(
+          'p',
+          { class: 'error' },
+          'Generating from here throws all of them away and starts the day again. '
+          + 'To keep them, cancel and press Regenerate on the line you want to restart from.',
+        ),
         el(
           'p',
           {},
@@ -658,7 +781,7 @@ export function dayView({ params }) {
                 class: 'btn btn-ghost btn-danger',
                 title: 'Throw away what was generated and run the day again from the start',
                 onclick: () => {
-                  if (!confirm(`Discard the ${state.scenes.length} scene(s) already generated and start day ${day.number} again?`)) return;
+                  if (!confirmDiscardDay()) return;
                   close();
                   state.checkpoint = null;
                   startGeneration({ dryRun, actionsPerPhase, mode: 'run' });
@@ -666,22 +789,33 @@ export function dayView({ params }) {
               },
               'Start over',
             ),
+          // Both of these start the day from nothing when there is no resume
+          // point, so both go through the gate (2.16). Without it, one click on
+          // a dialog that wrongly said "not generated" wiped a day.
           el(
             'button',
             {
-              class: 'btn btn-ghost',
+              class: 'btn btn-ghost' + (!resume && dayHasContent() ? ' btn-danger' : ''),
               title: 'Generate one phase, then stop',
-              onclick: () => { close(); startGeneration({ dryRun, actionsPerPhase, mode: 'phase', resume: Boolean(resume) }); },
+              onclick: () => {
+                if (!resume && !confirmDiscardDay()) return;
+                close();
+                startGeneration({ dryRun, actionsPerPhase, mode: 'phase', resume: Boolean(resume) });
+              },
             },
             'One phase',
           ),
           el(
             'button',
             {
-              class: 'btn btn-primary',
-              onclick: () => { close(); startGeneration({ dryRun, actionsPerPhase, mode: 'run', resume: Boolean(resume) }); },
+              class: 'btn ' + (!resume && dayHasContent() ? 'btn-ghost btn-danger' : 'btn-primary'),
+              onclick: () => {
+                if (!resume && !confirmDiscardDay()) return;
+                close();
+                startGeneration({ dryRun, actionsPerPhase, mode: 'run', resume: Boolean(resume) });
+              },
             },
-            resume ? 'Carry on' : 'Generate and play',
+            resume ? 'Carry on' : dayHasContent() ? 'Discard and regenerate' : 'Generate and play',
           ),
         ),
       ),
@@ -1197,16 +1331,32 @@ export function dayView({ params }) {
       .map((entry) => renderEntryRow(entry, { activeIds, activeBeatId, jump: true }));
 
     const list = el('div', { class: 'log-list' }, rows);
+    // The list is rebuilt on every render and starts at the top, so the offset
+    // has to be carried across in view state. Recording it on scroll means the
+    // user's own scrolling survives the next render too.
+    list.addEventListener('scroll', () => { state.logScroll = list.scrollTop; });
 
-    // Jump the log to whatever is on screen now (1.11). Deliberately not a
-    // smooth scroll: the list is rebuilt on every render, so it starts at the
-    // top and an animated scroll would replay the whole day on each beat.
+    // Follow the playhead (1.11), but *only* when the playhead moved (2.13,
+    // 2.15). It used to re-centre on every render, so expanding a row threw
+    // the list back to the current scene, and starting generation — which
+    // resets the cursor to the first line — threw it to the top of the day.
     queueMicrotask(() => {
+      if (!followLog) {
+        list.scrollTop = state.logScroll;
+        return;
+      }
+      followLog = false;
       const current = list.querySelector('.log-row.is-current') ?? list.querySelector('.log-row.is-in-scene');
-      if (!current) return;
+      if (!current) {
+        list.scrollTop = state.logScroll;
+        return;
+      }
       const listBox = list.getBoundingClientRect();
       const rowBox = current.getBoundingClientRect();
+      // Deliberately not a smooth scroll: an animated one would replay the
+      // whole day on each beat.
       list.scrollTop += rowBox.top - listBox.top - (listBox.height - rowBox.height) / 2;
+      state.logScroll = list.scrollTop;
     });
 
     return el(
@@ -1273,7 +1423,12 @@ export function dayView({ params }) {
                     ? 'Generating'
                     : resumePoint()
                       ? `Part-generated — through ${resumePoint().after.title}`
-                      : 'Not generated',
+                      // A day can hold lines without having finished a phase,
+                      // and calling that "Not generated" is the same lie the
+                      // generate dialog used to tell (2.16).
+                      : dayHasContent()
+                        ? `Part-generated — ${generatedLines()} line(s)`
+                        : 'Not generated',
               ),
             ),
           ),

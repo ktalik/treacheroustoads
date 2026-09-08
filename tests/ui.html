@@ -128,7 +128,10 @@ check('scene counter is shown', /scene \d+ \/ \d+/.test(host.textContent));
     /Regenerate from this line/.test(regen.textContent));
   check('the dialog quotes the line it is aimed at', !!regen.querySelector('.quoted-line'));
   check('the dialog says how much is discarded and where it restarts',
-    /line\(s\) on camera/.test(regen.textContent) && /Everything before it is kept/.test(regen.textContent));
+    /line\(s\) on camera/.test(regen.textContent));
+  // 2.12: the line you picked is the last one kept, not the first one remade.
+  check('the dialog promises to keep the selected line',
+    /This line is kept/.test(regen.textContent));
   check('the dialog still offers the whole day',
     [...regen.querySelectorAll('button')].some((b) => b.textContent === 'Whole day instead'));
   check('the dialog offers a dry run', !!regen.querySelector('input[type="checkbox"]'));
@@ -204,6 +207,184 @@ check('scene counter is shown', /scene \d+ \/ \d+/.test(host.textContent));
   await sleep(20);
   check('Escape closes the popup', !document.querySelector('.popup'));
   check('the player is still there underneath', !!host.querySelector('.stage-frame'));
+}
+
+// 4f. A day is never thrown away by accident (2.16).
+//
+//     The reported loss: a day with lines but no completed phase has no
+//     checkpoint, Regenerate silently opened the whole-day dialog, that dialog
+//     announced "has not been generated", and one more click wiped it.
+{
+  const fragile = createSeason({
+    name: 'Fragile', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
+    editor: { enabled: false, modelId: '', modelName: '' },
+    players: Array.from({ length: 5 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
+  });
+  // Exactly the reported state: lines on the record, no checkpoint at all.
+  saveDayProgress(fragile.id, 1, {
+    status: 'generating',
+    checkpoint: null,
+    checkpoints: [],
+    scenes: [{
+      id: 'arrival-r1', phaseId: 'arrival', roomId: 'boat-1', camera: 'wide', focusIds: [],
+      caption: 'Arrival by boats', uncut: true, logIds: ['e1', 'e2'],
+      beats: [
+        { id: 'e1', kind: 'system', text: '08:00 — Arrival by boats, The River', audience: [] },
+        { id: 'e2', kind: 'say', actorId: fragile.players[0].id, actorName: 'Bramble', text: 'Hello.', audience: [] },
+      ],
+    }],
+    log: {
+      entries: [
+        { id: 'e1', roomId: 'boat-1', kind: 'system', phaseId: 'arrival', text: '08:00 — Arrival by boats, The River', audience: [], objectIds: [], detail: null },
+        { id: 'e2', roomId: 'boat-1', kind: 'say', phaseId: 'arrival', actorId: fragile.players[0].id, actorName: 'Bramble', text: 'Hello.', audience: [], objectIds: [], detail: null },
+      ],
+      notes: {}, occupancy: {}, items: {}, step: 1, nextId: 3,
+    },
+  });
+
+  const hostF = document.createElement('div');
+  document.body.append(hostF);
+  hostF.append(dayView({ params: { seasonId: fragile.id, dayNumber: '1' }, rerender() {} }));
+  await sleep(20);
+
+  const before = getDay(fragile.id, 1).log.entries.length;
+  check('the fragile day starts with lines and no checkpoint',
+    before === 2 && !getDay(fragile.id, 1).checkpoint);
+
+  // Refuse every confirm: nothing may be destroyed.
+  const realConfirm = window.confirm;
+  let asked = 0;
+  window.confirm = () => { asked += 1; return false; };
+
+  [...hostF.querySelectorAll('.transport > button')].find((b) => b.textContent === 'Regenerate').click();
+  await sleep(30);
+  let box = document.querySelector('.modal-backdrop');
+  check('Regenerate on a day with no restart point does not claim it is ungenerated',
+    !/has not been generated/.test(box.textContent));
+  check('it says plainly that there is no restart point',
+    /No restart point for this line/.test(box.textContent));
+  check('it names how many lines are actually there', /2 line\(s\)/.test(box.textContent));
+
+  // The destructive button must ask, and must obey a refusal.
+  const destroy = [...box.querySelectorAll('button')].find((b) => b.textContent === 'Start the day again');
+  check('the destructive option is marked as destructive', destroy.classList.contains('btn-danger'));
+  destroy.click();
+  await sleep(30);
+  check('a refused confirmation destroys nothing',
+    asked === 1 && getDay(fragile.id, 1).log.entries.length === before);
+  check('and it does not open the whole-day dialog behind the refusal',
+    [...document.querySelectorAll('.modal-backdrop')]
+      .every((node) => !/has not been generated/.test(node.textContent)));
+
+  document.querySelector('.modal-backdrop')?.remove();
+
+  // Now the other door into the same disaster: the whole-day dialog itself,
+  // reached by accepting the warning once. Opening it must still destroy
+  // nothing — only a button inside it can.
+  window.confirm = () => { asked += 1; return true; };
+  [...hostF.querySelectorAll('.transport > button')].find((b) => b.textContent === 'Regenerate').click();
+  await sleep(30);
+  [...document.querySelectorAll('.modal-backdrop button')]
+    .find((b) => b.textContent === 'Start the day again').click();
+  await sleep(30);
+  check('accepting the warning only opens the dialog, it does not wipe anything',
+    getDay(fragile.id, 1).log.entries.length === before);
+  window.confirm = () => { asked += 1; return false; };
+  box = document.querySelector('.modal-backdrop');
+  check('the whole-day dialog admits the day already has lines',
+    /already has 2 line\(s\)/.test(box.textContent));
+  check('it warns that generating throws them away',
+    /throws all of them away/.test(box.textContent));
+  const primary = [...box.querySelectorAll('button')].find((b) => b.textContent === 'Discard and regenerate');
+  check('its primary button says discard, not generate', !!primary);
+  check('its primary button is marked destructive', primary.classList.contains('btn-danger'));
+
+  asked = 0;
+  primary.click();
+  await sleep(60);
+  check('refusing there destroys nothing either',
+    asked === 1 && getDay(fragile.id, 1).log.entries.length === before);
+
+  const onePhase = [...document.querySelectorAll('.modal-backdrop button')].find((b) => b.textContent === 'One phase');
+  asked = 0;
+  onePhase.click();
+  await sleep(60);
+  check('"One phase" on a day with lines asks before wiping it',
+    asked === 1 && getDay(fragile.id, 1).log.entries.length === before);
+
+  // Every route out of the day view that could clear it has now been tried
+  // with confirm() saying no, and the day is untouched.
+  check('the day survived every destructive path with the confirm refused',
+    getDay(fragile.id, 1).log.entries.length === before
+    && getDay(fragile.id, 1).scenes.length === 1);
+
+  window.confirm = realConfirm;
+  document.querySelector('.modal-backdrop')?.remove();
+  hostF.remove();
+}
+
+// 4g. The log follows the playhead, and nothing else (2.13, 2.15).
+{
+  // In the app the list is bounded by the fixed-height player layout. Four day
+  // views stacked in one test page are not, so give it a height here — the
+  // rule has to be a stylesheet, because the list is rebuilt on every render.
+  const cap = document.createElement('style');
+  // `.player-page .log-list` sets height:100%, so this has to out-specify it.
+  cap.textContent = '.player-page .log-list { height: 200px; max-height: 200px; overflow-y: auto; }';
+  document.head.append(cap);
+  await sleep(20);
+
+  const list = host.querySelector('.log-list');
+  check('the log list scrolls inside its own panel', list.scrollHeight > list.clientHeight);
+
+  // Park it somewhere that is not the top, the way a reader would.
+  list.scrollTop = Math.floor(list.scrollHeight / 2);
+  list.dispatchEvent(new Event('scroll'));
+  const parked = list.scrollTop;
+  check('the log can be scrolled away from the top', parked > 0);
+
+  // 2.15 is about an LLM CALLS row: it belongs to no scene, so clicking it
+  // only expands — and that must not move the list. (A visible row is a
+  // deliberate jump to that line, which *should* scroll.)
+  const hidden = host.querySelector('.log-head-bar input[type="checkbox"]');
+  const wasChecked = hidden.checked;
+  hidden.checked = true;
+  hidden.dispatchEvent(new Event('change'));
+  await sleep(40);
+
+  const relist = () => host.querySelector('.log-list');
+  relist().scrollTop = Math.floor(relist().scrollHeight / 2);
+  relist().dispatchEvent(new Event('scroll'));
+  const settled = relist().scrollTop;
+
+  const callRow = [...host.querySelectorAll('.log-row.is-invisible')]
+    .find((row) => row.querySelector('.log-more'));
+  check('there is a hidden-room line to expand', !!callRow);
+  callRow.click();
+  await sleep(40);
+  check('expanding a line leaves the log where it was',
+    Math.abs(relist().scrollTop - settled) < 4);
+  check('and it really did expand', !!host.querySelector('.log-row .log-detail'));
+
+  // Collapse it again: `state.expanded` outlives this block, and later checks
+  // expect a call row to be one short line.
+  host.querySelector(`.log-row[data-entry="${callRow.dataset.entry}"]`).click();
+  await sleep(40);
+
+  hidden.checked = wasChecked;
+  hidden.dispatchEvent(new Event('change'));
+  await sleep(40);
+
+  // But stepping a line — a deliberate move of the playhead — does follow it.
+  host.querySelector('.log-list').scrollTop = 0;
+  host.querySelector('.log-list').dispatchEvent(new Event('scroll'));
+  const target = getDay(season.id, 1).scenes.at(-1).beats.at(-1).id;
+  host.querySelector(`.log-row[data-entry="${target}"]`)?.click();
+  await sleep(40);
+  check('clicking a line still brings the log to it',
+    host.querySelector('.log-list').scrollTop > 0);
+
+  cap.remove();
 }
 
 // 5. Hidden rooms are hidden until asked for.

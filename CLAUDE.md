@@ -436,6 +436,44 @@ given entry id. Four things this rests on:
   (2.3), so `restoreDay` trims each surviving scene's beats to entries below the
   checkpoint's `nextId`, and `uncutCut(phase, startIndex)` numbers new shots past the ones
   the phase already kept.
+- **The selected line is kept, not remade** (2.12). `checkpointForEntry` takes the latest
+  checkpoint with `nextId <= target + 1`, so generation carries on from the line *after*
+  the one the user pointed at. When no snapshot sits exactly there — the line is mid-action
+  — it lands on the boundary before and the dialog says so.
+
+### Never lose a day by accident (2.16)
+
+A day was wiped twice. Three things chained: `openRegenerateDialog` fell back to
+`openGenerateDialog()` when no checkpoint covered the selected line, silently swapping
+"regenerate from here" for "regenerate everything"; that dialog decided the day was empty
+from `state.checkpoint` alone, which stays null until the **first phase completes** however
+many lines exist; and its primary button then discarded without asking.
+
+The rules now:
+
+- **`dayHasContent()` is the truth about whether there is anything to lose** — entries and
+  scenes, never the checkpoint. The status pill and the dialog headings both use it, so
+  neither can call a day with lines in it "Not generated".
+- **`confirmDiscardDay()` is the single gate** every path that clears a day passes: Start
+  over, Whole day instead, and both buttons of the generate dialog when there is no resume
+  point. It names the line count in the prompt.
+- **No path silently redirects to a destructive one.** A line with no restart point opens
+  `openNoRestartPointDialog()`, which says exactly that and offers carrying on where it can.
+- **Destructive buttons look destructive at rest**, not only on hover — the button that
+  wiped the day looked like every other one.
+
+`tests/ui.html` builds the exact reported state (lines, no checkpoint), stubs `confirm` to
+refuse, walks every route out of the day view that could clear it, and asserts the day is
+untouched. Keep that test honest if you touch these dialogs.
+
+### The log follows the playhead, and nothing else (2.13, 2.15)
+
+The log list is rebuilt on every render and starts at the top, so its offset lives in
+`state.logScroll` and is restored by default. It only *re-centres* when `followLog` is set,
+which the three deliberate moves do — playback's `advance()`, `goToScene()`, `stepLine()`.
+Before that it re-centred on every render, so expanding a call-log row threw the list back
+to the current scene, and starting generation — which resets the cursor to the first line —
+threw it to the top of the day.
 
 So the engine yields `{type: 'checkpoint'}` at every phase boundary, snapshotting roles,
 removals, the Shield, the envelope, past competitions, occupancy, notes, items, and both
@@ -532,15 +570,16 @@ The generate dialog shows the estimated call count before the user agrees.
 
 ### Still to build
 
-Milestone 1 is finished, and so are milestone 2 points 1–10. **`PROJECT.md` keeps
-growing** — points 11–16 were added while 4/6/7/9 were being built — so re-read it rather
-than trusting this list.
+Milestone 1 is finished, and so are milestone 2 points 1–10, 12, 13, 15 and 16.
+**`PROJECT.md` keeps growing** — points 11–16 were added mid-iteration once already — so
+re-read it rather than trusting this list.
 
-- **Milestone 2** in `PROJECT.md`: a model returning non-JSON (2.11), and a run of fixes to
-  the regenerate flow and the log panel (2.12–2.16). Three of those are follow-ups on the
-  2.2 work: regenerate should keep the *selected* line and restart at the next one (2.12),
-  the log must not scroll to the top when generation starts (2.13), and the whole-day path
-  is too easy to hit by accident (2.16).
+- **Milestone 2** in `PROJECT.md`: retrying a model that returns non-JSON (2.11), and
+  showing an LLM call in the log while it is still in flight (2.14).
+- **A line mid-action still rewinds to the boundary before it.** 2.12 keeps the selected
+  line when a snapshot sits exactly after it; otherwise the nearest restart point is
+  earlier and the few beats above are remade too. The dialog says so, but a finer grain
+  would need a checkpoint per *entry* rather than per action.
 - **A paused long speech shows only its first two lines.** The karaoke makes the whole line
   readable *while playing*; stopped on a line longer than the window, the rest is in the
   log panel rather than on the stage. Growing the bubble when paused would change the
