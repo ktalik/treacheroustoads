@@ -64,11 +64,11 @@ Document each iteration in .claude/iterations folder.
 16. [DONE] Players (and host) can have emotions, shown as an animated popup bubble above the player avatar: happy, sad, surprised, smiling, angry, confused, but also invent a few others. Allow this as a new action for the players, in the set of actions.
 17. [DONE] During competitions, players may do a lot more than normally, like pick up items, put items down, use those items. Implement that as actions.
 18. [DONE] Molly prepares an idea for a competition in the morning, and that is also displayed in the logs, however in a "room" invisible to the players.
-19. [DONE] Every Video Editor decision is also saved to the logs, in invisible room.
-20. [DONE] Molly and Video Editor have access to their own logs when prompted.
-21. [DONE] Show calls to the LLMs in invisible debugger logs, short info which person model was called, expandable for full info of input and output.
-22. [DONE] Make logs short and expandable for more details when it makes sense.
-23. [DONE] On the first day, The Round Table does not select a canditate for removal. Instead of voting, Molly secretly chooses 2 or 3 Toads, and those remain known only to the selected Toads. Instead of voting, all players close their eyes, and Molly walks around the table. When near the desired Toad, Molly touches the player and then that player becomes a Toad secretly (only 2 or 3). When done, Molly asks everyone to open their eyes, and the meeting is concluded. Starting 2, Round Tables are as in specification, with candidate Toad voting.
+19. [DONE] [DONE] Every Video Editor decision is also saved to the logs, in invisible room.
+20. [DONE] [DONE] Molly and Video Editor have access to their own logs when prompted.
+21. [DONE] [DONE] Show calls to the LLMs in invisible debugger logs, short info which person model was called, expandable for full info of input and output.
+22. [DONE] [DONE] Make logs short and expandable for more details when it makes sense.
+23. [DONE] [DONE] On the first day, The Round Table does not select a canditate for removal. Instead of voting, Molly secretly chooses 2 or 3 Toads, and those remain known only to the selected Toads. Instead of voting, all players close their eyes, and Molly walks around the table. When near the desired Toad, Molly touches the player and then that player becomes a Toad secretly (only 2 or 3). When done, Molly asks everyone to open their eyes, and the meeting is concluded. Starting 2, Round Tables are as in specification, with candidate Toad voting.
 
 ## 2. First version improvements
 
@@ -92,5 +92,16 @@ Generation failed. OpenRouter responded 429: {"error":{"message":"Provider retur
 16. [DONE] I accidentally regenerated entire day, when wanting to regenerate from a selected point. I think I clicked either "Regenerate and play" (when popup mistakenly assumed the day is clear), or "Regenerate from here" (and the logic was wrong, reseting entire day) - make sure it wont happen again and write strong tests against this! Now I retried again, and I can see that the "Regenerate" button opens up a popup "Day 1 has not been generated", even though there are 2 logs in the main day log. This creates a risk of accidentally removing entire day - fix it. I left the data for your inspection in the "Season 3" - Day 1, if needed.
 17. [DONE] Make the karaoke speed 2 times slower, but also provide a slider for karaoke speed settings, under a new button right to the title, in the buttons area. The button opens up settings, and karaoke speed is one of its settings: from 4 times slower to 4 times faster. Make the currently karaoke-highlighted word bold and white, not darker.
 18. [DONE] When showing emotions as a graphic, write the emotion name in that color, capitalized font, and outlined in white, to the left of that graphic.
-19. Always show hidden rooms by default, on the day log.
-20. In the slider of karaoke speed - allow for floating point number values.
+19. [DONE] Always show hidden rooms by default, on the day log.
+20. [DONE] In the slider of karaoke speed - allow for floating point number values.
+21. [DONE] Emotion graphical symbol keeps its transition animation looped as soon as it is shown. It seems to be only the problem when generation is running in the background. The player frames are then refrshed every second, right? Fix that to transition only once!
+22. [DONE] Make the "control bar" (play/pause, arrows, generate, etc.) a fixed height. Whenever the call information (like "2 calls - 7s", or "z-ai/glm") does not fit, just make the text font adjusted, and smaller - fit the call debug info to the width. But first, make the generate helper buttons smaller: "Step", "Phase", "To end", "Stop", along with its label "Generate:"
+23. [DONE] The emotional text label with the white outline is not the best readable. Make it outlined with black.
+24. [DONE] Molly is too verbose about the competition during morning intro. Morning intro has to be just a small talk. Especially on the first day, Molly has to say something introductory - to encourage people to the entire starting season. On regular morning days (and the first one included), only mention the competition theme with a short ridlle, or two mysterious words that are summarizing it, or just a single mysterious or fun word that summarizes it.
+25. "Regenerate from this time?" popup content doesn't fit the popup area.
+26. Also, the scrolls of the inner boxes in logs like "prompt" inside LLM call logs, they are autoscrolled to the top, when generation is refreshing the frames each second. Fix that.
+27. Add a button for copying all needed debug information during errors like this one:
+"Generation failed.
+Model anthropic/claude-haiku-4.5 returned invalid JSON for a structured request: JSON.parse: unexpected character at line 1 column 1 of the JSON data
+Try again (gave up after 3 attempts)
+Picks up from the last completed action — nothing already generated is lost."

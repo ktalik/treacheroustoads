@@ -50,11 +50,42 @@ const SENTENCE_PAUSE_CHARS = 2;
 const WORD_MS = WORD_BASE_MS + 5 * WORD_CHAR_MS;
 /**
  * What the karaoke speed slider offers (2.17): four times slower through four
- * times faster. Discrete rather than continuous, so the label can always name
- * an honest multiple and 1× is a place the thumb actually lands.
+ * times faster, and every fraction in between (2.20).
+ *
+ * The slider is **logarithmic** — its value is the exponent, and the speed is
+ * `2 ** t`. A linear 0.25→4 track would put 1× a fifth of the way along, so
+ * "normal" would be a cramped corner and three quarters of the travel would be
+ * the fast half. On this one 4× slower and 4× faster are the same distance
+ * from the middle, and the middle is exactly 1×.
  */
-const KARAOKE_SPEEDS = [0.25, 1 / 3, 0.5, 1, 2, 3, 4];
+const KARAOKE_MIN_SPEED = 0.25;
+const KARAOKE_MAX_SPEED = 4;
+/** Fine enough that the thumb feels continuous; 1/100 of an octave. */
+const KARAOKE_SLIDER_STEP = 0.01;
 const KARAOKE_SPEED_PREF = 'karaokeSpeed';
+
+/** Slider position (an exponent) to a playback speed, rounded to 2dp. */
+export function sliderToSpeed(t) {
+  const speed = 2 ** Number(t);
+  const clamped = Math.min(KARAOKE_MAX_SPEED, Math.max(KARAOKE_MIN_SPEED, speed));
+  return Math.round(clamped * 100) / 100;
+}
+
+/** …and back, so the slider opens where the pref left it. */
+export function speedToSlider(speed) {
+  const clamped = Math.min(KARAOKE_MAX_SPEED, Math.max(KARAOKE_MIN_SPEED, Number(speed) || 1));
+  return Math.log2(clamped);
+}
+
+/**
+ * A speed as a multiple, without trailing zeroes — the slider is continuous
+ * now, so "1.4× faster" has to read as well as "2× faster" does.
+ */
+export function describeSpeed(speed) {
+  const fmt = (n) => Number(n.toFixed(2)).toString();
+  if (Math.abs(speed - 1) < 0.005) return 'Normal';
+  return speed < 1 ? `${fmt(1 / speed)}× slower` : `${fmt(speed)}× faster`;
+}
 /**
  * Characters of a log line shown before it is clipped and made expandable
  * (1.22). Tuned against the log column, not against the sentence — at 150 a
@@ -63,6 +94,34 @@ const KARAOKE_SPEED_PREF = 'karaokeSpeed';
  * shows about as much as the stage does and the rest is one click away.
  */
 const SHORT_TEXT = 70;
+
+/**
+ * How small the call info on the control bar may get (2.22). Below this it
+ * would be better to say nothing than to say it illegibly.
+ */
+export const MIN_TRANSPORT_FONT_PX = 10.5;
+
+/**
+ * And how little room it may be given before it is dropped altogether (2.22).
+ * Dragged to the far end, the buttons fill the bar on their own; a few pixels
+ * of a model name is worse than none.
+ */
+export const MIN_TRANSPORT_TEXT_PX = 44;
+
+/**
+ * The font size that makes `needed` px of text fit `available` px (2.22), or
+ * null when it already fits and nothing should be written.
+ *
+ * Pure, and separate from the element, because the interesting cases — a
+ * transport squeezed to nothing, text far too long for its floor — are
+ * arithmetic, not layout. Text width is very nearly linear in font size; the
+ * 0.98 covers the rounding that is not, so one pass is enough and the fit
+ * never has to loop on a measure.
+ */
+export function fitFontSize({ max, available, needed, min = MIN_TRANSPORT_FONT_PX }) {
+  if (!available || !needed || needed <= available) return null;
+  return Math.max(min, (max * available) / needed * 0.98);
+}
 
 // The log column is draggable; these are px because the type scale is 156% and
 // a rem-based width would swallow the stage (see CLAUDE.md, "Fitting the window").
@@ -108,7 +167,11 @@ export function dayView({ params }) {
     checkpoints: [...(day.checkpoints ?? [])],
     error: null,
     logOpen: true,
-    showInvisible: false,
+    // Hidden rooms are on from the start (2.19). Molly's notebook, the floor's
+    // record and the call log are what explain a day, and the person watching
+    // this is the person building it; the checkbox is now for turning the
+    // debug channel *off*, not on.
+    showInvisible: true,
     removals: [],
     winner: season.winner ?? null,
     expanded: new Set(),
@@ -131,6 +194,11 @@ export function dayView({ params }) {
    * the only time the log panel is allowed to scroll itself (2.13, 2.15).
    */
   let followLog = false;
+  /**
+   * Which beat the emotion pop last played for (2.21), so a render that did
+   * not move the playhead leaves the face where it settled.
+   */
+  let poppedBeatKey = null;
   /** Steps the speech bubble's highlight from word to word (2.8). */
   let wordTimer = null;
   /** Ticks once a second while a model call is outstanding. */
@@ -945,6 +1013,14 @@ export function dayView({ params }) {
 
     const svg = renderScene(built);
 
+    // The emotion pops once per beat, not once per render (2.21). The stage is
+    // rebuilt on every render and the wait ticker renders once a second while
+    // generating, so without this the face springs back into place every
+    // second for as long as the line is on screen — which read as a loop.
+    const beatKey = beat ? `${state.cursor}:${state.beat}:${beat.id}` : null;
+    const freshBeat = beatKey !== poppedBeatKey;
+    poppedBeatKey = beatKey;
+
     // Speech bubble over whoever is speaking (1.12), and the face they are
     // wearing (1.16) — which rides on the bubble when they are also talking.
     const actor = beat && built.occupants.find(
@@ -960,10 +1036,15 @@ export function dayView({ params }) {
           // Always the current word, playing or not: pausing mid-sentence must
           // leave the highlight — and the scrolled window — where it was (2.8).
           word: state.word,
+          animate: freshBeat,
         }),
       );
     } else if (actor && beat.emotion) {
-      const pop = emotionBubble(actor.x, actor.y, { emotion: beat.emotion, color: actor.color });
+      const pop = emotionBubble(actor.x, actor.y, {
+        emotion: beat.emotion,
+        color: actor.color,
+        animate: freshBeat,
+      });
       if (pop) svg.append(pop);
     }
 
@@ -1098,22 +1179,13 @@ export function dayView({ params }) {
       title: 'Playback settings',
       renderBody: () => {
         const pane = el('div', { class: 'settings-pane' });
-        const current = Number(getPref(KARAOKE_SPEED_PREF, 1)) || 1;
-        let index = KARAOKE_SPEEDS.indexOf(current);
-        if (index < 0) index = KARAOKE_SPEEDS.indexOf(1);
+        let speed = Number(getPref(KARAOKE_SPEED_PREF, 1)) || 1;
 
         const value = el('span', { class: 'settings-value' });
         const example = el('p', { class: 'muted small' });
 
-        function describe(speed) {
-          if (speed === 1) return 'Normal';
-          return speed < 1
-            ? `${Math.round(1 / speed)}× slower`
-            : `${Math.round(speed)}× faster`;
-        }
         function refresh() {
-          const speed = KARAOKE_SPEEDS[index];
-          value.textContent = describe(speed);
+          value.textContent = describeSpeed(speed);
           example.textContent = `About ${Math.round(WORD_MS / speed)}ms for a five-letter word `
             + '— longer words are held longer, and a full stop adds a short pause. '
             + `A twelve-word line takes roughly ${((WORD_MS / speed) * 12 / 1000).toFixed(1)}s.`;
@@ -1134,14 +1206,14 @@ export function dayView({ params }) {
             el('span', { class: 'muted small' }, '4× slower'),
             el('input', {
               type: 'range',
-              min: '0',
-              max: String(KARAOKE_SPEEDS.length - 1),
-              step: '1',
-              value: String(index),
+              min: String(speedToSlider(KARAOKE_MIN_SPEED)),
+              max: String(speedToSlider(KARAOKE_MAX_SPEED)),
+              step: String(KARAOKE_SLIDER_STEP),
+              value: String(speedToSlider(speed)),
               'aria-label': 'Karaoke speed',
               oninput: (event) => {
-                index = Number(event.target.value);
-                setPref(KARAOKE_SPEED_PREF, KARAOKE_SPEEDS[index]);
+                speed = sliderToSpeed(event.target.value);
+                setPref(KARAOKE_SPEED_PREF, speed);
                 refresh();
                 // Take effect on the line already playing, not the next one.
                 if (state.playing) startKaraoke();
@@ -1232,6 +1304,20 @@ export function dayView({ params }) {
     const total = state.scenes.length;
     const generated = state.status === 'generated';
 
+    // Held rather than inlined so it can be measured once the bar is attached
+    // (2.22) — this is the only thing on the transport that gives ground.
+    const position = el(
+      'span',
+      { class: 'transport-position' },
+      state.generating ? el('span', { class: 'pulse' }, `${waitingLabel()} `) : null,
+      total
+        ? `scene ${state.cursor + 1} / ${total} · line ${state.beat + 1} / ${currentScene()?.beats.length ?? 1}`
+        : 'no scenes',
+    );
+    // Same trick as the log list's scroll restore: the microtask runs after
+    // `render()` has mounted the tree, so the node has a width to measure.
+    queueMicrotask(() => { if (position.isConnected) fitTransportText(position); });
+
     return el(
       'div',
       { class: 'transport' },
@@ -1285,12 +1371,12 @@ export function dayView({ params }) {
         el(
           'div',
           { class: 'gen-controls' },
-          el('span', { class: 'muted small' }, 'Generate:'),
-          el('button', { class: 'btn btn-ghost btn-sm', disabled: state.generating, onclick: () => runMode('step') }, 'Step'),
-          el('button', { class: 'btn btn-ghost btn-sm', disabled: state.generating, onclick: () => runMode('phase') }, 'Phase'),
-          el('button', { class: 'btn btn-ghost btn-sm', disabled: state.generating, onclick: () => runMode('run') }, 'To end'),
+          el('span', { class: 'muted gen-label' }, 'Generate:'),
+          el('button', { class: 'btn btn-ghost btn-xs', disabled: state.generating, onclick: () => runMode('step') }, 'Step'),
+          el('button', { class: 'btn btn-ghost btn-xs', disabled: state.generating, onclick: () => runMode('phase') }, 'Phase'),
+          el('button', { class: 'btn btn-ghost btn-xs', disabled: state.generating, onclick: () => runMode('run') }, 'To end'),
           state.generating &&
-            el('button', { class: 'btn btn-ghost btn-sm btn-danger', onclick: stopGeneration }, 'Stop'),
+            el('button', { class: 'btn btn-ghost btn-xs btn-danger', onclick: stopGeneration }, 'Stop'),
         ),
 
       // A day that stopped part-way can be picked up again, in this visit or a
@@ -1319,15 +1405,38 @@ export function dayView({ params }) {
           'Regenerate',
         ),
 
-      el(
-        'span',
-        { class: 'transport-position' },
-        state.generating ? el('span', { class: 'pulse' }, `${waitingLabel()} `) : null,
-        total
-          ? `scene ${state.cursor + 1} / ${total} · line ${state.beat + 1} / ${currentScene()?.beats.length ?? 1}`
-          : 'no scenes',
-      ),
+      position,
     );
+  }
+
+  /**
+   * Scale the call info down until it fits the width it was left (2.22).
+   *
+   * The bar is a fixed height now, so this text cannot wrap and cannot push
+   * anything anywhere; when "z-ai/glm-4.6 — 41s · scene 3 / 8 · line 2 / 6" is
+   * wider than the room left over, it shrinks instead of being cut off. One
+   * reset, two reads and at most one write — it runs on every render, and the
+   * wait ticker renders once a second while generating.
+   */
+  function fitTransportText(node) {
+    // Back to the stylesheet's size first: the available width changes with
+    // the divider, and a size set for a narrower bar would stick.
+    node.hidden = false;
+    node.style.fontSize = '';
+    // Dragged far enough, the buttons alone fill the bar and there is no room
+    // left at all. Say nothing rather than spill a line of text out from under
+    // a zero-width box — the bar is `overflow: hidden`, so spilling would show
+    // as a ragged half-word behind the last button.
+    if (node.clientWidth < MIN_TRANSPORT_TEXT_PX) {
+      node.hidden = true;
+      return;
+    }
+    const size = fitFontSize({
+      max: parseFloat(getComputedStyle(node).fontSize) || 14,
+      available: node.clientWidth,
+      needed: node.scrollWidth,
+    });
+    if (size !== null) node.style.fontSize = `${size.toFixed(2)}px`;
   }
 
   /**
@@ -1396,6 +1505,10 @@ export function dayView({ params }) {
     const max = Math.max(MIN_LOG_WIDTH, Math.min(MAX_LOG_WIDTH, available - MIN_STAGE_WIDTH));
     state.logWidth = Math.round(Math.max(MIN_LOG_WIDTH, Math.min(max, px)));
     layout?.style.setProperty('--log-w', `${state.logWidth}px`);
+    // The transport is inside the stage column, so a drag is the other way its
+    // width changes (2.22). Nothing else re-renders during a drag, on purpose.
+    const position = root.querySelector('.transport-position');
+    if (position) fitTransportText(position);
   }
 
   /**

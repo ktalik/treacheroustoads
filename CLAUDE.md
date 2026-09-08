@@ -4,10 +4,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project state
 
-**Milestone 1 is complete** — all 23 points are `[DONE]`. `PROJECT.md` is the source of
-truth and **its numbering has shifted before** (points have been inserted mid-list), so
-re-read it rather than trusting remembered numbers. Milestone 2 ("First version
-improvements") is the current work and is still growing; nothing in it is started.
+**Milestones 1 and 2 are both complete as written** — 23 points and 24 points, all
+`[DONE]`. `PROJECT.md` is the source of truth, **its numbering has shifted before** (points
+have been inserted mid-list) and **it keeps growing** — points have been added
+mid-iteration three times now — so re-read it rather than trusting remembered numbers or
+assuming there is nothing left.
 
 The game plays end to end: Molly picks Toads on day 1, the Round Table votes from day 2,
 the Toads take someone each night, competitions put real equipment on the field, and a
@@ -64,10 +65,10 @@ CHROME="/c/Program Files (x86)/Google/Chrome/Application/chrome.exe"
 `--screenshot=<path> --window-size=1536,760` is the way to *look* at the stage; several
 layout rules below were only visible in a screenshot.
 
-**Reuse one `--user-data-dir` and delete it.** A fresh `/tmp/profile$RANDOM` per run is
-~50MB each; a long session filled the disk with about 130 of them and writes started
-failing with ENOSPC. If a run needs a cold profile (see the caching note below), delete it
-afterwards rather than leaving it behind.
+**Reuse one `--user-data-dir` and delete it.** A profile is 50–150MB; a long session filled
+the disk with about 130 of them and writes started failing with ENOSPC. If a run needs a
+cold profile (see the caching note below), delete it afterwards rather than leaving it
+behind. `run-tests.sh` now deletes its own — it was the main offender, six per run.
 
 Uncaught JS errors show up on stderr as `INFO:CONSOLE` lines — grep for those; a silently empty `#app` almost always means a module failed to parse.
 
@@ -170,6 +171,17 @@ remaining space to the scene. Three things this depends on:
 
 Dialogs cap at `calc(100dvh - 2rem)` with sticky actions, so the buttons stay reachable.
 
+**The control bar is a fixed 66px and nothing on it wraps** (2.22). It used to
+`flex-wrap: wrap`, so the moment the call info grew — "2 calls — 7s" is wider than
+"generating…" — it took a second row, shoved the stage down, and sprang back a second
+later. Every child is `flex-shrink: 0` except `.transport-position`, which is the one
+thing allowed to give ground: it takes the leftover width and then `fitTransportText`
+scales its own type to fit, and below `MIN_TRANSPORT_TEXT_PX` of room it hides rather than
+showing a few pixels of a model name. `fitFontSize` is pure and exported so the arithmetic
+is testable without a layout. **`min-width: 0` is the other half** — a grid item's default
+`min-width: auto` is its min-content width, which with nothing shrinkable became the sum
+of the buttons and pushed the whole page wider than the window.
+
 **Layout sizes must not be in `rem`.** With the type scale at 156%, `18rem` is 450px — the
 log column swallowed the stage. Widths and max-heights are in px or vw; only text is in rem.
 
@@ -235,9 +247,14 @@ speech was simply lost. Instead the bubble is a **two-line window over the whole
 ### Playback settings (2.17)
 
 A second popup on the `POPUPS` registry, and the first one that is not master-detail:
-`openPopup({renderBody})` skips the split and gives one pane. Karaoke speed is a slider
-over `KARAOKE_SPEEDS` — discrete, so 1× is somewhere the thumb actually lands and the
-label can always name an honest multiple. It persists through `getPref`/`setPref`
+`openPopup({renderBody})` skips the split and gives one pane. Karaoke speed is a
+**logarithmic** slider (2.20): its value is the exponent and the speed is `2 ** t`, so 4×
+slower and 4× faster sit the same distance from a middle that is exactly 1×. A linear
+0.25→4 track would put 1× a fifth of the way along. `sliderToSpeed`, `speedToSlider` and
+`describeSpeed` are pure and exported, so the mapping is checked as arithmetic rather than
+by dragging a thumb; `describeSpeed` prints `1.41× faster` rather than rounding to whole
+multiples, which on a continuous slider would say the speed had not changed. It persists
+through `getPref`/`setPref`
 (`karaokeSpeed`), alongside the log width, kept out of season data because it is how this
 person likes to watch rather than part of the game. Changing it restarts the karaoke
 ticker so it takes effect on the line already playing.
@@ -245,8 +262,11 @@ ticker so it takes effect on the line already playing.
 ### An emotion says its own name (2.18)
 
 `emotionFace()` draws the name to the left of the circle, capitalised, in the same colour
-as the face, with a white stroke under the fill (`paint-order: stroke fill` — without it a
-2px stroke swallows a 15px glyph). Two things it forced:
+as the face, with a **dark** stroke under the fill (`paint-order: stroke fill` — without
+it the stroke swallows a 15px glyph). It was white first (2.18) and that was wrong (2.23):
+every seat colour is light against this scene, so a white halo blurred into the letters
+instead of separating them. The test asserts darkness by luminance, not one literal hex.
+Two things the label forced:
 
 - **`emotionLabelWidth()`** exists so `speechBubble()` can shift its badge right by the
   width of the name. The badge rides the bubble's bottom-left corner, and the label reaches
@@ -289,6 +309,14 @@ without adding a face is a test failure, not a blank bubble. Three things to kee
 - **A CSS `transform` animation overrides an SVG `transform` attribute on the same
   element.** The pop is therefore two nested groups: outer positions, inner animates. Put
   them on one element and the bubble snaps to the origin.
+- **The pop plays once per beat, which is not once per render** (2.21). The stage is
+  rebuilt on every render and the wait ticker renders once a second while generating, so
+  the face used to spring back into place every second — which read as a loop. The view
+  keeps `poppedBeatKey` (`cursor:beat:entryId`) and passes `animate: false` when the render
+  did not move the playhead; `popClass()` then adds `is-settled`, which turns the animation
+  off but still draws the badge. It is a *same beat* rule, not a once-ever one: stepping
+  away and back pops again. Same class of bug as the karaoke's `bubble.update(word)`,
+  fixed the other way round.
 
 ### LLM access
 
@@ -461,9 +489,11 @@ coming (2.4), so `day.js` holds a `POPUPS` registry and a new one is an entry pl
   log has to render identically — same clipping, colours and expandable payload. It takes
   `{activeIds, activeBeatId, jump}`; the popup passes none of them, because moving the
   stage under a dialog someone is reading is not what clicking a line there means.
-- **Secret state rides `state.showInvisible`.** Role and the Pond Shield appear only when
-  the log panel's "hidden rooms" switch is on, the same gate as Molly's notebook —
-  otherwise opening the popup would spoil the episode for whoever is watching.
+- **Secret state rides `state.showInvisible`.** Role and the Pond Shield appear under the
+  same switch as the log panel's hidden rooms, which is the same gate as Molly's notebook.
+  That switch is **on by default** now (2.19), so the popup shows roles by default too —
+  the right coupling, not an oversight: with hidden rooms on, `mollys-mind` is on screen
+  and that is where Molly writes down whose shoulders she touched. The two move together.
 
 ### Resuming a stopped run
 
@@ -555,7 +585,21 @@ builds a different enum, so nothing can pocket the Round Table. An unusable acti
 wasted beat, never an error.
 
 Molly's morning plan is structured (`competition_plan`): a title, the plan, the hint she
-teases at the greeting, two to five props, and `hide_shield`. She says *whether* the Shield
+teases at the greeting, two to five props, and `hide_shield`.
+
+**The morning is starved of detail on purpose** (2.24). Breakfast is small talk; the hint
+is one mysterious note struck at the end of it — a one-line riddle, two mysterious words,
+or one fun word — and `hostTaskFor` hands Molly the tease together with an explicit
+instruction that it is the *entire* subject. She used to be given a hint and would then
+talk her way through the whole competition before anybody had finished eating. The
+competition phase still gets the title, the plan and the equipment; the morning gets none
+of them. And because a schema description is a request rather than a guarantee,
+`shortTease()` clamps an over-long hint to its **first sentence** rather than chopping it
+mid-phrase, so what survives still reads as something a host would say. Day 1's
+introduction additionally opens the season — what is at stake, and why they should want to
+play.
+
+She says *whether* the Shield
 is hidden; the engine picks *which* prop from the day number, so a re-run comes out the
 same and no model can be talked into telling anyone. Finding it appends an entry with an
 **explicit `audience` of one** — the rules let the finder tell nobody, and audience is
@@ -628,9 +672,9 @@ The generate dialog shows the estimated call count before the user agrees.
 
 ### Still to build
 
-Milestone 1 is finished, and so is **all of milestone 2 as written** (points 1–18).
-**`PROJECT.md` keeps growing** — points have been added mid-iteration twice — so re-read it
-before assuming there is nothing left.
+Milestone 1 is finished, and so is **all of milestone 2 as written** (points 1–24).
+**`PROJECT.md` keeps growing** — points have been added mid-iteration three times — so
+re-read it before assuming there is nothing left.
 - **A line mid-action still rewinds to the boundary before it.** 2.12 keeps the selected
   line when a snapshot sits exactly after it; otherwise the nearest restart point is
   earlier and the few beats above are remade too. The dialog says so, but a finer grain
@@ -658,6 +702,11 @@ before assuming there is nothing left.
 - **Ceremonies have no faces.** The vote, the exit statement and the Toads' decision are
   the most charged moments of the day and none of them carries an emotion — each would
   need its own schema field (see `.claude/iterations/05-faces-and-shorter-logs.md`).
+- **Nothing measures whether Molly kept the morning short.** `shortTease()` clamps the
+  *hint*; the greeting itself is prose and could still ramble. A word cap on her turn was
+  rejected — cutting a host mid-sentence is worse than a long greeting.
+- **The call info disappears below about 440px of stage.** The divider allows that width;
+  the owner's 1536px window never reaches it.
 
 Keep event generation and scene presentation separate: an episode is "day events" *plus*
 "how they are presented on camera."

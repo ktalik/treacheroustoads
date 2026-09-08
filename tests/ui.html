@@ -3,7 +3,7 @@
 <body><pre id="out">running…</pre><div id="host"></div><div id="host2"></div><div id="host3"></div><div id="host4"></div>
 <script type="module">
 import { createSeason, getSeason, getDay, saveDayProgress, getPref, deleteSeason } from '../src/store.js';
-import { dayView } from '../src/views/day.js';
+import { dayView, fitFontSize, MIN_TRANSPORT_FONT_PX, sliderToSpeed, speedToSlider, describeSpeed } from '../src/views/day.js';
 import { seasonFormView } from '../src/views/seasonForm.js';
 
 const out = [];
@@ -454,8 +454,15 @@ check('scene counter is shown', /scene \d+ \/ \d+/.test(host.textContent));
   check('it explains that longer words are held longer',
     /longer words are held longer/.test(panel.textContent));
 
+  // The slider takes floating-point values now (2.20): its own step is a
+  // hundredth, and its value is the exponent of the speed, not an index.
+  check('the slider steps in fractions, not whole numbers (2.20)',
+    Number(slider.step) > 0 && Number(slider.step) < 1);
+  check('its ends are the exponents of 4× slower and 4× faster',
+    Math.abs(Number(slider.min) + 2) < 1e-9 && Math.abs(Number(slider.max) - 2) < 1e-9);
+
   // Slowest end.
-  slider.value = '0';
+  slider.value = slider.min;
   slider.dispatchEvent(new Event('input'));
   await sleep(20);
   const slow = document.querySelector('.popup').textContent;
@@ -470,9 +477,21 @@ check('scene counter is shown', /scene \d+ \/ \d+/.test(host.textContent));
   check('dragging to the fast end says so', /4× faster/.test(document.querySelector('.popup').textContent));
   check('the fast end is four times the normal pace', Number(getPref('karaokeSpeed', 1)) === 4);
 
+  // Somewhere in between: a speed that is not a whole multiple, which the old
+  // seven-step slider could not express and the old label rounded away.
+  const s2b = document.querySelector('.popup input[type="range"]');
+  s2b.value = '0.5';
+  s2b.dispatchEvent(new Event('input'));
+  await sleep(20);
+  const between = Number(getPref('karaokeSpeed', 1));
+  check('a fractional speed is stored (2.20)',
+    between > 1.4 && between < 1.42 && !Number.isInteger(between));
+  check('and named with its fraction, not rounded to a whole multiple',
+    /1\.41× faster/.test(document.querySelector('.popup').textContent));
+
   // Back to normal so later checks are not run at a silly speed.
   const s3 = document.querySelector('.popup input[type="range"]');
-  s3.value = '3';
+  s3.value = '0';
   s3.dispatchEvent(new Event('input'));
   await sleep(20);
   check('the middle of the slider is normal speed', Number(getPref('karaokeSpeed', 1)) === 1);
@@ -482,17 +501,28 @@ check('scene counter is shown', /scene \d+ \/ \d+/.test(host.textContent));
   check('Escape closes Settings', !document.querySelector('.popup'));
 }
 
-// 5. Hidden rooms are hidden until asked for.
+// 5. Hidden rooms are shown from the start now (2.19), and the checkbox turns
+//    them off rather than on.
 const beforeToggle = host.querySelectorAll('.log-row.is-invisible').length;
 const toggle = host.querySelector('.log-head-bar input[type="checkbox"]');
-toggle.checked = true;
-toggle.dispatchEvent(new Event('change'));
-await sleep(30);
-const afterToggle = host.querySelectorAll('.log-row.is-invisible').length;
-check('hidden rooms are off by default', beforeToggle === 0);
-check('hidden rooms appear when asked', afterToggle > 0);
+check('hidden rooms are on by default (2.19)', beforeToggle > 0);
+check('the checkbox agrees that they are on', toggle.checked === true);
 check('the LLM call log is among them', /LLM calls/.test(host.textContent));
 check("Molly's notebook is among them", /Molly's notebook/.test(host.textContent));
+
+toggle.checked = false;
+toggle.dispatchEvent(new Event('change'));
+await sleep(30);
+check('unchecking hides them again',
+  host.querySelectorAll('.log-row.is-invisible').length === 0);
+
+// Back on, because later checks read the hidden rooms.
+const toggleBack = host.querySelector('.log-head-bar input[type="checkbox"]');
+toggleBack.checked = true;
+toggleBack.dispatchEvent(new Event('change'));
+await sleep(30);
+const afterToggle = host.querySelectorAll('.log-row.is-invisible').length;
+check('hidden rooms come back', afterToggle > 0);
 
 // 6. Speech bubbles appear as the episode plays (not on scene starts, which are
 //    often the phase header line).
@@ -546,6 +576,127 @@ if (faceBeat) {
   check('the face pops rather than appearing flat', !!host.querySelector('.iso-emotion-pop'));
   check('the emotion is named in the log too',
     !!host.querySelector(`.log-row[data-entry="${faceBeat.id}"] .log-emotion`));
+
+  // 7b. The pop plays once per beat, not once per render (2.21). While
+  //     generating, the wait ticker re-renders every second; the face used to
+  //     spring back into place on each of those, which read as a loop.
+  check('the first render of a beat animates',
+    !host.querySelector('.iso-emotion-pop').classList.contains('is-settled'));
+  // A render that does not move the playhead: clicking the row already showing.
+  host.querySelector(`.log-row[data-entry="${faceBeat.id}"]`)?.click();
+  await sleep(30);
+  check('a re-render of the same beat does not replay it (2.21)',
+    host.querySelector('.iso-emotion-pop').classList.contains('is-settled'));
+  check('and the face is still on the stage',
+    host.querySelector('.iso-emotion')?.dataset.emotion === faceBeat.emotion);
+
+  // Moving to another beat and back must pop again — this is a "same beat"
+  // rule, not a "once ever" one.
+  const otherBeat = (day.scenes ?? []).flatMap((s) => s.beats)
+    .find((b) => b.id !== faceBeat.id && b.emotion);
+  if (otherBeat) {
+    host.querySelector(`.log-row[data-entry="${otherBeat.id}"]`)?.click();
+    await sleep(30);
+    check('a different beat pops again',
+      !host.querySelector('.iso-emotion-pop')?.classList.contains('is-settled'));
+  }
+}
+
+// 7d. The arithmetic behind both sliders and the fit (2.20, 2.22), which is
+//     pure and so can be checked without a layout.
+{
+  check('text that already fits is left alone (2.22)',
+    fitFontSize({ max: 21, available: 300, needed: 200 }) === null);
+  check('text that overflows is scaled down in proportion', (() => {
+    // Half the width needs about half the type. Well clear of the floor, or
+    // the floor would be what the check was measuring.
+    const size = fitFontSize({ max: 40, available: 100, needed: 200 });
+    return size > 19 && size < 20;
+  })());
+  check('the scale leaves a hair of slack so one pass is enough',
+    fitFontSize({ max: 40, available: 100, needed: 200 }) < 20);
+  check('it never shrinks below the floor',
+    fitFontSize({ max: 20, available: 10, needed: 4000 }) === MIN_TRANSPORT_FONT_PX);
+  check('a box with no width at all is left alone rather than divided by zero',
+    fitFontSize({ max: 20, available: 0, needed: 200 }) === null
+    && fitFontSize({ max: 20, available: 200, needed: 0 }) === null);
+
+  // The speed slider is logarithmic, so 1× is the middle (2.20).
+  check('the slider middle is normal speed', sliderToSpeed(0) === 1);
+  check('its ends are 4× slower and 4× faster',
+    sliderToSpeed(-2) === 0.25 && sliderToSpeed(2) === 4);
+  check('it goes there and back', Math.abs(speedToSlider(sliderToSpeed(0.7)) - 0.7) < 0.01);
+  check('it never runs off either end',
+    sliderToSpeed(-9) === 0.25 && sliderToSpeed(9) === 4);
+  check('a fractional position gives a fractional speed (2.20)', (() => {
+    const speed = sliderToSpeed(0.5);
+    return speed === 1.41 && !Number.isInteger(speed);
+  })());
+  check('speeds are named with their fractions, not rounded away',
+    describeSpeed(1.41) === '1.41× faster' && describeSpeed(0.71) === '1.41× slower');
+  check('whole multiples are still named without trailing zeroes',
+    describeSpeed(2) === '2× faster' && describeSpeed(0.25) === '4× slower');
+  check('and 1× is Normal', describeSpeed(1) === 'Normal');
+}
+
+// 7c. The control bar is a fixed height, and the call info fits it (2.22).
+{
+  const bar = host.querySelector('.transport');
+  const before = bar.getBoundingClientRect().height;
+  check('the control bar has a height', before > 0);
+  check('nothing on it wraps to a second row',
+    getComputedStyle(bar).flexWrap === 'nowrap');
+  check('the generate helpers are the smallest buttons on it', (() => {
+    const gen = host.querySelectorAll('.gen-controls .btn');
+    if (!gen.length) return true;   // no session open right now
+    const play = parseFloat(getComputedStyle(host.querySelector('.btn-play')).fontSize);
+    return [...gen].every((b) => parseFloat(getComputedStyle(b).fontSize) < play);
+  })());
+
+  // The call info is what gives ground: it is the only child on the bar the
+  // layout is allowed to squeeze, and it must never be the thing that makes
+  // the bar taller. (The arithmetic of the shrink is checked in index.html.)
+  const position = host.querySelector('.transport-position');
+  check('the call info is the one child that can be squeezed',
+    getComputedStyle(position).flexShrink !== '0'
+    && [...host.querySelectorAll('.transport > *')]
+      .filter((n) => n !== position)
+      .every((n) => getComputedStyle(n).flexShrink === '0'));
+  check('and it cannot wrap or spill', (() => {
+    const style = getComputedStyle(position);
+    return style.whiteSpace === 'nowrap' && style.overflow === 'hidden';
+  })());
+
+  // Squeeze it for real. The window a headless run gets is not the owner's, so
+  // the bar is narrowed directly rather than by dragging the divider into it —
+  // what matters is that the fit runs on the next render and copes.
+  host.style.width = '560px';
+  host.querySelector('.log-row').click();          // any render will do
+  await sleep(40);
+
+  const squeezed = host.querySelector('.transport');
+  const info = host.querySelector('.transport-position');
+  check('a squeezed bar is still the same height (2.22)',
+    Math.abs(squeezed.getBoundingClientRect().height - before) < 2);
+  check('and it still fits its column, rather than pushing it wider',
+    squeezed.getBoundingClientRect().width <= host.getBoundingClientRect().width + 1);
+  // Either it fitted, or there was so little room left that it was dropped —
+  // never a ragged half-word spilling out from behind the last button.
+  check('the call info never overflows its own box',
+    info.hidden || info.scrollWidth <= info.clientWidth + 1);
+  // …and the squeeze was real, or the check above proved nothing: the text is
+  // either gone or set to a size the stylesheet did not give it.
+  check('the squeeze actually made it give ground',
+    info.hidden || info.style.fontSize !== '');
+
+  // Put it back, or every later check runs against a 560px page.
+  host.style.width = '';
+  host.querySelector('.log-row').click();
+  await sleep(40);
+  check('and it goes back to its full size when the room comes back', (() => {
+    const back = host.querySelector('.transport-position');
+    return !back.hidden && back.style.fontSize === '';
+  })());
 }
 
 // 8. Short logs that expand (1.22).

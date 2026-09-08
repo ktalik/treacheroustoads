@@ -27,8 +27,12 @@ removal by the Toads, and which the finder may keep secret.
 
 - `title` — the name of the game.
 - `plan` — how it works and what the players will find hard about it, under 150 words.
-- `hint` — the one teasing line you will give at the greeting. It must stir curiosity
-  without naming the game.
+- `hint` — the tease you will drop at the greeting, and **all** you will say about the
+  competition until you are standing on the field. Breakfast is small talk; this is one
+  mysterious note struck at the end of it. Write **one** of these, and nothing else:
+  a riddle of a single short line, or two mysterious words, or one fun word that
+  summarises the whole game. Fifteen words at the very most, and fewer is better. It
+  must stir curiosity without naming the game, the equipment, or what they will do.
 - `equipment` — two to five things waiting on the field. Give each a `name` of your own
   invention and pick its `kind` from exactly this list: {{itemKinds}}. The players will
   pick these up, put them down and use them, so choose things the task actually needs.

@@ -7,9 +7,15 @@ STATUS=0
 
 for page in $PAGES; do
   err="/tmp/tt-$page.err"
-  out=$("$CHROME" --headless=new --disable-gpu --user-data-dir="/tmp/tt-profile-$$-$page" \
+  profile="/tmp/tt-profile-$$-$page"
+  out=$("$CHROME" --headless=new --disable-gpu --user-data-dir="$profile" \
     --enable-logging=stderr --log-level=0 --virtual-time-budget=40000 \
     --dump-dom "http://127.0.0.1:8777/tests/$page.html?v=$$$page" 2>"$err")
+  # Each of these is about 150MB, and a fresh one per page per run once filled
+  # the disk — writes started failing with ENOSPC mid-session. A cold profile
+  # is deliberate (Chrome caches the page otherwise), so it has to be deleted
+  # here rather than reused.
+  rm -rf "$profile"
 
   # The pages report through <title>, and list every failing check in #out.
   title=$(printf '%s' "$out" | sed -n 's/.*<title>\([^<]*\)<\/title>.*/\1/p' | head -1)

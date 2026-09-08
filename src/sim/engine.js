@@ -538,10 +538,14 @@ function* layOutEquipment({ season, day, log, agents, phase, room, drainEntries 
 
 export const HOST_TASKS = {
   'molly-introduction':
-    'Welcome everyone to the castle and set the game up. They have just stepped off the boats.',
+    'Welcome everyone to the castle and set the game up. They have just stepped off the boats. '
+    + 'This is the opening of the whole season, so send them into it: tell them what is at stake '
+    + 'and make them want to play. Then, at the very end, drop today’s competition tease — the '
+    + 'teasing words alone, and nothing more about it.',
   'molly-greeting':
-    'Greet the group, reveal who was removed last night if anyone was, ask how they are feeling, '
-    + 'and hint at today’s competition without naming it.',
+    'Greet the group, reveal who was removed last night if anyone was, and ask how they are '
+    + 'feeling. This is small talk over breakfast, not a briefing. End by dropping today’s '
+    + 'competition tease — the teasing words alone, and nothing more about it.',
   breakfast: 'Say good morning as people come down to eat.',
   competition: 'Announce the competition and explain the rules you planned this morning.',
   'round-table':
@@ -556,13 +560,25 @@ export const HOST_TASKS = {
  * The host task, with the morning's plan folded in where it matters: Molly
  * teases the competition at the greeting and explains it on the field, and both
  * lines should be about the game she actually invented.
+ *
+ * The morning is deliberately starved of detail (2.24). Molly used to be handed
+ * a hint and would then talk her way around the whole competition before
+ * anybody had finished eating; she now gets the teasing words and an explicit
+ * instruction that they are the entire subject. What she plans is on the field
+ * at eleven, not at breakfast.
  */
 function hostTaskFor(phase, day) {
   const task = HOST_TASKS[phase.id];
   const plan = day.competition;
   if (!plan) return task;
   if (phase.id === 'molly-greeting' || phase.id === 'molly-introduction') {
-    return plan.hint ? `${task}\n\nThe hint you settled on: "${plan.hint}"` : task;
+    return plan.hint
+      ? `${task}\n\nToday's tease, in full: "${plan.hint}"\n\n`
+        + 'Say it and stop. Do not explain it, expand it, add a second hint, or say anything '
+        + 'about what the game involves, where it happens, or what they will have to do. '
+        + 'One mysterious line is the whole of it — the mystery is the point, and you enjoy '
+        + 'leaving them with it.'
+      : task;
   }
   if (phase.id === 'competition') {
     return `${task}\n\nToday's game is "${plan.title}". ${plan.plan}\n\n`

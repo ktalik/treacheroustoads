@@ -455,8 +455,10 @@ export function emotionFace(emotion, { color, r = EMOTION_BUBBLE_R, tail = false
     'g',
     { class: `iso-emotion is-${id}`, stroke: color, fill: 'none', 'data-emotion': id },
     // The name of the face, to its left, in the same colour it is drawn in
-    // (2.18). A stroke of white behind the glyphs — `paint-order` puts it
-    // underneath — keeps it readable over whatever the scene has back there.
+    // (2.18). The stroke behind the glyphs — `paint-order` puts it underneath
+    // — is black (2.23): every player colour is a light one against this
+    // scene, so a white halo washed the letters out instead of separating
+    // them. Dark behind light is what actually reads.
     label
       ? s(
         'text',
@@ -466,7 +468,7 @@ export function emotionFace(emotion, { color, r = EMOTION_BUBBLE_R, tail = false
           y: (r * 0.34).toFixed(1),
           'text-anchor': 'end',
           fill: color,
-          stroke: '#fff',
+          stroke: '#04100d',
         },
         id.charAt(0).toUpperCase() + id.slice(1),
       )
@@ -483,7 +485,7 @@ export function emotionFace(emotion, { color, r = EMOTION_BUBBLE_R, tail = false
  * An emotion popping up over a frog's head (PROJECT.md 1.16), for a beat where
  * nobody is speaking. Sits inside the headroom a speech bubble already reserves.
  */
-export function emotionBubble(x, y, { emotion, color } = {}) {
+export function emotionBubble(x, y, { emotion, color, animate = true } = {}) {
   const face = emotionFace(emotion, { color, tail: true });
   if (!face) return null;
   const { sx, sy } = project(x, y);
@@ -493,8 +495,21 @@ export function emotionBubble(x, y, { emotion, color } = {}) {
   return s(
     'g',
     { transform: `translate(${sx.toFixed(1)}, ${(sy - 78).toFixed(1)})` },
-    s('g', { class: 'iso-emotion-pop' }, face),
+    s('g', { class: popClass(animate) }, face),
   );
+}
+
+/**
+ * The pop plays once per beat, not once per render (2.21).
+ *
+ * The stage is rebuilt on every render, and while generation runs the wait
+ * ticker renders once a second — so an emotion that should appear once was
+ * springing back into place every second for as long as the beat was on
+ * screen. The animation therefore only goes on when the caller says this is a
+ * new beat; the rest of the time the group is styled but still.
+ */
+function popClass(animate) {
+  return animate ? 'iso-emotion-pop' : 'iso-emotion-pop is-settled';
 }
 
 /**
@@ -513,7 +528,7 @@ export function emotionBubble(x, y, { emotion, color } = {}) {
  */
 export const BUBBLE_MAX_LINES = 2;
 
-export function speechBubble(x, y, { text, color, to = null, maxChars = 34, emotion = null, word = null } = {}) {
+export function speechBubble(x, y, { text, color, to = null, maxChars = 34, emotion = null, word = null, animate = true } = {}) {
   const { sx, sy } = project(x, y);
   const lines = wrap(to ? `→ ${to}: ${text}` : text, maxChars);
   const words = wordsOf(lines);
@@ -600,7 +615,7 @@ export function speechBubble(x, y, { text, color, to = null, maxChars = 34, emot
       return s(
         'g',
         { transform: `translate(${shift.toFixed(1)}, ${(top + height + 6).toFixed(1)})` },
-        s('g', { class: 'iso-emotion-pop' }, face),
+        s('g', { class: popClass(animate) }, face),
       );
     })(),
   );

@@ -119,6 +119,26 @@ const INTRODUCTION_SCHEMA = {
  * things on the field (1.17). She invents the name of each prop, but its `kind`
  * comes from a closed list, because `iso.js` has to be able to draw it.
  */
+/** Words a competition tease may run to before it stops being a tease (2.24). */
+export const MAX_TEASE_WORDS = 15;
+
+/**
+ * The morning tease, kept short whatever the model sent (2.24).
+ *
+ * A schema description is a request, not a guarantee — the same rule as
+ * everywhere else here — and an over-long "hint" is exactly how Molly used to
+ * talk her way through the whole competition at breakfast. A hint that runs on
+ * is cut back to its first sentence rather than chopped mid-phrase, so what
+ * survives still reads as something a host would say.
+ */
+export function shortTease(hint) {
+  const text = String(hint ?? '').trim().replace(/\s+/g, ' ');
+  if (!text || text.split(' ').length <= MAX_TEASE_WORDS) return text;
+  const firstSentence = text.match(/^[^.!?]*[.!?]/)?.[0]?.trim() ?? '';
+  if (firstSentence && firstSentence.split(' ').length <= MAX_TEASE_WORDS) return firstSentence;
+  return `${text.split(' ').slice(0, MAX_TEASE_WORDS).join(' ')}…`;
+}
+
 const COMPETITION_SCHEMA = {
   name: 'competition_plan',
   schema: {
@@ -128,7 +148,12 @@ const COMPETITION_SCHEMA = {
     properties: {
       title: { type: 'string', description: 'The name of today’s game.' },
       plan: { type: 'string', description: 'How it works and what the players will find hard. Under 150 words.' },
-      hint: { type: 'string', description: 'The teasing hint you give at the greeting, which must not name the game.' },
+      hint: {
+        type: 'string',
+        description: 'The tease dropped at the greeting and the only thing said about the '
+          + 'competition before the field (2.24): a one-line riddle, two mysterious words, or a '
+          + 'single fun word. Fifteen words at most, and it must not name the game.',
+      },
       equipment: {
         type: 'array',
         description: 'Two to five things waiting on the field for the players to use.',
@@ -626,7 +651,7 @@ export function createAgents({ season, log, callModel, retryDelayMs }) {
       return {
         title: (data?.title ?? 'Today’s competition').trim(),
         plan: (data?.plan ?? text ?? '').trim(),
-        hint: (data?.hint ?? '').trim(),
+        hint: shortTease(data?.hint),
         equipment: Array.isArray(data?.equipment) ? data.equipment : [],
         hideShield: !shieldInPlay && data?.hide_shield === true,
       };

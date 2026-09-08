@@ -367,9 +367,14 @@ check('the name is drawn in the same colour as the face', (() => {
   const one = emotionFace('smug', { color: '#4fd1a5' });
   return one.querySelector('.iso-emotion-name').getAttribute('fill') === '#4fd1a5';
 })());
-check('the name is outlined in white so it reads over the scene', (() => {
+// Black, not white (2.23): every seat colour is light against this scene, so a
+// white halo washed the letters out instead of separating them.
+check('the name is outlined in dark so its own colour reads', (() => {
   const one = emotionFace('smug', { color: '#4fd1a5' });
-  return one.querySelector('.iso-emotion-name').getAttribute('stroke') === '#fff';
+  const stroke = one.querySelector('.iso-emotion-name').getAttribute('stroke');
+  // Dark by luminance, not by one literal: the exact ink may be tuned.
+  const [r, g, b] = [1, 3, 5].map((at) => parseInt(stroke.slice(at, at + 2), 16));
+  return /^#[0-9a-f]{6}$/i.test(stroke) && (r * 0.299 + g * 0.587 + b * 0.114) < 60;
 })());
 check('the name sits to the left of the graphic', (() => {
   const one = emotionFace('smug', { color: '#fff', r: 20 });
@@ -393,6 +398,30 @@ check('emotionBubble positions without letting CSS fight the transform', (() => 
 })());
 check('emotionBubble ignores an emotion it cannot draw',
   emotionBubble(3, 3, { emotion: 'peckish', color: '#fff' }) === null);
+
+// --- the pop plays once per beat, not once per render (2.21) -------------
+// While generating, the wait ticker re-renders once a second and the stage is
+// rebuilt each time; without a way to say "this is the same beat" the face
+// sprang back into place every second, which read as a loop.
+check('an emotion bubble animates by default', (() => {
+  const pop = emotionBubble(3, 3, { emotion: 'smug', color: '#fff' });
+  return pop.firstElementChild.classList.contains('iso-emotion-pop')
+    && !pop.firstElementChild.classList.contains('is-settled');
+})());
+check('a re-render of the same beat leaves it settled (2.21)', (() => {
+  const pop = emotionBubble(3, 3, { emotion: 'smug', color: '#fff', animate: false });
+  return pop.firstElementChild.classList.contains('is-settled');
+})());
+check("the speech bubble's badge follows the same rule (2.21)", (() => {
+  const live = speechBubble(3, 3, { text: 'Well now.', color: '#fff', emotion: 'smug' });
+  const still = speechBubble(3, 3, { text: 'Well now.', color: '#fff', emotion: 'smug', animate: false });
+  return !live.querySelector('.iso-emotion-pop').classList.contains('is-settled')
+    && still.querySelector('.iso-emotion-pop').classList.contains('is-settled');
+})());
+check('a settled badge is still drawn — only the animation stops', (() => {
+  const still = speechBubble(3, 3, { text: 'Well now.', color: '#fff', emotion: 'smug', animate: false });
+  return !!still.querySelector('.iso-emotion-name') && !!still.querySelector('.iso-emotion-box');
+})());
 check('a speech bubble carries the face as a badge', (() => {
   const withFace = speechBubble(2, 2, { text: 'Hm.', color: '#fff', emotion: 'suspicious' });
   const without = speechBubble(2, 2, { text: 'Hm.', color: '#fff' });

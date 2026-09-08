@@ -1,8 +1,8 @@
 <!doctype html><meta charset="utf-8"><body><pre id="out">running…</pre><script type="module">
 import { createLog, personalLog, visibleLog, getNotes, NOTES_LIMIT, isInvisible, hostLog, editorLog,
   formatForPrompt, seedItems, itemsIn, carriedBy } from '../src/sim/logs.js';
-import { createAgents, actionSchema, SCHEMA_FOR_PURPOSE } from '../src/sim/agents.js';
-import { runDay, roomsForPhase, applyAction, toScenes } from '../src/sim/engine.js';
+import { createAgents, actionSchema, SCHEMA_FOR_PURPOSE, shortTease, MAX_TEASE_WORDS } from '../src/sim/agents.js';
+import { runDay, roomsForPhase, applyAction, toScenes, HOST_TASKS } from '../src/sim/engine.js';
 import { EMOTIONS } from '../src/emotions.js';
 import { fakeModel, resetFakeModel } from '../src/sim/fakeModel.js';
 import { colorForSeat } from '../src/world/palette.js';
@@ -488,6 +488,61 @@ check("Molly's competition plan was written with her log in hand", (() => {
   const call = log.entries.find((e) => e.roomId === 'call-log' && e.detail?.purpose === 'competition plan');
   return call.detail.prompt.includes('What you have on your mind');
 })());
+
+// --- the morning is small talk, not a briefing (2.24) --------------------
+// Molly used to be handed a hint and would then talk her way through the whole
+// competition before anybody had finished eating.
+check('the greeting is told it is small talk', /small talk/i.test(HOST_TASKS['molly-greeting']));
+check('the greeting no longer asks her to hint at the competition herself',
+  !/hint at/i.test(HOST_TASKS['molly-greeting']));
+check("day 1's introduction sets the season up",
+  /season/i.test(HOST_TASKS['molly-introduction'])
+  && /want to play|at stake/i.test(HOST_TASKS['molly-introduction']));
+check('both morning tasks say the tease is all she says about it',
+  ['molly-greeting', 'molly-introduction']
+    .every((id) => /nothing more about it/i.test(HOST_TASKS[id])));
+check('the morning host prompt carries the tease and the order to stop there', (() => {
+  const said = log.entries.find((e) => e.roomId === 'call-log'
+    && e.detail?.purpose === 'host'
+    && e.phaseId === 'molly-introduction');
+  return !!said
+    && /Today's tease, in full/.test(said.detail.prompt)
+    && /Say it and stop/.test(said.detail.prompt);
+})());
+check('and it is not handed the plan, the title or the equipment', (() => {
+  const said = log.entries.find((e) => e.roomId === 'call-log'
+    && e.detail?.purpose === 'host'
+    && e.phaseId === 'molly-introduction');
+  return !/On the field:/.test(said.detail.prompt) && !/Today's game is/.test(said.detail.prompt);
+})());
+check('the competition itself still gets the whole plan', (() => {
+  const said = log.entries.find((e) => e.roomId === 'call-log'
+    && e.detail?.purpose === 'host'
+    && e.phaseId === 'competition');
+  return !!said && /On the field:/.test(said.detail.prompt);
+})());
+
+// A schema description is a request, not a guarantee — so the tease is clamped.
+check('a short tease is left exactly as it was',
+  shortTease('  Bring   rope.  ') === 'Bring rope.');
+check('a rambling tease falls back to its first sentence (2.24)', (() => {
+  const long = 'Something is buried. You will need every pair of hands you have, and a very '
+    + 'long rope, and the patience of a saint, because the mud out there is deep.';
+  const cut = shortTease(long);
+  return cut === 'Something is buried.' && cut.split(' ').length <= MAX_TEASE_WORDS;
+})());
+check('a rambling tease with no full stop is cut, and says it was', (() => {
+  const cut = shortTease('one two three four five six seven eight nine ten eleven twelve '
+    + 'thirteen fourteen fifteen sixteen seventeen');
+  return cut.split(' ').length === MAX_TEASE_WORDS && cut.endsWith('…');
+})());
+check('a first sentence that is itself too long is cut rather than kept', (() => {
+  const cut = shortTease('one two three four five six seven eight nine ten eleven twelve '
+    + 'thirteen fourteen fifteen sixteen seventeen. Short.');
+  return cut.endsWith('…') && cut.split(' ').length === MAX_TEASE_WORDS;
+})());
+check('a missing tease is an empty string, not a crash',
+  shortTease(null) === '' && shortTease(undefined) === '');
 
 check('8 phases ran', phases === 8);
 check('boats only on day 1', roomsForPhase({ rooms: 'boats' }, season.players).length === 2
