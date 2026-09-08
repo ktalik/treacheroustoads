@@ -24,14 +24,23 @@ import { el, mount } from '../dom.js';
  * @param {function} options.renderDetail    (item) => Node, for the right side
  * @param {?string} [options.empty]          shown instead of the body when there are no items
  * @param {?string} [options.selectedId]     which row starts selected
+ * @param {?function} [options.renderBody]   one plain pane instead of the split;
+ *   `items`/`renderItem`/`renderDetail` are ignored. Settings (2.17) is one
+ *   pane of controls, not a list of things to pick between.
  * @returns {{node: Node, close: function}}
  */
-export function openPopup({ title, items, renderItem, renderDetail, empty = null, selectedId = null }) {
+export function openPopup({
+  title, items = [], renderItem, renderDetail, empty = null, selectedId = null, renderBody = null,
+}) {
   let selected = items.find((item) => item.id === selectedId) ?? items[0] ?? null;
 
-  const body = el('div', { class: 'popup-body' });
+  const body = el('div', { class: 'popup-body' + (renderBody ? ' is-plain' : '') });
 
   function draw() {
+    if (renderBody) {
+      mount(body, renderBody({ close: () => close() }));
+      return;
+    }
     if (!items.length) {
       mount(body, el('p', { class: 'muted' }, empty ?? 'Nothing to show yet.'));
       return;

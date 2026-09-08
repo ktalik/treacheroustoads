@@ -2,7 +2,7 @@
 <link rel="stylesheet" href="../assets/styles.css">
 <body><pre id="out">running…</pre><div id="host"></div><div id="host2"></div><div id="host3"></div><div id="host4"></div>
 <script type="module">
-import { createSeason, getSeason, getDay, saveDayProgress } from '../src/store.js';
+import { createSeason, getSeason, getDay, saveDayProgress, getPref } from '../src/store.js';
 import { dayView } from '../src/views/day.js';
 import { seasonFormView } from '../src/views/seasonForm.js';
 
@@ -424,6 +424,56 @@ check('scene counter is shown', /scene \d+ \/ \d+/.test(host.textContent));
   check('the call log filled with real rows',
     hostS.querySelectorAll('.log-row.is-call').length > 0);
   hostS.remove();
+}
+
+// 4i. Karaoke speed lives behind a Settings button (2.17).
+{
+  const button = [...host.querySelectorAll('.head-actions button')]
+    .find((b) => b.textContent === 'Settings');
+  check('there is a Settings button beside the title', !!button);
+  check('it sits alongside the other popup buttons',
+    host.querySelectorAll('.head-actions button').length >= 2);
+
+  button.click();
+  await sleep(30);
+  const panel = document.querySelector('.popup');
+  check('Settings opens a popup', !!panel);
+  check('the popup is one pane, not a list and a detail',
+    !!panel.querySelector('.popup-body.is-plain') && !panel.querySelector('.popup-split'));
+
+  const slider = panel.querySelector('input[type="range"]');
+  check('karaoke speed is a slider', !!slider);
+  check('it runs from 4x slower to 4x faster',
+    /4× slower/.test(panel.textContent) && /4× faster/.test(panel.textContent));
+  check('it starts at normal', /Normal/.test(panel.textContent));
+  check('it says what that means in milliseconds', /\d+ms a word/.test(panel.textContent));
+
+  // Slowest end.
+  slider.value = '0';
+  slider.dispatchEvent(new Event('input'));
+  await sleep(20);
+  const slow = document.querySelector('.popup').textContent;
+  check('dragging to the slow end says so', /4× slower/.test(slow));
+  check('and the pref is remembered', Number(getPref('karaokeSpeed', 1)) === 0.25);
+
+  // Fastest end.
+  const s2 = document.querySelector('.popup input[type="range"]');
+  s2.value = String(s2.max);
+  s2.dispatchEvent(new Event('input'));
+  await sleep(20);
+  check('dragging to the fast end says so', /4× faster/.test(document.querySelector('.popup').textContent));
+  check('the fast end is four times the normal pace', Number(getPref('karaokeSpeed', 1)) === 4);
+
+  // Back to normal so later checks are not run at a silly speed.
+  const s3 = document.querySelector('.popup input[type="range"]');
+  s3.value = '3';
+  s3.dispatchEvent(new Event('input'));
+  await sleep(20);
+  check('the middle of the slider is normal speed', Number(getPref('karaokeSpeed', 1)) === 1);
+
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  await sleep(20);
+  check('Escape closes Settings', !document.querySelector('.popup'));
 }
 
 // 5. Hidden rooms are hidden until asked for.

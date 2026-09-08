@@ -349,7 +349,35 @@ check('the six the spec names are all there',
   ['happy', 'sad', 'surprised', 'smiling', 'angry', 'confused'].every((id) => EMOTIONS.includes(id)));
 check('no two emotions draw the same face',
   new Set(faces.map((g) => g.innerHTML)).size === EMOTIONS.length);
-check('a face is strokes, never text', faces.every((g) => !g.querySelector('text')));
+// The face itself is drawn, never lettered — ":)" is not a face. The name
+// beside it (2.18) is text on purpose, so the check is scoped to the glyph.
+check('a face is strokes, never text',
+  faces.every((g) => !g.querySelector('.iso-emotion-face text')));
+
+// --- the emotion's name beside its graphic (2.18) ------------------------
+check('a face is labelled with its own name', faces.every((g) => {
+  const name = g.querySelector('.iso-emotion-name');
+  return name && name.textContent.toLowerCase() === g.dataset.emotion;
+}));
+check('the name is capitalised', faces.every((g) => {
+  const name = g.querySelector('.iso-emotion-name').textContent;
+  return name[0] === name[0].toUpperCase() && name.slice(1) === name.slice(1).toLowerCase();
+}));
+check('the name is drawn in the same colour as the face', (() => {
+  const one = emotionFace('smug', { color: '#4fd1a5' });
+  return one.querySelector('.iso-emotion-name').getAttribute('fill') === '#4fd1a5';
+})());
+check('the name is outlined in white so it reads over the scene', (() => {
+  const one = emotionFace('smug', { color: '#4fd1a5' });
+  return one.querySelector('.iso-emotion-name').getAttribute('stroke') === '#fff';
+})());
+check('the name sits to the left of the graphic', (() => {
+  const one = emotionFace('smug', { color: '#fff', r: 20 });
+  const name = one.querySelector('.iso-emotion-name');
+  return Number(name.getAttribute('x')) < -20 && name.getAttribute('text-anchor') === 'end';
+})());
+check('a face can be drawn without its name when it would not fit',
+  emotionFace('smug', { color: '#fff', label: false }).querySelector('.iso-emotion-name') === null);
 check('an unknown emotion draws nothing', emotionFace('smouldering', { color: '#fff' }) === null);
 check('normalizeEmotion accepts a known id and rejects the rest',
   normalizeEmotion(' Angry ') === 'angry' && normalizeEmotion('vexed') === null && normalizeEmotion(null) === null);

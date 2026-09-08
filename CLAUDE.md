@@ -214,10 +214,36 @@ speech was simply lost. Instead the bubble is a **two-line window over the whole
 - **`state.word` lives in the view**, so a re-render caused by a generation event redraws
   the bubble where the highlight had got to instead of snapping back to word one. Every
   place that changes the beat resets it.
-- **A beat lasts as long as its words take.** `beatDuration` is `words * WORD_MS + 900`
+- **A beat lasts as long as its words take.** `beatDuration` is `words * wordMs() + 900`
   with a `MIN_BEAT_MS` floor and **no upper cap** — the old 5.2s ceiling was the other half
   of why long lines were unreadable. `speechWordCount()` is the one place the player and
   the bubble agree on how many steps there are.
+- **The current word is white and bold, never tinted** (2.17). It briefly took the
+  speaker's colour, which is darker than the text around it — so the "highlight" read as
+  the word being dimmed. `wordMs()` combines `WORD_MS` (520, the 1× pace) with the speed
+  the user picked; it is the only place the two meet.
+
+### Playback settings (2.17)
+
+A second popup on the `POPUPS` registry, and the first one that is not master-detail:
+`openPopup({renderBody})` skips the split and gives one pane. Karaoke speed is a slider
+over `KARAOKE_SPEEDS` — discrete, so 1× is somewhere the thumb actually lands and the
+label can always name an honest multiple. It persists through `getPref`/`setPref`
+(`karaokeSpeed`), alongside the log width, kept out of season data because it is how this
+person likes to watch rather than part of the game. Changing it restarts the karaoke
+ticker so it takes effect on the line already playing.
+
+### An emotion says its own name (2.18)
+
+`emotionFace()` draws the name to the left of the circle, capitalised, in the same colour
+as the face, with a white stroke under the fill (`paint-order: stroke fill` — without it a
+2px stroke swallows a 15px glyph). Two things it forced:
+
+- **`emotionLabelWidth()`** exists so `speechBubble()` can shift its badge right by the
+  width of the name. The badge rides the bubble's bottom-left corner, and the label reaches
+  further left still — unshifted it hung off the left edge of the scene.
+- **The badge sits below the bubble now**, not half inside it. Once it moved in off the
+  corner it started clipping the last line of speech.
 
 ### The isometric world
 
@@ -593,12 +619,9 @@ The generate dialog shows the estimated call count before the user agrees.
 
 ### Still to build
 
-Milestone 1 is finished, and so are milestone 2 points 1–16.
+Milestone 1 is finished, and so is **all of milestone 2 as written** (points 1–18).
 **`PROJECT.md` keeps growing** — points have been added mid-iteration twice — so re-read it
-rather than trusting this list.
-
-- **Milestone 2** in `PROJECT.md`: a karaoke speed slider behind a new Settings popup
-  (2.17), and the emotion's name written beside its graphic (2.18).
+before assuming there is nothing left.
 - **A line mid-action still rewinds to the boundary before it.** 2.12 keeps the selected
   line when a snapshot sits exactly after it; otherwise the nearest restart point is
   earlier and the few beats above are remade too. The dialog says so, but a finer grain

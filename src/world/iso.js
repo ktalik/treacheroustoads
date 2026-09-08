@@ -436,7 +436,17 @@ function faceShapes(emotion) {
  * anything that is not a known emotion, so a bad model answer draws nothing
  * rather than an empty box.
  */
-export function emotionFace(emotion, { color, r = EMOTION_BUBBLE_R, tail = false } = {}) {
+/**
+ * How far left of a face its name reaches (2.18), so a caller can leave room.
+ * Measured rather than rendered — `.iso-emotion-name` is 15px bold, about
+ * 8.6 user units a character, plus the gap.
+ */
+export function emotionLabelWidth(emotion) {
+  const id = normalizeEmotion(emotion);
+  return id ? id.length * 8.6 + 7 : 0;
+}
+
+export function emotionFace(emotion, { color, r = EMOTION_BUBBLE_R, tail = false, label = true } = {}) {
   const id = normalizeEmotion(emotion);
   if (!id) return null;
   const scale = r / EMOTION_BUBBLE_R;
@@ -444,6 +454,23 @@ export function emotionFace(emotion, { color, r = EMOTION_BUBBLE_R, tail = false
   return s(
     'g',
     { class: `iso-emotion is-${id}`, stroke: color, fill: 'none', 'data-emotion': id },
+    // The name of the face, to its left, in the same colour it is drawn in
+    // (2.18). A stroke of white behind the glyphs — `paint-order` puts it
+    // underneath — keeps it readable over whatever the scene has back there.
+    label
+      ? s(
+        'text',
+        {
+          class: 'iso-emotion-name',
+          x: (-r - 7).toFixed(1),
+          y: (r * 0.34).toFixed(1),
+          'text-anchor': 'end',
+          fill: color,
+          stroke: '#fff',
+        },
+        id.charAt(0).toUpperCase() + id.slice(1),
+      )
+      : null,
     s('circle', { class: 'iso-emotion-box', cx: 0, cy: 0, r }),
     // An open V rather than a filled triangle: a solid tail would need to hide
     // the circle's stroke behind it, and nothing else here is filled.
@@ -537,7 +564,9 @@ export function speechBubble(x, y, { text, color, to = null, maxChars = 34, emot
             class: 'iso-bubble-word'
               + (at === null || one.index < spoken ? ' is-said' : '')
               + (at !== null && one.index === spoken ? ' is-now' : ''),
-            ...(at !== null && one.index === spoken ? { fill: color } : {}),
+            // No inline fill on the current word (2.17): it used to take the
+            // speaker's colour, which against near-white text reads as *darker*
+            // — the opposite of a highlight. The stylesheet makes it white.
           },
           one.text,
         ));
@@ -561,9 +590,16 @@ export function speechBubble(x, y, { text, color, to = null, maxChars = 34, emot
     (() => {
       const face = emotionFace(emotion, { color, r: EMOTION_BADGE_R });
       if (!face) return null;
+      // The badge rides the bubble's bottom-left corner, and its name reaches
+      // further left still (2.18) — so shift the whole thing right by the width
+      // of the name. Everything then sits inside the bubble's own footprint
+      // instead of hanging off the left edge of the scene.
+      const shift = -width / 2 + emotionLabelWidth(emotion);
+      // Sitting mostly *below* the bubble now rather than half inside it: once
+      // the badge moved in off the corner it started clipping the last line.
       return s(
         'g',
-        { transform: `translate(${(-width / 2).toFixed(1)}, ${(top + height - 6).toFixed(1)})` },
+        { transform: `translate(${shift.toFixed(1)}, ${(top + height + 6).toFixed(1)})` },
         s('g', { class: 'iso-emotion-pop' }, face),
       );
     })(),

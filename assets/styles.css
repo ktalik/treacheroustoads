@@ -499,12 +499,24 @@ body.is-resizing .iso-stage, body.is-resizing .log-list { pointer-events: none; 
    from word to word, and a fade would smear two words together. */
 .iso-bubble-word { fill: var(--text-muted); }
 .iso-bubble-word.is-said { fill: var(--text); }
-.iso-bubble-word.is-now { font-weight: 650; }
+/* The word being spoken is the brightest thing in the bubble (2.17) — white and
+   bold. It briefly took the speaker's colour, which is darker than the text
+   around it and so read as the word being *un*-highlighted. */
+.iso-bubble-word.is-now { fill: #fff; font-weight: 750; }
 
 /* ---------- emotions (1.16) ---------- */
 
 /* Drawn in the frog's own colour, so a face never says who is a Toad either. */
 .iso-emotion { stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+/* The emotion's name beside its face (2.18). `paint-order` puts the white
+   stroke behind the fill, so it reads as an outline rather than smothering the
+   letters — without it a 3px stroke would eat a 15px glyph. */
+.iso-emotion-name {
+  font: 700 15px ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: .02em;
+  stroke-width: 2; paint-order: stroke fill;
+  stroke-linejoin: round;
+}
 .iso-emotion .iso-emotion-box { fill: rgba(6, 16, 14, .93); stroke-width: 1.4; }
 .iso-emotion .iso-emotion-pupil { fill: currentColor; stroke-width: 1; }
 .iso-emotion .iso-emotion-face { stroke-width: 1.6; }
@@ -558,6 +570,12 @@ body.is-resizing .iso-stage, body.is-resizing .log-list { pointer-events: none; 
 }
 .popup-head h2 { margin: 0; }
 .popup-body { min-height: 0; overflow: hidden; padding: 0; }
+/* One pane of controls rather than the master-detail split (2.17). */
+.popup-body.is-plain { overflow-y: auto; padding: 1rem 1.1rem; }
+.settings-pane { display: grid; gap: .5rem; align-content: start; max-width: 46rem; }
+.settings-slider { display: flex; align-items: center; gap: .75rem; margin: .5rem 0 .25rem; }
+.settings-slider input[type="range"] { flex: 1; accent-color: var(--accent); }
+.settings-value { font-size: 1.1rem; color: var(--accent); }
 .popup-split {
   display: grid; grid-template-columns: 240px 1fr;
   height: 100%; min-height: 0;

@@ -29,9 +29,20 @@ const MIN_BEAT_MS = 3000;
  * A beat used to be capped at 5.2s however much was said, and the bubble threw
  * away everything past two lines — so a long line was unreadable twice over.
  * The cap is gone: a beat lasts as long as it takes to light every word, which
- * is what makes the whole speech visible. ~230 words a minute.
+ * is what makes the whole speech visible.
+ *
+ * This is the 1× pace, ~115 words a minute — half the first attempt, which read
+ * too fast to follow (2.17). The slider scales it; `wordMs()` is the only place
+ * the two are combined.
  */
-const WORD_MS = 260;
+const WORD_MS = 520;
+/**
+ * What the karaoke speed slider offers (2.17): four times slower through four
+ * times faster. Discrete rather than continuous, so the label can always name
+ * an honest multiple and 1× is a place the thumb actually lands.
+ */
+const KARAOKE_SPEEDS = [0.25, 1 / 3, 0.5, 1, 2, 3, 4];
+const KARAOKE_SPEED_PREF = 'karaokeSpeed';
 /**
  * Characters of a log line shown before it is clipped and made expandable
  * (1.22). Tuned against the log column, not against the sentence — at 150 a
@@ -148,11 +159,17 @@ export function dayView({ params }) {
       if (state.word >= total - 1) return stopKaraoke();
       state.word += 1;
       root.querySelector('.iso-bubble')?.update?.(state.word);
-    }, WORD_MS);
+    }, wordMs());
   }
 
   function currentScene() {
     return state.scenes[state.cursor] ?? null;
+  }
+
+  /** How long one word is lit, at the speed the user has chosen (2.17). */
+  function wordMs() {
+    const speed = Number(getPref(KARAOKE_SPEED_PREF, 1)) || 1;
+    return Math.round(WORD_MS / speed);
   }
 
   /** Words the karaoke will step through for this beat, or 0 if it is silent. */
@@ -169,7 +186,7 @@ export function dayView({ params }) {
   function beatDuration(beat) {
     // A beat with no bubble — a move, a face, a silence — has nothing to read
     // out, so it keeps the floor it always had.
-    return Math.max(MIN_BEAT_MS, beatWords(beat) * WORD_MS + 900);
+    return Math.max(MIN_BEAT_MS, beatWords(beat) * wordMs() + 900);
   }
 
   function advance() {
@@ -1032,7 +1049,76 @@ export function dayView({ params }) {
    */
   const POPUPS = [
     { id: 'players', label: 'Players', title: 'Players', open: openPlayersPopup },
+    { id: 'settings', label: 'Settings', title: 'Playback settings', open: openSettingsPopup },
   ];
+
+  /**
+   * How playback behaves, as opposed to what it plays (2.17). Kept in prefs
+   * rather than on the season: it is how this person likes to watch, not part
+   * of the game.
+   */
+  function openSettingsPopup() {
+    openPopup({
+      title: 'Playback settings',
+      renderBody: () => {
+        const pane = el('div', { class: 'settings-pane' });
+        const current = Number(getPref(KARAOKE_SPEED_PREF, 1)) || 1;
+        let index = KARAOKE_SPEEDS.indexOf(current);
+        if (index < 0) index = KARAOKE_SPEEDS.indexOf(1);
+
+        const value = el('span', { class: 'settings-value' });
+        const example = el('p', { class: 'muted small' });
+
+        function describe(speed) {
+          if (speed === 1) return 'Normal';
+          return speed < 1
+            ? `${Math.round(1 / speed)}× slower`
+            : `${Math.round(speed)}× faster`;
+        }
+        function refresh() {
+          const speed = KARAOKE_SPEEDS[index];
+          value.textContent = describe(speed);
+          example.textContent = `${Math.round(WORD_MS / speed)}ms a word — `
+            + `a twelve-word line takes about ${((WORD_MS / speed) * 12 / 1000).toFixed(1)}s.`;
+        }
+        refresh();
+
+        append(pane, [
+          el('h3', { class: 'popup-title' }, 'Karaoke speed'),
+          el(
+            'p',
+            { class: 'muted small' },
+            'How fast the highlight moves through a speech bubble, and therefore how long '
+            + 'a spoken beat is held.',
+          ),
+          el(
+            'div',
+            { class: 'settings-slider' },
+            el('span', { class: 'muted small' }, '4× slower'),
+            el('input', {
+              type: 'range',
+              min: '0',
+              max: String(KARAOKE_SPEEDS.length - 1),
+              step: '1',
+              value: String(index),
+              'aria-label': 'Karaoke speed',
+              oninput: (event) => {
+                index = Number(event.target.value);
+                setPref(KARAOKE_SPEED_PREF, KARAOKE_SPEEDS[index]);
+                refresh();
+                // Take effect on the line already playing, not the next one.
+                if (state.playing) startKaraoke();
+              },
+            }),
+            el('span', { class: 'muted small' }, '4× faster'),
+          ),
+          value,
+          example,
+        ]);
+        return pane;
+      },
+    });
+  }
 
   /**
    * A player's own view of the day: what they were present for, and what they
