@@ -13,7 +13,7 @@ import { openPopup } from '../components/popup.js';
 import { phasesForDay } from '../schedule.js';
 import { buildScene, renderScene } from '../world/stage.js';
 import { findObject } from '../world/locations.js';
-import { speechBubble, emotionBubble, speechWordCount } from '../world/iso.js';
+import { speechBubble, emotionBubble, speechWordCount, speechWords } from '../world/iso.js';
 import { createSession, estimateCalls } from '../sim/session.js';
 import { DEFAULT_ACTIONS_PER_PHASE } from '../sim/engine.js';
 import { isInvisible, INVISIBLE_ROOMS } from '../sim/logs.js';
@@ -31,11 +31,23 @@ const MIN_BEAT_MS = 3000;
  * The cap is gone: a beat lasts as long as it takes to light every word, which
  * is what makes the whole speech visible.
  *
- * This is the 1× pace, ~115 words a minute — half the first attempt, which read
- * too fast to follow (2.17). The slider scales it; `wordMs()` is the only place
- * the two are combined.
+ * A word is held for **as long as it is long**: a fixed beat to see it at all,
+ * plus time per character. A flat rate gave "a" and "cartographer" the same
+ * moment on screen, which reads as a stutter on the short ones and a skim on
+ * the long ones.
+ *
+ * Tuned so a five-letter word — about the English average — lands on the 1×
+ * pace of ~520ms, ~115 words a minute. The slider scales the whole thing.
  */
-const WORD_MS = 520;
+const WORD_BASE_MS = 220;
+const WORD_CHAR_MS = 60;
+/**
+ * A word that ends a sentence is timed as if it were two characters longer, so
+ * the line breathes at every full stop instead of running on.
+ */
+const SENTENCE_PAUSE_CHARS = 2;
+/** A word of average length, for the settings screen to quote. */
+const WORD_MS = WORD_BASE_MS + 5 * WORD_CHAR_MS;
 /**
  * What the karaoke speed slider offers (2.17): four times slower through four
  * times faster. Discrete rather than continuous, so the label can always name
@@ -137,7 +149,7 @@ export function dayView({ params }) {
   }
 
   function stopKaraoke() {
-    clearInterval(wordTimer);
+    clearTimeout(wordTimer);
     wordTimer = null;
   }
 
@@ -153,23 +165,46 @@ export function dayView({ params }) {
   function startKaraoke() {
     stopKaraoke();
     const beat = currentBeat();
-    const total = beatWords(beat);
-    if (!state.playing || total < 2) return;
-    wordTimer = setInterval(() => {
-      if (state.word >= total - 1) return stopKaraoke();
+    // A chain of timeouts rather than one interval: every word is held for a
+    // different length now, so there is no single tick to run on.
+    const durations = beatWordDurations(beat);
+    if (!state.playing || durations.length < 2) return;
+
+    const step = () => {
+      if (state.word >= durations.length - 1) return stopKaraoke();
       state.word += 1;
       root.querySelector('.iso-bubble')?.update?.(state.word);
-    }, wordMs());
+      wordTimer = setTimeout(step, durations[state.word]);
+    };
+    // The wait before leaving a word is that word's own duration, so a restart
+    // mid-line (the speed slider) picks up correctly from wherever it is.
+    wordTimer = setTimeout(step, durations[state.word] ?? durations[0]);
   }
 
   function currentScene() {
     return state.scenes[state.cursor] ?? null;
   }
 
-  /** How long one word is lit, at the speed the user has chosen (2.17). */
-  function wordMs() {
-    const speed = Number(getPref(KARAOKE_SPEED_PREF, 1)) || 1;
-    return Math.round(WORD_MS / speed);
+  /** The playback speed the user has chosen (2.17). */
+  function karaokeSpeed() {
+    return Number(getPref(KARAOKE_SPEED_PREF, 1)) || 1;
+  }
+
+  /**
+   * How long each word of this beat stays lit, in order.
+   *
+   * Long words are held longer, and a word that closes a sentence is timed as
+   * if it had two more characters — which is what puts a beat of silence at
+   * every full stop rather than running the sentences together.
+   */
+  function beatWordDurations(beat) {
+    if (!beat || (beat.kind !== 'say' && beat.kind !== 'host')) return [];
+    const speed = karaokeSpeed();
+    return speechWords(beat.text, { to: beat.toId ? nameOf(beat.toId) : null })
+      .map((word) => {
+        const chars = word.text.length + (word.endsSentence ? SENTENCE_PAUSE_CHARS : 0);
+        return Math.round((WORD_BASE_MS + chars * WORD_CHAR_MS) / speed);
+      });
   }
 
   /** Words the karaoke will step through for this beat, or 0 if it is silent. */
@@ -179,14 +214,15 @@ export function dayView({ params }) {
   }
 
   /**
-   * How long a beat is held. A spoken one lasts as long as its words take to
-   * light, plus a moment on the last one — so the line is always read out in
-   * full rather than cut off by a fixed cap (2.8).
+   * How long a beat is held. A spoken one lasts exactly as long as its words
+   * take to light, plus a moment on the last one — so the line is always read
+   * out in full rather than cut off by a fixed cap (2.8).
    */
   function beatDuration(beat) {
     // A beat with no bubble — a move, a face, a silence — has nothing to read
     // out, so it keeps the floor it always had.
-    return Math.max(MIN_BEAT_MS, beatWords(beat) * wordMs() + 900);
+    const total = beatWordDurations(beat).reduce((sum, ms) => sum + ms, 0);
+    return Math.max(MIN_BEAT_MS, total + Math.round(900 / karaokeSpeed()));
   }
 
   function advance() {
@@ -1078,8 +1114,9 @@ export function dayView({ params }) {
         function refresh() {
           const speed = KARAOKE_SPEEDS[index];
           value.textContent = describe(speed);
-          example.textContent = `${Math.round(WORD_MS / speed)}ms a word — `
-            + `a twelve-word line takes about ${((WORD_MS / speed) * 12 / 1000).toFixed(1)}s.`;
+          example.textContent = `About ${Math.round(WORD_MS / speed)}ms for a five-letter word `
+            + '— longer words are held longer, and a full stop adds a short pause. '
+            + `A twelve-word line takes roughly ${((WORD_MS / speed) * 12 / 1000).toFixed(1)}s.`;
         }
         refresh();
 

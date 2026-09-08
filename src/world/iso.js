@@ -619,7 +619,19 @@ export function speechBubble(x, y, { text, color, to = null, maxChars = 34, emot
 
 /** How many words a line of speech will be lit one at a time (2.8). */
 export function speechWordCount(text, { to = null, maxChars = 34 } = {}) {
-  return wordsOf(wrap(to ? `→ ${to}: ${text}` : text, maxChars)).length;
+  return speechWords(text, { to, maxChars }).length;
+}
+
+/**
+ * The words a bubble will light, in order, each knowing its wrapped line and
+ * whether it ends a sentence.
+ *
+ * Exported because the player paces the karaoke by how long each word is, and
+ * that has to be the *same* split the bubble draws — a count would not say how
+ * long anything is, and re-splitting in the view would drift from the wrap.
+ */
+export function speechWords(text, { to = null, maxChars = 34 } = {}) {
+  return wordsOf(wrap(to ? `→ ${to}: ${text}` : text, maxChars));
 }
 
 function longest(lines) {
@@ -631,7 +643,16 @@ function wordsOf(lines) {
   const out = [];
   lines.forEach((line, lineIndex) => {
     for (const text of line.split(' ')) {
-      if (text) out.push({ text, line: lineIndex, index: out.length });
+      if (text) {
+        out.push({
+          text,
+          line: lineIndex,
+          index: out.length,
+          // Trailing quotes and brackets come after the full stop, so look past
+          // them: `alone."` ends a sentence just as much as `alone.` does.
+          endsSentence: /[.!?…][)"'”’\]]*$/.test(text),
+        });
+      }
     }
   });
   return out;

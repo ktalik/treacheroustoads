@@ -214,10 +214,19 @@ speech was simply lost. Instead the bubble is a **two-line window over the whole
 - **`state.word` lives in the view**, so a re-render caused by a generation event redraws
   the bubble where the highlight had got to instead of snapping back to word one. Every
   place that changes the beat resets it.
-- **A beat lasts as long as its words take.** `beatDuration` is `words * wordMs() + 900`
-  with a `MIN_BEAT_MS` floor and **no upper cap** — the old 5.2s ceiling was the other half
-  of why long lines were unreadable. `speechWordCount()` is the one place the player and
-  the bubble agree on how many steps there are.
+- **A word is held for as long as it is long.** `WORD_BASE_MS + chars * WORD_CHAR_MS`,
+  tuned so a five-letter word lands on the ~520ms 1× pace. A flat rate gave "a" and
+  "cartographer" the same moment, which stutters on the short ones and skims the long ones.
+  A word that ends a sentence is timed as if it had `SENTENCE_PAUSE_CHARS` more, which is
+  what makes the line breathe at every full stop.
+- **The karaoke is a chain of timeouts, not an interval**, because every word now waits a
+  different length. `state.word` indexes the durations, so restarting mid-line — which the
+  speed slider does — picks up from wherever the highlight is.
+- **A beat lasts exactly as long as its words take**, plus a tail: `beatDuration` sums the
+  same per-word durations, with a `MIN_BEAT_MS` floor and **no upper cap** — the old 5.2s
+  ceiling was the other half of why long lines were unreadable. `speechWords()` is the one
+  place the player and the bubble agree on how the line splits; re-splitting in the view
+  would drift from the wrap.
 - **The current word is white and bold, never tinted** (2.17). It briefly took the
   speaker's colour, which is darker than the text around it — so the "highlight" read as
   the word being dimmed. `wordMs()` combines `WORD_MS` (520, the 1× pace) with the speed

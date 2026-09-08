@@ -18,7 +18,7 @@ import { colorForSeat, PLAYER_COLORS } from '../src/world/palette.js';
 import { getLocation, boatRooms, placeOccupants, BOAT_CAPACITY, LOCATIONS, OBJECT_KINDS,
   objectsOf, wallsOf, findObject, describeObjects } from '../src/world/locations.js';
 import { buildScene, renderScene } from '../src/world/stage.js';
-import { project, depth, emotionFace, emotionBubble, speechBubble, speechWordCount, BUBBLE_HEADROOM, BUBBLE_MAX_LINES,
+import { project, depth, emotionFace, emotionBubble, speechBubble, speechWordCount, speechWords, BUBBLE_HEADROOM, BUBBLE_MAX_LINES,
   hasItemGlyph, item as itemGlyph, wall, wallDepth } from '../src/world/iso.js';
 import { ITEM_KINDS, normalizeKind, equipmentFor, MAX_COMPETITION_ITEMS } from '../src/world/items.js';
 import { EMOTIONS, normalizeEmotion } from '../src/emotions.js';
@@ -426,6 +426,29 @@ check('every word of a long line is reachable', (() => {
 })());
 check('the word count matches the words actually drawn',
   speechWordCount(LONG_LINE, {}) === lineWords.length);
+
+// The player paces the karaoke by word length, so it needs the words, not a
+// count — and the same split the bubble draws, or the two would drift.
+check('speechWords returns the words in order',
+  speechWords(LONG_LINE, {}).map((w) => w.text).join(' ') === LONG_LINE);
+check('every word knows which wrapped line it landed on',
+  speechWords(LONG_LINE, {}).every((w) => Number.isInteger(w.line) && w.line >= 0));
+check('the last word of a sentence is marked as ending one', (() => {
+  const words = speechWords('One two. Three four! Five six?', {});
+  return words.filter((w) => w.endsSentence).map((w) => w.text).join() === 'two.,four!,six?';
+})());
+check('a word inside a sentence is not', (() => {
+  const words = speechWords('One two. Three', {});
+  return !words[0].endsSentence && !words[2].endsSentence;
+})());
+check('a full stop behind a quote still ends the sentence', (() => {
+  const words = speechWords('He said "not alone." Then he left.', {});
+  return words.find((w) => w.text === 'alone."')?.endsSentence === true;
+})());
+check('an abbreviation-free line with no punctuation ends nothing',
+  speechWords('no punctuation here', {}).every((w) => !w.endsSentence));
+check('addressing someone does not mark the prefix as a sentence end',
+  speechWords('Yes.', { to: 'Hazel' }).slice(0, 2).every((w) => !w.endsSentence));
 check('addressing someone adds the prefix to the count',
   speechWordCount('Yes.', { to: 'Hazel' }) === 3);
 

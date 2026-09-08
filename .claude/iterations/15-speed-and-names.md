@@ -88,3 +88,27 @@ any assertion would have noticed.
 
 Milestone 2 is now complete as written — all 18 points `[DONE]`. `PROJECT.md` was edited
 by me, so reload it before adding more.
+
+## Follow-up — pacing by word length
+
+Asked for after the first pass: time each word by its length rather than a flat rate, and
+give the last word of a sentence two extra characters' worth of time.
+
+- `speechWords()` joins `speechWordCount()` as an export, returning the words themselves —
+  the player needs their lengths, and re-splitting in the view would drift from the wrap
+  the bubble draws. Each word carries `endsSentence`, which looks past trailing quotes and
+  brackets (`alone."` ends a sentence as much as `alone.` does).
+- A word is held `WORD_BASE_MS + chars * WORD_CHAR_MS` — 220 + 60 each — so a five-letter
+  word still lands on the 520ms 1× pace, "a" gets 280ms and "cartographer" 940ms.
+- `SENTENCE_PAUSE_CHARS = 2` is added to a sentence-ending word's length, so every full
+  stop gets a short rest instead of running on.
+- The ticker became a **chain of timeouts** rather than one interval, since there is no
+  longer a single tick to run on, and `beatDuration` sums the same durations so the beat
+  ends exactly when the last word has had its time.
+
+Seven more checks in `tests/index.html` cover `speechWords` and the sentence-end rule,
+including the quote case and the `→ Name:` prefix not being mistaken for a sentence.
+
+One test-suite fix fell out of it: the throwaway seasons the new UI blocks create were
+filling `localStorage` and later saves failed with `QuotaExceededError`. They are deleted
+at the end of their blocks now.

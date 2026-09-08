@@ -2,7 +2,7 @@
 <link rel="stylesheet" href="../assets/styles.css">
 <body><pre id="out">running…</pre><div id="host"></div><div id="host2"></div><div id="host3"></div><div id="host4"></div>
 <script type="module">
-import { createSeason, getSeason, getDay, saveDayProgress, getPref } from '../src/store.js';
+import { createSeason, getSeason, getDay, saveDayProgress, getPref, deleteSeason } from '../src/store.js';
 import { dayView } from '../src/views/day.js';
 import { seasonFormView } from '../src/views/seasonForm.js';
 
@@ -321,6 +321,9 @@ check('scene counter is shown', /scene \d+ \/ \d+/.test(host.textContent));
   window.confirm = realConfirm;
   document.querySelector('.modal-backdrop')?.remove();
   hostF.remove();
+  // A generated day is a lot of JSON; left behind, localStorage hits its quota
+  // and later saves in this page fail silently.
+  deleteSeason(fragile.id);
 }
 
 // 4g. The log follows the playhead, and nothing else (2.13, 2.15).
@@ -424,6 +427,7 @@ check('scene counter is shown', /scene \d+ \/ \d+/.test(host.textContent));
   check('the call log filled with real rows',
     hostS.querySelectorAll('.log-row.is-call').length > 0);
   hostS.remove();
+  deleteSeason(slow.id);
 }
 
 // 4i. Karaoke speed lives behind a Settings button (2.17).
@@ -446,7 +450,9 @@ check('scene counter is shown', /scene \d+ \/ \d+/.test(host.textContent));
   check('it runs from 4x slower to 4x faster',
     /4× slower/.test(panel.textContent) && /4× faster/.test(panel.textContent));
   check('it starts at normal', /Normal/.test(panel.textContent));
-  check('it says what that means in milliseconds', /\d+ms a word/.test(panel.textContent));
+  check('it says what that means in milliseconds', /\d+ms for a five-letter word/.test(panel.textContent));
+  check('it explains that longer words are held longer',
+    /longer words are held longer/.test(panel.textContent));
 
   // Slowest end.
   slider.value = '0';
