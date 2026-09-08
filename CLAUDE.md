@@ -528,6 +528,14 @@ given entry id. Four things this rests on:
   checkpoint with `nextId <= target + 1`, so generation carries on from the line *after*
   the one the user pointed at. When no snapshot sits exactly there — the line is mid-action
   — it lands on the boundary before and the dialog says so.
+- **A resumed session must not re-announce the day it was handed.** `session.seen` is
+  seeded from `log.entries`, the same way the engine seeds `emitted`. `flushUnseen()` — the
+  safety net that gets a failed call's own explanation onto the screen — forwards every
+  entry the view has not been handed, so with an empty `seen` a resume counted the *whole
+  day so far* as unflushed: the first failure, or the user pressing Stop, appended a second
+  copy of everything from the arrival by boats onwards underneath the phase just generated.
+  It only ever showed in `state.entries` (the saved log stays clean), but that is what the
+  log panel, the personal logs and the item reconstruction all read.
 
 ### Never lose a day by accident (2.16)
 
