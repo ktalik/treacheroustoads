@@ -10,6 +10,7 @@ import { EMOTIONS } from '../emotions.js';
 import { ITEM_KINDS } from '../world/items.js';
 import { describeObjects } from '../world/locations.js';
 import { MAX_URGENCY, normalizeIntent } from './intent.js';
+import { withRetry } from '../llm.js';
 
 const EMOTION_FIELD = {
   type: ['string', 'null'],
@@ -318,7 +319,13 @@ const ROLE_BRIEFS = {
  * @param {object} options.log
  * @param {function} options.callModel  ({model, messages, schema}) => {text, data}
  */
-export function createAgents({ season, log, callModel }) {
+/**
+ * @param {object} options
+ * @param {number} [options.retryDelayMs] pause between attempts (2.11). Only
+ *   the tests change it: a suite that actually waited out the backoff would
+ *   spend a minute doing nothing.
+ */
+export function createAgents({ season, log, callModel, retryDelayMs }) {
   const names = {};
   for (const player of season.players) names[player.id] = player.name ?? `Player ${player.seat}`;
 
@@ -332,8 +339,28 @@ export function createAgents({ season, log, callModel }) {
   async function call({ who, model, prompt, schema, phase, purpose }) {
     const messages = [{ role: 'user', content: prompt }];
     const startedAt = Date.now();
+    /** Every failed try, so three silent retries do not look like one slow call. */
+    const failures = [];
+
     try {
-      const result = await callModel({ model, messages, schema });
+      const result = await withRetry(
+        () => callModel({ model, messages, schema, who, purpose }),
+        {
+          ...(retryDelayMs === undefined ? {} : { delayMs: retryDelayMs }),
+          onRetry: ({ error, attempt, attempts }) => {
+            failures.push(`attempt ${attempt}: ${error.message}`);
+            append(log, {
+              roomId: 'call-log',
+              kind: 'call',
+              actorName: who,
+              phaseId: phase?.id ?? null,
+              time: phase?.time ?? null,
+              text: `${who} → ${model} failed (attempt ${attempt} of ${attempts}), trying again: ${error.message}`,
+              detail: { model, purpose, attempt, attempts, error: error.message, retrying: true },
+            });
+          },
+        },
+      );
       append(log, {
         roomId: 'call-log',
         kind: 'call',
@@ -341,8 +368,13 @@ export function createAgents({ season, log, callModel }) {
         actorName: who,
         phaseId: phase?.id ?? null,
         time: phase?.time ?? null,
-        text: `${who} → ${model} (${purpose}, ${Date.now() - startedAt}ms)`,
-        detail: { model, purpose, prompt, response: result.text, data: result.data, usage: result.usage ?? null },
+        text: `${who} → ${model} (${purpose}, ${Date.now() - startedAt}ms`
+          + `${failures.length ? `, after ${failures.length} retry(s)` : ''})`,
+        detail: {
+          model, purpose, prompt, response: result.text, data: result.data,
+          usage: result.usage ?? null,
+          ...(failures.length ? { retries: failures } : {}),
+        },
       });
       return result;
     } catch (err) {
@@ -352,8 +384,12 @@ export function createAgents({ season, log, callModel }) {
         actorName: who,
         phaseId: phase?.id ?? null,
         time: phase?.time ?? null,
-        text: `${who} → ${model} FAILED: ${err.message}`,
-        detail: { model, purpose, prompt, error: err.message },
+        text: `${who} → ${model} FAILED${err.attempts ? ` after ${err.attempts} attempts` : ''}: ${err.message}`,
+        detail: {
+          model, purpose, prompt, error: err.message,
+          ...(err.attempts ? { attempts: err.attempts } : {}),
+          ...(failures.length ? { retries: failures } : {}),
+        },
       });
       throw err;
     }

@@ -128,23 +128,27 @@ export function createSession({
   const controller = new AbortController();
 
   /**
-   * The call we are waiting on, or null.
+   * Every call we are waiting on, newest last (2.14).
    *
    * A call is only written to the log once it comes back, so while one is in
-   * flight the day looks identical to a day that has stopped. Holding the model
-   * and the start time here lets the view say which model it is waiting on and
-   * for how long — the difference between "slow" and "wedged" is visible.
+   * flight the day looks identical to a day that has stopped. This used to hold
+   * a single call, which was wrong the moment the floor loop started asking a
+   * whole room at once (2.5): six parallel calls overwrote each other and the
+   * transport named whichever happened to be last. It is a list now, so the log
+   * can show all of them ticking.
    */
-  let inFlight = null;
+  const inFlight = new Map();
+  let nextCallId = 1;
 
-  async function callModel({ model, messages, schema }) {
-    inFlight = { model, startedAt: Date.now() };
+  async function callModel({ model, messages, schema, who = null, purpose = null }) {
+    const id = `c${nextCallId++}`;
+    inFlight.set(id, { id, model, who, purpose, startedAt: Date.now() });
     try {
       return await (dryRun
         ? fakeModel({ model, messages, schema })
         : chat({ model, messages, schema, signal: controller.signal }));
     } finally {
-      inFlight = null;
+      inFlight.delete(id);
     }
   }
 
@@ -236,8 +240,8 @@ export function createSession({
     get finished() { return finished; },
     get error() { return failure; },
     get busy() { return running !== null; },
-    /** `{model, startedAt}` while a model is being waited on, else null. */
-    get inFlight() { return inFlight; },
+    /** Every outstanding call, oldest first (2.14). Empty when nothing is waiting. */
+    get inFlight() { return [...inFlight.values()]; },
 
     /**
      * Advance one beat: the next log entry, or the cut that puts the entries

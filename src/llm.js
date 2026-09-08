@@ -99,6 +99,70 @@ export class EmptyResponseError extends Error {
   }
 }
 
+/** A structured request answered with something that is not JSON at all. */
+export class InvalidJsonError extends Error {
+  constructor(model, reason) {
+    super(`Model ${model} returned invalid JSON for a structured request: ${reason}`);
+    this.name = 'InvalidJsonError';
+  }
+}
+
+/**
+ * Attempts a failing call gets before the user is asked (2.11).
+ *
+ * A model that answers a structured request with prose, or a provider that
+ * 429s, is usually fine on the next try — and a day is thirty to six hundred
+ * calls, so one bad answer used to throw the whole thing away. Three is enough
+ * to ride out a hiccup without quietly spending a fortune on a model that is
+ * simply broken.
+ */
+export const CALL_ATTEMPTS = 3;
+
+/**
+ * Whether a failure is worth trying again.
+ *
+ * Retryable: the model misbehaved (bad JSON, empty answer, a missing field) or
+ * the provider was momentarily unavailable. Not retryable: there is no key, the
+ * user pressed Stop, or OpenRouter refused for a reason that will not change on
+ * its own — a 400, a 401, a 404 will say the same thing three times.
+ */
+export function isRetryable(err) {
+  if (!err) return false;
+  if (err.name === 'AbortError' || err.name === 'MissingKeyError') return false;
+  if (err.name === 'InvalidJsonError' || err.name === 'EmptyResponseError') return true;
+  if (err.name === 'TimeoutError') return true;
+  if (err.name === 'OpenRouterError') return err.status === 429 || err.status >= 500;
+  // A network failure reaches us as a bare TypeError from fetch.
+  return err instanceof TypeError;
+}
+
+/**
+ * Runs `attempt` until it succeeds or runs out of tries (2.11).
+ *
+ * `onRetry({error, attempt, attempts})` is called between tries so the caller
+ * can put the failure on the record — three silent retries look exactly like
+ * one very slow call, which is the thing the transport line exists to prevent.
+ * The error that escapes is the last one, with `attempts` on it so the message
+ * can say how hard it tried.
+ */
+export async function withRetry(attempt, { attempts = CALL_ATTEMPTS, onRetry = null, delayMs = 800 } = {}) {
+  let last = null;
+  for (let tries = 1; tries <= attempts; tries += 1) {
+    try {
+      return await attempt(tries);
+    } catch (err) {
+      last = err;
+      if (tries >= attempts || !isRetryable(err)) break;
+      onRetry?.({ error: err, attempt: tries, attempts });
+      // A moment between tries: an upstream rate limit needs a breath, and
+      // hammering it is what got us throttled in the first place.
+      await new Promise((resolve) => { setTimeout(resolve, delayMs * tries); });
+    }
+  }
+  if (last && isRetryable(last)) last.attempts = attempts;
+  throw last;
+}
+
 /**
  * Checks a parsed answer against the schema we asked for.
  *
@@ -215,7 +279,7 @@ export async function chat({
     try {
       data = JSON.parse(text);
     } catch (err) {
-      throw new Error(`Model ${model} returned invalid JSON for a structured request: ${err.message}`);
+      throw new InvalidJsonError(model, err.message);
     }
     if (data === null || typeof data !== 'object' || Array.isArray(data)) {
       throw new EmptyResponseError(model, `the structured answer was ${Array.isArray(data) ? 'an array' : typeof data}, not an object`);

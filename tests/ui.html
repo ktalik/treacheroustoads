@@ -387,6 +387,45 @@ check('scene counter is shown', /scene \d+ \/ \d+/.test(host.textContent));
   cap.remove();
 }
 
+// 4h. A call is visible while it is still in flight (2.14).
+{
+  const slow = createSeason({
+    name: 'Slow', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
+    editor: { enabled: false, modelId: '', modelName: '' },
+    players: Array.from({ length: 5 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
+  });
+  const hostS = document.createElement('div');
+  document.body.append(hostS);
+  hostS.append(dayView({ params: { seasonId: slow.id, dayNumber: '1' }, rerender() {} }));
+  await sleep(20);
+
+  // Hidden rooms on, or the call log is not shown at all.
+  const toggleS = hostS.querySelector('.log-head-bar input[type="checkbox"]');
+  toggleS.checked = true;
+  toggleS.dispatchEvent(new Event('change'));
+  await sleep(20);
+
+  hostS.querySelector('.btn-play').click();
+  await sleep(30);
+  const dlg = document.querySelector('.modal-backdrop');
+  const dryS = dlg.querySelector('input[type="checkbox"]');
+  dryS.checked = true;
+  dryS.dispatchEvent(new Event('change'));
+  [...dlg.querySelectorAll('button')].find((b) => b.textContent.includes('Generate and play')).click();
+
+  // The stand-in answers in a microtask, so nothing is ever observably in
+  // flight here — that side is proved in sim.html against a model held open.
+  // What this checks is the other half: once the calls have answered, the log
+  // holds real rows and no leftover pending ones.
+  for (let i = 0; i < 600 && !/Generated/.test(hostS.textContent); i += 1) await sleep(20);
+  await sleep(1200);
+  check('no pending row is left behind once the day is done',
+    hostS.querySelectorAll('.log-row.is-pending').length === 0);
+  check('the call log filled with real rows',
+    hostS.querySelectorAll('.log-row.is-call').length > 0);
+  hostS.remove();
+}
+
 // 5. Hidden rooms are hidden until asked for.
 const beforeToggle = host.querySelectorAll('.log-row.is-invisible').length;
 const toggle = host.querySelector('.log-head-bar input[type="checkbox"]');

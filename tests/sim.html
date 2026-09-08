@@ -6,7 +6,7 @@ import { runDay, roomsForPhase, applyAction, toScenes } from '../src/sim/engine.
 import { EMOTIONS } from '../src/emotions.js';
 import { fakeModel, resetFakeModel } from '../src/sim/fakeModel.js';
 import { colorForSeat } from '../src/world/palette.js';
-import { chat, schemaViolations } from '../src/llm.js';
+import { chat, schemaViolations, InvalidJsonError, CALL_ATTEMPTS } from '../src/llm.js';
 import { createSession } from '../src/sim/session.js';
 import { setKeyOverride } from '../src/env.js';
 
@@ -130,6 +130,139 @@ check('editor decisions are logged invisibly', log.entries.some((e) => e.roomId 
 check('every LLM call is logged', log.entries.filter((e) => e.roomId === 'call-log').length > 20);
 check('call log keeps prompt and response', log.entries.filter((e) => e.roomId === 'call-log')
   .every((e) => e.detail && 'prompt' in e.detail));
+
+// --- a bad answer is retried, not fatal (2.11) --------------------------
+{
+  const flakySeason = {
+    id: 'flaky', name: 'Flaky', molly: { modelId: 'fake/molly' }, editor: { enabled: false },
+    players: Array.from({ length: 5 }, (_, i) => ({
+      id: 'f' + i, seat: i + 1, name: 'Frog' + i, color: colorForSeat(i + 1), modelId: 'fake/p' + i,
+    })),
+  };
+  const flakyLog = createLog();
+  let calls = 0;
+  // Every third call answers with prose instead of JSON, the way the reported
+  // haiku failure did. The day must ride straight over it.
+  const flakyModel = async (args) => {
+    calls += 1;
+    if (calls % 3 === 0) throw new InvalidJsonError(args.model, 'unexpected character at line 1 column 1');
+    return fakeModel(args);
+  };
+  const flakyAgents = createAgents({ season: flakySeason, log: flakyLog, callModel: flakyModel, retryDelayMs: 0 });
+  let failed = null;
+  try {
+    for await (const _ of runDay({
+      season: flakySeason, day: { number: 2, status: 'pending', scenes: [] },
+      log: flakyLog, agents: flakyAgents, actionsPerPhase: 4,
+    })) { /* drain */ }
+  } catch (err) { failed = err; }
+
+  check('a day survives a model that fails every third call', !failed);
+  check('the retries are on the record, not silent', flakyLog.entries.some(
+    (e) => e.roomId === 'call-log' && e.detail?.retrying === true));
+  check('a retry row names which attempt it was', flakyLog.entries.some(
+    (e) => e.roomId === 'call-log' && /attempt \d of \d/.test(e.text)));
+  check('the successful row says it took retries', flakyLog.entries.some(
+    (e) => e.roomId === 'call-log' && /after \d retry/.test(e.text)));
+  check('the day still produced real lines',
+    flakyLog.entries.filter((e) => e.kind === 'say').length > 0);
+}
+
+// --- every outstanding call is visible while it runs (2.14) -------------
+{
+  // A live session against a fetch that never answers, so there is a moment to
+  // look at. `inFlight` used to hold a single call — whichever started last —
+  // which was wrong from the day the floor loop began asking a whole room at
+  // once: five parallel calls looked like one.
+  const slowSeason = {
+    id: 'slow', name: 'Slow', molly: { modelId: 'stub/molly' }, editor: { enabled: false },
+    players: Array.from({ length: 5 }, (_, i) => ({
+      id: 's' + i, seat: i + 1, name: 'Frog' + i, color: colorForSeat(i + 1), modelId: 'stub/p' + i,
+    })),
+  };
+  let session = null;
+  let peak = 0;
+  let named = false;
+
+  // Answer everything up to the metaprompt round, then hang on the round
+  // itself — that is the only place several calls are outstanding together.
+  const realFetch = window.fetch;
+  setKeyOverride('sk-or-v1-stub-key-not-a-real-one');
+  window.fetch = (input, init) => {
+    const url = typeof input === 'string' ? input : input.url;
+    if (!url.includes('openrouter.ai/api/v1/chat/completions')) return realFetch(input, init);
+    const body = JSON.parse(init.body);
+    const schemaName = body.response_format?.json_schema?.name ?? '';
+    if (schemaName === 'player_intent') {
+      return new Promise((_, reject) => {
+        init.signal?.addEventListener('abort', () => {
+          reject(new DOMException('The user aborted a request.', 'AbortError'));
+        }, { once: true });
+      });
+    }
+    const answer = schemaName === 'host_turn'
+      ? { speech: 'Good morning.', emotion: null }
+      : { speech: 'x', emotion: null };
+    return Promise.resolve(new Response(JSON.stringify({
+      choices: [{ message: { content: JSON.stringify(answer) } }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+  };
+
+  try {
+    session = createSession({
+      season: slowSeason, day: { number: 2, status: 'pending', scenes: [] },
+      dryRun: false, actionsPerPhase: 4,
+    });
+    check('a fresh session is waiting on nothing', session.inFlight.length === 0);
+    const running = session.run();
+    for (let i = 0; i < 60 && peak < 2; i += 1) {
+      await new Promise((r) => setTimeout(r, 25));
+      const calls = session.inFlight;
+      peak = Math.max(peak, calls.length);
+      if (calls.some((c) => c.who && c.purpose && c.startedAt)) named = true;
+    }
+    session.stop();
+    await running.catch(() => {});
+  } finally {
+    window.fetch = realFetch;
+    setKeyOverride('');
+  }
+
+  check(`a whole round is outstanding at once, not one call (${peak})`, peak > 1);
+  check('each in-flight call names who it is for and why', named);
+  check('nothing is left in flight once the session stops', session.inFlight.length === 0);
+}
+
+// A model that never recovers must stop the day, after exactly three tries.
+{
+  const deadLog = createLog();
+  let attempts = 0;
+  const deadSeason = {
+    id: 'dead', name: 'Dead', molly: { modelId: 'fake/molly' }, editor: { enabled: false },
+    players: Array.from({ length: 5 }, (_, i) => ({
+      id: 'd' + i, seat: i + 1, name: 'Frog' + i, color: colorForSeat(i + 1), modelId: 'broken/model',
+    })),
+  };
+  const deadAgents = createAgents({
+    season: deadSeason,
+    log: deadLog,
+    callModel: async (args) => { attempts += 1; throw new InvalidJsonError(args.model, 'nope'); },
+    retryDelayMs: 0,
+  });
+  let failure = null;
+  try {
+    for await (const _ of runDay({
+      season: deadSeason, day: { number: 2, status: 'pending', scenes: [] },
+      log: deadLog, agents: deadAgents, actionsPerPhase: 4,
+    })) { /* drain */ }
+  } catch (err) { failure = err; }
+
+  check('a model that never recovers stops the day', Boolean(failure));
+  check('it gave up after exactly three attempts', attempts === CALL_ATTEMPTS);
+  check('the failure says how many attempts it made', failure.attempts === CALL_ATTEMPTS);
+  check('the final row records the give-up, for the user to see', deadLog.entries.some(
+    (e) => e.roomId === 'call-log' && /FAILED after 3 attempts/.test(e.text)));
+}
 
 // --- Molly is not on the boats (2.6) ------------------------------------
 const boatEntries = log.entries.filter((e) => e.roomId.startsWith('boat-'));

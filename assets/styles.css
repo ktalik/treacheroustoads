@@ -475,6 +475,10 @@ body.is-resizing .iso-stage, body.is-resizing .log-list { pointer-events: none; 
   max-height: 40vh; overflow-y: auto;
 }
 .error-detail .detail-box { border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
+.error-actions { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
+/* A call that has started but not answered (2.14): dimmed and dashed, so it
+   never reads as a line the day actually produced. */
+.log-row.is-pending { border-style: dashed; opacity: .8; }
 .error-body {
   margin: 0; padding: .5rem .75rem;
   background: var(--bg-sunken); border-radius: var(--radius-sm);

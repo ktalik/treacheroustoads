@@ -26,7 +26,7 @@ import { renderMarkdown } from '../src/components/markdown.js';
 import { detailBoxes } from '../src/components/detail.js';
 import { openRouterKey, envStatus, isPlaceholder, setKeyOverride, getKeyOverride } from '../src/env.js';
 import { loadPrompt, fill, placeholdersIn, renderPrompt } from '../src/prompts.js';
-import { readErrorBody, OpenRouterError } from '../src/llm.js';
+import { readErrorBody, OpenRouterError, InvalidJsonError, isRetryable, withRetry, CALL_ATTEMPTS } from '../src/llm.js';
 import { chooseFloor, normalizeIntent, MAX_URGENCY } from '../src/sim/intent.js';
 import { applyDefaults, resolveModel, DEFAULT_CREW_MODEL, DEFAULT_CAST_MODELS } from '../src/defaults.js';
 
@@ -613,6 +613,86 @@ check('its message leads with the sentence, not the JSON',
   rateLimit.message.startsWith('OpenRouter responded 429:')
   && !rateLimit.message.includes('{"error"'));
 check('the error still says which status it was', rateLimit.status === 429);
+
+// --- retrying a bad answer (2.11) ---------------------------------------
+const named = (name, extra = {}) => Object.assign(new Error(name), { name }, extra);
+
+check('a model that answers a structured request with prose is retryable',
+  isRetryable(new InvalidJsonError('m', 'unexpected character')));
+check('an empty or short-of-contract answer is retryable',
+  isRetryable(named('EmptyResponseError')));
+check('a provider that timed out is retryable', isRetryable(named('TimeoutError')));
+check('a rate limit is retryable', isRetryable(named('OpenRouterError', { status: 429 })));
+check('a provider outage is retryable', isRetryable(named('OpenRouterError', { status: 503 })));
+check('a network failure is retryable', isRetryable(new TypeError('Failed to fetch')));
+check('a bad request is not retryable — it will say the same thing three times',
+  !isRetryable(named('OpenRouterError', { status: 400 })));
+check('an unauthorised key is not retryable',
+  !isRetryable(named('OpenRouterError', { status: 401 })));
+check('a missing key is not retryable', !isRetryable(named('MissingKeyError')));
+check('the user pressing Stop is not retryable', !isRetryable(named('AbortError')));
+check('nothing is not retryable', !isRetryable(null) && !isRetryable(undefined));
+
+check('a call that works first time is not retried', await (async () => {
+  let tries = 0;
+  const value = await withRetry(() => { tries += 1; return 'ok'; }, { delayMs: 0 });
+  return value === 'ok' && tries === 1;
+})());
+check('a call that fails once and then works is retried', await (async () => {
+  let tries = 0;
+  const value = await withRetry(() => {
+    tries += 1;
+    if (tries === 1) throw new InvalidJsonError('m', 'nope');
+    return 'ok';
+  }, { delayMs: 0 });
+  return value === 'ok' && tries === 2;
+})());
+check(`a call that always fails is tried exactly ${CALL_ATTEMPTS} times`, await (async () => {
+  let tries = 0;
+  try {
+    await withRetry(() => { tries += 1; throw new InvalidJsonError('m', 'nope'); }, { delayMs: 0 });
+    return false;
+  } catch {
+    return tries === CALL_ATTEMPTS;
+  }
+})());
+check('the error that escapes says how hard it tried', await (async () => {
+  try {
+    await withRetry(() => { throw new InvalidJsonError('m', 'nope'); }, { delayMs: 0 });
+    return false;
+  } catch (err) {
+    return err.attempts === CALL_ATTEMPTS && /invalid JSON/.test(err.message);
+  }
+})());
+check('an unretryable failure is thrown at once, not three times', await (async () => {
+  let tries = 0;
+  try {
+    await withRetry(() => { tries += 1; throw named('MissingKeyError'); }, { delayMs: 0 });
+    return false;
+  } catch (err) {
+    return tries === 1 && err.attempts === undefined;
+  }
+})());
+check('pressing Stop is obeyed immediately', await (async () => {
+  let tries = 0;
+  try {
+    await withRetry(() => { tries += 1; throw named('AbortError'); }, { delayMs: 0 });
+    return false;
+  } catch {
+    return tries === 1;
+  }
+})());
+check('every retry is announced, so three tries never look like one slow call', await (async () => {
+  const seen = [];
+  try {
+    await withRetry(() => { throw new InvalidJsonError('m', 'nope'); }, {
+      delayMs: 0,
+      onRetry: (info) => seen.push(info.attempt),
+    });
+  } catch { /* expected */ }
+  // One announcement per retry — the final failure is the caller's to report.
+  return seen.join() === Array.from({ length: CALL_ATTEMPTS - 1 }, (_, i) => i + 1).join();
+})());
 
 // --- who acts next (2.5) -----------------------------------------------
 const say = (playerId, urgency, roomId = 'hall', intent = 'speak') =>

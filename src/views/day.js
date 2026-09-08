@@ -94,6 +94,9 @@ export function dayView({ params }) {
     word: 0,
     // The log list is rebuilt every render, so its scroll offset lives here.
     logScroll: 0,
+    // What the last run was started with, so "Try again" matches it (2.11).
+    lastDryRun: false,
+    lastActionsPerPhase: DEFAULT_ACTIONS_PER_PHASE,
     logWidth: Number(getPref(LOG_WIDTH_PREF, DEFAULT_LOG_WIDTH)) || DEFAULT_LOG_WIDTH,
     dragging: false,
   };
@@ -329,6 +332,10 @@ export function dayView({ params }) {
    */
   async function startGeneration({ dryRun, actionsPerPhase, mode, resume = false, from = null }) {
     state.error = null;
+    // Remembered so "Try again" after a failure (2.11) runs on the same terms
+    // rather than silently reverting to a live run or the default budget.
+    state.lastDryRun = Boolean(dryRun);
+    state.lastActionsPerPhase = actionsPerPhase ?? DEFAULT_ACTIONS_PER_PHASE;
     state.session = createSession({
       season, day, dryRun, actionsPerPhase, onEvent,
       resume,
@@ -385,9 +392,10 @@ export function dayView({ params }) {
    */
   function startWaitTicker() {
     stopWaitTicker();
-    waitTimer = setInterval(() => {
-      if (state.session?.inFlight) render();
-    }, 1000);
+    // Unconditional while generating: the tick is what advances the elapsed
+    // seconds on every in-flight call row (2.14), and it also has to fire on
+    // the tick *after* the last one returns so those rows disappear.
+    waitTimer = setInterval(() => { if (state.generating) render(); }, 1000);
   }
 
   function stopWaitTicker() {
@@ -401,10 +409,14 @@ export function dayView({ params }) {
    * apart without opening devtools.
    */
   function waitingLabel() {
-    const call = state.session?.inFlight;
-    if (!call) return 'generating…';
-    const seconds = Math.round((Date.now() - call.startedAt) / 1000);
-    return seconds < 5 ? `${call.model}…` : `${call.model} — ${seconds}s`;
+    const calls = state.session?.inFlight ?? [];
+    if (!calls.length) return 'generating…';
+    // A metaprompt round asks the whole room at once (2.5), so name the count
+    // and time the oldest — that is the one holding the round up.
+    const oldest = calls.reduce((a, b) => (a.startedAt <= b.startedAt ? a : b));
+    const seconds = Math.round((Date.now() - oldest.startedAt) / 1000);
+    const what = calls.length > 1 ? `${calls.length} calls` : oldest.model;
+    return seconds < 5 ? `${what}…` : `${what} — ${seconds}s`;
   }
 
   function stopGeneration() {
@@ -978,6 +990,37 @@ export function dayView({ params }) {
         showingBody ? '− Hide the raw response' : `+ Show the raw response (${body.length} chars)`,
       ),
       showingBody && body && el('pre', { class: 'error-body' }, body),
+
+      // After three automatic attempts the day stops and asks (2.11). Carrying
+      // on picks up from the last snapshot, so nothing already generated is
+      // remade — it is the same machinery as "carry on generating".
+      !state.generating && el(
+        'div',
+        { class: 'error-actions' },
+        el(
+          'button',
+          {
+            class: 'btn btn-primary btn-sm',
+            onclick: () => {
+              const last = state.checkpoints.at(-1) ?? null;
+              state.error = null;
+              startGeneration({
+                dryRun: state.lastDryRun,
+                actionsPerPhase: state.lastActionsPerPhase,
+                mode: 'run',
+                from: last,
+                resume: !last && Boolean(state.checkpoint),
+              });
+            },
+          },
+          error.attempts ? `Try again (gave up after ${error.attempts} attempts)` : 'Try again',
+        ),
+        el(
+          'span',
+          { class: 'muted small' },
+          'Picks up from the last completed action — nothing already generated is lost.',
+        ),
+      ),
     );
   }
 
@@ -1309,6 +1352,25 @@ export function dayView({ params }) {
     );
   }
 
+  /** One call still waiting on its model, ticking (2.14). */
+  function renderPendingCall(call) {
+    const seconds = Math.round((Date.now() - call.startedAt) / 1000);
+    return el(
+      'div',
+      { class: 'log-row is-call is-pending', dataset: { call: call.id } },
+      el(
+        'div',
+        { class: 'log-head' },
+        el('span', { class: 'log-time' }, `${seconds}s`),
+        el('span', { class: 'log-room' }, INVISIBLE_ROOMS['call-log']),
+        call.who ? el('span', { class: 'log-who' }, call.who) : null,
+        el('span', { class: 'log-more pulse' }, '…'),
+      ),
+      el('div', { class: 'log-text' },
+        `${call.model}${call.purpose ? ` (${call.purpose})` : ''} — waiting`),
+    );
+  }
+
   function renderLogPanel() {
     if (!state.logOpen) {
       return el(
@@ -1329,6 +1391,12 @@ export function dayView({ params }) {
       // are a single row and grouping saves almost nothing. The checkbox above
       // is what keeps the debug channel out of the way.
       .map((entry) => renderEntryRow(entry, { activeIds, activeBeatId, jump: true }));
+
+    // Calls that have started but not come back (2.14). They are not log
+    // entries — nothing is written until an answer arrives — so they are drawn
+    // from `session.inFlight` and vanish when the real row takes their place.
+    // Without them a round of six parallel calls is thirty seconds of nothing.
+    if (state.showInvisible) rows.push(...(state.session?.inFlight ?? []).map(renderPendingCall));
 
     const list = el('div', { class: 'log-list' }, rows);
     // The list is rebuilt on every render and starts at the top, so the offset

@@ -64,6 +64,11 @@ CHROME="/c/Program Files (x86)/Google/Chrome/Application/chrome.exe"
 `--screenshot=<path> --window-size=1536,760` is the way to *look* at the stage; several
 layout rules below were only visible in a screenshot.
 
+**Reuse one `--user-data-dir` and delete it.** A fresh `/tmp/profile$RANDOM` per run is
+~50MB each; a long session filled the disk with about 130 of them and writes started
+failing with ENOSPC. If a run needs a cold profile (see the caching note below), delete it
+afterwards rather than leaving it behind.
+
 Uncaught JS errors show up on stderr as `INFO:CONSOLE` lines — grep for those; a silently empty `#app` almost always means a module failed to parse.
 
 **Chrome caches the test page across runs in the same `--user-data-dir`.** If the check count does not move after you add a check, you are reading a stale render: use a fresh profile directory or append `?v=$RANDOM`.
@@ -299,9 +304,27 @@ the day quietly stopping. The rule now is that a day must always fail *loudly*:
   whole day, and "placeholder "floorNote" has no value" does not say which of
   nine files asked for it (2.9).
 
-While a call is outstanding, `session.inFlight` names the model and when it
-started, and the transport line counts the seconds. "generating…" on its own is
-the same word for a day that is working and a day that is wedged.
+- **A bad answer is retried three times before the day stops** (2.11).
+  `isRetryable()` says which failures are worth another go — bad JSON, an empty
+  or short-of-contract answer, a timeout, a 429 or a 5xx, a network blip — and
+  which are not: no key, the user pressing Stop, or a 4xx that will say the same
+  thing three times. `withRetry()` backs off between tries and calls `onRetry`,
+  so `agents.call()` can put each failure in the call log; three silent retries
+  look exactly like one very slow call. The error that escapes carries
+  `attempts`, and the error card offers **Try again**, which resumes from the
+  last action checkpoint rather than remaking anything. `createAgents` takes
+  `retryDelayMs` purely so the tests need not wait out the backoff.
+
+**`session.inFlight` is a list, not a single call** (2.14). It used to hold one —
+whichever started last — which was wrong the moment the floor loop began asking
+a whole room at once: five parallel calls looked like one. Each entry carries
+`{id, model, who, purpose, startedAt}`; the log panel draws them as dashed
+`is-pending` rows that tick, and they vanish when the real row is written.
+Nothing is logged until an answer arrives, so without those rows a round of six
+is thirty seconds of blank screen. The wait ticker re-renders every second while
+generating — unconditionally, so the rows also clear on the tick *after* the
+last call returns. The transport names the count and times the oldest call,
+which is the one holding the round up.
 
 **Persistence** is two stores and they are not alternatives, both reached only through
 `store.js`. `localStorage` under `treacheroustoads.state.v1` is always written, so the app
@@ -570,12 +593,12 @@ The generate dialog shows the estimated call count before the user agrees.
 
 ### Still to build
 
-Milestone 1 is finished, and so are milestone 2 points 1–10, 12, 13, 15 and 16.
-**`PROJECT.md` keeps growing** — points 11–16 were added mid-iteration once already — so
-re-read it rather than trusting this list.
+Milestone 1 is finished, and so are milestone 2 points 1–16.
+**`PROJECT.md` keeps growing** — points have been added mid-iteration twice — so re-read it
+rather than trusting this list.
 
-- **Milestone 2** in `PROJECT.md`: retrying a model that returns non-JSON (2.11), and
-  showing an LLM call in the log while it is still in flight (2.14).
+- **Milestone 2** in `PROJECT.md`: a karaoke speed slider behind a new Settings popup
+  (2.17), and the emotion's name written beside its graphic (2.18).
 - **A line mid-action still rewinds to the boundary before it.** 2.12 keeps the selected
   line when a snapshot sits exactly after it; otherwise the nearest restart point is
   earlier and the few beats above are remade too. The dialog says so, but a finer grain
