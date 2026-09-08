@@ -487,6 +487,12 @@ body.is-resizing .iso-stage, body.is-resizing .log-list { pointer-events: none; 
   fill: var(--text); font-size: 18px; stroke: none;
   font-family: ui-sans-serif, system-ui, sans-serif;
 }
+/* Karaoke (2.8): a word is dim before it is spoken, the speaker's own colour
+   while it is, and plain afterwards. No CSS transition — the highlight steps
+   from word to word, and a fade would smear two words together. */
+.iso-bubble-word { fill: var(--text-muted); }
+.iso-bubble-word.is-said { fill: var(--text); }
+.iso-bubble-word.is-now { font-weight: 650; }
 
 /* ---------- emotions (1.16) ---------- */
 

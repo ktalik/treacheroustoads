@@ -477,21 +477,77 @@ export function emotionBubble(x, y, { emotion, color } = {}) {
  * `emotion` rides on the box's bottom-left corner rather than stacking above
  * it: a second bubble overhead would need headroom the viewBox does not have.
  */
+/**
+ * Lines of a speech bubble visible at once (2.8).
+ *
+ * A window, not a limit: longer speech scrolls through it a line at a time as
+ * the karaoke highlight moves. The bubble's height comes from this, and
+ * `BUBBLE_HEADROOM` from that, so raising it zooms every scene out.
+ */
 export const BUBBLE_MAX_LINES = 2;
 
-export function speechBubble(x, y, { text, color, to = null, maxChars = 34, emotion = null } = {}) {
+export function speechBubble(x, y, { text, color, to = null, maxChars = 34, emotion = null, word = null } = {}) {
   const { sx, sy } = project(x, y);
   const lines = wrap(to ? `→ ${to}: ${text}` : text, maxChars);
+  const words = wordsOf(lines);
   // Tuned to the 18px bubble text in styles.css — change both together.
   const lineHeight = 24;
   const padX = 17;
   const padY = 13;
+  // The window is fixed at BUBBLE_MAX_LINES however long the speech is, so the
+  // headroom the stage reserves never has to grow (2.8). Longer text scrolls.
+  const visible = Math.min(Math.max(lines.length, 1), BUBBLE_MAX_LINES);
   const width = Math.max(140, Math.min(maxChars, longest(lines)) * 11.1 + padX * 2);
-  const height = lines.length * lineHeight + padY * 2;
+  const height = visible * lineHeight + padY * 2;
   // Sit clear of the frog's head, which reaches about 55px above the anchor.
   const top = sy - 58 - height;
 
-  return s(
+  const lineGroup = s('g', { class: 'iso-bubble-lines' });
+
+  /**
+   * Draws the window as it stands at `at` — the index of the word currently
+   * being spoken, or null for "all of it, lit".
+   *
+   * The scroll is by whole lines and only when the highlight leaves the window
+   * ("not continuously"): the current line is held at the bottom of the window,
+   * so the line before it stays readable.
+   */
+  function paint(at) {
+    const spoken = at === null ? words.length - 1 : Math.max(0, Math.min(at, words.length - 1));
+    // `null` means "no karaoke": every word lit, and the window at the top,
+    // because the start of a sentence is where a reader wants to begin.
+    const currentLine = at === null ? 0 : (words[spoken]?.line ?? 0);
+    const topLine = Math.max(0, Math.min(currentLine - (visible - 1), lines.length - visible));
+
+    while (lineGroup.firstChild) lineGroup.removeChild(lineGroup.firstChild);
+    for (let index = topLine; index < topLine + visible && index < lines.length; index += 1) {
+      const row = s('text', {
+        class: 'iso-bubble-text',
+        x: 0,
+        y: (top + padY + 17 + (index - topLine) * lineHeight).toFixed(1),
+        'text-anchor': 'middle',
+      });
+      for (const one of words.filter((candidate) => candidate.line === index)) {
+        // A space of its own between words: `text-anchor: middle` centres the
+        // whole line, so the gaps have to be real characters, not spacing.
+        if (row.childNodes.length) row.append(document.createTextNode(' '));
+        row.append(s(
+          'tspan',
+          {
+            class: 'iso-bubble-word'
+              + (at === null || one.index < spoken ? ' is-said' : '')
+              + (at !== null && one.index === spoken ? ' is-now' : ''),
+            ...(at !== null && one.index === spoken ? { fill: color } : {}),
+          },
+          one.text,
+        ));
+      }
+      lineGroup.append(row);
+    }
+  }
+  paint(word);
+
+  const bubble = s(
     'g',
     { class: 'iso-bubble', transform: `translate(${sx.toFixed(1)}, 0)` },
     s('path', {
@@ -501,18 +557,7 @@ export function speechBubble(x, y, { text, color, to = null, maxChars = 34, emot
         + ` a 7,7 0 0 1 -7,7 h ${-(width / 2 - 8)} l -8,11 l -3,-11 h ${-(width / 2 - 3)}`
         + ` a 7,7 0 0 1 -7,-7 v ${-(height - 14)} a 7,7 0 0 1 7,-7 z`,
     }),
-    ...lines.map((line, index) =>
-      s(
-        'text',
-        {
-          class: 'iso-bubble-text',
-          x: 0,
-          y: (top + padY + 17 + index * lineHeight).toFixed(1),
-          'text-anchor': 'middle',
-        },
-        line,
-      ),
-    ),
+    lineGroup,
     (() => {
       const face = emotionFace(emotion, { color, r: EMOTION_BADGE_R });
       if (!face) return null;
@@ -523,12 +568,44 @@ export function speechBubble(x, y, { text, color, to = null, maxChars = 34, emot
       );
     })(),
   );
+
+  /**
+   * Advances the karaoke without rebuilding the bubble.
+   *
+   * Only the text is redrawn: the box keeps its size, and — the reason this is
+   * a method rather than a re-render — the emotion badge keeps its pop, which
+   * would otherwise replay on every word.
+   */
+  bubble.update = paint;
+  bubble.wordCount = words.length;
+  return bubble;
+}
+
+/** How many words a line of speech will be lit one at a time (2.8). */
+export function speechWordCount(text, { to = null, maxChars = 34 } = {}) {
+  return wordsOf(wrap(to ? `→ ${to}: ${text}` : text, maxChars)).length;
 }
 
 function longest(lines) {
   return lines.reduce((max, line) => Math.max(max, line.length), 0);
 }
 
+/** Every word, flattened, each knowing which wrapped line it landed on. */
+function wordsOf(lines) {
+  const out = [];
+  lines.forEach((line, lineIndex) => {
+    for (const text of line.split(' ')) {
+      if (text) out.push({ text, line: lineIndex, index: out.length });
+    }
+  });
+  return out;
+}
+
+/**
+ * Wraps to `maxChars`, and **never truncates** (2.8). It used to cut at two
+ * lines with an ellipsis, which is what made long speeches unreadable; the
+ * bubble now shows a two-line window over the whole thing and scrolls it.
+ */
 function wrap(text, maxChars) {
   const words = String(text ?? '').split(/\s+/).filter(Boolean);
   const lines = [];
@@ -539,10 +616,6 @@ function wrap(text, maxChars) {
     else { lines.push(line); line = word; }
   }
   if (line) lines.push(line);
-  if (lines.length > BUBBLE_MAX_LINES) {
-    lines.length = BUBBLE_MAX_LINES;
-    lines[BUBBLE_MAX_LINES - 1] = `${lines[BUBBLE_MAX_LINES - 1].slice(0, maxChars - 1)}…`;
-  }
   return lines;
 }
 

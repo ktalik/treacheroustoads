@@ -81,7 +81,7 @@ Document each iteration in .claude/iterations folder.
 7. [DONE] "Generation failed" box does not print entire error:
 Generation failed. OpenRouter responded 429: {"error":{"message":"Provider returned error","code":429,"metadata":{"raw":"qwen/qwen3.7-flash is temporarily rate-limited upstream. Please retry shortly, or add your own key to accumulate your rate limits: https://openrouter.ai/settings/integrations","provider_name":"Alibaba","is_byok":false,"provider_error_code":"insufficient_quota","limit_source":"upstream_provider_shared_pool","remedy_hint":"R
 (text is incomplete)
-8. Not all text is visible in message bubbles of the players and host. Highlight every word one by one, like in karaoke animations, and scroll the lines when highlight jumps to them. (not continuously)
+8. [DONE] Not all text is visible in message bubbles of the players and host. Highlight every word one by one, like in karaoke animations, and scroll the lines when highlight jumps to them. (not continuously)
 9. [DONE] "Generation failed. Prompt placeholder "floorNote" has no value" at Arrival by boats
 10. [DONE] Remove the transition blink/fade completely
 11. "Generation failed. Model anthropic/claude-haiku-4.5 returned invalid JSON for a structured request: JSON.parse: unexpected character at line 1 column 1 of the JSON data" - retry 3 times when server-side error like that happens. Then after 3 retry fails, raise an error to the user and ask for manual retry confirmation.
@@ -89,4 +89,4 @@ Generation failed. OpenRouter responded 429: {"error":{"message":"Provider retur
 13. When I click "Regenerate from here", "generating..." does show on UI, but the day log scrolls to the very beginning of the day - do not scroll.
 14. Always show LLM CALLS logs when the call is started, and update it in progress, and when finished.
 15. When expanding LLM CALLS log line, it expands it correctly, but then it scrolls to the top of the phase. Do not scroll.
-16. I accidentally regenerated entire day, when wanting to regenreate from a point. I think I clicked either "Regenerate and play" (when popup mistakenly assumed the day is clear), or "Regenerate from here" (and the logic was wrong, reseting entire day) - make sure it wont happen again and write strong tests against this!
+16. I accidentally regenerated entire day, when wanting to regenerate from a selected point. I think I clicked either "Regenerate and play" (when popup mistakenly assumed the day is clear), or "Regenerate from here" (and the logic was wrong, reseting entire day) - make sure it wont happen again and write strong tests against this! Now I retried again, and I can see that the "Regenerate" button opens up a popup "Day 1 has not been generated", even though there are 2 logs in the main day log. This creates a risk of accidentally removing entire day - fix it. I left the data for your inspection in the "Season 3" - Day 1, if needed.

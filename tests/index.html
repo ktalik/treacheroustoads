@@ -18,7 +18,7 @@ import { colorForSeat, PLAYER_COLORS } from '../src/world/palette.js';
 import { getLocation, boatRooms, placeOccupants, BOAT_CAPACITY, LOCATIONS, OBJECT_KINDS,
   objectsOf, wallsOf, findObject, describeObjects } from '../src/world/locations.js';
 import { buildScene, renderScene } from '../src/world/stage.js';
-import { project, depth, emotionFace, emotionBubble, speechBubble, BUBBLE_HEADROOM,
+import { project, depth, emotionFace, emotionBubble, speechBubble, speechWordCount, BUBBLE_HEADROOM, BUBBLE_MAX_LINES,
   hasItemGlyph, item as itemGlyph, wall, wallDepth } from '../src/world/iso.js';
 import { ITEM_KINDS, normalizeKind, equipmentFor, MAX_COMPETITION_ITEMS } from '../src/world/items.js';
 import { EMOTIONS, normalizeEmotion } from '../src/emotions.js';
@@ -374,6 +374,118 @@ check('a speech bubble carries the face as a badge', (() => {
 check('the emotion bubble stays inside the headroom the stage reserves', (() => {
   // Drawn at sy - 78 with radius 20, against the reserved BUBBLE_HEADROOM.
   return 78 + 20 < BUBBLE_HEADROOM;
+})());
+
+// --- karaoke speech bubbles (2.8) ---------------------------------------
+const LONG_LINE = 'I have been watching Hazel all morning and she has not once looked '
+  + 'anyone in the eye, which is exactly what someone with something to hide would do.';
+const lineWords = LONG_LINE.split(' ');
+const bubbleAt = (word) => speechBubble(2, 2, { text: LONG_LINE, color: '#4fd1a5', word });
+const shownWords = (node) => [...node.querySelectorAll('.iso-bubble-word')].map((w) => w.textContent);
+const shownLines = (node) => [...node.querySelectorAll('.iso-bubble-text')].map((t) => t.textContent.trim());
+
+check('a long line is no longer truncated', (() => {
+  // It used to cut at two lines and end in an ellipsis, losing the rest.
+  const whole = shownWords(bubbleAt(null)).join(' ') + shownWords(bubbleAt(lineWords.length - 1)).join(' ');
+  return !whole.includes('…');
+})());
+check('every word of a long line is reachable', (() => {
+  const seen = new Set();
+  for (let i = 0; i < speechWordCount(LONG_LINE, {}); i += 1) {
+    for (const word of shownWords(bubbleAt(i))) seen.add(word);
+  }
+  return lineWords.every((word) => seen.has(word));
+})());
+check('the word count matches the words actually drawn',
+  speechWordCount(LONG_LINE, {}) === lineWords.length);
+check('addressing someone adds the prefix to the count',
+  speechWordCount('Yes.', { to: 'Hazel' }) === 3);
+
+check('the window never grows past BUBBLE_MAX_LINES, however long the speech', (() => {
+  for (let i = 0; i < speechWordCount(LONG_LINE, {}); i += 1) {
+    if (shownLines(bubbleAt(i)).length > BUBBLE_MAX_LINES) return false;
+  }
+  return true;
+})());
+check('a short line does not reserve a window it does not need',
+  shownLines(speechBubble(2, 2, { text: 'Hm.', color: '#fff', word: 0 })).length === 1);
+check('a long speech is no taller than a two-line one', (() => {
+  // What keeps BUBBLE_HEADROOM honest: however much is said, the box stops at
+  // the window. A one-line bubble is legitimately shorter, hence the two-liner.
+  const twoLines = speechBubble(2, 2, {
+    text: 'One two three four five six seven eight nine ten eleven twelve.',
+    color: '#fff', word: 0,
+  });
+  const boxTop = (node) => node.querySelector('.iso-bubble-box').getAttribute('d').match(/M [-\d.]+,([-\d.]+)/)[1];
+  return shownLines(twoLines).length === 2 && boxTop(twoLines) === boxTop(bubbleAt(0));
+})());
+
+check('the highlight starts on the first word', (() => {
+  const now = bubbleAt(0).querySelector('.iso-bubble-word.is-now');
+  return now && now.textContent === lineWords[0];
+})());
+check('words before the highlight are marked as said', (() => {
+  const said = [...bubbleAt(4).querySelectorAll('.iso-bubble-word.is-said')].map((w) => w.textContent);
+  return said.join(' ') === lineWords.slice(0, 4).join(' ');
+})());
+check('words after the highlight are neither said nor current', (() => {
+  const node = bubbleAt(4);
+  const words = [...node.querySelectorAll('.iso-bubble-word')];
+  const now = words.findIndex((w) => w.classList.contains('is-now'));
+  return words.slice(now + 1).every((w) => !w.classList.contains('is-said') && !w.classList.contains('is-now'));
+})());
+check('exactly one word is current at a time', (() => {
+  for (let i = 0; i < speechWordCount(LONG_LINE, {}); i += 1) {
+    if (bubbleAt(i).querySelectorAll('.iso-bubble-word.is-now').length !== 1) return false;
+  }
+  return true;
+})());
+
+check('the window scrolls once the highlight leaves it', (() => {
+  const first = shownLines(bubbleAt(0))[0];
+  const later = shownLines(bubbleAt(speechWordCount(LONG_LINE, {}) - 1));
+  return !later.includes(first);
+})());
+check('the highlighted word is always inside the window', (() => {
+  for (let i = 0; i < speechWordCount(LONG_LINE, {}); i += 1) {
+    const node = bubbleAt(i);
+    if (!node.querySelector('.iso-bubble-word.is-now')) return false;
+  }
+  return true;
+})());
+check('it scrolls by whole lines, and only when it has to', (() => {
+  // The first line shown may only ever move on by one, never jump or drift.
+  let previous = null;
+  for (let i = 0; i < speechWordCount(LONG_LINE, {}); i += 1) {
+    const top = shownLines(bubbleAt(i))[0];
+    if (previous !== null && top !== previous) {
+      const all = shownLines(bubbleAt(i));
+      // The line that was second is now first: a single-line step.
+      if (shownLines(bubbleAt(i - 1))[1] !== all[0]) return false;
+    }
+    previous = top;
+  }
+  return true;
+})());
+check('a paused bubble lights everything and shows the start', (() => {
+  const node = bubbleAt(null);
+  const words = [...node.querySelectorAll('.iso-bubble-word')];
+  return words.every((w) => w.classList.contains('is-said'))
+    && shownLines(node)[0] === shownLines(bubbleAt(0))[0];
+})());
+
+check('update() repaints without replacing the bubble', (() => {
+  const node = bubbleAt(0);
+  const box = node.querySelector('.iso-bubble-box');
+  node.update(15);
+  return node.querySelector('.iso-bubble-box') === box
+    && node.querySelector('.iso-bubble-word.is-now').textContent === lineWords[15];
+})());
+check('update() leaves the emotion badge alone, so the pop does not replay', (() => {
+  const node = speechBubble(2, 2, { text: LONG_LINE, color: '#fff', emotion: 'smug', word: 0 });
+  const pop = node.querySelector('.iso-emotion-pop');
+  node.update(9);
+  return node.querySelector('.iso-emotion-pop') === pop;
 })());
 
 // --- markdown in the log ------------------------------------------------

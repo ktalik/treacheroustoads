@@ -188,6 +188,32 @@ and are scaled by hand. If you change `.iso-bubble-text`, update the geometry co
 `speechBubble()` (`lineHeight`, `padX`, `padY`, the per-character width) in the same edit,
 or the text will overflow its box.
 
+### Speech bubbles read themselves out (2.8)
+
+`wrap()` **never truncates**. It used to cut at two lines and add an ellipsis, so a long
+speech was simply lost. Instead the bubble is a **two-line window over the whole line**
+(`BUBBLE_MAX_LINES`), and the words light one at a time like karaoke:
+
+- **The window is fixed, the text scrolls.** Height stays `visible * lineHeight`, so
+  `BUBBLE_HEADROOM` — and therefore the stage's zoom — never has to grow. The current line
+  is held at the *bottom* of the window, so the line before it stays readable.
+- **It scrolls by whole lines, and only when the highlight leaves the window.** The spec
+  says "not continuously": there is no CSS transition on the words either, because a fade
+  smears two words together.
+- **The bubble owns its own repaint.** `speechBubble()` returns a node with an
+  `update(word)` method that redraws *only* the text group. Going through `render()`
+  instead would rebuild the whole stage five times a second — and restart the emotion pop
+  with it, which is why the badge is deliberately outside what `update` touches.
+- **Width comes from the longest line of the whole speech**, not the visible ones, so the
+  box does not jitter as it scrolls.
+- **`state.word` lives in the view**, so a re-render caused by a generation event redraws
+  the bubble where the highlight had got to instead of snapping back to word one. Every
+  place that changes the beat resets it.
+- **A beat lasts as long as its words take.** `beatDuration` is `words * WORD_MS + 900`
+  with a `MIN_BEAT_MS` floor and **no upper cap** — the old 5.2s ceiling was the other half
+  of why long lines were unreadable. `speechWordCount()` is the one place the player and
+  the bubble agree on how many steps there are.
+
 ### The isometric world
 
 All simulation graphics are stroke-first SVG built from tile coordinates. `project(x, y, z)` is a 2:1 isometric projection; `depth(x, y)` gives the painter's-algorithm sort key (bigger = nearer the camera).
@@ -506,15 +532,19 @@ The generate dialog shows the estimated call count before the user agrees.
 
 ### Still to build
 
-Milestone 1 is finished, and so are milestone 2 points 1–7, 9 and 10. **`PROJECT.md` keeps
+Milestone 1 is finished, and so are milestone 2 points 1–10. **`PROJECT.md` keeps
 growing** — points 11–16 were added while 4/6/7/9 were being built — so re-read it rather
 than trusting this list.
 
-- **Milestone 2** in `PROJECT.md`: the karaoke speech bubbles (2.8), a model returning
-  non-JSON (2.11), and a run of fixes to the regenerate flow and the log panel (2.12–2.16).
-  Three of those are follow-ups on the 2.2 work: regenerate should keep the *selected* line
-  and restart at the next one (2.12), the log must not scroll to the top when generation
-  starts (2.13), and the whole-day path is too easy to hit by accident (2.16).
+- **Milestone 2** in `PROJECT.md`: a model returning non-JSON (2.11), and a run of fixes to
+  the regenerate flow and the log panel (2.12–2.16). Three of those are follow-ups on the
+  2.2 work: regenerate should keep the *selected* line and restart at the next one (2.12),
+  the log must not scroll to the top when generation starts (2.13), and the whole-day path
+  is too easy to hit by accident (2.16).
+- **A paused long speech shows only its first two lines.** The karaoke makes the whole line
+  readable *while playing*; stopped on a line longer than the window, the rest is in the
+  log panel rather than on the stage. Growing the bubble when paused would change the
+  stage's zoom mid-scene, so it was left alone.
 - **`day.checkpoints` grows with the day.** One snapshot per action, each carrying the
   cast, occupancy, notes and items — a few KB each, a couple of hundred KB over a day.
   Written only at phase boundaries, so the write *frequency* is unchanged, but the day

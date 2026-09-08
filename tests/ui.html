@@ -234,6 +234,29 @@ for (let i = 0; i < 400 && !sawBubble; i += 1) {
 check('a speech bubble is drawn while someone talks', sawBubble);
 check('the bubble carries the spoken line', bubbleText.trim().length > 0);
 
+// 6b. The bubble reads itself out word by word (2.8).
+{
+  const bubble = host.querySelector('.iso-bubble');
+  check('the bubble is built out of separate words',
+    bubble.querySelectorAll('.iso-bubble-word').length > 0);
+  check('exactly one word is lit at a time',
+    bubble.querySelectorAll('.iso-bubble-word.is-now').length === 1);
+  check('the bubble can be advanced in place', typeof bubble.update === 'function');
+
+  // Watch a line actually progress, rather than trusting the timer exists.
+  const firstLit = host.querySelector('.iso-bubble-word.is-now')?.textContent;
+  let moved = false;
+  for (let i = 0; i < 80 && !moved; i += 1) {
+    await sleep(50);
+    const lit = host.querySelector('.iso-bubble-word.is-now')?.textContent;
+    const said = host.querySelectorAll('.iso-bubble-word.is-said').length;
+    if (lit && (lit !== firstLit || said > 0)) moved = true;
+  }
+  check('the highlight moves along the line as it plays', moved);
+  check('the bubble never shows more than two lines at once',
+    host.querySelectorAll('.iso-bubble .iso-bubble-text').length <= 2);
+}
+
 // 7. Emotions on the stage (1.16). Driven by clicking the log rather than
 //    waiting on playback, so the check lands on a known beat.
 const faceBeat = (day.scenes ?? []).flatMap((s) => s.beats).find((b) => b.emotion);

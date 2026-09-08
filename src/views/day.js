@@ -13,7 +13,7 @@ import { openPopup } from '../components/popup.js';
 import { phasesForDay } from '../schedule.js';
 import { buildScene, renderScene } from '../world/stage.js';
 import { findObject } from '../world/locations.js';
-import { speechBubble, emotionBubble } from '../world/iso.js';
+import { speechBubble, emotionBubble, speechWordCount } from '../world/iso.js';
 import { createSession, estimateCalls } from '../sim/session.js';
 import { DEFAULT_ACTIONS_PER_PHASE } from '../sim/engine.js';
 import { isInvisible, INVISIBLE_ROOMS } from '../sim/logs.js';
@@ -21,8 +21,17 @@ import { checkpointForEntry, entryNumber } from '../sim/checkpoint.js';
 import { hasEditor } from '../sim/rules.js';
 import { envStatus, setKeyOverride, getKeyOverride } from '../env.js';
 
-const BEAT_MS = 5200;
 const MIN_BEAT_MS = 3000;
+/**
+ * How long one word stays lit in a speech bubble (2.8), and therefore how long
+ * a spoken beat lasts.
+ *
+ * A beat used to be capped at 5.2s however much was said, and the bubble threw
+ * away everything past two lines — so a long line was unreadable twice over.
+ * The cap is gone: a beat lasts as long as it takes to light every word, which
+ * is what makes the whole speech visible. ~230 words a minute.
+ */
+const WORD_MS = 260;
 /**
  * Characters of a log line shown before it is clipped and made expandable
  * (1.22). Tuned against the log column, not against the sentence — at 150 a
@@ -80,11 +89,16 @@ export function dayView({ params }) {
     removals: [],
     winner: season.winner ?? null,
     expanded: new Set(),
+    // Which word of the current line is lit (2.8). Survives a re-render, so a
+    // generation event does not snap the highlight back to the start.
+    word: 0,
     logWidth: Number(getPref(LOG_WIDTH_PREF, DEFAULT_LOG_WIDTH)) || DEFAULT_LOG_WIDTH,
     dragging: false,
   };
 
   let playTimer = null;
+  /** Steps the speech bubble's highlight from word to word (2.8). */
+  let wordTimer = null;
   /** Ticks once a second while a model call is outstanding. */
   let waitTimer = null;
   /** Replaced while a divider drag is in flight; see renderDivider. */
@@ -97,14 +111,54 @@ export function dayView({ params }) {
     state.playing = false;
     if (playTimer) clearTimeout(playTimer);
     playTimer = null;
+    stopKaraoke();
+  }
+
+  function stopKaraoke() {
+    clearInterval(wordTimer);
+    wordTimer = null;
+  }
+
+  /**
+   * Lights the bubble's words one at a time, in place (2.8).
+   *
+   * It drives the bubble node directly rather than going through `render()`:
+   * a re-render per word would rebuild the whole stage five times a second and
+   * restart the emotion pop with it. `state.word` is kept so that a render
+   * caused by something else — a generation event — redraws the bubble where
+   * the highlight had got to instead of snapping back to the first word.
+   */
+  function startKaraoke() {
+    stopKaraoke();
+    const beat = currentBeat();
+    const total = beatWords(beat);
+    if (!state.playing || total < 2) return;
+    wordTimer = setInterval(() => {
+      if (state.word >= total - 1) return stopKaraoke();
+      state.word += 1;
+      root.querySelector('.iso-bubble')?.update?.(state.word);
+    }, WORD_MS);
   }
 
   function currentScene() {
     return state.scenes[state.cursor] ?? null;
   }
 
+  /** Words the karaoke will step through for this beat, or 0 if it is silent. */
+  function beatWords(beat) {
+    if (!beat || (beat.kind !== 'say' && beat.kind !== 'host')) return 0;
+    return speechWordCount(beat.text, { to: beat.toId ? nameOf(beat.toId) : null });
+  }
+
+  /**
+   * How long a beat is held. A spoken one lasts as long as its words take to
+   * light, plus a moment on the last one — so the line is always read out in
+   * full rather than cut off by a fixed cap (2.8).
+   */
   function beatDuration(beat) {
-    return Math.max(MIN_BEAT_MS, Math.min(BEAT_MS, 800 + (beat?.text?.length ?? 0) * 90));
+    // A beat with no bubble — a move, a face, a silence — has nothing to read
+    // out, so it keeps the floor it always had.
+    return Math.max(MIN_BEAT_MS, beatWords(beat) * WORD_MS + 900);
   }
 
   function advance() {
@@ -134,21 +188,29 @@ export function dayView({ params }) {
       return;
     }
 
+    // A new line starts unspoken, and its karaoke starts with it.
+    state.word = 0;
     render();
-    playTimer = setTimeout(advance, beatDuration(currentScene()?.beats[state.beat]));
+    startKaraoke();
+    playTimer = setTimeout(advance, beatDuration(currentBeat()));
   }
 
   function play() {
     if (!state.scenes.length) return;
     state.playing = true;
+    state.word = 0;
     render();
-    playTimer = setTimeout(advance, beatDuration(currentScene()?.beats[state.beat]));
+    startKaraoke();
+    playTimer = setTimeout(advance, beatDuration(currentBeat()));
   }
 
   function goToScene(index, beat = 0) {
     stopPlayback();
     state.cursor = Math.max(0, Math.min(state.scenes.length - 1, index));
     state.beat = beat;
+    // Paused on a line, the whole line is readable — the highlight is for
+    // playback, not a way to hide half a sentence from someone who stopped.
+    state.word = 0;
     render();
   }
 
@@ -180,6 +242,7 @@ export function dayView({ params }) {
     }
     state.cursor = cursor;
     state.beat = Math.max(0, beat);
+    state.word = 0;
     render();
   }
 
@@ -271,6 +334,7 @@ export function dayView({ params }) {
     state.entries = [...state.session.log.entries];
     state.cursor = Math.max(0, Math.min(state.cursor, state.scenes.length - 1));
     state.beat = 0;
+    state.word = 0;
     state.generating = true;
     render();
     await runMode(mode);
@@ -694,6 +758,9 @@ export function dayView({ params }) {
           color: actor.color,
           to: beat.toId ? nameOf(beat.toId) : null,
           emotion: beat.emotion,
+          // Always the current word, playing or not: pausing mid-sentence must
+          // leave the highlight — and the scrolled window — where it was (2.8).
+          word: state.word,
         }),
       );
     } else if (actor && beat.emotion) {
