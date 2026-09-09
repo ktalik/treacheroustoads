@@ -7,7 +7,7 @@
 import { createLog } from './logs.js';
 import { createAgents } from './agents.js';
 import { restoreDay, logFromStored } from './checkpoint.js';
-import { runDay, DEFAULT_ACTIONS_PER_PHASE, HOST_TASKS, RESULT_PHASE } from './engine.js';
+import { runDay, DEFAULT_ACTIONS_PER_PHASE, HOST_TASKS, RESULT_PHASE, overnightPhaseId } from './engine.js';
 import { fakeModel } from './fakeModel.js';
 import { chat } from '../llm.js';
 import { phasesForDay } from '../schedule.js';
@@ -63,7 +63,11 @@ export function estimateCalls({ season, day, actionsPerPhase = DEFAULT_ACTIONS_P
     // The sealed name leaves before the day starts — unless they are carrying
     // The Pond Shield, in which case they stay and cost a call in every phase
     // that follows. Missing that made the estimate come in under.
-    if (phase.id === 'molly-greeting' && day.overnight?.targetId) {
+    //
+    // It happens in the day's first phase (3.1), not at the greeting an hour
+    // later; counted at the greeting it charged a whole breakfast for somebody
+    // who is not at the table.
+    if (phase.id === overnightPhaseId(day.number) && day.overnight?.targetId) {
       const target = season.players.find((player) => player.id === day.overnight.targetId);
       if (!target?.pondShield) alive -= 1;
     }

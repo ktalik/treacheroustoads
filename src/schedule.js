@@ -8,7 +8,9 @@ export const STANDARD_PHASES = [
     location: 'castle-hall',
     time: '08:00',
     title: 'Breakfast',
-    summary: 'Casual group chat and individual conversations.',
+    // The day's first phase, so this is where the Toads' sealed envelope is
+    // opened (3.1): "the decision is revealed the next day at breakfast".
+    summary: 'Molly opens last night’s envelope, then casual group chat and individual conversations.',
   },
   {
     id: 'molly-greeting',
@@ -16,7 +18,7 @@ export const STANDARD_PHASES = [
     time: '09:00',
     title: 'Molly greeting',
     summary:
-      'Molly reveals who was removed last night, asks after everyone, and teases the day\u2019s competition without naming it.',
+      'Molly asks after everyone and teases the day\u2019s competition without naming it.',
   },
   {
     id: 'morning-chats',

@@ -169,6 +169,37 @@ Two phases carry the game's state transitions:
 - **Round Table (4:00pm)** — open nomination (players self-select speaking order, silence is allowed, Molly may cut off off-topic discussion or call time at 5:00pm), then a secret written vote revealed in order. Plurality leaves; role revealed at the exit door.
 - **Toads Meeting (7:00pm)** — Toads-only; their sealed decision is revealed at the *next* morning's breakfast, not immediately.
 
+**The night is applied before the day is staged** (3.1). `overnightPhaseId(dayNumber)` in
+`engine.js` is the phase that opens the envelope: `phasesForDay(n)[0].id`, and `null` on day
+1, which has no breakfast and no night behind it. Read off the schedule, never hardcoded to
+`'breakfast'` — 2.31 inserted a phase mid-schedule and broke day 1 in silence.
+
+Two orderings inside that phase are the whole of the bug it fixes, and both must hold:
+
+- **`applyToadsChoice` + `remove` run above `const alive = livingPlayers(season)`**, before
+  occupancy is set and before the phase header is appended. `append` captures an entry's
+  `audience` from occupancy at append time — the right rule, and it must not change — and
+  `stageCast` in `day.js` builds a shot's cast from the **union** of its beats' audiences.
+  So a player still in occupancy for the header is drawn for the whole scene, however early
+  the removal line comes afterwards. Deleting the occupancy just before the announcement (the
+  obvious fix) is one line too late and does nothing.
+- **The announcement itself stays after the header**, so the log still reads as a room being
+  told something. It is written from the same `overnight` outcome, and a shielded target is
+  in its audience because they are standing there.
+
+Removing at the greeting instead ran the entire breakfast with the taken player alive:
+metaprompted every round, on the stage, and greeted by Molly at a table she was about to
+announce was one chair short. `estimateCalls` decrements `alive` at the same phase, or day 2
+is charged a breakfast for somebody who is not at it.
+
+**Molly is told what was in the envelope, never asked to remember.** `hostTaskFor` folds the
+outcome into her task the same way it folds in the competition result, and for the same
+reason: the announcement must be the thing the log already says happened. Her standing task
+used to read "reveal who was removed last night *if anyone was*", which is a question, and
+she answered it wrong in a room that had just been told otherwise. `HOST_TASKS.breakfast`
+stays neutral — a standing "open last night's envelope" is the same question one phase
+earlier, and a lie on a day that has no envelope.
+
 Day 1 is special: arrival by boats of five (chat opportunity), no breakfast, Molly's introduction, and Toads selected that evening.
 
 ### Players are configured as models, not characters
@@ -963,6 +994,16 @@ start on the first cut scenes while generation continues.
 - **Every log entry stores its own `audience`, captured when appended.** A player's
   personal log is the entries they were present for. People move, so presence cannot be
   recomputed later — never try to derive it from current occupancy.
+
+  **The stage reads those audiences as a union, and that is the trap** (3.1).
+  `stageCast(scene)` — exported and pure from `day.js`, and the only thing `stageFor` uses —
+  is every id any beat of the shot was witnessed by, plus whoever spoke. So anybody who was
+  in the room for one line is drawn for the whole shot. Whenever somebody stops being in a
+  room, the fix is to take them out of occupancy **before** anything is appended, not to
+  append and then tidy up. `tests/game.html` generates two whole days and asserts that at
+  every line of day 2 the stage draws only players the simulation still counts as playing —
+  the one exception being a player in that very line's own audience, which is the Round
+  Table's loser standing at the exit door.
 - **Invisible rooms** (`mollys-mind`, `editing-room`, `call-log`, `the-floor`,
   `the-thoughts`) are ordinary entries with an empty audience, filtered at the edges. Molly's
   planning, the editor's decisions, every LLM call, every round of the floor and every private
@@ -1391,7 +1432,7 @@ The generate dialog shows the estimated call count before the user agrees.
 ### Still to build
 
 Milestone 1 is finished, and so are milestone 2 points **1–39**, **41**, **42**, **49** and
-**50**. **`PROJECT.md` keeps
+**50**, plus `## 3` (Current bugs) point **1**. **`PROJECT.md` keeps
 growing** — points have been added mid-iteration four times now, and 30+ arrived while
 iteration 17 was running — so re-read it before assuming there is nothing left. A point
 covered by a documented iteration is marked `[ITERATION n]` immediately and that marker is
@@ -1461,6 +1502,21 @@ its own line and the reasoning popup is 41. It was deliberately out of scope for
 - **A day saved before 2.50 replays with an empty first lap.** `choosingFor` finds no
   `passing` entries and `walkFrame` draws no faces, so the walk is exactly what 2.36 built.
   Nothing in the file could say otherwise; it is tested as a case rather than left to chance.
+- **Breakfast and the greeting are still two phases** (3.1 left this alone; `PROJECT.md`
+  section 3 point **7** is the follow-up). Molly says good morning twice on day 2, and
+  Konrad's reading is that on days after the first they are the same meeting under two
+  names. Merging them changes the day's structure, every phase count, every checkpoint index
+  and the whole call estimate, so it is his decision and its own iteration. What it inherits
+  from 3.1 is a breakfast that already opens the envelope.
+- **The stage still over-draws anybody who leaves a *room* mid-shot** (3.1). A shot's cast
+  is a union of audiences, so a frog who walks from the hall to the nook halfway through the
+  morning chats is drawn in the hall for the whole shot as well as in the nook. The
+  consistency test is about removals, not moves, and deliberately excludes it: narrowing the
+  cast per beat rather than per shot changes what a scene is.
+- **A day already on disk keeps the old order** (3.1). A day 2 generated before this reveals
+  the night at the greeting and has the taken player in its breakfast shots, because that is
+  what its log says happened. Regenerating the day is the only fix, exactly as with a
+  checkpoint written before `phaseId` existed.
 - **`TOUCH_RISE` tracks the build, not the brow.** A `bare`-browed frog is touched with
   about five pixels to spare where a `ridge`-browed one of the same size is touched exactly.
   Closing that means a height per brow id, for five pixels.
