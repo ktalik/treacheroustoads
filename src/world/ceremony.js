@@ -59,6 +59,9 @@ export const CHOOSING = {
       circle,
       seats: built.occupants.filter((occupant) => occupant.kind === 'player'),
       touched: data.touched,
+      // What each of them answered to "how do you feel?" (2.50) — the emotion
+      // only, keyed by player id. The words never leave `the-thoughts`.
+      feelings: data.feelings ?? {},
     };
   },
   end: walkEnd,

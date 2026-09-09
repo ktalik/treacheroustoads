@@ -4,7 +4,7 @@
 // Each is an async generator with the same shape as the main loop, so the
 // engine can hand control over and keep streaming entries to the player.
 
-import { append } from './logs.js';
+import { append, THOUGHTS_ROOM } from './logs.js';
 import { normalizeEmotion } from '../emotions.js';
 import { toadCountFor, tallyVotes, remove, livingPlayers, livingToads, livingFrogs, newToads, TOAD, FROG }
   from './rules.js';
@@ -33,6 +33,24 @@ export async function* runToadSelection({ season, log, agents, phase, room, abor
     detail: { eyes: 'closed' },
   });
   yield* drainEntries();
+
+  // "How do you feel, with Molly passing nearby?" (2.50), asked of everybody in
+  // the dark before she has decided anything.
+  //
+  // **The position of this block in this function is the safety property.** It
+  // sits between the eyes closing and `chooseToads` below, so at the instant
+  // every one of these prompts is built `player.role` is `undefined` for the
+  // whole cast: there is no role to leak into a prompt and none for a model to
+  // reason about. It also matches the fiction — a Toad learns what they are
+  // from the hand on their shoulder, and no hand has come down yet. Moving it
+  // after the pick would compile, run, and quietly break the game.
+  //
+  // Nobody hears anybody's answer, so the round goes out in one `Promise.all`
+  // like a round of the floor; a failed answer costs that frog their badge and
+  // nothing else. Written into `the-thoughts`, which is invisible: only the
+  // *emotion* is ever drawn (`src/world/choosing.js`), over their own head at
+  // the moment she passes them on the first lap.
+  yield* askHowTheyFeel({ season, log, agents, phase, room, abortIfNeeded, drainEntries });
 
   let chosen = [];
   try {
@@ -96,6 +114,61 @@ export async function* runToadSelection({ season, log, agents, phase, room, abor
   });
   yield* drainEntries();
   yield { type: 'roles', toads: chosen };
+}
+
+/**
+ * The round of "how do you feel?" that the choosing's first lap is made of
+ * (2.50).
+ *
+ * Its own generator so that the ordering rule above is a *statement* rather
+ * than a comment buried in a long function: everything it does happens before
+ * `agents.chooseToads` is called, and it takes no roles, no chosen list and no
+ * candidates because there is nothing of the kind to take yet.
+ *
+ * One entry per answer, in cast order rather than in the order the models
+ * happened to reply, so a re-run of the same day writes the same log. Each
+ * carries `detail.thought.kind = 'passing'`, which is what tells `thoughts.js`
+ * these are **not** cards — the point says "do not show popup" — and
+ * `choosing.js` which face to draw over which frog.
+ *
+ * A failed answer is skipped, like a failed reflection: the day has never
+ * stopped for a decoration. An abort is the user pressing Stop and is rethrown.
+ */
+async function* askHowTheyFeel({ season, log, agents, phase, room, abortIfNeeded, drainEntries }) {
+  const asked = livingPlayers(season);
+  if (!asked.length) return;
+  abortIfNeeded();
+
+  const answers = await Promise.all(asked.map(async (player) => {
+    try {
+      return await agents.passingFeeling({
+        player, phase, roomName: room.name, locationName: room.locationName,
+      });
+    } catch (err) {
+      if (err?.name === 'AbortError') throw err;
+      return null;
+    }
+  }));
+
+  for (const [at, player] of asked.entries()) {
+    const answer = answers[at];
+    if (!answer?.feeling) continue;
+    // Validated here, once, like every other model answer: a face nobody draws
+    // is a face the stage would look for and not find.
+    const emotion = normalizeEmotion(answer.emotion);
+    append(log, {
+      roomId: THOUGHTS_ROOM,
+      kind: 'plan',
+      actorId: player.id,
+      actorName: agents.names[player.id],
+      phaseId: phase.id,
+      time: phase.time,
+      emotion,
+      text: answer.feeling,
+      detail: { thought: { playerId: player.id, kind: 'passing', emotion } },
+    });
+  }
+  yield* drainEntries();
 }
 
 /**

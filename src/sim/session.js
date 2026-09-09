@@ -96,7 +96,10 @@ export function estimateCalls({ season, day, actionsPerPhase = DEFAULT_ACTIONS_P
 
     // The ceremonies.
     if (phase.id === 'toad-selection') {
-      both(1);
+      // Molly's pick, plus one "how do you feel, with her passing?" per player
+      // (2.50) — asked of everyone in the dark, before the pick, so it costs a
+      // whole cast on day 1 and nothing on any other day.
+      both(1 + alive);
       toads = toadCountFor(alive);
     }
     if (phase.id === 'round-table') {

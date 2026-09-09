@@ -11,6 +11,9 @@ import { chat, schemaViolations, InvalidJsonError, CALL_ATTEMPTS,
 import { createSession } from '../src/sim/session.js';
 import { setKeyOverride } from '../src/env.js';
 import { TOAD } from '../src/sim/rules.js';
+// A private thought that is not a card (2.50) is a claim about `thoughts.js`,
+// so it is checked against the real thing rather than against its marker.
+import { thoughtsFor } from '../src/world/thoughts.js';
 
 const out = [];
 // Written through on every line: a suite that stalls still shows how far it got.
@@ -990,6 +993,13 @@ for (const [label, payload] of badAnswers) {
     if (args.schema?.name === 'player_reflection') {
       result.data.thoughts = `${THOUGHT_CANARY} ${result.data.thoughts}`;
     }
+    // 2.50's "how do you feel, with her passing?" is the third kind of private
+    // thought and is marked like the other two. Only its *emotion* is ever
+    // drawn, but the words are real generated content in an invisible room and
+    // have to be held to exactly the same rule.
+    if (args.schema?.name === 'player_passing') {
+      result.data.feeling = `${THOUGHT_CANARY} ${result.data.feeling}`;
+    }
     return result;
   };
 
@@ -1019,7 +1029,7 @@ for (const [label, payload] of badAnswers) {
   check('every kind of call was exercised',
     ['intent', 'turn', 'introduction', 'host', 'competition plan', 'competition result',
       'cut', 'vote', 'choose toads', 'exit statement', 'toad reaction', 'toads decision',
-      'reflection']
+      'reflection', 'passing']
       .every((purpose) => purposes.has(purpose)));
 
   check('no model name ever reaches a prompt, a schema or a caller label',
@@ -1185,6 +1195,12 @@ for (const [label, payload] of badAnswers) {
     const entries = [...leakLog1.entries, ...leakLog2.entries];
     const carries = (thing) => String(thing).includes(THOUGHT_CANARY);
     const thoughts = entries.filter((entry) => entry.roomId === 'the-thoughts');
+    // The room holds two sorts of thought now (2.50), and `detail.thought.kind`
+    // is what tells them apart — the same marker `thoughts.js` selects on. A
+    // day written before it existed has no `kind` and is a reflection.
+    const kindOf = (entry) => entry.detail?.thought?.kind ?? 'reflection';
+    const reflections = thoughts.filter((entry) => kindOf(entry) === 'reflection');
+    const passings = thoughts.filter((entry) => kindOf(entry) === 'passing');
     const rounds = entries.filter((entry) => entry.roomId === 'the-floor' && entry.detail?.floor?.length);
     const endings = entries.filter((entry) => entry.detail?.floorEnd);
 
@@ -1196,8 +1212,8 @@ for (const [label, payload] of badAnswers) {
       && rounds.length >= 8
       && rounds.every((entry) => entry.detail.floor.every((row) => carries(row.because))));
     check('a reflection was asked at both ends of the phase, for both days',
-      new Set(thoughts.map((entry) => entry.detail?.thought?.band)).size === 2
-      && thoughts.every((entry) => Number.isFinite(entry.detail?.thought?.total))
+      new Set(reflections.map((entry) => entry.detail?.thought?.band)).size === 2
+      && reflections.every((entry) => Number.isFinite(entry.detail?.thought?.total))
       && leakLog1.entries.some((e) => e.roomId === 'the-thoughts')
       && leakLog2.entries.some((e) => e.roomId === 'the-thoughts'));
 
@@ -1240,10 +1256,78 @@ for (const [label, payload] of badAnswers) {
       endings.every((entry) => {
         const log = leakLog1.entries.includes(entry) ? leakLog1 : leakLog2;
         const mine = log.entries.filter((one) => one.roomId === 'the-thoughts'
-          && one.phaseId === entry.phaseId);
+          && one.phaseId === entry.phaseId && kindOf(one) === 'reflection');
         return mine.length > 0
           && mine.every((one) => log.entries.indexOf(one) < log.entries.indexOf(entry));
       }));
+  }
+
+  // --- a face as she passes (2.50) --------------------------------------
+  //
+  // The ordering is the whole iteration: the round of "how do you feel?" has to
+  // be asked *before* Molly's pick comes back, because at that instant no
+  // player has a role at all and there is therefore nothing for a prompt to
+  // leak and nothing for a model to infer. That is a property of where the
+  // block sits in `runToadSelection`, so it is checked as an ordering of real
+  // calls in the call log rather than asserted in a comment.
+  {
+    const kindOf = (entry) => entry.detail?.thought?.kind ?? 'reflection';
+    const passings = leakLog1.entries.filter((entry) => entry.roomId === 'the-thoughts'
+      && kindOf(entry) === 'passing');
+    const callsIn = (log, purpose) => log.entries
+      .map((entry, at) => ({ entry, at }))
+      .filter(({ entry }) => entry.roomId === 'call-log'
+        && entry.detail?.purpose === purpose && !entry.detail?.error);
+    const asked = callsIn(leakLog1, 'passing');
+    const picked = callsIn(leakLog1, 'choose toads');
+    const shutAt = leakLog1.entries.findIndex((e) => e.detail?.eyes === 'closed');
+    const walkAt = leakLog1.entries.findIndex((e) => e.detail?.walk);
+
+    check(`everybody was asked how they feel, once, and on day 1 only `
+      + `(${asked.length} of ${leakSeason.players.length})`,
+      asked.length === leakSeason.players.length
+      && new Set(asked.map(({ entry }) => entry.actorName)).size === leakSeason.players.length
+      && callsIn(leakLog2, 'passing').length === 0);
+    check('every one of them was asked before the Toads were chosen',
+      picked.length === 1 && asked.length > 0
+      && asked.every(({ at }) => at < picked[0].at));
+    check('and not one of those prompts knew of a role',
+      asked.every(({ entry }) =>
+        !/secret role|You are faithful|You are deceptive/.test(entry.detail.prompt))
+      // The reflection prompt is the one this call deliberately does not reuse
+      // (2.49 hands it a `roleBrief`), so that had better still be true of it —
+      // otherwise the line above proves nothing about the difference.
+      && callsIn(leakLog1, 'reflection')
+        .every(({ entry }) => /secret role/.test(entry.detail.prompt)));
+    check('the answers are written inside the eyes-shut window, before the walk',
+      passings.length === leakSeason.players.length
+      && shutAt >= 0 && walkAt > shutAt
+      && passings.every((entry) => {
+        const at = leakLog1.entries.indexOf(entry);
+        return at > shutAt && at < walkAt;
+      }));
+    check('each one is a face over its own owner’s head, and nobody else’s',
+      passings.every((entry) => entry.detail.thought.playerId === entry.actorId
+        && Boolean(entry.detail.thought.emotion)
+        && entry.emotion === entry.detail.thought.emotion));
+    check('a passing feeling is in a room with no audience at all',
+      passings.every((entry) => isInvisible(entry.roomId) && (entry.audience ?? []).length === 0));
+    // The point says "do not show popup". `the-thoughts` is still the right
+    // room — it says who may read this, and the answer is the same as a
+    // reflection's — so what keeps these off the screen as cards is the marker,
+    // and that is worth proving on a whole generated day rather than only on a
+    // hand-built log. Without it, the next person to write a private thought
+    // gets a card they never asked for.
+    check('and never becomes an inner-thought card',
+      passings.length > 0
+      && leakLog1.entries.filter((entry) => !isInvisible(entry.roomId)).every((entry) =>
+        thoughtsFor(leakLog1.entries, entry.id, {})
+          .every((card) => !passings.some((one) => card.text === one.text))));
+    // The choosing's own secrecy check above holds for the faces too: the badge
+    // is drawn from `the-thoughts`, so nothing about who felt what reaches a
+    // line the room can see.
+    check('the walk line still names nobody, and now carries no feeling either',
+      !passings.some((one) => leakLog1.entries[walkAt].text.includes(one.text)));
   }
 }
 

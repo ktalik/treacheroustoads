@@ -28,7 +28,8 @@ import { project, depth, emotionFace, emotionBubble, speechBubble, speechWordCou
   robe, ROBE_HEM_HALF, ROBE_HEM_Y, ROBE_SHOULDER_HALF, ROBE_COLLAR_Y, ROBE_COLLAR_HALF,
   ROBE_TOP, ROBE_HOOD_COLLAPSE, sheet, envelope, candle, WAX_RED } from '../src/world/iso.js';
 import { choosingFor, walkCircle, walkPose, walkFrame, walkEnd, seatAngle, touchAt, touchPose,
-  paintWalk, WALK_LAPS, WALK_START, WALK_MS, TOUCH_SPAN } from '../src/world/choosing.js';
+  paintWalk, passAt, WALK_LAPS, WALK_START, WALK_MS, TOUCH_SPAN, TOUCH_ARC,
+  PASS_ARC, PASS_SPAN, PASS_POP, FIRST_LAP } from '../src/world/choosing.js';
 import { robesFor, robesScene, robesFrame, robesEnd, paintRobes, hoodBack, fileInWindow,
   ROBES_MS, FILE_IN, STAND_UNTIL, SHED_FROM, UNHOOD_UNTIL } from '../src/world/robes.js';
 import { sealingFor, sealingScene, sealingFrame, sealingEnd, paintSealing, SEALING_MS,
@@ -661,17 +662,173 @@ check('the hands come off again when the moment passes', (() => {
   return during === 1 && node.querySelectorAll('.iso-touch').length === 0;
 })());
 
+// --- a face as she passes, on the first lap (2.50) ----------------------
+//
+// The first lap used to be a lap of nothing happening. Everybody is asked how
+// they feel with Molly behind their chair, and the face they answer with is
+// drawn over their head as she goes by — so the geometry of the first lap is
+// the geometry of the second, one lap earlier, and that is the claim here.
+check('a pass is exactly one lap before its own touch', (() => {
+  const seats = placeOccupants('the-pond', cast(6), null);
+  const angles = seats.map((seat) => seatAngle(seat.x, seat.y, pondWalk));
+  // Written as `touchAt - 1/WALK_LAPS` rather than derived again, so "the first
+  // loop, not the second" is true by construction and cannot drift.
+  return angles.every((angle) =>
+    Math.abs(passAt(angle) + 1 / WALK_LAPS - touchAt(angle)) < 1e-12);
+})());
+check('every face is centred on the first lap and every hand on the second', (() => {
+  // Every cast size, not one: this is arithmetic on the seat ring and it holds
+  // for all of them, which is exactly why the *edges* are clipped rather than
+  // the arc being sized down to the biggest cast anybody might configure.
+  const angles = [5, 6, 8, 9].flatMap((n) => placeOccupants('the-pond', cast(n), null)
+    .map((seat) => seatAngle(seat.x, seat.y, pondWalk)));
+  // A badge is centred inside the first lap and a hand inside the second. That
+  // the *whole* of a hand's window fits inside its lap is the existing check
+  // above, which a cast of six satisfies and a cast of nine would not.
+  return angles.every((angle) => passAt(angle) > 0 && passAt(angle) < FIRST_LAP)
+    && angles.every((angle) => touchAt(angle) > FIRST_LAP)
+    && FIRST_LAP === 0.5;
+})());
+check('a badge is read, so it is held longer than a hand is', (() => {
+  // Two independent numbers even though both are arcs of the same circuit: a
+  // hand is seen and a face is *read*, because the emotion's name is written
+  // beside it (2.18).
+  const seats = placeOccupants('the-pond', cast(9), null);
+  const step = Math.abs(seatAngle(seats[1].x, seats[1].y, pondWalk)
+    - seatAngle(seats[0].x, seats[0].y, pondWalk));
+  // …but under twice the seat step of the largest legal cast, which is what
+  // keeps it to two neighbours lit together rather than a ring lighting up.
+  return PASS_ARC > TOUCH_ARC && PASS_SPAN > TOUCH_SPAN
+    && PASS_ARC < step * 2;
+})());
+check('walkFrame draws each face as she passes it, and none on the second lap', (() => {
+  const built = buildScene({ phase: choosingPhase, players: cast(8), eyesClosed: true });
+  const seats = built.occupants.filter((o) => o.kind === 'player');
+  const feelings = Object.fromEntries(seats.map((seat, i) => [seat.id, EMOTIONS[i]]));
+  const seen = [];
+  let together = 0;
+  for (let t = 0; t <= 1.0001; t += 0.002) {
+    const frame = walkFrame(t, { circle: pondWalk, seats, touched: seats.map((s) => s.id), feelings });
+    together = Math.max(together, frame.faces.length);
+    for (const one of frame.faces) {
+      if (!seen.includes(one.id)) seen.push(one.id);
+      // Its owner's own emotion, never anybody else's.
+      if (feelings[one.id] !== one.emotion) return false;
+      // …and never on the lap the hands belong to, whatever this seat's own
+      // window says: everybody is touched in this frame, so a face surviving
+      // into the second lap would be a face beside a hand.
+      if (t >= FIRST_LAP) return false;
+    }
+  }
+  const byAngle = [...seats]
+    .sort((a, b) => passAt(seatAngle(a.x, a.y, pondWalk)) - passAt(seatAngle(b.x, b.y, pondWalk)))
+    .map((s) => s.id);
+  return seen.length === seats.length
+    && seen.join() === byAngle.join()
+    // A neighbour's badge may still be up as the next one appears, but never
+    // three at once: that is a ring lighting up, not a face at a moment.
+    && together === 2;
+})());
+check('a frog with nothing to say wears nothing', (() => {
+  const built = buildScene({ phase: choosingPhase, players: cast(6), eyesClosed: true });
+  const seats = built.occupants.filter((o) => o.kind === 'player');
+  const feelings = { [seats[2].id]: 'nervous' };
+  const seen = new Set();
+  for (let t = 0; t <= 1.0001; t += 0.002) {
+    for (const one of walkFrame(t, { circle: pondWalk, seats, touched: [], feelings }).faces) {
+      seen.add(one.id);
+    }
+  }
+  // …and a walk over a day that never asked draws no faces at all, which is
+  // what a day saved before 2.50 replays as.
+  const none = walkFrame(0.3, { circle: pondWalk, seats, touched: [] }).faces;
+  return [...seen].join() === seats[2].id && none.length === 0;
+})());
+check('the same frog can wear a face and then be touched, half a walk apart', (() => {
+  const built = buildScene({ phase: choosingPhase, players: cast(6), eyesClosed: true });
+  const seats = built.occupants.filter((o) => o.kind === 'player');
+  const one = seats[3];
+  const scene = { circle: pondWalk, seats, touched: [one.id], feelings: { [one.id]: 'smug' } };
+  const angle = seatAngle(one.x, one.y, pondWalk);
+  const passing = walkFrame(passAt(angle), scene);
+  const touching = walkFrame(touchAt(angle), scene);
+  return passing.faces.length === 1 && passing.touches.length === 0
+    && touching.touches.length === 1 && touching.faces.length === 0;
+})());
+check('paintWalk hangs the faces in their own layer and takes them away again', (() => {
+  const built = buildScene({ phase: choosingPhase, players: cast(6), eyesClosed: true });
+  const node = renderScene(built);
+  const seats = built.occupants.filter((o) => o.kind === 'player');
+  const mine = seats[2];
+  const scene = { circle: pondWalk, seats, touched: [], feelings: { [mine.id]: 'nervous' } };
+  const paint = (t) => paintWalk(node, walkFrame(t, scene));
+  const when = passAt(seatAngle(mine.x, mine.y, pondWalk));
+  paint(when);
+  const layer = node.querySelector('.iso-feelings');
+  const badge = layer?.querySelector('[data-feeling]');
+  // Built once, when its window opens: `emotionBubble` animates on entry, so a
+  // node rebuilt on every frame would spring thirty times a second (2.21).
+  const first = badge;
+  paint(when + PASS_SPAN * 0.1);
+  const stillTheSame = layer.querySelector('[data-feeling]') === first;
+  paint(0.5);
+  return Boolean(layer) && Boolean(badge)
+    && badge.dataset.feeling === mine.id
+    && badge.querySelector('.iso-emotion')?.dataset.emotion === 'nervous'
+    // Their own seat colour, unlike the hand: it is *their* face.
+    && badge.querySelector('.iso-emotion')?.getAttribute('stroke') === mine.color
+    && badge.querySelector('.iso-emotion-pop')
+    && stillTheSame
+    && layer.querySelectorAll('[data-feeling]').length === 0;
+})());
+check('a badge already up is drawn settled, so a re-render cannot pop it again', (() => {
+  // 2.21's rule, answered from the frame instead of from view state: a render
+  // rebuilds the whole stage — the wait ticker does one a second while
+  // generating — so "is this badge new?" cannot be "is this node new?".
+  const built = buildScene({ phase: choosingPhase, players: cast(6), eyesClosed: true });
+  const seats = built.occupants.filter((o) => o.kind === 'player');
+  const mine = seats[1];
+  const scene = { circle: pondWalk, seats, touched: [], feelings: { [mine.id]: 'amused' } };
+  const when = passAt(seatAngle(mine.x, mine.y, pondWalk));
+  const popAt = (offset) => {
+    // A fresh stage each time, which is exactly what a render gives it.
+    const node = renderScene(buildScene({ phase: choosingPhase, players: cast(6), eyesClosed: true }));
+    paintWalk(node, walkFrame(when - PASS_SPAN / 2 + PASS_SPAN * offset, scene));
+    return node.querySelector('.iso-feelings .iso-emotion-pop')?.getAttribute('class');
+  };
+  return popAt(0.02) === 'iso-emotion-pop'
+    && popAt(PASS_POP + 0.05) === 'iso-emotion-pop is-settled';
+})());
+
 // Reading the choosing back off the log.
 {
   const window = [
     { id: 'e1', roomId: 'the-pond', text: 'chat' },
     { id: 'e2', roomId: 'the-pond', text: 'shut', detail: { eyes: 'closed' } },
+    { id: 'e8', roomId: 'the-thoughts', text: 'dark in here', emotion: 'nervous',
+      detail: { thought: { playerId: 'P1', kind: 'passing', emotion: 'nervous' } } },
+    { id: 'e9', roomId: 'the-thoughts', text: 'I am fine', emotion: 'smug',
+      detail: { thought: { playerId: 'P4', kind: 'passing', emotion: 'smug' } } },
+    // A reflection is in the same room and is *not* a face (2.49, 2.50): the
+    // marker is what tells them apart, not the room.
+    { id: 'e10', roomId: 'the-thoughts', text: 'a whole thought', emotion: 'sad',
+      detail: { thought: { playerId: 'P3', kind: 'reflection', band: 'highest', total: 90 } } },
     { id: 'e3', roomId: 'mollys-mind', text: 'a hand', detail: { touched: 'P2' } },
     { id: 'e4', roomId: 'mollys-mind', text: 'a hand', detail: { touched: 'P5' } },
     { id: 'e5', roomId: 'the-pond', text: 'she walks', detail: { walk: 'round-table' } },
     { id: 'e6', roomId: 'the-pond', text: 'open', detail: { eyes: 'open' } },
     { id: 'e7', roomId: 'the-pond', text: 'after' },
   ];
+  check('the faces are read out of the invisible room too, one per player',
+    Object.entries(choosingFor(window, 'e5').feelings).map(([id, e]) => `${id}=${e}`).join() === 'P1=nervous,P4=smug'
+    // A reflection in the same room is not a face, and neither is a hand.
+    && !('P3' in choosingFor(window, 'e5').feelings)
+    && !('P2' in choosingFor(window, 'e5').feelings));
+  check('a day that asked nobody how they feel walks with no faces',
+    Object.keys(choosingFor([
+      { id: 'x1', roomId: 'the-pond', text: 'shut', detail: { eyes: 'closed' } },
+      { id: 'x2', roomId: 'the-pond', text: 'walks', detail: { walk: 'round-table' } },
+    ], 'x2').feelings).length === 0);
   check('the eyes-shut window is bounded by the log, not by a phase name',
     !choosingFor(window, 'e1')
     && choosingFor(window, 'e2')?.eyesClosed === true
@@ -2061,6 +2218,28 @@ check('nothing to shorten reads as nothing',
     })());
     check('nothing plays on a line that is not the end of the loop',
       !thoughtsFor(entries, 't2', ctx).some((card) => card.title.startsWith('Asked')));
+    // 2.50 — the other thing that lives in `the-thoughts` now, and is not a
+    // card. The room says *who may read this* and the answer is the same for
+    // both; what differs is presentation, so it is the marker that decides. The
+    // helper above writes no `kind` at all, which is what a day saved before
+    // 2.50 looks like, and it still plays — so this list is positive, not a
+    // blocklist.
+    check('a passing feeling shares the room but never becomes a card', (() => {
+      const withPassing = [
+        round('p1', [claim('a', 80, true), claim('b', 10, false)]),
+        {
+          id: 'p2', phaseId: 'breakfast', roomId: 'the-thoughts', kind: 'plan', actorId: 'b',
+          actorName: NAMES.b, emotion: 'nervous', audience: [],
+          text: 'Footsteps behind me, and I cannot see a thing.',
+          detail: { thought: { playerId: 'b', kind: 'passing', emotion: 'nervous' } },
+        },
+        reflection('p3', 'a', 'highest'),
+        ending('p4', false),
+      ];
+      const played = thoughtsFor(withPassing, 'p4', ctx);
+      return played.length === 1 && played[0].playerId === 'a'
+        && played.every((card) => !card.text.startsWith('Footsteps'));
+    })());
     check('a quiet ending plays the room’s notes first and the asked pair after', (() => {
       const both = [
         round('z1', [claim('a', 0, false), claim('b', 0, false)]),

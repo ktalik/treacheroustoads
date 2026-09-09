@@ -203,6 +203,19 @@ function quietCards(list, index, ctx) {
 }
 
 /**
+ * The kinds of private thought that become a card.
+ *
+ * `the-thoughts` says *who may read this* — nobody — and everything written
+ * there answers that the same way. What differs is presentation, and that is a
+ * marker rather than a room: 2.50's "how do you feel, with Molly passing?" goes
+ * into the same room and is explicitly **not** a card, only a face drawn over a
+ * frog's head. So this list is positive — the kinds a card is made from — and
+ * anything else in the room is left alone. A day written before the marker
+ * existed has no `kind` at all and is a reflection, which is all there was.
+ */
+const CARD_KINDS = new Set(['reflection']);
+
+/**
  * 2.49 — the two players who were asked.
  *
  * The engine writes both answers into `the-thoughts` immediately before the
@@ -218,6 +231,7 @@ function askedCards(list, index, ctx) {
     const entry = list[at];
     if (entry.roomId !== THOUGHTS_ROOM || entry.phaseId !== target.phaseId) continue;
     const thought = entry.detail?.thought;
+    if (!CARD_KINDS.has(thought?.kind ?? 'reflection')) continue;
     if (!thought?.playerId || !thought.band) continue;
     const card = cardFor({
       key: `asked:${entry.id}`,

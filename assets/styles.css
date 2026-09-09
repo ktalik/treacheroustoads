@@ -306,6 +306,10 @@ input[type="text"]:focus { outline: none; border-color: var(--accent-dim); box-s
    there is no CSS animation here on purpose, because the timing has to be the
    *walk's* timing and a second clock would drift away from it. */
 .iso-touches { pointer-events: none; }
+/* The faces worn as she passes on the first lap (2.50). Its own layer beside
+   the hands, appended over the painter's stack like them, so a badge is never
+   drawn behind a frog nearer the camera than its owner. */
+.iso-feelings { pointer-events: none; }
 .iso-touch { stroke-linejoin: round; stroke-linecap: round; stroke-width: 1.6; }
 .iso-touch .iso-touch-palm { fill: rgba(6, 16, 14, .9); }
 .iso-touch .iso-touch-finger { fill: none; stroke-width: 1.5; }

@@ -112,6 +112,33 @@ const REFLECTION_SCHEMA = {
   },
 };
 
+/**
+ * "How do you feel?", asked of every player at the choosing while Molly is
+ * walking round behind their chairs (2.50).
+ *
+ * It is a sibling of `REFLECTION_SCHEMA` and deliberately not the same call:
+ * a reflection is handed a `role` and a `roleBrief`, and this one is asked at
+ * the exact moment the roles do not exist yet (see `runToadSelection`). Only
+ * the `emotion` is ever drawn — the badge over their head as she passes — but
+ * the words are asked for all the same, because "how do you feel?" answered as
+ * one word from a list of twelve is a menu, not a feeling.
+ */
+const PASSING_SCHEMA = {
+  name: 'player_passing',
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['feeling', 'emotion'],
+    properties: {
+      feeling: {
+        type: 'string',
+        description: 'One or two sentences, to yourself, with your eyes shut. Nobody ever reads this.',
+      },
+      emotion: EMOTION_FIELD,
+    },
+  },
+};
+
 const HOST_TURN_SCHEMA = {
   name: 'host_turn',
   schema: {
@@ -413,6 +440,7 @@ function floorNote({ canTalk, interjecting }) {
 export const SCHEMA_FOR_PURPOSE = {
   intent: INTENT_SCHEMA,
   reflection: REFLECTION_SCHEMA,
+  passing: PASSING_SCHEMA,
   introduction: INTRODUCTION_SCHEMA,
   host: HOST_TURN_SCHEMA,
   'competition plan': COMPETITION_SCHEMA,
@@ -638,6 +666,41 @@ export function createAgents({ season, log, callModel, retryDelayMs }) {
         schema: REFLECTION_SCHEMA,
         phase,
         purpose: 'reflection',
+      });
+      return data;
+    },
+
+    /**
+     * "How do you feel, with Molly passing behind your chair?" (2.50) — asked
+     * of everyone at the Round Table on the evening of day 1, in the dark.
+     *
+     * **There is no `role` parameter, and that is the whole design.** This is
+     * asked *before* `chooseToads` has answered, so at the moment the prompt is
+     * built nobody in the game has a role at all — there is nothing to leak and
+     * nothing a model could be told. Reusing `reflection()` would have filled
+     * `roleBrief` from `ROLE_BRIEFS`, which is precisely the thing this call
+     * must not carry; the ordering is asserted in `tests/sim.html` rather than
+     * left to care.
+     */
+    async passingFeeling({ player, phase, roomName, locationName }) {
+      const entries = log.entries.filter((entry) => entry.audience.includes(player.id));
+      const prompt = await renderPrompt('player-passing', {
+        playerName: names[player.id],
+        professionClause: player.profession ? `, ${player.profession}` : '',
+        time: phase.time,
+        phaseTitle: phase.title,
+        roomName,
+        locationName,
+        personalLog: formatForPrompt(entries, { names }),
+        notes: getNotes(log, player.id) || '_You have not written anything down yet._',
+      });
+      const { data } = await call({
+        who: names[player.id],
+        model: player.modelId,
+        prompt,
+        schema: PASSING_SCHEMA,
+        phase,
+        purpose: 'passing',
       });
       return data;
     },

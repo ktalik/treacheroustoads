@@ -4,18 +4,20 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project state
 
-**Milestone 1 is complete (23 points), and milestone 2 is done up to point 39** — with more
-than a dozen points past that already written down and unbuilt. `PROJECT.md` is the source
-of truth, **its numbering has shifted before** (points have been inserted mid-list), **it
-keeps growing** (points have been added mid-iteration four times now) and **it now has two
-points numbered 40** — so re-read it rather than trusting remembered numbers or assuming
-there is nothing left. See "Still to build" for the collision.
+**Milestone 1 is complete (23 points), and milestone 2 is done up to point 39, plus 41, 42,
+49 and 50** — with more points past that already written down and unbuilt. `PROJECT.md` is
+the source of truth, **its numbering has shifted before** (points have been inserted
+mid-list), **it keeps growing** (points have been added mid-iteration four times now) and it
+has since been **restructured into sections** — the bug list and the small UI tweaks are now
+`## 3`, `## 4` and `## 5`, and what was point 51 became 50. So re-read it rather than trusting
+remembered numbers, and quote a point's text rather than its number.
 
 The game plays end to end: Molly picks Toads on day 1, the Round Table votes from day 2,
 the Toads take someone each night, competitions put real equipment on the field and Molly
 comes back at 11:30 with the result and the prize, and a season ends when one side wins.
 The three ceremonies that change who is playing are on camera now — the choosing's circuit
-(2.36), the Toads' robed arrival (2.37) and the sealing of the envelope (2.39).
+(2.36, with a face on every frog as she passes it on the first lap since 2.50), the Toads'
+robed arrival (2.37) and the sealing of the envelope (2.39).
 
 A new day carries `status: 'pending'` and no scenes until it is generated. A day that
 stopped part-way carries a `checkpoint` and can be carried on rather than re-run.
@@ -65,6 +67,8 @@ own summaries, because they do not all print one.
 `TT_PORT` exists for one reason: `py -m http.server` serves **one** directory, so a worktree
 can only be tested on a port of its own while the main checkout is the thing on 8777.
 Running the suite against the wrong checkout is a silent way to test somebody else's code.
+`count-checks.sh` takes it too (2.50) — it had the port hardcoded, which meant quoting the
+main checkout's numbers in a worktree's record.
 
 To look at anything else without a browser window, render it headlessly and read the DOM:
 
@@ -194,7 +198,7 @@ Views are **functions returning a DOM node**, not components. `src/app.js` mount
 | `src/world/chart.js` | The two vote charts: derived from the log, drawn over the stage |
 | `src/world/ceremony.js` | The registry of stage animations: one contract, one ticker |
 | `src/world/thoughts.js` | The inner-thought cards: which beat gets one, and the card itself |
-| `src/world/choosing.js` | Day 1's choosing on camera: the shut-eye window, Molly's circuit, the touch |
+| `src/world/choosing.js` | Day 1's choosing on camera: the shut-eye window, Molly's circuit, the face as she passes, the touch |
 | `src/world/robes.js` | The Toads' robed arrival: the file-in, the hold, the unhooding |
 | `src/world/sealing.js` | The envelope written, sealed, left, and collected |
 | `src/world/locations.js` | Rooms as structures: walls, objects, and where occupants stand |
@@ -411,6 +415,13 @@ sources feed the same object, and nothing downstream knows which:
 - **2.49** — the loudest and the quietest of the whole phase, asked "how do you feel, what do
   you think?" and answered into `the-thoughts`.
 
+**The room is not what decides that something is a card** (2.50). `the-thoughts` says *who may
+read this*, and 2.50's "how do you feel, with Molly passing?" answers that the same way while
+being explicitly not a card — only a face over a frog's head. So `detail.thought.kind` says
+which sort it is and `CARD_KINDS` is the positive list of the kinds `askedCards` builds from:
+an unknown kind gets no card rather than needing to be excluded, and an entry with no `kind`
+is a reflection, which is all the room used to hold.
+
 **It is HTML over the stage, not SVG inside it** — the same decision `chart.js` made and for
 the same reason: the viewBox would make a card of prose tiny in a wide room. Only the frog is
 SVG, in a viewBox of its own taken from `FROG_REACH`, `FROG_RISE` and
@@ -481,11 +492,11 @@ phase.
 
 **A private thought is a new kind of secret, and there is a test that proves it stays one.**
 `the-thoughts` is the fifth invisible room, so its entries have an empty audience by
-construction. `tests/sim.html` stamps a canary into the `because` of every metaprompt answer
-and the `thoughts` of every reflection as they come back from the model, then searches two
-whole generated days: no prompt, no personal log, no entry a room can see, no kept scene and
-nobody's notes contain it — and the canary is asserted to have really been produced, so the
-block cannot pass vacuously.
+construction. `tests/sim.html` stamps a canary into the `because` of every metaprompt answer,
+the `thoughts` of every reflection and the `feeling` of every answer at the choosing (2.50) as
+they come back from the model, then searches two whole generated days: no prompt, no personal
+log, no entry a room can see, no kept scene and nobody's notes contain it — and the canary is
+asserted to have really been produced, so the block cannot pass vacuously.
 
 ### An act gets a bubble too (2.29)
 
@@ -680,6 +691,13 @@ emotion pop (2.21), the floor/ballot chart via `chartedKey` (2.33), every ceremo
 animation via `poppedBeatKey` (2.36-2.39), and the inner-thought card via `thoughtedKey`
 (2.41). Anything added next wants the same treatment: an animation that starts on a
 *render* replays every second while generation runs, which reads as a loop.
+
+**The sixth one does it without a key, and that is the better shape where it applies**
+(2.50). A badge on the choosing's first lap is a node built when its window opens, which is
+only "once" within one stage; the freshness question is answered from the *frame* instead —
+`animate: face.p < PASS_POP`, so a rebuild past a quarter of the window draws it settled.
+Whenever "is this arriving?" is a function of the animation's own progress, prefer that to
+another key: there is nothing to keep in sync and it is self-correcting across re-renders.
 
 The ceremony animations are the ones that also have a *position*, so they follow the
 karaoke's other half as well: `state.animT` lives in view state beside `state.word`, and a
@@ -948,7 +966,7 @@ start on the first cut scenes while generation continues.
 - **Invisible rooms** (`mollys-mind`, `editing-room`, `call-log`, `the-floor`,
   `the-thoughts`) are ordinary entries with an empty audience, filtered at the edges. Molly's
   planning, the editor's decisions, every LLM call, every round of the floor and every private
-  reflection (2.49) live there.
+  thought — a reflection (2.49) or a feeling at the choosing (2.50) — live there.
 - **A phase is a floor loop, not a fixed number of turns** — see below.
 - Prompts are Markdown in `prompts/`, filled with `{{placeholder}}`. `fill()` throws on a
   missing key — a silently empty prompt section is worse than a crash.
@@ -994,17 +1012,18 @@ can reach; see "Who acts next, and the vote, are drawn as charts" above. Anythin
 nothing starts feeding `entry.detail` into a prompt.
 
 **Cost.** Metaprompting everybody every round is expensive: 6 players at 10 actions/phase
-measured **384 calls for one day** (355 before 2.38's first-night reactions and 2.49's two
-reflections a phase; 313 before the result phase was added in 2.31; ~96 under the old step
-loop), and `estimateCalls` brackets it at 240..634. The jump is larger than the calls those
+measured **390 calls for one day** (384 before 2.50's round of feelings at the choosing; 355
+before 2.38's first-night reactions and 2.49's two reflections a phase; 313 before the result
+phase was added in 2.31; ~96 under the old step loop), and `estimateCalls` brackets it at
+246..640. The jump is larger than the calls those
 two points add on their own, and the reason is worth knowing: `fakeModel`'s urgency cycle is
 consumed by every intent call, so inserting calls anywhere **shifts the cycle** and changes
 how many rounds each phase takes. A measured count is only ever true for one tree. `estimateCalls` returns a **range** - `min` assumes every round fills the
 budget, `calls` assumes one action per round - and the generate dialog shows both before
 anything is spent. **A new phase costs a whole floor loop**, which is where nearly all of
 that 42 went; 2.49's cost is exactly two calls per phase that runs one, +18 at both ends of
-the bracket. 2.38 is the only per-*day* cost: one first-night reaction per Toad, so two or
-three calls on day 1 and none afterwards.
+the bracket. 2.38 and 2.50 are the only per-*day* costs, and both fall on day 1 alone: one
+first-night reaction per Toad, and one "how do you feel?" per living player at the choosing.
 
 ### The title-bar popups
 
@@ -1212,8 +1231,44 @@ conditions) and `src/sim/ceremonies.js` the three moments that change who is pla
   (text, detail, actor, addressee) rather than its `audience`, which of course lists
   everyone in the room.
 
+  **The first lap is a face on every frog** (2.50). Before Molly's pick is asked for, every
+  player is asked "how do you feel, with her passing behind your chair?" and the emotion they
+  answer with is drawn over their head at the moment she goes by — on the **first** circuit,
+  where nothing used to happen. Three rules, and the first is the point:
+
+  - **The round is dispatched before `agents.chooseToads()` resolves**, from
+    `askHowTheyFeel()` in `ceremonies.js`, so `player.role` is `undefined` for the whole cast
+    while those prompts are built: there is nothing to leak and nothing to infer. It is a
+    **new** call (`PASSING_SCHEMA`, `agents.passingFeeling`, purpose `passing`,
+    `prompts/player-passing.md`) and deliberately not `agents.reflection`, which fills
+    `roleBrief` from `ROLE_BRIEFS`. `tests/sim.html` asserts the ordering off the call log,
+    and asserts the reflection prompts of the same day *do* carry a role brief, so the claim
+    is about the difference between the calls.
+  - **`passAt(angle) = touchAt(angle) - 1 / WALK_LAPS`**, written as that and not derived
+    again, which makes "the first loop, not the second" true by construction. It bounds only
+    the *centre* of the badge window: whether the window's edges fit inside the lap depends on
+    the cast size (seats are `TAU/n` apart), so `FIRST_LAP` is a **gate** — no face is drawn
+    once she has started the second lap, whatever the seat's own arithmetic says. `PASS_ARC`
+    (1.2 rad, ~1.7s) is therefore free to be wider than a seat step, which is what lets a
+    badge be read; two neighbours are briefly lit together and never three, because that would
+    need twice the step even at a cast of nine.
+  - **The badge's pop is answered from the frame, not from a key.** A badge node is built once
+    when its window opens, which is only "once" within one stage — a render rebuilds the whole
+    stage and the wait ticker renders once a second. So `paintWalk` passes
+    `animate: face.p < PASS_POP`: past a quarter of its window a badge is not arriving, so a
+    rebuild draws it settled. Fifth thing on this stage to animate once per moment, and the
+    first with no view state at all.
+
+  The answers go into `the-thoughts` — the same invisible room as a reflection, because the
+  room says *who may read this* and the answer is the same. What differs is presentation, and
+  **that is a marker**: `detail.thought.kind` is `'passing'` or `'reflection'`, and
+  `thoughts.js` holds `CARD_KINDS` — the kinds a card is made **from** — so this one draws a
+  face and no card, which is what "do not show popup" asks for. Add a private thought of a new
+  kind and it gets no card until it is on that list; an entry with no `kind` at all is a
+  reflection, which is what days saved before 2.50 hold.
+
   The visible walk line is a beat like any other, so **an editor may cut it** — with no
-  editor (the default) `uncutCut` keeps it and the ceremony always plays.
+  editor (the default) `uncutCut` keeps it and the ceremony always plays, faces included.
 - **From day 2** the Round Table takes secret ballots (written to `mollys-mind`), reads
   them out in order as room speech, and removes the plurality. The departing player may
   lie about their role at the exit door; Molly's correction is final.
@@ -1335,7 +1390,8 @@ The generate dialog shows the estimated call count before the user agrees.
 
 ### Still to build
 
-Milestone 1 is finished, and so are milestone 2 points **1–39**, **41**, **42** and **49**. **`PROJECT.md` keeps
+Milestone 1 is finished, and so are milestone 2 points **1–39**, **41**, **42**, **49** and
+**50**. **`PROJECT.md` keeps
 growing** — points have been added mid-iteration four times now, and 30+ arrived while
 iteration 17 was running — so re-read it before assuming there is nothing left. A point
 covered by a documented iteration is marked `[ITERATION n]` immediately and that marker is
@@ -1384,7 +1440,28 @@ its own line and the reasoning popup is 41. It was deliberately out of scope for
   reaches over the bottom-left corner. Nothing is lost — the caption says where and when,
   and neither changes while a card is up — but they overlap.
 - **An editor can cut the line the cards hang on** (2.41), exactly as it can cut the
-  choosing's walk line. With no editor — the default — `uncutCut` keeps every visible beat.- **`TOUCH_RISE` tracks the build, not the brow.** A `bare`-browed frog is touched with
+  choosing's walk line. With no editor — the default — `uncutCut` keeps every visible beat.
+- **A passing feeling's words never reach the screen** (2.50). Only the emotion is drawn, as
+  the point asks, so the sentence a model wrote sits in the log panel under the hidden-rooms
+  switch. Asking for it is what makes the answer a feeling rather than a pick from a list of
+  twelve; showing it would be a card, which is the one thing the point rules out.
+- **The badge is the standalone emotion bubble, so it inherits both of its habits** (2.50).
+  The emotion's *name* reaches ~90 user units to its left (2.18) and can cross a neighbouring
+  frog's name tag, and the badge sits 78px above its owner's anchor — which in a seated ring
+  is roughly where the frog behind-left stands. The seat colour disambiguates and it has read
+  this way for every `emote` beat since 1.16, but at the choosing it happens six times in one
+  lap.
+- **The round of feelings is one `Promise.all`**, so nothing is on screen while six calls are
+  outstanding — the same gap as a floor round, and the first badge cannot appear until the
+  whole round is back.
+- **`PASS_ARC` is one number for every cast size** (2.50). Nine frogs get the same 1.7s window
+  as five, packed into the same lap; and the two seats beside the gap she sets off from have
+  their windows clipped by `FIRST_LAP` (about 6% at a cast of six). Sizing the arc per cast
+  would make `passAt` depend on the room's population.
+- **A day saved before 2.50 replays with an empty first lap.** `choosingFor` finds no
+  `passing` entries and `walkFrame` draws no faces, so the walk is exactly what 2.36 built.
+  Nothing in the file could say otherwise; it is tested as a case rather than left to chance.
+- **`TOUCH_RISE` tracks the build, not the brow.** A `bare`-browed frog is touched with
   about five pixels to spare where a `ridge`-browed one of the same size is touched exactly.
   Closing that means a height per brow id, for five pixels.
 - **The floor chart shares the frame with the speech bubble.** That is what 2.33 asks for

@@ -15,7 +15,7 @@ import { runDay } from '../src/sim/engine.js';
 import { estimateCalls } from '../src/sim/session.js';
 import { fakeModel, resetFakeModel } from '../src/sim/fakeModel.js';
 import { colorForSeat } from '../src/world/palette.js';
-import { livingToads } from '../src/sim/rules.js';
+import { livingToads, toadCountFor } from '../src/sim/rules.js';
 import { phasesForDay } from '../src/schedule.js';
 
 const out = [];
@@ -96,6 +96,33 @@ check('the floor of the range rises with the budget too',
   }).calls;
   check(`the first night costs one extra call per Toad (${night(1)} vs ${night(2)})`,
     night(1) - night(2) === 2);
+}
+
+// 2.50: the choosing asks every player how they feel, so it costs a whole cast
+// on top of Molly's pick — and only on day 1, because only day 1 has a
+// choosing. Counted from that phase onwards with the floor loop switched off,
+// so what is left is exactly the ceremonies and Molly's host turn.
+{
+  const evening = (players) => {
+    const season = makeSeason(players);
+    // No editor, so the only calls left are the ones the ceremonies make: an
+    // editor would add one cut per phase and bury the number being checked.
+    season.editor = { enabled: false, modelId: '' };
+    const phases = phasesForDay(1);
+    return estimateCalls({
+      season,
+      day: { number: 1, status: 'pending', scenes: [] },
+      actionsPerPhase: 0,
+      fromPhase: phases.findIndex((phase) => phase.id === 'toad-selection'),
+    }).calls;
+  };
+  // Molly's host turn, her pick, one "how do you feel?" each, and then the
+  // night: one pick per Toad plus one first-night reaction per Toad (2.38).
+  const expected = (players) => 2 + players + 2 * toadCountFor(players);
+  check(`the choosing costs one call per player (${evening(6)} for 6, ${evening(9)} for 9)`,
+    evening(6) === expected(6) && evening(9) === expected(9));
+  check('and one more player costs exactly one more call',
+    evening(7) - evening(6) === 1 + 2 * (toadCountFor(7) - toadCountFor(6)));
 }
 
 check('the metaprompt is most of the ceiling', (() => {

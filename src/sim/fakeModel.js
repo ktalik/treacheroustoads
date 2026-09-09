@@ -84,6 +84,21 @@ export async function fakeModel({ model, messages, schema }) {
     };
   }
 
+  if (schema?.name === 'player_passing') {
+    // Every one of these wears a face (2.50): the badge over a frog's head as
+    // Molly goes by is the *only* part of the answer that is ever drawn, so a
+    // stand-in that sometimes answered `null` would leave the first lap half
+    // empty and the check for it passing by luck.
+    return {
+      text: '',
+      data: {
+        feeling: `Stand-in passing thought ${n}. Footsteps behind me, and I cannot see a thing.`,
+        emotion: EMOTIONS[n % EMOTIONS.length],
+      },
+      model,
+    };
+  }
+
   if (schema?.name === 'player_action') {
     // When the competition is on, spend the first beats handling the equipment
     // so pick_up / use / put_down all get exercised by a dry run.

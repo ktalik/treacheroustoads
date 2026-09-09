@@ -164,19 +164,42 @@ Message
 37. [DONE] Before the Toads Meeting begins, make another animation of the Toads members walking into the secret chamber in robes, wearing robes in such a way we cannot know who they are. Hide names. After a few seconds of standing in front of the table, they put down the robes heads, and we see their faces, and the names of the players appear.
 38. [DONE] When it's the first day of that Toad joining the Toads team (or all Toads), then ask for every Toad reaction with additional prompt.
 39. [DONE] After the Toads Meeting, make another animation of the Toads writing their selected kill on a sheet of paper, and putting into an envelope, then sealing the envelope with a red candle, then leaving the room and envelope left on the table. Then, Molly walking in, wearing a robe, and taking the envelope.
-40. After that, make an ending screen section, with an endless staircase that Molly is walking with the sealed envelope, wearing a robe. Write some nice ending screen text, inviting for the next episode. The staircase is spiral, and is rotating, while the Molly is stationary.
+40. [ITERATION 25] After that, make an ending screen section, with an endless staircase that Molly is walking with the sealed envelope, wearing a robe. Write some nice ending screen text, inviting for the next episode. The staircase is spiral, and is rotating, while the Molly is stationary.
 41. [DONE] Introduce display of "reasoning". For now, just show a popup whenever "who acts next" ends up with everyone choosing "quiet". In such case, take half of the cast at random (pseudo-random, reproducible on plays), and show their "because" thinking as a popup, enlarged message bubble, but not a bubble coming from the player. Re-use the karaoke feature. Just a bigger popup, containing the player graphic itself inside, so that it indicates as if the player talks to themselves, inside their head. Show these one by one, and then continue the episode. On UI - add small title to the popup saying ("Showing the internal thoughts of {player name} ({model short name}).")
 42. [DONE] The same reasoning screen for the following scenarios: When a new phase is starting, and first "who acts next" is done, pick the winner as now, and show their message. But then (only after their message), show the "reasoning" popup with their "because" text. This will be interesting in many situations. Only the beginning of every phase. On UI - add small title to the popup saying ("Showing the internal thoughts of {player name} ({model short name}).")
-43. Make an animated title screen for each of the sections: Arrival by boats, Molly's intro, Morning chats, etc. For each screen, show Molly at the bottom of the screen, and prompt her to say something catchy and nonchalant about the phase starting. 
-44. Make the boat bigger on the Arrival By Boats, it does not fit the frogs visually. 
-45. Make some little padding on the bottom of the message bubble, so that the text does not overlap with the emotion indicator. 
-46. The title of the message bubble should be divided from the text. Make the title appear as a tab or label glued to the top of the bubble.
-47. Do not autoscroll the scrollbar of the horizontal timeline, on each click of a timeline element.
-48. There is a hilarious bug. After running the full day 1, I generated the day 2 breakfast and molly greeting. Molly said that nobody is removed today. Visually, yes, Lily is visible on screen. But, when Sedge took voice, he mentioned Lily is not here, and is wondering how those two can be true at the same time.
 49. [DONE] The "reasoning" popup will also be made in an additional way. During each scene, collect statistics of: how much intent (urgency) in total during the scene has every player reported (returned in intent request ("who acts next")). When the scene ends, ask the player with the highest intent, and player with the lowest intent a new prompt asking - "how do you feel? what do you think?". As usual, take one player at pseudorandom if there are ex aqueous. On UI - add small title to the popup saying ("Asked the player with the lowest/highest intent what they are thinking.")
-50. The competition starts nice with items labeled with text at the beginning. That was a good idea, but it will be much better to animate the text labels of those items instead. Show text label of each item for 3 seconds, one item after another, and then proceed to the next line in the episode.
-51. During the Round Table, first day (the choosing), before animating Molly walking around the table, ask every model "how do you feel?" but in addition to that question, mention that Molly is passing nearby. Do not show popup, only show emotion above the player, at the same time when Molly passes that player. Do it only for the first loop, not for the second.
+50. [DONE] During the Round Table, first day (the choosing), before animating Molly walking around the table, ask every model "how do you feel?" but in addition to that question, mention that Molly is passing nearby. Do not show popup, only show emotion above the player, at the same time when Molly passes that player. Do it only for the first loop, not for the second.
 
-## 3. Small UI tweaks
+## 3. Current bugs
+
+1. There is a hilarious bug. After running the full day 1, I generated the day 2 breakfast and molly greeting. Molly said that nobody is removed today. Visually, yes, Lily is visible on screen. But, when Sedge took voice, he mentioned Lily is not here, and is wondering how those two can be true at the same time.
+2. The "karaoked" text in the internal thoughts popup is not scrolling.
+3. When I pause on the "internal thoughts" popup and hit "Play", it plays from the previous line instead - fix it. Note that it is for the episodes generated before the "reasoning" popup existed. Maybe it works only for newly generated episodes? Then it is fine, and doesn't require fixing.
+4. The Toads are visible around the table, before the robe animation begins. Fix that!
+5. The robed Molly (at the end of the Toads Meeting) has to have its head visible.
+6. When currently generating and playing in parallel, and a "reasoning" popup is played in the video player, the exact same popup keeps animating poping up when generation of the next item is is still in progress - make it not popup repeatedly, which is distracting.
+7. On the day 2, Molly says good morning two times: first at breakfast, and then at "molly greeting". It's reasonable to not make "breakfast" meeting on the dat 1, but on later days, the "breakfast" is the same as "molly greeting". Just the name is different, because the players also eat the breakfast.
+
+## 4. Small UI tweaks
 
 1. When clicked "<" to collapse the sidebar "Day log", the "> Log" button appears, and it partially visible. Make it a ">" button instead (without text) and make it smaller.
+2. Make the boat bigger on the Arrival By Boats, it does not fit the frogs visually.
+3. Make some little padding on the bottom of the message bubble, so that the text does not overlap with the emotion indicator.
+4. The title of the message bubble should be divided from the text. Make the title appear as a tab or label glued to the top of the bubble.
+5. Do not autoscroll the scrollbar of the horizontal timeline, on each click of a timeline element.
+6. The competition starts nice with items labeled with text at the beginning. That was a good idea, but it will be much better to animate the text labels of those items instead. Show text label of each item for 3 seconds, one item after another, and then proceed to the next line in the episode.
+7. Add more pause after the "reasoning" popup. Also make the reasoning popup larger.
+8. In the message boxes and reasoning boxes, make the font constant width. Bold white styling of karaoke highlight is great, but makes the words jump between lines, when width is changing every highlight. Just make entire text in the message box in bold font, and keep the current colors of highlighted and non-highlighted.
+9. Label the player name and short model name under the player appearance inside the "reasoning" popup.
+10. Also make sure that the karaoke-highlighted font in the "reasoning" box is italic, as the rest of the font in the box.
+11. Bigger player name in the message box.
+
+## 5. Improving the experience
+
+1. Make an animated title screen for each of the sections: Arrival by boats, Molly's intro, Morning chats, etc. For each screen, show Molly at the bottom of the screen, and prompt her to say something catchy and nonchalant about the phase starting. 
+2. In the "what are you thinking/feeling" prompt, ask the models to reply with one very short sentence.
+3. The "head opening" in the robe graphic makes the entire picture look as a space rocket. Make it more robe-shape head opening, and draw eyeballs (with black pupils inside), so that it has a nice comic style.
+
+## 6. Improve the management
+
+1. Allow for removal of days (only if they are the last day)

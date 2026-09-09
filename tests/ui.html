@@ -1342,8 +1342,21 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
     audience: roomId === 'the-pond' ? pondCast.map((p) => p.id) : [],
     detail,
   });
+  // What everybody answered to "how do you feel, with her passing?" (2.50).
+  // In `the-thoughts`, which is invisible, and the *only* part of it that is
+  // ever drawn is the emotion — over its own owner's head, as she goes by on
+  // the first lap.
+  const feelings = ['nervous', 'suspicious', 'amused', 'sad', 'smug'];
+  const passing = pondCast.map((player, i) => ({
+    id: `f${i}`, kind: 'plan', text: `Footsteps, and I cannot see a thing (${i}).`,
+    roomId: 'the-thoughts', phaseId: 'toad-selection', time: '16:00',
+    actorId: player.id, actorName: 'P' + (i + 1), toId: null, emotion: feelings[i],
+    objectIds: [], audience: [],
+    detail: { thought: { playerId: player.id, kind: 'passing', emotion: feelings[i] } },
+  }));
   const entries = [
     room('e1', 'host', 'Everyone close your eyes, please.', { eyes: 'closed' }),
+    ...passing,
     room('e2', 'plan', 'A hand on a shoulder.', { touched: touched[0] }, 'mollys-mind'),
     room('e3', 'plan', 'A hand on a shoulder.', { touched: touched[1] }, 'mollys-mind'),
     room('e4', 'system', 'A chair goes back. Molly walks slowly around the Round Table.', { walk: 'round-table' }),
@@ -1411,10 +1424,25 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
     const seen = new Set();
     let moved = false;
     let together = 0;
+    // The first lap (2.50), watched through the same poll: which faces went up,
+    // how many at once, and — the whole of "only for the first loop" — whether
+    // any of them was still arriving after the first hand had come down.
+    const faces = new Map();
+    let facesAtOnce = 0;
+    let faceAfterHand = false;
+    let handSeen = false;
     for (let i = 0; i < 140; i += 1) {
       await sleep(50);
       for (const hand of pondHost.querySelectorAll('.iso-touch')) seen.add(hand.dataset.touch);
       together = Math.max(together, pondHost.querySelectorAll('.iso-touch').length);
+      if (pondHost.querySelector('.iso-touch')) handSeen = true;
+      const badges = [...pondHost.querySelectorAll('.iso-feelings [data-feeling]')];
+      facesAtOnce = Math.max(facesAtOnce, badges.length);
+      for (const badge of badges) {
+        if (handSeen && !faces.has(badge.dataset.feeling)) faceAfterHand = true;
+        faces.set(badge.dataset.feeling,
+          badge.querySelector('.iso-emotion')?.dataset.emotion ?? null);
+      }
       if (at() !== homeSpot) moved = true;
       if (moved && seen.size >= touched.length && at() === homeSpot) break;
     }
@@ -1427,6 +1455,20 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
       [...pondHost.querySelectorAll('.iso-frog:not(.is-host)')].every((one) => one.querySelector('.iso-frog-shut')));
     check('a hand is a wireframe, like everything else on this stage',
       [...pondHost.querySelectorAll('.iso-touch *')].every((node) => !node.textContent.trim()));
+    // 2.50, on the real stage.
+    check(`every player wore a face as she passed (${faces.size} of ${pondCast.length})`,
+      faces.size === pondCast.length
+      && pondCast.every((player, i) => faces.get(player.id) === feelings[i]));
+    check('the faces are the first lap only — none arrived after a hand did',
+      !faceAfterHand);
+    check(`and the ring does not light up at once (${facesAtOnce} together)`,
+      facesAtOnce > 0 && facesAtOnce <= 2);
+    check('nothing is left wearing a face when the walk is over',
+      pondHost.querySelectorAll('.iso-feelings [data-feeling]').length === 0);
+    // "Do not show popup" — the answers are in an invisible room, and the room
+    // is what `thoughts.js` would have made cards out of.
+    check('and no inner-thought card was played for any of them',
+      pondHost.querySelectorAll('.thought-layer').length === 0);
   }
   setPref('karaokeSpeed', wasSpeed);
 

@@ -784,7 +784,13 @@ async function* closeFloor({ day, log, agents, phase, rooms, alive, abortIfNeede
       time: phase.time,
       emotion: normalizeEmotion(answer.emotion),
       text: answer.thoughts,
-      detail: { thought: { playerId: player.id, band: band.band, total: band.total } },
+      // `kind` names which sort of private thought this is (2.50). It is not
+      // the room that decides whether something becomes a card — the room says
+      // only that no player may read it — so the marker says so instead, and
+      // `thoughts.js` makes cards from the kinds it knows.
+      detail: {
+        thought: { playerId: player.id, kind: 'reflection', band: band.band, total: band.total },
+      },
     });
     yield* drainEntries();
   }

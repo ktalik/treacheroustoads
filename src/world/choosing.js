@@ -5,6 +5,12 @@
 // of each frog she has decided will be a Toad. `ceremonies.js` already writes
 // all of that down; this module is the only thing that turns it into pictures.
 //
+// The **first** lap was a lap of nothing happening, and 2.50 fills it: every
+// player was asked how they feel with Molly passing behind their chair, and the
+// face they answered with is drawn over their head at the moment she goes by.
+// So the two laps are the same circuit read twice — `passAt` is `touchAt` minus
+// one lap — and a frog can be in both lists, half a walk apart.
+//
 // Three rules hold it together, and the first two are the same ones `chart.js`
 // is built on:
 //
@@ -28,10 +34,10 @@
 //     around the Round Table" — names nobody, which is what makes it safe to
 //     hang the animation on.
 
-import { isInvisible } from '../sim/logs.js';
+import { isInvisible, THOUGHTS_ROOM } from '../sim/logs.js';
 import { getLocation } from './locations.js';
 import { moveOccupant } from './stage.js';
-import { touchHand } from './iso.js';
+import { touchHand, emotionBubble } from './iso.js';
 import { HOST_COLOR } from './palette.js';
 
 const TAU = Math.PI * 2;
@@ -76,6 +82,59 @@ export const TOUCH_ARC = 0.9;
 /** …the same thing as a share of the whole walk, which is what `t` is in. */
 export const TOUCH_SPAN = TOUCH_ARC / (WALK_LAPS * TAU);
 
+/**
+ * The arc a face is drawn across as she goes by on the **first** lap (2.50).
+ *
+ * Its own number rather than `TOUCH_SPAN`, because a badge and a hand are not
+ * the same job: a hand is seen, a face is *read* — the emotion's name is
+ * written beside it (2.18) — so it wants longer. 1.2 radians is about 1.7s of a
+ * nine-second lap.
+ *
+ * It is wider than a seat step, which two things make safe. Two neighbours are
+ * briefly lit together and no more: three would need `PASS_ARC` past twice the
+ * step, which is 1.396 radians even for a cast of nine — a whole ring lighting
+ * up reads as a scoreboard rather than as a face at a moment, and this stays
+ * under it. And the seats either side of the gap she sets off from would
+ * otherwise have their windows run before the walk starts and past the end of
+ * the lap; `FIRST_LAP` clips them instead of the arc being shrunk to fit the
+ * largest legal cast, which would have cost every cast about 700ms of reading.
+ */
+export const PASS_ARC = 1.2;
+
+/** …as a share of the whole walk, exactly as `TOUCH_SPAN` is. */
+export const PASS_SPAN = PASS_ARC / (WALK_LAPS * TAU);
+
+/**
+ * Where the first lap ends, in `t` — and the hard edge of "only for the first
+ * loop, not for the second".
+ *
+ * A gate rather than an arithmetic guarantee, deliberately. Whether a centred
+ * window fits inside the lap depends on the cast size (the seats are `TAU/n`
+ * apart), so proving it by choosing `PASS_ARC` would mean sizing the badge for
+ * the largest cast anybody might ever configure. A face is clipped at the lap
+ * instead, which is true for every cast and reads as her having gone past.
+ */
+export const FIRST_LAP = 1 / WALK_LAPS;
+
+/**
+ * How far into its own window a badge may still be *arriving* (2.50).
+ *
+ * The emotion pop is a CSS entry animation, and the standing rule is that it
+ * plays once per beat and not once per render (2.21). A badge is a node created
+ * when its window opens, so within one stage it pops exactly once — but a
+ * render rebuilds the whole stage, and the wait ticker renders once a second
+ * while generating, which would recreate a badge already up and spring it
+ * again.
+ *
+ * The fix here is not a `freshBeat` flag threaded through `paint`: it is that
+ * "is this badge arriving?" is answerable from the frame itself. Past a quarter
+ * of its window it is not, so a rebuild draws it settled and the pop is
+ * self-correcting across re-renders, with no view state at all. A quarter of a
+ * 1.7s window is about 430ms, comfortably longer than the 320ms the animation
+ * takes.
+ */
+export const PASS_POP = 0.25;
+
 const clamp01 = (value) => Math.min(1, Math.max(0, Number(value) || 0));
 
 /**
@@ -93,9 +152,14 @@ const clamp01 = (value) => Math.min(1, Math.max(0, Number(value) || 0));
  * was touched is complete before the visible walk line is appended. Looking
  * back can therefore never be early, where looking ahead could.
  *
+ * The faces (2.50) are gathered the same way and for the same reason: the whole
+ * round of "how do you feel?" is answered and written down before the visible
+ * walk line exists, so looking backwards always finds all of it.
+ *
  * @param {Array}  entries the day log so far, in order, invisible rooms included
  * @param {string} entryId the beat on screen
- * @returns {?{key: string, eyesClosed: boolean, walking: boolean, touched: string[]}}
+ * @returns {?{key: string, eyesClosed: boolean, walking: boolean, touched: string[],
+ *   feelings: Object<string, string>}}
  */
 export function choosingFor(entries, entryId) {
   const list = entries ?? [];
@@ -108,13 +172,24 @@ export function choosingFor(entries, entryId) {
   let opened = false;
   let start = -1;
   const touched = [];
+  let feelings = {};
   for (let at = 0; at <= index; at += 1) {
-    const detail = list[at].detail;
-    if (detail?.eyes === 'closed') { start = at; opened = false; touched.length = 0; }
+    const entry = list[at];
+    const detail = entry.detail;
+    if (detail?.eyes === 'closed') { start = at; opened = false; touched.length = 0; feelings = {}; }
     // The line that opens them is outside the window: they are open as she says
     // it, which is the point of saying it.
     if (detail?.eyes === 'open') opened = true;
-    if (start >= 0 && !opened && detail?.touched) touched.push(detail.touched);
+    if (start < 0 || opened) continue;
+    if (detail?.touched) touched.push(detail.touched);
+    // One face per player, from the invisible room the round was written into
+    // (2.50). The *words* of the answer stay where they are: only the emotion
+    // is ever drawn, and only over its own owner's head.
+    const thought = detail?.thought;
+    if (entry.roomId === THOUGHTS_ROOM && thought?.kind === 'passing' && thought.playerId) {
+      const emotion = thought.emotion ?? entry.emotion ?? null;
+      if (emotion) feelings[thought.playerId] = emotion;
+    }
   }
   if (start < 0 || opened) return null;
 
@@ -126,6 +201,7 @@ export function choosingFor(entries, entryId) {
     eyesClosed: true,
     walking: Boolean(target.detail?.walk),
     touched,
+    feelings,
   };
 }
 
@@ -167,6 +243,18 @@ export function touchAt(angle) {
 }
 
 /**
+ * When on the walk she merely *passes* a frog sitting at `angle` (2.50).
+ *
+ * "Only for the first loop, not for the second" — and the first lap is the
+ * second lap minus one lap, so this is written as exactly that rather than as a
+ * fresh derivation from `WALK_START`. Two things follow by construction and
+ * cannot drift apart: every pass is one whole lap before its own touch, and
+ * every pass is in the front half of the walk while every touch is in the back
+ * half. `tests/index.html` asserts both as arithmetic.
+ */
+export const passAt = (angle) => touchAt(angle) - 1 / WALK_LAPS;
+
+/**
  * The hand's own frame, from its progress through `TOUCH_SPAN`.
  *
  * It comes down, presses, and lifts away — the shape of the emotion pop, spread
@@ -200,9 +288,10 @@ export function touchPose(p) {
  * with no browser and no clock involved.
  *
  * @param {number} t 0..1 through the walk
- * @param {{circle: object, seats: Array<{id, x, y}>, touched: string[]}} scene
+ * @param {{circle: object, seats: Array<{id, x, y}>, touched: string[],
+ *   feelings: Object<string, string>}} scene
  */
-export function walkFrame(t, { circle, seats = [], touched = [] }) {
+export function walkFrame(t, { circle, seats = [], touched = [], feelings = {} }) {
   // The pose is clamped and the touches are not, and that difference is the
   // point (2.36 follow-up). A seat near the end of the second lap is touched
   // at `when` close to 1, and half its arc falls *past* the lap — clamping
@@ -213,13 +302,27 @@ export function walkFrame(t, { circle, seats = [], touched = [] }) {
   const raw = Math.max(0, Number(t) || 0);
   const chosen = new Set(touched);
   const touches = [];
+  // The faces she goes past on the first lap (2.50). A separate list from the
+  // touches and not a field on them, because these two say opposite things: a
+  // hand marks the two or three she chose and a face is worn by everybody. One
+  // seat can be in both lists, half a walk apart.
+  const faces = [];
   for (const seat of seats) {
+    const angle = seatAngle(seat.x, seat.y, circle);
+    const emotion = feelings?.[seat.id];
+    // …and never once she has started the second lap, whatever the arithmetic
+    // of this seat's own window says: that lap belongs to the hands.
+    if (emotion && raw < FIRST_LAP) {
+      const passing = passAt(angle);
+      const q = (raw - (passing - PASS_SPAN / 2)) / PASS_SPAN;
+      if (q > 0 && q < 1) faces.push({ ...seat, emotion, when: passing, p: q });
+    }
     if (!chosen.has(seat.id)) continue;
-    const when = touchAt(seatAngle(seat.x, seat.y, circle));
+    const when = touchAt(angle);
     const p = (raw - (when - TOUCH_SPAN / 2)) / TOUCH_SPAN;
     if (p > 0 && p < 1) touches.push({ ...seat, when, p, pose: touchPose(p) });
   }
-  return { pose: walkPose(at, circle), touches };
+  return { pose: walkPose(at, circle), touches, faces };
 }
 
 /**
@@ -257,12 +360,43 @@ export function walkEnd({ circle, seats = [], touched = [] }) {
 export function paintWalk(svg, frame, { handColor = HOST_COLOR } = {}) {
   moveOccupant(svg, 'molly', frame.pose.x, frame.pose.y);
 
-  let layer = svg.querySelector('.iso-touches');
-  if (!layer) {
-    layer = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-    layer.setAttribute('class', 'iso-touches');
-    svg.append(layer);
+  const layerFor = (className) => {
+    let found = svg.querySelector(`.${className}`);
+    if (!found) {
+      found = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      found.setAttribute('class', className);
+      svg.append(found);
+    }
+    return found;
+  };
+
+  // The faces (2.50), managed exactly like the hands below: a badge is built
+  // once, when its window opens, and taken away when it closes. Building it
+  // once is also what makes the CSS pop right — `emotionBubble` animates on
+  // entry, and a node rebuilt every frame would spring thirty times a second.
+  // A *render* does rebuild it, though, so whether it is still arriving comes
+  // from the frame rather than from the node's newness (see `PASS_POP`).
+  const feelings = layerFor('iso-feelings');
+  const lit = new Set();
+  for (const face of frame.faces ?? []) {
+    lit.add(face.id);
+    if (feelings.querySelector(`[data-feeling="${face.id}"]`)) continue;
+    // Their own seat colour, unlike the hand: this is *their* face, and the
+    // colour is the one thing on this stage that says whose it is.
+    const node = emotionBubble(face.x, face.y, {
+      emotion: face.emotion,
+      color: face.color,
+      animate: face.p < PASS_POP,
+    });
+    if (!node) continue;
+    node.dataset.feeling = face.id;
+    feelings.append(node);
   }
+  for (const node of [...feelings.children]) {
+    if (!lit.has(node.dataset.feeling)) node.remove();
+  }
+
+  const layer = layerFor('iso-touches');
 
   const live = new Set();
   for (const touch of frame.touches) {
