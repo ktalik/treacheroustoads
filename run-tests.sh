@@ -5,9 +5,25 @@ CHROME="/c/Program Files (x86)/Google/Chrome/Application/chrome.exe"
 PAGES="${*:-index sim ui game estimate storage}"
 STATUS=0
 
+# Sweep before we start, not just after we finish. The `rm -rf` below only runs
+# when this script reaches it — a Ctrl-C, or an agent being killed mid-run,
+# skips it and leaves both the profile *and* about eight live chrome.exe holding
+# it open. That is how 108 orphans once took the disk down to 224MB. Sweeping on
+# the way in is the only step that survives however the last run died.
+sh "$(dirname "$0")/clean-chrome.sh" >/dev/null 2>&1
+
+# And clean up on the way out however we leave — including Ctrl-C, which is the
+# way a slow run actually ends. EXIT alone does not fire for a signal in every
+# shell, so the signals are named too. Nothing can be done about SIGKILL; that
+# is what the sweep above is for.
+cleanup() { rm -rf "$TMP_PROFILES" 2>/dev/null; }
+TMP_PROFILES=""
+trap 'cleanup' EXIT INT TERM HUP
+
 for page in $PAGES; do
   err="/tmp/tt-$page.err"
   profile="/tmp/tt-profile-$$-$page"
+  TMP_PROFILES="$TMP_PROFILES $profile"
   out=$("$CHROME" --headless=new --disable-gpu --user-data-dir="$profile" \
     --enable-logging=stderr --log-level=0 --virtual-time-budget=40000 \
     --dump-dom "http://127.0.0.1:8777/tests/$page.html?v=$$$page" 2>"$err")
