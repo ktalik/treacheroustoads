@@ -142,6 +142,23 @@ check('the floor of the range rises with the budget too',
     evening(7) - evening(6) === 1 + 2 * (toadCountFor(7) - toadCountFor(6)));
 }
 
+// 3.7: the morning before the chats is one meeting now, so it is charged once.
+// With the floor loop switched off what is left of it is exactly Molly's
+// competition plan and her one host turn — it used to be three, because
+// breakfast bought a second host turn for the same good morning.
+{
+  const cast = makeSeason(6);
+  cast.editor = { enabled: false, modelId: '' };
+  const day2 = { number: 2, status: 'pending', scenes: [] };
+  const from = (id) => estimateCalls({
+    season: cast, day: day2, actionsPerPhase: 0,
+    fromPhase: phasesForDay(2).findIndex((phase) => phase.id === id),
+  }).calls;
+  const morning = from(phasesForDay(2)[0].id) - from('morning-chats');
+  check(`the morning costs one plan and one greeting, not two greetings (${morning})`,
+    morning === 2);
+}
+
 check('the metaprompt is most of the ceiling', (() => {
   const wide = estimateCalls({ season: s, day: d, actionsPerPhase: 10 });
   return wide.calls > wide.min * 2;

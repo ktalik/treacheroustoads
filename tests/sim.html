@@ -234,9 +234,18 @@ check('call log keeps prompt and response', log.entries.filter((e) => e.roomId =
         }, { once: true });
       });
     }
-    const answer = schemaName === 'host_turn'
-      ? { speech: 'Good morning.', emotion: null }
-      : { speech: 'x', emotion: null };
+    // Day 2 now opens on the merged morning meeting (3.7), and Molly plans the
+    // competition in it — so the stub has to answer that schema as well or the
+    // day fails three retries deep before a round is ever outstanding. It is a
+    // fixture, not a fact about the plan.
+    const answers = {
+      host_turn: { speech: 'Good morning.', emotion: null },
+      competition_plan: {
+        title: 'The Long Haul', plan: 'They pull.', hint: 'Bring rope.',
+        equipment: [{ kind: 'rope', name: 'the long red rope' }], hide_shield: false,
+      },
+    };
+    const answer = answers[schemaName] ?? { speech: 'x', emotion: null };
     return Promise.resolve(new Response(JSON.stringify({
       choices: [{ message: { content: JSON.stringify(answer) } }],
     }), { status: 200, headers: { 'Content-Type': 'application/json' } }));

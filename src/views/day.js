@@ -913,13 +913,54 @@ export function dayView({ params }) {
     }
     state.scenes = [...state.session.scenes];
     state.entries = [...state.session.log.entries];
-    state.cursor = Math.max(0, Math.min(state.cursor, state.scenes.length - 1));
-    state.beat = 0;
+    if (from) {
+      // **After a rewind the playhead lands on the last surviving line** (3.8).
+      //
+      // It used to land at `state.beat = 0` of whatever shot the clamp below
+      // picked, which is wrong twice over. With no editor a shot is a whole
+      // room's worth of talk, so the top of it is dozens of lines back from the
+      // line the user pointed at; and when the trim left the last shot in the
+      // phase *before* — a line inside a ceremony, or above the phase's first
+      // action — the player visibly jumped a phase back, which is the report.
+      //
+      // The last line the episode still holds is exactly where generation
+      // carries on, so the new lines arrive directly under the playhead; and in
+      // 2.12's exact case it *is* the line that was picked. Found from the
+      // trimmed episode rather than computed, because the trim is the truth
+      // about what survived.
+      const landing = lastLinePosition();
+      state.cursor = landing.cursor;
+      state.beat = landing.beat;
+      // A deliberate move, like `goToScene` and `stepLine`, so the log panel
+      // re-centres on it instead of holding the offset it had (2.13/2.15).
+      followLog = true;
+    } else {
+      // The plain path is unchanged: a whole-day run starts at the beginning,
+      // and a resume keeps the shot it was on.
+      state.cursor = Math.max(0, Math.min(state.cursor, state.scenes.length - 1));
+      state.beat = 0;
+    }
     state.word = 0;
     state.thought = null;
     state.generating = true;
     render();
     await runMode(mode);
+  }
+
+  /**
+   * Where the last line of the episode sits, as `{cursor, beat}` (3.8).
+   *
+   * `trimScenes` drops shots the rewind emptied, so this is normally the last
+   * beat of the last shot; the loop is there because an empty shot must not
+   * park the playhead on a beat that is not there. An episode with nothing in
+   * it answers `{0, 0}`, which is where an empty day already sits.
+   */
+  function lastLinePosition() {
+    for (let cursor = state.scenes.length - 1; cursor >= 0; cursor -= 1) {
+      const beats = state.scenes[cursor]?.beats ?? [];
+      if (beats.length) return { cursor, beat: beats.length - 1 };
+    }
+    return { cursor: 0, beat: 0 };
   }
 
   async function runMode(mode) {

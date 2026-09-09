@@ -146,7 +146,26 @@ The game (a Mafia/Traitors variant) is what the code simulates, so the domain vo
 
 ### The day as the core structure
 
-A **season** contains **days**; one **episode** covers one full day. The day schedule in `PROJECT.md` is a fixed sequence of phases (Breakfast → Molly greeting → Morning chats → Competition → **The result** → Afternoon → Round Table → Evening → Toads Meeting → **The Envelope**), and it is the backbone of both the simulation and the playback timeline. It lives in `src/schedule.js` as data — `phasesForDay(n)` is the single source of truth, used by both the player and (eventually) generation. Add phase behaviour there, not inline in a view.
+A **season** contains **days**; one **episode** covers one full day. The day schedule in `PROJECT.md` is a fixed sequence of phases (**Breakfast** → Morning chats → Competition → **The result** → Afternoon → Round Table → Evening → Toads Meeting → **The Envelope**), and it is the backbone of both the simulation and the playback timeline. It lives in `src/schedule.js` as data — `phasesForDay(n)` is the single source of truth, used by both the player and (eventually) generation. Add phase behaviour there, not inline in a view.
+
+**Breakfast and Molly's greeting are one phase, and its id is `molly-greeting`**
+(3.7). `PROJECT.md`'s own schedule section still lists them as two, at 08:00 and
+09:00, and Konrad's bug report overrides it: "on later days, the 'breakfast' **is**
+the same as 'molly greeting'. Just the name is different, because the players also
+eat the breakfast." So there is one morning meeting, at **08:00**, titled
+**Breakfast** — and Molly says good morning once. (`PROJECT.md` §3.7 and its
+schedule section disagree with each other; the bug is the later word, and
+reconciling the two is Konrad's to do.)
+
+The id/title divergence is deliberate and is the one thing to hold on to here.
+`phase.id === 'molly-greeting'` is what the *engine* means by this phase — where
+Molly plans the competition out of earshot, where `hostTaskFor` folds the tease
+into her turn, where `estimateCalls` charges that plan — and all three keep
+working untouched. The title is what a viewer reads. Keeping the greeting's id
+was also the gentler thing for days already on disk: a checkpoint saying
+`breakfast` no longer resolves and falls back to `phaseIndex` **0**, which is the
+merged phase, and one saying `molly-greeting` resolves by id to the same place.
+Both land somewhere sensible, which is not true the other way round.
 
 **Day 1 selects standard phases by id, never by index** (2.31). It used to slice
 `STANDARD_PHASES` — `slice(2, 5)` and `[6]` — which is a trap that springs in total
@@ -158,7 +177,8 @@ anywhere. `standard(...ids)` throws on an id the list does not have, and
 
 **Molly does not attend every phase.** `host: false` on a phase keeps her off the stage and
 out of the room's audience. She attends exactly the phases she has a `HOST_TASKS` entry
-for — breakfast, the greeting, the competition, **the result** and the Round Table; the
+for — breakfast (which *is* the greeting, 3.7), the competition, **the result** and the
+Round Table; the
 arrival by boats, the morning chats, the **afternoon**, the evening, the Toads Meeting and
 the **ending screen** happen without her. The ending is the odd one: she is the only figure
 on it, but she is drawn by the animation as a `robe()` node rather than seated as an
@@ -169,6 +189,10 @@ prompt and standing on the stage. That put her in boat one (2.6), and then in th
 for a whole phase (2.28) — where, having no host task and not being in `livingPlayers`, she
 never spoke and never acted, which is exactly what hid it. **A phase with no `HOST_TASKS`
 entry needs `host: false`**; the schedule test asserts the whole guest list, not one flag.
+**And the other direction, since 3.7: a `HOST_TASKS` entry needs a phase.** Merging
+breakfast into the greeting left `HOST_TASKS.breakfast` pointing at nothing, which is dead
+text that reads as live and that the next phase to take that id would silently inherit; it
+was deleted, and `tests/index.html` now asserts both directions of the correspondence.
 
 **The result (11:30am)** is its own phase (2.31), on the grounds, between the competition
 and the walk back to the castle. Molly judges the competition privately and then announces
@@ -194,7 +218,9 @@ shot, which is what the animation hangs on. `estimateCalls` mirrors that with
 **The night is applied before the day is staged** (3.1). `overnightPhaseId(dayNumber)` in
 `engine.js` is the phase that opens the envelope: `phasesForDay(n)[0].id`, and `null` on day
 1, which has no breakfast and no night behind it. Read off the schedule, never hardcoded to
-`'breakfast'` — 2.31 inserted a phase mid-schedule and broke day 1 in silence.
+`'breakfast'` — 2.31 inserted a phase mid-schedule and broke day 1 in silence, and 3.7 then
+deleted the id `'breakfast'` altogether. A literal would have been wrong twice over; this
+needed no change at all.
 
 Two orderings inside that phase are the whole of the bug it fixes, and both must hold:
 
@@ -212,15 +238,20 @@ Two orderings inside that phase are the whole of the bug it fixes, and both must
 Removing at the greeting instead ran the entire breakfast with the taken player alive:
 metaprompted every round, on the stage, and greeted by Molly at a table she was about to
 announce was one chair short. `estimateCalls` decrements `alive` at the same phase, or day 2
-is charged a breakfast for somebody who is not at it.
+is charged a breakfast for somebody who is not at it. (Since 3.7 there is only the one
+morning phase, so the two can no longer drift apart — but both still read the phase off
+`overnightPhaseId`, which is what makes that true rather than lucky.)
 
 **Molly is told what was in the envelope, never asked to remember.** `hostTaskFor` folds the
 outcome into her task the same way it folds in the competition result, and for the same
 reason: the announcement must be the thing the log already says happened. Her standing task
 used to read "reveal who was removed last night *if anyone was*", which is a question, and
-she answered it wrong in a room that had just been told otherwise. `HOST_TASKS.breakfast`
-stays neutral — a standing "open last night's envelope" is the same question one phase
-earlier, and a lie on a day that has no envelope.
+she answered it wrong in a room that had just been told otherwise. **The standing task stays
+neutral about the night** — a standing "open last night's envelope" is the same question
+again, and a lie on a day that has no envelope. That rule outlived the phase it was written
+for: 3.7 merged breakfast into the greeting, and the merged `HOST_TASKS['molly-greeting']`
+inherited the neutrality rather than the greeting's old "the envelope was opened at
+breakfast and the room already knows", which the merge made false.
 
 Day 1 is special: arrival by boats of five (chat opportunity), no breakfast, Molly's introduction, and Toads selected that evening.
 
@@ -1210,13 +1241,17 @@ can reach; see "Who acts next, and the vote, are drawn as charts" above. Anythin
 nothing starts feeding `entry.detail` into a prompt.
 
 **Cost.** Metaprompting everybody every round is expensive: 6 players at 10 actions/phase
-measured **391 calls for one day** (390 before 2.40's ending screen; 384 before 2.50's round
+measured **391 calls for day 1** (390 before 2.40's ending screen; 384 before 2.50's round
 of feelings at the choosing; 355
 before 2.38's first-night reactions and 2.49's two reflections a phase; 313 before the result
 phase was added in 2.31; ~96 under the old step loop), and `estimateCalls` brackets it at
-247..641. **A new phase does not have to cost a floor loop**, and 2.40's does not: the ending
+247..641. **Day 2 is now much cheaper than day 1**, and that is 3.7: merging breakfast into
+the greeting takes a whole floor loop off every day after the first, measured at **359 →
+316** with an editor and **349 → 307** without, with the bracket going 225..543 → **201..479**.
+Day 1 has never had a breakfast and did not move a single call. **A new phase does not have
+to cost a floor loop**, and 2.40's does not: the ending
 screen seats nobody, so its whole cost is the one editor cut — a season with no editor (the
-default) pays nothing for it, and measures 381 against an estimate of 237..631. The jump when
+default) pays nothing for it, and measures 381 on day 1 against an estimate of 237..631. The jump when
 a phase *does* run a loop is larger than the calls its own points add, and the reason is
 worth knowing: `fakeModel`'s urgency cycle is
 consumed by every intent call, so inserting calls anywhere **shifts the cycle** and changes
@@ -1295,6 +1330,23 @@ given entry id. Four things this rests on:
   checkpoint with `nextId <= target + 1`, so generation carries on from the line *after*
   the one the user pointed at. When no snapshot sits exactly there — the line is mid-action
   — it lands on the boundary before and the dialog says so.
+- **After a rewind the playhead lands on the last surviving line** (3.8), which is
+  `lastLinePosition()` in `day.js` and is the one thing `startGeneration` does differently
+  when it is handed a `from`. It used to end *every* run — a rewind included — with
+  `state.beat = 0` and the cursor clamped to `scenes.length - 1`, so the playhead went to
+  the **top** of whatever shot the trim left; with no editor that is a whole room's worth of
+  talk, and where the trim left the last shot in the phase before it read as the player
+  jumping back a phase, which is exactly how it was reported. The rule is one sentence: the
+  last line the episode still holds is where generation carries on, so the new lines arrive
+  directly under the playhead. `followLog` is set, because this is a deliberate move like
+  `goToScene` and `stepLine`. **The plain-generate and resume paths are untouched** and
+  still start where they started.
+
+  **This is not the same thing as the rewind landing earlier than the picked line**, and the
+  two are easy to conflate. That is the bullet above — 2.12's limitation, announced by the
+  dialog — and it is unchanged: a snapshot only lands between rounds, so a line mid-round
+  still rewinds to the boundary before it. What 3.8 fixes is where the playhead goes
+  *afterwards*, which was wrong in the exact case too.
 - **A resumed session must not re-announce the day it was handed.** `session.seen` is
   seeded from `log.entries`, the same way the engine seeds `emitted`. `flushUnseen()` — the
   safety net that gets a failed call's own explanation onto the screen — forwards every
@@ -1390,6 +1442,12 @@ of them. And because a schema description is a request rather than a guarantee,
 mid-phrase, so what survives still reads as something a host would say. Day 1's
 introduction additionally opens the season — what is at stake, and why they should want to
 play.
+
+Since 3.7 that morning is **one** meeting rather than two, and the task was merged rather
+than concatenated: she comes to a table that is already eating, says good morning, asks how
+they are, opens the envelope (folded in as a fact, above) and ends on the tease. The old
+pair had her greet the room at breakfast and greet it again an hour later, which is the bug
+Konrad reported.
 
 She says *whether* the Shield
 is hidden; the engine picks *which* prop from the day number, so a re-run comes out the
@@ -1605,7 +1663,7 @@ Milestone 1 is finished, and so are milestone 2 points **1–42**, **49** and
 **50**. **`PROJECT.md` keeps
 
 Milestone 1 is finished, and so are milestone 2 points **1–39**, **41**, **42**, **49** and
-**50**, plus `## 3` (Current bugs) point **1**. **`PROJECT.md` keeps
+**50**, plus `## 3` (Current bugs) points **1**, **7** and **8**. **`PROJECT.md` keeps
 growing** — points have been added mid-iteration four times now, and 30+ arrived while
 iteration 17 was running — so re-read it before assuming there is nothing left. A point
 covered by a documented iteration is marked `[ITERATION n]` immediately and that marker is
@@ -1690,12 +1748,15 @@ covered by a documented iteration is marked `[ITERATION n]` immediately and that
 - **A day saved before 2.50 replays with an empty first lap.** `choosingFor` finds no
   `passing` entries and `walkFrame` draws no faces, so the walk is exactly what 2.36 built.
   Nothing in the file could say otherwise; it is tested as a case rather than left to chance.
-- **Breakfast and the greeting are still two phases** (3.1 left this alone; `PROJECT.md`
-  section 3 point **7** is the follow-up). Molly says good morning twice on day 2, and
-  Konrad's reading is that on days after the first they are the same meeting under two
-  names. Merging them changes the day's structure, every phase count, every checkpoint index
-  and the whole call estimate, so it is his decision and its own iteration. What it inherits
-  from 3.1 is a breakfast that already opens the envelope.
+- **`PROJECT.md`'s own schedule section still lists breakfast and the greeting as two
+  phases** (3.7). Its "Game plan" numbers them 1 and 2, at 08:00 and 09:00; section 3 point 7
+  says they are the same meeting, and the code follows the bug report because it is the later
+  word. Reconciling the two is Konrad's, not something to do quietly on his behalf.
+- **A day already on disk keeps the day it was generated with** (3.7). A day 2 made before
+  this has both meetings in it and two good mornings, because that is what its log says
+  happened; a mid-phase checkpoint saying `breakfast` no longer resolves by id and comes
+  back by index instead — which happens to land on the merged phase, but by arithmetic
+  rather than by name. Regenerating the day is the only real fix, exactly as after 3.1.
 - **The stage still over-draws anybody who leaves a *room* mid-shot** (3.1). A shot's cast
   is a union of audiences, so a frog who walks from the hall to the nook halfway through the
   morning chats is drawn in the hall for the whole shot as well as in the nook. The
@@ -1719,7 +1780,9 @@ covered by a documented iteration is marked `[ITERATION n]` immediately and that
 - **A line mid-action still rewinds to the boundary before it.** 2.12 keeps the selected
   line when a snapshot sits exactly after it; otherwise the nearest restart point is
   earlier and the few beats above are remade too. The dialog says so, but a finer grain
-  would need a checkpoint per *entry* rather than per action.
+  would need a checkpoint per *entry* rather than per action. 3.8 does **not** change this
+  — it moves the playhead onto whatever the rewind kept, which in that case is a line or two
+  above the one picked. The two look the same from the sofa and are different things.
 - **A paused long speech shows only its first two lines.** The karaoke makes the whole line
   readable *while playing*; stopped on a line longer than the window, the rest is in the
   log panel rather than on the stage. Growing the bubble when paused would change the

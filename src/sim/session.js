@@ -66,9 +66,9 @@ export function estimateCalls({ season, day, actionsPerPhase = DEFAULT_ACTIONS_P
     // The Pond Shield, in which case they stay and cost a call in every phase
     // that follows. Missing that made the estimate come in under.
     //
-    // It happens in the day's first phase (3.1), not at the greeting an hour
-    // later; counted at the greeting it charged a whole breakfast for somebody
-    // who is not at the table.
+    // It happens in the day's first phase (3.1), which since 3.7 is the one
+    // morning meeting there is: breakfast and the greeting were the same good
+    // morning said twice, so they are one phase now and this is charged once.
     if (phase.id === overnightPhaseId(day.number) && day.overnight?.targetId) {
       const target = season.players.find((player) => player.id === day.overnight.targetId);
       if (!target?.pondShield) alive -= 1;
