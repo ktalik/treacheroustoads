@@ -1532,15 +1532,25 @@ export function dayView({ params }) {
     // Started once per beat, off the same `freshBeat` test as the pop — and
     // repainted (never restarted) on every other render, so the wait ticker
     // cannot send it back to frame one once a second.
-    const staged = active && active.ceremony.animates(active.data)
+    //
+    // A ceremony can also own a beat it does not animate, and then say where to
+    // hold the frame: `stillT` (section 3 point 4). The Toads Meeting's phase
+    // header is the one that needed it — frame zero of the arrival is an empty
+    // chamber, and without it the header's shot drew the Toads seated and named
+    // one beat before the door opened. No ticker, so it is painted once per
+    // render like any other still part of the stage.
+    const animating = Boolean(active) && active.ceremony.animates(active.data);
+    const stillT = !animating && active ? active.ceremony.stillT?.(active.data) ?? null : null;
+    const staged = active && (animating || stillT !== null)
       ? active.ceremony.scene(built, active.data)
       : null;
-    if (staged) {
+    if (staged && animating) {
       if (freshBeat) startAnim(active.ceremony, staged);
       else { animCeremony = active.ceremony; animScene = staged; }
       active.ceremony.paint(svg, active.ceremony.frame(state.animT, staged));
     } else {
       stopAnim();
+      if (staged) active.ceremony.paint(svg, active.ceremony.frame(stillT, staged));
     }
 
     // An inner-thought card, when the playhead is on one (2.41, 2.42, 2.49).

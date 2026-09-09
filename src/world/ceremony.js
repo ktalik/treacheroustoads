@@ -34,6 +34,14 @@
 //                 the only impure member. It moves nodes on an already-rendered
 //                 stage; it must never re-render, because a render restarts the
 //                 karaoke, the emotion pop and the chart along with it.
+//   stillT(data)  **optional.** For a beat inside the ceremony that `animates`
+//                 says no to: the `t` its frame should be *painted* at, held
+//                 still, or null for "paint nothing". Without it such a beat
+//                 gets `sceneOptions` and no paint at all, which is right for
+//                 the choosing (a shut-eye beat is an ordinary scene with shut
+//                 eyes) and wrong for the robes, where the phase header has to
+//                 show a chamber nobody has walked into yet (section 3 point 4).
+//                 The view calls it with `?.`, like `overlay`.
 //   overlay(data, opts)
 //                 **optional.** An HTML layer over the frame, for an animation
 //                 whose point is words rather than movement — the ending card
@@ -90,7 +98,11 @@ export const CHOOSING = {
 export const ROBES = {
   id: 'robes',
   for: robesFor,
-  animates: () => true,
+  animates: (data) => Boolean(data.animating),
+  // The phase header, one beat before the door opens: frame zero, held. Nobody
+  // has crossed the floor yet, so it is an empty chamber — which is the point,
+  // since the alternative was the Toads sitting there named (section 3 point 4).
+  stillT: (data) => (data.animating ? null : 0),
   sceneOptions: () => ({}),
   scene: robesScene,
   end: robesEnd,

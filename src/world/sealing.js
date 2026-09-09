@@ -255,12 +255,17 @@ export function paintSealing(svg, frame) {
     if (!node) {
       // The same robe every Toad wore — the point has her arrive in one, and a
       // robe of her own colour would say which figure she is before she is in
-      // the room.
-      node = robe(frame.host.x, frame.host.y);
+      // the room. **With her head in it** (`PROJECT.md` section 3 point 5): she
+      // is the host, not a fourth anonymous figure, and a faceless cowl taking
+      // the envelope read as one more stranger. `host: true` is the only way to
+      // put a head in a robe and it can never be given a seat.
+      node = robe(frame.host.x, frame.host.y, { host: true });
       node.dataset.robe = 'molly';
     }
     node.place(frame.host.x, frame.host.y);
-    node.pose({ hood: 0, opacity: frame.host.opacity });
+    // Hood back, which is what makes the head visible: the cowl is drawn over
+    // her face and only a collapsed one clears it.
+    node.pose({ hood: 1, opacity: frame.host.opacity });
     slotByDepth(svg, node, depth(frame.host.x, frame.host.y, 0.55));
   } else {
     svg.querySelector('.iso-robe[data-robe="molly"]')?.remove();

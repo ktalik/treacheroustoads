@@ -2024,6 +2024,11 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
     audience: toads.map((p) => p.id), detail, ...extra,
   });
   const nightEntries = [
+    // The phase header, and it is in the shot with the arrival — same room, so
+    // `uncutCut` groups them into one. That is the whole of section 3 point 4:
+    // `stageCast` unions a shot's audiences, so the Toads are in this beat's
+    // cast whatever the marker says, and only the marker keeps them off it.
+    chamber('n0', 'system', '19:00 — The Toads Meeting, The Secret Chamber', { robes: 'before' }),
     chamber('n1', 'system', 'The chamber door swings in. Hooded figures cross the stone.', { robes: 'arrival' }),
     chamber('n2', 'say', 'So that is what the hand on my shoulder was.', null,
       { actorId: toads[0].id, actorName: 'T1', emotion: 'nervous' }),
@@ -2033,7 +2038,7 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
   const nightIds = nightEntries.map((one) => one.id);
   saveDayProgress(night.id, 1, {
     status: 'generated',
-    log: { entries: nightEntries, notes: {}, occupancy: {}, items: {}, nextId: 4, step: 1 },
+    log: { entries: nightEntries, notes: {}, occupancy: {}, items: {}, nextId: 5, step: 1 },
     scenes: [{
       id: 'toads-meeting-r1', phaseId: 'toads-meeting', roomId: 'secret-chamber',
       camera: 'wide', focusIds: [], caption: 'The chamber', uncut: true, logIds: nightIds,
@@ -2056,6 +2061,29 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
   };
 
   const wasNightSpeed = getPref('karaokeSpeed', 1);
+
+  // --- section 3 point 4, the header before the arrival ------------------
+  //
+  // The check that would have caught it. The reported bug was "the Toads are
+  // visible around the table, before the robe animation begins": this beat is
+  // the frame in front of the reveal, and the reveal is worth nothing if the
+  // frame before it has already shown three named frogs sitting down.
+  await toNight('n0');
+  {
+    const seated = [...nightHost.querySelectorAll('.iso-frog[data-occupant]')];
+    const lit = seated.filter((one) => Number(one.getAttribute('opacity') ?? 1) > 0);
+    const named = [...nightHost.querySelectorAll('.iso-label[data-occupant]')]
+      .map((one) => one.textContent).filter(Boolean);
+    check('the chamber is empty on the phase header, one beat before the door opens',
+      seated.length === toads.length && lit.length === 0);
+    check('…and no Toad’s name is in the markup on it either', named.length === 0);
+    // The header still does its own job (1.15): it names the room as a
+    // structure, which is why this is not fixed by skipping the header the way
+    // the ending phase does.
+    check('the header still documents the room it is the header for',
+      nightHost.querySelectorAll('.iso-wall').length > 0
+      && /Secret Chamber/.test(nightHost.querySelector('.stage-caption')?.textContent ?? ''));
+  }
 
   // --- 2.37, the arrival ------------------------------------------------
   await toNight('n1');
@@ -2155,8 +2183,15 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
       return hers.getAttribute('stroke') === (theirs?.getAttribute('stroke')
         ?? hers.getAttribute('stroke'));
     })());
+    // **`[data-occupant]`, not `.iso-frog.is-host`**: since section 3 point 5
+    // her robe has a head in it, which is a host frog `robe()` owns. Only
+    // `renderScene` stamps `data-occupant`, and only on what it seats, so that
+    // is what "attends this phase" actually means.
     check('she is a robe rather than a frog: she does not attend this phase',
-      nightHost.querySelectorAll('.iso-frog.is-host').length === 0);
+      nightHost.querySelectorAll('.iso-frog.is-host[data-occupant]').length === 0);
+    check('but her head is in the hood: the host is not a fourth stranger', Boolean(
+      hers?.querySelector('.iso-robe-head .iso-frog.is-host'),
+    ));
     check('the wax is red, and it is not a player’s colour', (() => {
       const wax = nightHost.querySelector('.iso-envelope .iso-prop-wax');
       const fill = wax?.getAttribute('fill') ?? '';
@@ -2216,14 +2251,30 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
       && stairHost.querySelectorAll('.iso-grid').length === 0
       && stairHost.querySelectorAll('.iso-floor').length === 0
       && stairHost.querySelectorAll('.iso-wall').length === 0
-      // Nobody stands on it — not even Molly, who is a robe this module owns.
-      && stairHost.querySelectorAll('.iso-frog').length === 0;
+      // Nobody *stands* on it — not even Molly, who is a robe this module owns.
+      // Since section 3 point 5 that robe has her head in it, so the test is
+      // `data-occupant`, which only `renderScene` stamps and only on what it
+      // seats; a bare `.iso-frog` count would now be one.
+      && stairHost.querySelectorAll('.iso-frog[data-occupant]').length === 0;
   })());
   check('Molly is on it in a robe, with the sealed envelope in her hand', (() => {
     const hers = stairHost.querySelector('.iso-stair .iso-robe[data-robe="molly"]');
     const env = stairHost.querySelector('.iso-stair .iso-envelope');
     const wax = env?.querySelector('.iso-prop-wax');
     return Boolean(hers) && Boolean(env) && Number(wax?.getAttribute('r')) > 4;
+  })());
+  // The staircase decision (section 3 point 5): the bug names the Toads Meeting,
+  // but this screen draws her from the same primitive twenty seconds later, and
+  // a head there with a cowl here would read as a fault. So it is the same
+  // figure — and the check is here rather than in `index.html` because it is
+  // about what the *ending screen* draws, not about the primitive.
+  check('her head is out on the stair too, so she is the same figure she just was', (() => {
+    const hers = stairHost.querySelector('.iso-stair .iso-robe[data-robe="molly"]');
+    const head = hers?.querySelector('.iso-robe-head .iso-frog.is-host');
+    // Hood back, or the cowl's own opaque fill is over the face it contains.
+    const cowl = hers?.querySelector('.iso-robe-cowl')?.getAttribute('transform') ?? '';
+    const collapse = Number((cowl.match(/scale\(1, ([\d.]+)\)/) ?? [0, 1])[1]);
+    return Boolean(head) && collapse < 0.2;
   })());
   check('the closing card is on screen, and it is HTML over the frame', (() => {
     const card = stairHost.querySelector('.ending-layer');

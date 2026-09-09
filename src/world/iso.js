@@ -3,7 +3,7 @@
 
 import { normalizeEmotion } from '../emotions.js';
 import { appearanceForSeat, HOST_APPEARANCE, HOST_BROW, HOST_EYES } from './appearance.js';
-import { ROBE_COLOR } from './palette.js';
+import { HOST_COLOR, ROBE_COLOR } from './palette.js';
 
 export const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -1417,6 +1417,31 @@ export const ROBE_TOP = -58;
 export const ROBE_HOOD_COLLAPSE = 0.92;
 
 /**
+ * Where the head in a host's robe is drawn, relative to the robe's own anchor
+ * (`PROJECT.md` section 3 point 5).
+ *
+ * `frog()` draws from the feet up, so a frog placed at the robe's anchor stands
+ * inside the cloth and only what rises past it is seen. That is the whole trick
+ * — no clipping, no second drawing of a head, and her `HOST_BROW` and
+ * `HOST_EYES` are the ones every other scene draws. Two numbers tune it and
+ * both came out of a screenshot at 1536×760:
+ *
+ * - **The lift clears the *bunched cowl*, not the cloth.** At the bare anchor
+ *   the collapsed cowl — which is opaque and drawn over her — lies across her
+ *   grin, and what is left is eyes and brows over a collar. That is precisely
+ *   the frame `SHED_FROM` exists to avoid at the Toads' reveal ("we see their
+ *   faces" wants the mouth), and here the robe never fades, so nothing would
+ *   ever finish the job. At 13 the whole face is above the bunch.
+ * - **The scale is under 1.** Her own 1.62 puts the widest part of her body
+ *   level with the shoulder seam, so her outline crosses the cloth's edge and
+ *   the figure reads as a barrel with a face on it rather than as a head coming
+ *   out of a hood. At 0.86 nothing crosses the seam and what clears the cloth
+ *   is a head.
+ */
+export const ROBE_HEAD_LIFT = 13;
+export const ROBE_HEAD_SCALE = 0.86;
+
+/**
  * A hooded figure (2.37), and the one drawing in this file that is deliberately
  * a function of **nothing**.
  *
@@ -1432,11 +1457,22 @@ export const ROBE_HOOD_COLLAPSE = 0.92;
  * carries `data-seat`. `tests/index.html` renders a chamber of them twice with
  * the cast permuted and asserts every `.iso-robe` is byte-identical.
  *
+ * **`host: true` is the one exception, and it is Molly's alone** (`PROJECT.md`
+ * section 3 point 5). It draws a frog in the opening, so the figure collecting
+ * the envelope has a face instead of being a fourth stranger in the room. It
+ * takes no seat and no appearance either — it is a flag, and the frog it draws
+ * is always `HOST_APPEARANCE` in `HOST_COLOR`, hard-wired here rather than
+ * passed in. That is what keeps the two halves of this primitive from pulling
+ * against each other: **a robe with a head in it can never be handed a seat**,
+ * so no amount of calling it differently can make a Toad identifiable. The head
+ * sits *behind* the cloth and *behind* the cowl, so with the hood up it is
+ * covered by the cowl's own opaque fill and only a hood posed back shows it.
+ *
  * @returns {SVGElement} with `.place(x, y)` in tile coordinates and
  *   `.pose({hood, opacity})`, where `hood` is 0 for up over the head and 1 for
  *   fallen back on the shoulders.
  */
-export function robe(x, y, { color = ROBE_COLOR } = {}) {
+export function robe(x, y, { color = ROBE_COLOR, host = false } = {}) {
   const cowl = s(
     'g',
     { class: 'iso-robe-cowl' },
@@ -1492,10 +1528,24 @@ export function robe(x, y, { color = ROBE_COLOR } = {}) {
       d: 'M -12,-6 L -14,2 M 12,-6 L 14,2 M -25,0 Q 0,7 25,0',
     }),
   );
+  // The head in the opening — Molly's, and only ever Molly's. It is the **first**
+  // child, so the cloth is drawn over her body and the cowl over her face: with
+  // the hood up she is a faceless cowl exactly as before, and only a hood posed
+  // back shows her. No seat and no appearance reach this; see the note above.
+  const head = host
+    ? s(
+      'g',
+      {
+        class: 'iso-robe-head',
+        transform: `translate(0, ${-ROBE_HEAD_LIFT}) scale(${ROBE_HEAD_SCALE})`,
+      },
+      frog(0, 0, { host: true, color: HOST_COLOR }),
+    )
+    : null;
   // Two groups for the same reason the emotion pop needs two: whatever writes a
   // transform owns that element's transform completely, so the group that is
   // *placed* can never be the group that is *posed*.
-  const node = s('g', { class: 'iso-robe', stroke: color, fill: 'none' }, body, cowl);
+  const node = s('g', { class: 'iso-robe', stroke: color, fill: 'none' }, head, body, cowl);
   const voidNode = cowl.querySelector('.iso-robe-void');
   // `z` so a robed figure can stand on something that is not the floor — the
   // endless stair (2.40) is 45 treads over one footprint. Optional, so the
