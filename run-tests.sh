@@ -8,6 +8,12 @@ PAGES="${*:-index sim ui game estimate storage}"
 # — `py -m http.server` binds one directory, and running the suite against the
 # wrong checkout is a silent way to test somebody else's code.
 PORT="${TT_PORT:-8777}"
+# Virtual time, not wall time: Chrome fast-forwards timers while the page is
+# idle, so a bigger budget costs nothing for a page that finishes early. It was
+# 40s, and ui.html now plays a beat and a card against a call that is genuinely
+# in flight (`setFakePace`), which is another ~15s of *played* time. A page cut
+# off by the budget dumps no <title> at all and reports "NO TITLE", which is
+# what to look for if this ever needs raising again.
 STATUS=0
 
 # Sweep before we start, not just after we finish. The `rm -rf` below only runs
@@ -30,7 +36,7 @@ for page in $PAGES; do
   profile="/tmp/tt-profile-$$-$page"
   TMP_PROFILES="$TMP_PROFILES $profile"
   out=$("$CHROME" --headless=new --disable-gpu --user-data-dir="$profile" \
-    --enable-logging=stderr --log-level=0 --virtual-time-budget=40000 \
+    --enable-logging=stderr --log-level=0 --virtual-time-budget="${TT_BUDGET:-90000}" \
     --dump-dom "http://127.0.0.1:$PORT/tests/$page.html?v=$$$page" 2>"$err")
   # Each of these is about 150MB, and a fresh one per page per run once filled
   # the disk — writes started failing with ENOSPC mid-session. A cold profile
