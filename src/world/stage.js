@@ -206,7 +206,15 @@ export function renderScene(scene) {
   // field into a word cloud.
   const itemLabels = (items ?? [])
     .filter((entry) => entry.focus && !entry.holderId)
-    .map((entry) => iso.itemLabel(entry.x, entry.y, entry.name));
+    .map((entry) => {
+      const node = iso.itemLabel(entry.x, entry.y, entry.name);
+      // The field names itself one prop at a time (4.6), and `paintField` shows
+      // and hides these nodes on an already-rendered stage rather than
+      // re-rendering. So a label has to be addressable, exactly as a frog is
+      // addressable to `moveOccupant` through `data-occupant` (2.36).
+      node.dataset.item = entry.id;
+      return node;
+    });
 
   const roomLabels = rooms.map((room) => {
     const { sx, sy } = iso.project(room.x, room.y);
