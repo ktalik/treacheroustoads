@@ -26,7 +26,8 @@ import { project, depth, emotionFace, emotionBubble, speechBubble, speechWordCou
   FROG_REACH, FROG_RISE, TILE_HALF_W, BUBBLE_HEADER_H, BUBBLE_PAD_Y,
   CLOSED_EYES, touchHand, touchReach, TOUCH_RISE, TOUCH_HAND_H,
   floor as isoFloor, robe, ROBE_HEM_HALF, ROBE_HEM_Y, ROBE_SHOULDER_HALF, ROBE_COLLAR_Y, ROBE_COLLAR_HALF,
-  ROBE_TOP, ROBE_HOOD_COLLAPSE, sheet, envelope, candle, WAX_RED } from '../src/world/iso.js';
+  ROBE_TOP, ROBE_HOOD_COLLAPSE, ROBE_HEAD_LIFT, ROBE_HEAD_SCALE,
+  sheet, envelope, candle, WAX_RED } from '../src/world/iso.js';
 import { choosingFor, walkCircle, walkPose, walkFrame, walkEnd, seatAngle, touchAt, touchPose,
   paintWalk, passAt, WALK_LAPS, WALK_START, WALK_MS, TOUCH_SPAN, TOUCH_ARC,
   PASS_ARC, PASS_SPAN, PASS_POP, FIRST_LAP } from '../src/world/choosing.js';
@@ -35,7 +36,7 @@ import { robesFor, robesScene, robesFrame, robesEnd, paintRobes, hoodBack, fileI
 import { sealingFor, sealingScene, sealingFrame, sealingEnd, paintSealing, SEALING_MS,
   WRITE_UNTIL, FOLD_UNTIL, SEAL_UNTIL, LEAVE_UNTIL, ALONE_UNTIL, ARRIVE_UNTIL }
   from '../src/world/sealing.js';
-import { CEREMONIES, ceremonyFor, ceremonyMs } from '../src/world/ceremony.js';
+import { CEREMONIES, ROBES, ceremonyFor, ceremonyMs } from '../src/world/ceremony.js';
 import { endingFor, stairScene, stairFrame, stairEnd, paintEnding, endingCard, stepPhase,
   stairDepth, Z_DEPTH, STAIR_STEPS, STAIR_RISE, STAIR_R1, STAIR_REACH, STAIR_FADE,
   STAIR_TURNS, STAIR_MS } from '../src/world/staircase.js';
@@ -955,6 +956,56 @@ check('a robe takes no seat, so every hooded figure is the same figure', (() => 
     && robe(3, 3, { seat: 4, build: 1.06 }).outerHTML === plain
     && !robe(3, 3).dataset.seat;
 })());
+// The other direction of the same guarantee (section 3 point 5). Bug 5 wants
+// Molly *identifiable* under a robe while bug 4 wants the Toads *not*, so the
+// one thing that must hold is that the option which shows a head cannot be
+// aimed at a player: it is a flag, it draws `HOST_APPEARANCE` and nothing else,
+// and there is no seat to give it.
+check('a robe with a head in it is the host’s, and takes no seat either', (() => {
+  const bare = robe(3, 3).outerHTML;
+  const hers = robe(3, 3, { host: true });
+  const head = hers.querySelector('.iso-robe-head .iso-frog');
+  return Boolean(head)
+    // Hers is the host's frog, not a seat's: `is-host`, and no `data-seat`.
+    && head.classList.contains('is-host') && !head.dataset.seat
+    && head.getAttribute('stroke') === HOST_COLOR
+    // A plain robe has no head at all, and asking for one by seat does nothing:
+    // `host` is the only door and it is a boolean.
+    && !robe(3, 3).querySelector('.iso-robe-head')
+    && robe(3, 3, { seat: 4, host: false }).outerHTML === bare
+    // Two of hers are the same figure, so the head is a function of nothing too.
+    && robe(3, 3, { host: true }).outerHTML === robe(3, 3, { host: true }).outerHTML;
+})());
+check('…and it is her own face: HOST_BROW, HOST_EYES, at her own build', (() => {
+  // Drawn by `frog()` rather than by a second copy of a head, which is what
+  // makes this true by construction rather than by maintenance: the brow and
+  // the eyes in the hood are the ones every other scene draws her with.
+  const inHood = robe(0, 0, { host: true }).querySelector('.iso-robe-head .iso-frog').innerHTML;
+  const onFloor = frog(0, 0, { host: true, color: HOST_COLOR }).innerHTML;
+  return inHood === onFloor
+    && HOST_APPEARANCE.brow === HOST_BROW && HOST_APPEARANCE.eyes === HOST_EYES
+    // …and neither trait is in any catalogue a seat can be dealt from, which is
+    // the 2.34 property this leans on and does not weaken.
+    && !BROW_TYPES.includes(HOST_BROW) && !EYE_TYPES.includes(HOST_EYES);
+})());
+check('the head clears the bunched cowl, so the whole face is out', (() => {
+  // The floor, and it is the same one `SHED_FROM` answers at the Toads' reveal:
+  // eyes and brows over a collar is not a face. Her robe never fades, so if the
+  // collapsed cowl lies across her grin nothing ever finishes the job.
+  //
+  // The cowl collapses by scaling about `ROBE_COLLAR_Y`, so with the hood all
+  // the way back its highest point is:
+  const bunchTop = ROBE_COLLAR_Y + (ROBE_TOP - ROBE_COLLAR_Y) * (1 - ROBE_HOOD_COLLAPSE) - 3;
+  // The lowest point of the grin, drawn at her own scale, shifted by the lift.
+  const grinBottom = -11 * frogScale({ host: true }) * ROBE_HEAD_SCALE - ROBE_HEAD_LIFT;
+  return grinBottom < bunchTop
+    // …and the head still fits under the headroom that sets every scene's zoom,
+    // so putting a face in a hood rezoomed nothing.
+    && ROBE_HEAD_LIFT + FROG_RISE * frogScale({ host: true }) * ROBE_HEAD_SCALE < BUBBLE_HEADROOM
+    // …and it is drawn smaller than she is on the floor, or her widest part sits
+    // level with the shoulder seam and crosses it.
+    && ROBE_HEAD_SCALE < 1;
+})());
 check('a chamber of hooded figures is byte-identical however the seats fall', (() => {
   // The *drawing*, which is what a viewer can see: the shapes and the stroke.
   // `data-robe` is the wearer's id and the transform is where they are
@@ -1038,20 +1089,58 @@ check('the frog comes in as the hood goes back, not after it', (() => {
     && at(UNHOOD_UNTIL).body === 1;
 })());
 
-check('robesFor answers on the arrival beat and on no other', (() => {
+check('robesFor answers on the arrival beat and on the header before it', (() => {
+  // Section 3 point 4: the phase header is the beat the Toads used to be seated
+  // and named on, one line before the door opened. It answers hooded, and it is
+  // the marker on its *own* entry that says so — never a look forward for the
+  // arrival, which while a day generates does not exist yet.
   const entries = [
-    { id: 'a1', roomId: 'secret-chamber', text: 'before' },
+    { id: 'a0', roomId: 'secret-chamber', text: '19:00 — The Toads Meeting', detail: { robes: 'before' } },
+    { id: 'a1', roomId: 'secret-chamber', text: 'unmarked' },
     { id: 'a2', roomId: 'secret-chamber', text: 'the door', detail: { robes: 'arrival' } },
     { id: 'a3', roomId: 'secret-chamber', text: 'after' },
     { id: 'a4', roomId: 'mollys-mind', text: 'hidden', detail: { robes: 'arrival' } },
   ];
-  return !robesFor(entries, 'a1')
+  return robesFor(entries, 'a0')?.hooded === true
+    // Hooded on both, and animating on the arrival alone: the header is a still
+    // frame, or the file-in would play twice.
+    && robesFor(entries, 'a0').animating === false
     && robesFor(entries, 'a2')?.hooded === true
+    && robesFor(entries, 'a2').animating === true
+    // An unmarked line in the same room is not in the window either way. A day
+    // saved before the marker existed therefore replays exactly as it did.
+    && !robesFor(entries, 'a1')
     && !robesFor(entries, 'a3')
     // A line from an invisible room is never on camera in the first place.
     && robesFor(entries, 'a4') === null
     && robesFor(entries, 'nope') === null
-    && robesFor(entries, 'a2').key !== robesFor([{ ...entries[1], id: 'a9' }], 'a9').key;
+    && robesFor(entries, 'a2').key !== robesFor([{ ...entries[2], id: 'a9' }], 'a9').key;
+})());
+check('the header is a still frame, and that frame is an empty chamber', (() => {
+  // What the registry does with the two answers, and why the header needed one:
+  // `ROBES.stillT` is frame zero, where nobody has crossed the floor — so the
+  // frogs are at opacity 0 and their names are out of the DOM before the door
+  // has even opened.
+  const entries = [
+    { id: 'h1', roomId: 'secret-chamber', text: 'header', detail: { robes: 'before' } },
+    { id: 'h2', roomId: 'secret-chamber', text: 'door', detail: { robes: 'arrival' } },
+  ];
+  const header = ceremonyFor(entries, 'h1');
+  const arrival = ceremonyFor(entries, 'h2');
+  const built = chamber(3);
+  const node = renderScene(built);
+  const scene = ROBES.scene(built, header.data);
+  paintRobes(node, ROBES.frame(ROBES.stillT(header.data), scene));
+  const frogs = [...node.querySelectorAll('.iso-frog[data-occupant]')];
+  const names = [...node.querySelectorAll('.iso-label[data-occupant]')]
+    .map((one) => one.textContent).filter(Boolean);
+  return header.ceremony.id === 'robes' && header.ceremony.animates(header.data) === false
+    && ROBES.stillT(header.data) === 0
+    // …and the arrival itself has no still frame to hold: it runs.
+    && arrival.ceremony.animates(arrival.data) === true
+    && ROBES.stillT(arrival.data) === null
+    && frogs.length === 3 && frogs.every((one) => Number(one.getAttribute('opacity')) === 0)
+    && names.length === 0;
 })());
 check('they file in rather than arriving as a rank', (() => {
   const windows = [0, 1, 2].map((i) => fileInWindow(i, 3));
@@ -1232,9 +1321,16 @@ check('paintSealing brings its own props and its own robed Molly', (() => {
   const hers = node.querySelector('.iso-robe[data-robe="molly"]');
   // She is not an occupant of this room — `toads-meeting` is `host: false` —
   // so there is no host frog for her to be, and she brings a robe instead.
-  const noHostFrog = node.querySelectorAll('.iso-frog.is-host').length === 0;
+  // **`[data-occupant]`, not `.iso-frog.is-host`**: since section 3 point 5 her
+  // robe has her head in it, which is a host frog `robe()` owns rather than one
+  // `placeOccupants` seated. `renderScene` stamps `data-occupant` on every frog
+  // it seats and on nothing else, so that attribute is the honest test of
+  // "attends this phase".
+  const noHostFrog = node.querySelectorAll('.iso-frog.is-host[data-occupant]').length === 0;
+  // …and the head she does have is inside her own robe, and is hers.
+  const headInHood = Boolean(hers?.querySelector('.iso-robe-head .iso-frog.is-host'));
   paintSealing(node, sealingFrame(0.05, scene));
-  return writing && Boolean(hers) && noHostFrog
+  return writing && Boolean(hers) && noHostFrog && headInHood
     && node.querySelector('.iso-robe[data-robe="molly"]') === null
     // The sheet is gone once it is in the envelope.
     && (paintSealing(node, sealingFrame(FOLD_UNTIL, scene)),
@@ -1301,15 +1397,29 @@ check('and if two ever did claim one, the first on the registry wins', (() => {
   return CEREMONIES.filter((one) => one.for(entries, 'z2')).length === 2
     && ceremonyFor(entries, 'z2').ceremony.id === CEREMONIES[0].id;
 })());
-check('only the choosing answers across a window it is not animating', (() => {
-  const entries = [
+check('two answer across a window they are not animating, and differ in how', (() => {
+  // The choosing was the first (2.36) and the robes are the second (section 3
+  // point 4), and the difference between them is exactly what `stillT` is for:
+  // a shut-eye beat is an ordinary scene with shut eyes, so `sceneOptions`
+  // carries it and there is nothing to paint. The Toads Meeting's header is not
+  // an ordinary scene — it is frame zero of the arrival — so it paints and
+  // brings no scene options at all.
+  const shut = [
     { id: 'y1', roomId: 'the-pond', text: 'shut', detail: { eyes: 'closed' } },
     { id: 'y2', roomId: 'the-pond', text: 'quiet' },
   ];
-  const found = ceremonyFor(entries, 'y2');
+  const found = ceremonyFor(shut, 'y2');
+  const header = ceremonyFor([{ id: 'y3', roomId: 'secret-chamber', text: 'h', detail: { robes: 'before' } }], 'y3');
   return found.ceremony.id === 'choosing'
     && found.ceremony.animates(found.data) === false
-    && found.ceremony.sceneOptions(found.data).eyesClosed === true;
+    && found.ceremony.sceneOptions(found.data).eyesClosed === true
+    && found.ceremony.stillT === undefined
+    && header.ceremony.id === 'robes'
+    && header.ceremony.animates(header.data) === false
+    && header.ceremony.stillT(header.data) === 0
+    // …and every entry that has a `stillT` returns null for a beat it *is*
+    // animating, or a frame would be painted twice from two different clocks.
+    && CEREMONIES.filter((one) => one.stillT).length === 1;
 })());
 check('a ceremony beat is held for its own length, plus a tail', (() => {
   const choosing = CEREMONIES[0];

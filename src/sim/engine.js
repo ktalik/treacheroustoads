@@ -279,6 +279,19 @@ export async function* runDay({
           location: rooms[0].locationId,
           walls: wallsOf(rooms[0].locationId).map((structure) => structure.name),
           objects: rooms[0].objects.map((object) => `${object.name} (${object.kind})`),
+          // The chamber is empty until the door swings in (`PROJECT.md` section
+          // 3 point 4). This header's audience is the whole room and `stageCast`
+          // unions a shot's audiences, so without a marker the Toads are drawn
+          // seated, unhooded and **named**, one beat before the arrival that is
+          // supposed to introduce them — the reveal spoiled by the frame in
+          // front of it. It brackets the arrival the way `detail.eyes` brackets
+          // the choosing, and it goes on *this* entry rather than being worked
+          // out by looking for the arrival, which does not exist yet while a
+          // day is generating (2.36's rule: look backwards only).
+          //
+          // It names nobody and gives no count, exactly like the arrival's own
+          // marker, and `detail` reaches no prompt, no beat and no personal log.
+          ...(phase.id === 'toads-meeting' ? { robes: 'before' } : {}),
         },
       });
       yield* drainEntries();

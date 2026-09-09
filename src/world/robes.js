@@ -91,20 +91,36 @@ export function hoodBack(progress) {
 /**
  * What the robed arrival is doing at the beat `entryId`, or null.
  *
- * The window is exactly one beat wide — the line that *is* the arrival — so
- * unlike the choosing it needs no closing flag. A line from an invisible room
- * is never on camera in the first place.
+ * Two beats answer, and the difference between them is the whole of
+ * `PROJECT.md` section 3 point 4:
+ *
+ *   - `'arrival'` — the line that *is* the arrival. Hooded, and **animating**:
+ *     the door opens, they cross, they stand, the hoods go back.
+ *   - `'before'` — the phase header, one beat earlier. Hooded, and **not**
+ *     animating: a still frame at `t = 0`, which is an empty chamber. Without
+ *     it the header's shot drew the Toads seated, unhooded and named before the
+ *     door had opened, because `stageCast` unions a shot's audiences and the
+ *     header's audience is the whole room. The registry's `for` / `animates`
+ *     split is exactly this distinction, and `CHOOSING` is the older example:
+ *     it answers across its whole eyes-shut window but walks on one line of it.
+ *
+ * The window is bounded by markers the engine wrote on each entry, never by
+ * counting beats and never by looking forward for the arrival — while a day is
+ * generating the player is handed the header before the arrival exists, so a
+ * lookahead would simply fail to fire on the run that matters. A line from an
+ * invisible room is never on camera in the first place.
  *
  * @param {Array}  entries the day log so far, in order
  * @param {string} entryId the beat on screen
- * @returns {?{key: string, hooded: boolean}}
+ * @returns {?{key: string, hooded: boolean, animating: boolean}}
  */
 export function robesFor(entries, entryId) {
   const list = entries ?? [];
   const target = list.find((entry) => entry.id === entryId);
   if (!target || isInvisible(target.roomId)) return null;
-  if (target.detail?.robes !== 'arrival') return null;
-  return { key: `robes:${target.id}`, hooded: true };
+  const marker = target.detail?.robes;
+  if (marker !== 'arrival' && marker !== 'before') return null;
+  return { key: `robes:${target.id}`, hooded: true, animating: marker === 'arrival' };
 }
 
 /**

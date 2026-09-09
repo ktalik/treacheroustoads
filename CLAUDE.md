@@ -19,7 +19,9 @@ The three ceremonies that change who is playing are on camera now — the choosi
 (2.36, with a face on every frog as she passes it on the first lap since 2.50), the Toads'
 robed arrival (2.37) and the sealing of the envelope (2.39) — and the day closes on an
 ending screen: an endless spiral stair turning under a stationary robed Molly, with the
-sealed envelope in her hand and a card inviting the next episode (2.40).
+sealed envelope in her hand and a card inviting the next episode (2.40). She wears that robe
+with her **hood back and her own head in it** in both of the last two (section 3 bug 5),
+which is the one thing a robe in this castle is allowed to show.
 
 A new day carries `status: 'pending'` and no scenes until it is generated. A day that
 stopped part-way carries a `checkpoint` and can be carried on rather than re-run.
@@ -812,6 +814,14 @@ this file is an adapter and a list.
 - **`animates` is separate from `for`** because `choosingFor` answers across its whole
   eyes-shut window but only *walks* on one line of it. Without it the registry cannot say
   "inside the ceremony, but not the animation".
+- **`stillT` is what such a beat does instead** (section 3 bug 4), and it is the second
+  optional member. It returns the `t` to paint the frame at and hold, or null for "paint
+  nothing" — and null is the right answer for the choosing, where a shut-eye beat is an
+  ordinary scene that `sceneOptions` has already told about the eyes. The Toads Meeting's
+  phase header is the case that needed a number: frame **zero** of the arrival is an empty
+  chamber, which is what the room actually looks like a beat before the door opens. Only
+  `ROBES` has one, `tests/index.html` asserts that, and a ceremony must return null for a
+  beat it *is* animating or the frame would be painted from two clocks.
 - **`sceneOptions` is how scene state reaches `buildScene`** — `eyesClosed` for the
   choosing. The alternative was `day.js` testing the ceremony's `id`, which is the
   hand-wiring the registry exists to remove.
@@ -931,6 +941,34 @@ than "we cannot know who they are".
 **Two opacities per figure, not one.** `robe` fades at the reveal; `body` is the frog, and it
 is 0 until the figure sets off and 0 again for as long as it is hooded. One number for both
 put three *bare* Toads stacked in the doorway for the first fifth of the shot.
+
+**A robe with a head in it is Molly's, and only ever Molly's** (section 3 bug 5). `robe()`
+grew one option, `host: true`, which draws a frog in the opening so that the figure
+collecting the envelope — and the one on the ending stair — has a face instead of being a
+fourth stranger in a room of three. It is the exact opposite of what 2.37 asks for
+everywhere else, so the two are kept from pulling against each other structurally rather
+than by care:
+
+- **The option is a flag, not an appearance.** `host: true` takes no seat, no build and no
+  colour: the frog it draws is always `HOST_APPEARANCE` in `HOST_COLOR`, hard-wired inside
+  `robe()`. There is no argument to smuggle a seat through, so no way of calling it can make
+  a Toad identifiable, and 2.37's byte-identity-across-permuted-seats check for hooded
+  figures is untouched and still green.
+- **The head is drawn *first*, behind the cloth and behind the cowl.** So a hood posed up is
+  the faceless cowl it always was — the cowl's fill is opaque — and only `pose({hood: 1})`
+  shows her. Composition, not a second code path.
+- **Only what rises past the cloth is seen**, which is why there is no clipping and no
+  second drawing of a head: `frog()` draws from the feet up, and `ROBE_HEAD_LIFT` /
+  `ROBE_HEAD_SCALE` place it. Both are floors from a screenshot. The **lift clears the
+  bunched cowl, not the cloth** — the collapsed cowl is opaque and lies across her grin, and
+  eyes and brows over a collar is exactly the frame `SHED_FROM` exists to avoid, except that
+  her robe never fades so nothing would ever finish the job. The **scale is under 1** because
+  at her own 1.62 her widest part sits level with the shoulder seam and her outline crosses
+  it, which reads as a barrel with a face on it.
+- **She is not an occupant, so `.iso-frog` is no longer the test for "attends this phase".**
+  `renderScene` stamps `data-occupant` on what it *seats* and on nothing else, so that
+  attribute is the honest predicate; three checks that counted bare `.iso-frog` nodes had to
+  be narrowed. Any new check about who is in a room wants `[data-occupant]`.
 
 ### LLM access
 
@@ -1123,6 +1161,18 @@ start on the first cut scenes while generation continues.
   every line of day 2 the stage draws only players the simulation still counts as playing —
   the one exception being a player in that very line's own audience, which is the Round
   Table's loser standing at the exit door.
+
+  **The beat this bites on is almost always the phase header**, and it has now cost two
+  bugs (3.1, then section 3 bug 4). A header is appended before anything else in the phase
+  and its audience is the whole room, so it single-handedly sets the shot's cast: 3.1's
+  taken player was back in the breakfast shot however early the removal line came
+  afterwards, and the Toads Meeting's header drew the three Toads seated, unhooded and
+  **named** one beat before the arrival that exists to introduce them. Two fixes and they
+  are not interchangeable — **change the state before the header when somebody is not there
+  at all** (3.1: the night's removal moved above `alive`), and **mark the header when
+  somebody is there but must not be seen yet** (bug 4: `detail.robes: 'before'`, and the
+  stage draws frame zero of the arrival). Reaching for the second where the first is right
+  would leave a removed player in every prompt.
 - **Invisible rooms** (`mollys-mind`, `editing-room`, `call-log`, `the-floor`,
   `the-thoughts`) are ordinary entries with an empty audience, filtered at the edges. Molly's
   planning, the editor's decisions, every LLM call, every round of the floor and every private
@@ -1563,11 +1613,9 @@ reason, as `createAgents({retryDelayMs})`.
 
 ### Still to build
 
-Milestone 1 is finished, and so are milestone 2 points **1–42**, **49** and
-**50**. **`PROJECT.md` keeps
-
-Milestone 1 is finished, and so are milestone 2 points **1–39**, **41**, **42**, **49** and
-**50**, plus `## 3` (Current bugs) point **1**. **`PROJECT.md` keeps
+Milestone 1 is finished, and so are milestone 2 points **1–42**, **49** and **50**, plus
+`## 3` (Current bugs) points **1–6**. (This paragraph was two half-merged copies of itself
+for three iterations; it is one again.) **`PROJECT.md` keeps
 growing** — points have been added mid-iteration four times now, and 30+ arrived while
 iteration 17 was running — so re-read it before assuming there is nothing left. A point
 covered by a documented iteration is marked `[ITERATION n]` immediately and that marker is
@@ -1610,6 +1658,32 @@ covered by a documented iteration is marked `[ITERATION n]` immediately and that
 - **A hooded figure has no shadow of its own** (2.37). The frog's shadow ellipse is inside
   the node whose opacity goes to 0, so a robe floats very slightly. It does not read at the
   scale a figure is drawn.
+- **A day already on disk still spoils its own reveal** (section 3 bug 4). The fix is a
+  marker the engine writes on the Toads Meeting's phase header, so a night generated before
+  it has no marker, `robesFor` answers null, and that beat draws the Toads seated and named
+  exactly as it did. Regenerating the day is the only fix — the same standing position as a
+  day 2 generated before 3.1, and nothing in the file could say otherwise. It is tested as a
+  case rather than left to chance.
+- **Only the Toads Meeting's header is marked.** It is a `phase.id === 'toads-meeting'`
+  conditional on the one header the engine writes, so any future phase that opens on
+  something the room must not see yet needs its own clause. A general "hide the cast until
+  the phase's first line" would be a rule about what a header is, which it is not: a header
+  documents the room as a structure (1.15) and that is all.
+- **With an editor, the header can outlive the arrival it brackets** (section 3 bug 4). A
+  season with one hands the phase to a model that may drop the arrival line and keep the
+  header, and the shot is then an empty chamber followed by three seated Toads appearing
+  from nowhere. Without an editor — the default — `uncutCut` keeps both. Same standing
+  limitation as every other ceremony line, one step worse because two beats now depend on
+  each other.
+- **The head in her hood carries no name** (section 3 bug 5). She is not an occupant in
+  either scene, so there is no `.iso-label` for her and nothing draws one; she is recognised
+  by her face, which is what `HOST_BROW` and `HOST_EYES` are for. A name tag would be a node
+  the two paint functions own and remove, for a figure the caption already names.
+- **The hooded silhouette still reads more like a tub than a cowled person.** `PROJECT.md`
+  section 5 point 3 is the point for it (a robe-shaped opening, and eyeballs drawn in it),
+  and bug 5 deliberately did not touch the shape: the head goes *behind* the cloth and the
+  cowl, so every constant in `robe()` is the one 2.37 measured. Screenshots before and after
+  are identical wherever the hood is up.
 - **The sealing does not name who writes** (2.39). The point does not say, and choosing a
   scribe by anything about a player would be reading a seat, so the sheet simply appears on
   the table with the writing going onto it.

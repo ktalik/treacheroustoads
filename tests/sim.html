@@ -1148,6 +1148,23 @@ for (const [label, payload] of badAnswers) {
       const said = chamber.findIndex((entry) => entry.kind === 'say');
       return at >= 0 && said > at && chamber.slice(0, at).every((entry) => entry.kind === 'system');
     })());
+    check('the header before it is marked, so the chamber is empty on it', (() => {
+      // Section 3 point 4, from the engine's side. `robesFor` reads this marker
+      // off the header's own entry rather than looking forward for the arrival
+      // — while a day is generating the header reaches the player first — so
+      // the engine has to write it, and it has to be the header and nothing
+      // else. It names nobody and gives no count, exactly like the arrival's.
+      const before = chamber.filter((e) => e.detail?.robes === 'before');
+      const at = chamber.indexOf(arrival[0]);
+      return before.length === 1
+        && chamber.indexOf(before[0]) === at - 1
+        && before[0].kind === 'system' && !before[0].actorId
+        && !toads.some((toad) => before[0].text.includes(toad.id)
+          || (toad.name && before[0].text.includes(toad.name)))
+        && !/\b(two|three|2|3)\b/i.test(before[0].text)
+        // …and no other phase's header carries it: it is the chamber's alone.
+        && leakLog1.entries.filter((e) => e.detail?.robes === 'before').length === 1;
+    })());
     check('the sealing marker rides on the entry that was already there',
       sealing.length === 1 && Boolean(sealing[0].detail.sealed)
       && sealing[0].id === chamber.at(-1).id);

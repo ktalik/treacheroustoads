@@ -330,10 +330,15 @@ export function paintEnding(svg, frame) {
 
   // She is a `robe()` node this module owns, exactly as the sealing's Molly is:
   // `the-spiral-stair` has no host anchor and no occupants, so there is nobody
-  // for `moveOccupant` to move. Hood up, because the point says she is wearing
-  // a robe and iteration 23 built the primitive for this reuse.
+  // for `moveOccupant` to move. Still a robe, because the point says she is
+  // wearing one — but **hood back, with her head in it**, the same as the
+  // sealing twenty seconds earlier (section 3 point 5). The bug named the
+  // sealing only; a head there and a cowl here would read as a fault rather
+  // than as a choice, and the card beside her says "Molly climbs", which a
+  // faceless figure contradicts. Nothing was ever hidden on this screen: she is
+  // alone on it and named in the card.
   group.host.place(frame.host.x, frame.host.y, frame.host.z);
-  group.host.pose({ hood: 0, opacity: 1 });
+  group.host.pose({ hood: 1, opacity: 1 });
   // The envelope she is carrying, in her hand rather than on a table: sealed
   // (the flap shut, the wax full) because that is what the night just did to it.
   group.envelope.place(frame.envelope.x, frame.envelope.y, frame.host.z);
@@ -401,7 +406,9 @@ function stairGroup(svg, count) {
   });
   group.append(...group.steps);
 
-  group.host = robe(0, 0);
+  // `host: true` puts her own head in the opening, and is the only way to put a
+  // head in a robe: it takes no seat, so a Toad can never be given one.
+  group.host = robe(0, 0, { host: true });
   group.host.dataset.robe = 'molly';
   group.host.dataset.stairId = 'host';
   group.envelope = envelope();
