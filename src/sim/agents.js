@@ -175,6 +175,49 @@ const COMPETITION_SCHEMA = {
   },
 };
 
+/**
+ * How the competition went (2.31). Nothing in the codebase decides who won — a
+ * competition is still won by talking about it — so the result is *judged*,
+ * from the visible log of the field, by the one person entitled to judge it.
+ *
+ * There is deliberately no Shield field of any kind. The finder may tell nobody
+ * (PROJECT.md, "Optional prizes"), so the prompt is not given the state and the
+ * answer has nowhere to put it even if a model invented one.
+ */
+const COMPETITION_RESULT_SCHEMA = {
+  name: 'competition_result',
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['succeeded', 'headline', 'gold', 'prize', 'reason', 'standouts'],
+    properties: {
+      succeeded: {
+        type: 'string',
+        enum: ['yes', 'partly', 'no'],
+        description: 'Did the group complete the task you set them?',
+      },
+      headline: { type: 'string', description: 'One line, the way you open when you walk back out.' },
+      gold: {
+        type: 'integer',
+        minimum: 0,
+        description: 'Gold pieces won for the group pot. Thousands is normal; 0 for another prize or none.',
+      },
+      prize: { type: 'string', description: 'What they take away, in a short phrase.' },
+      reason: { type: 'string', description: 'Two or three sentences, grounded in what happened.' },
+      standouts: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Player ids of anyone who stood out, good or bad. May be empty.',
+      },
+    },
+  },
+};
+
+/** The three answers `succeeded` is allowed to be, and what to do with anything else. */
+const SUCCESS_LEVELS = ['yes', 'partly', 'no'];
+/** More than this and it stops being a mention and starts being a prize-giving. */
+export const MAX_STANDOUTS = 3;
+
 const EPISODE_SCHEMA = {
   name: 'episode_cut',
   schema: {
@@ -322,6 +365,7 @@ export const SCHEMA_FOR_PURPOSE = {
   introduction: INTRODUCTION_SCHEMA,
   host: HOST_TURN_SCHEMA,
   'competition plan': COMPETITION_SCHEMA,
+  'competition result': COMPETITION_RESULT_SCHEMA,
   cut: EPISODE_SCHEMA,
   vote: VOTE_SCHEMA,
   'choose toads': CHOOSE_TOADS_SCHEMA,
@@ -369,7 +413,10 @@ export function createAgents({ season, log, callModel, retryDelayMs }) {
 
     try {
       const result = await withRetry(
-        () => callModel({ model, messages, schema, who, purpose }),
+        // The attempt number goes down to the call: attempts 2 and 3 ask for
+        // structured output in a harder way than attempt 1 (2.35), because
+        // repeating a byte-identical request is how ten runs failed identically.
+        (attempt) => callModel({ model, messages, schema, who, purpose, attempt }),
         {
           ...(retryDelayMs === undefined ? {} : { delayMs: retryDelayMs }),
           onRetry: ({ error, attempt, attempts }) => {
@@ -394,10 +441,15 @@ export function createAgents({ season, log, callModel, retryDelayMs }) {
         phaseId: phase?.id ?? null,
         time: phase?.time ?? null,
         text: `${who} → ${model} (${purpose}, ${Date.now() - startedAt}ms`
-          + `${failures.length ? `, after ${failures.length} retry(s)` : ''})`,
+          + `${failures.length ? `, after ${failures.length} retry(s)` : ''}`
+          // A salvaged answer is a working call and a warning at once (2.35):
+          // the model ignored the response format and we found the object anyway.
+          + `${result.salvaged ? `, JSON recovered from a ${result.salvaged}` : ''})`,
         detail: {
           model, purpose, prompt, response: result.text, data: result.data,
           usage: result.usage ?? null,
+          ...(result.salvaged ? { salvaged: result.salvaged } : {}),
+          ...(result.callInfo ? { call: result.callInfo } : {}),
           ...(failures.length ? { retries: failures } : {}),
         },
       });
@@ -413,6 +465,11 @@ export function createAgents({ season, log, callModel, retryDelayMs }) {
         detail: {
           model, purpose, prompt, error: err.message,
           ...(err.attempts ? { attempts: err.attempts } : {}),
+          // What the model actually said, and which OpenRouter call it was
+          // (2.35). The error card is one screen; this row is what is still
+          // there tomorrow, in the saved day log.
+          ...(typeof err.body === 'string' && err.body ? { response: err.body } : {}),
+          ...(err.callInfo ? { call: err.callInfo } : {}),
           ...(failures.length ? { retries: failures } : {}),
         },
       });
@@ -654,6 +711,52 @@ export function createAgents({ season, log, callModel, retryDelayMs }) {
         hint: shortTease(data?.hint),
         equipment: Array.isArray(data?.equipment) ? data.equipment : [],
         hideShield: !shieldInPlay && data?.hide_shield === true,
+      };
+    },
+
+    /**
+     * How the competition went (2.31), judged in the same invisible room the
+     * morning's plan was written in.
+     *
+     * `fieldLog` is what Molly herself witnessed, not the whole log: the
+     * floor's record and her own notebook are invisible, and the one entry the
+     * field did not share — a frog finding The Pond Shield, which they may keep
+     * to themselves — has an audience of one and so is not in it either. She
+     * cannot announce what she was never shown.
+     *
+     * Every id that comes back is validated against the living cast, because a
+     * hallucinated or dead standout must never stall the day or have Molly
+     * congratulate somebody who is not in the game.
+     */
+    async competitionResult({ phase, plan, fieldLog, candidates }) {
+      const legal = new Set(candidates.map((player) => player.id));
+      const prompt = await renderPrompt('molly-competition-result', {
+        title: plan?.title ?? 'today’s competition',
+        plan: plan?.plan ?? '_You did not write the plan down._',
+        equipment: plan?.equipment?.length
+          ? plan.equipment.map((entry) => entry.name).join(', ')
+          : 'nothing in particular',
+        roster: candidates.map((p) => `- ${names[p.id]} (id: ${p.id})`).join('\n'),
+        fieldLog: formatForPrompt(fieldLog, { names }),
+      });
+      const { data, text } = await call({
+        who: 'Molly',
+        model: season.molly.modelId,
+        prompt,
+        schema: COMPETITION_RESULT_SCHEMA,
+        phase,
+        purpose: 'competition result',
+      });
+      const gold = Number(data?.gold);
+      return {
+        succeeded: SUCCESS_LEVELS.includes(data?.succeeded) ? data.succeeded : 'partly',
+        headline: (data?.headline ?? text ?? '').trim(),
+        gold: Number.isFinite(gold) && gold > 0 ? Math.round(gold) : 0,
+        prize: (data?.prize ?? '').trim(),
+        reason: (data?.reason ?? '').trim(),
+        standouts: (Array.isArray(data?.standouts) ? data.standouts : [])
+          .filter((id) => legal.has(id))
+          .slice(0, MAX_STANDOUTS),
       };
     },
 

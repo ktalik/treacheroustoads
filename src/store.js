@@ -320,7 +320,9 @@ export function makeDay(number) {
  * the raw day log behind them, and the checkpoint a stopped run resumes from
  * (1.10). Called at every phase boundary, so a stopped run keeps what it got.
  */
-export function saveDayProgress(seasonId, dayNumber, { scenes, log, status, checkpoint, checkpoints, competition }) {
+export function saveDayProgress(seasonId, dayNumber, {
+  scenes, log, status, checkpoint, checkpoints, competition, competitionResult,
+}) {
   const day = getDay(seasonId, dayNumber);
   if (!day) return null;
   if (scenes) day.scenes = scenes;
@@ -339,6 +341,9 @@ export function saveDayProgress(seasonId, dayNumber, { scenes, log, status, chec
   // Every action's snapshot, so a finished day can be remade from any line (2.2).
   if (checkpoints !== undefined) day.checkpoints = checkpoints;
   if (competition !== undefined) day.competition = competition;
+  // How that competition went, as Molly judged it (2.31) — kept beside the plan
+  // so a replayed day announces the same result rather than judging it twice.
+  if (competitionResult !== undefined) day.competitionResult = competitionResult;
   if (status) day.status = status;
   if (status === 'generated') day.generatedAt = new Date().toISOString();
   persist({ seasonId, dayNumber });

@@ -144,6 +144,26 @@ export async function fakeModel({ model, messages, schema }) {
     };
   }
 
+  if (schema?.name === 'competition_result') {
+    // Cycles the three verdicts so a dry run walks all of them, and names one
+    // real id plus one that does not exist — the validation against the living
+    // cast has to be exercised, not just the happy path.
+    const ids = [...prompt.matchAll(/^- .*\(id: ([^)]+)\)/gm)].map((m) => m[1]);
+    const succeeded = ['yes', 'partly', 'no'][n % 3];
+    return {
+      text: '',
+      data: {
+        succeeded,
+        headline: `A stand-in verdict ${n}: ${succeeded}.`,
+        gold: succeeded === 'no' ? 0 : 3000 + n * 500,
+        prize: succeeded === 'no' ? 'nothing at all' : 'gold for the pot',
+        reason: 'They hauled it most of the way and then talked about it instead.',
+        standouts: [...ids.slice(0, 1), 'nobody-by-that-name'],
+      },
+      model,
+    };
+  }
+
   if (schema?.name === 'host_turn') {
     return {
       text: '',

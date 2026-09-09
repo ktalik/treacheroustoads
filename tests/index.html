@@ -13,21 +13,32 @@
 import { validateSeasonConfig, createSeason, getSeasons, deleteSeason, MIN_PLAYERS,
   configDraftFrom, duplicateSeason, folderStatus } from '../src/store.js';
 import { phasesForDay } from '../src/schedule.js';
-import { loadModels } from '../src/openrouter.js';
-import { colorForSeat, PLAYER_COLORS } from '../src/world/palette.js';
+import { loadModels, shortModelName, MAX_SHORT_MODEL } from '../src/openrouter.js';
+import { chartFor, chartPanel, barPct, MIN_BAR_PCT } from '../src/world/chart.js';
+import { colorForSeat, PLAYER_COLORS, HOST_COLOR } from '../src/world/palette.js';
 import { getLocation, boatRooms, placeOccupants, BOAT_CAPACITY, LOCATIONS, OBJECT_KINDS,
   objectsOf, wallsOf, findObject, describeObjects } from '../src/world/locations.js';
-import { buildScene, renderScene } from '../src/world/stage.js';
+import { buildScene, renderScene, moveOccupant } from '../src/world/stage.js';
 import { project, depth, emotionFace, emotionBubble, speechBubble, speechWordCount, speechWords, BUBBLE_HEADROOM, BUBBLE_MAX_LINES,
-  hasItemGlyph, item as itemGlyph, wall, wallDepth } from '../src/world/iso.js';
+  hasItemGlyph, item as itemGlyph, wall, wallDepth, frog, frogLabel, hasAppearanceShapes, frogScale,
+  FROG_REACH, FROG_RISE, TILE_HALF_W, BUBBLE_HEADER_H, BUBBLE_PAD_Y,
+  CLOSED_EYES, touchHand, touchReach, TOUCH_RISE, TOUCH_HAND_H } from '../src/world/iso.js';
+import { choosingFor, walkCircle, walkPose, walkFrame, walkEnd, seatAngle, touchAt, touchPose,
+  paintWalk, WALK_LAPS, WALK_START, WALK_MS, TOUCH_SPAN } from '../src/world/choosing.js';
+import { appearanceForSeat, EYE_TYPES, BROW_TYPES, HOST_BROW, HOST_EYES, LEG_TYPES, BELLY_TYPES,
+  EYE_SIZES, LEG_SIZES, BUILDS, HOST_APPEARANCE, MAX_BUILD } from '../src/world/appearance.js';
 import { ITEM_KINDS, normalizeKind, equipmentFor, MAX_COMPETITION_ITEMS } from '../src/world/items.js';
 import { EMOTIONS, normalizeEmotion } from '../src/emotions.js';
 import { renderMarkdown } from '../src/components/markdown.js';
 import { detailBoxes } from '../src/components/detail.js';
 import { openRouterKey, envStatus, isPlaceholder, setKeyOverride, getKeyOverride } from '../src/env.js';
 import { loadPrompt, fill, placeholdersIn, renderPrompt } from '../src/prompts.js';
-import { readErrorBody, OpenRouterError, InvalidJsonError, isRetryable, withRetry, CALL_ATTEMPTS } from '../src/llm.js';
+import { readErrorBody, OpenRouterError, InvalidJsonError, isRetryable, withRetry, CALL_ATTEMPTS,
+  extractJson, buildStructuredRequest, escalationFor, resetLlmMemory,
+  MAX_ESCALATION, HOPELESS_AFTER } from '../src/llm.js';
 import { chooseFloor, normalizeIntent, MAX_URGENCY } from '../src/sim/intent.js';
+// The schedule and the host tasks have to agree about who attends what (2.28).
+import { HOST_TASKS, toBeat } from '../src/sim/engine.js';
 import { applyDefaults, resolveModel, DEFAULT_CREW_MODEL, DEFAULT_CAST_MODELS } from '../src/defaults.js';
 
 // These run against the real store, so park whatever the browser already holds
@@ -116,8 +127,8 @@ deleteSeason(played.id);
 
 check('delete works', deleteSeason(created.id) && getSeasons().length === before);
 
-check('day 1 has 8 phases starting with arrival', phasesForDay(1).length === 8 && phasesForDay(1)[0].id === 'arrival');
-check('day 2 has 8 phases starting with breakfast', phasesForDay(2).length === 8 && phasesForDay(2)[0].id === 'breakfast');
+check('day 1 has 9 phases starting with arrival', phasesForDay(1).length === 9 && phasesForDay(1)[0].id === 'arrival');
+check('day 2 has 9 phases starting with breakfast', phasesForDay(2).length === 9 && phasesForDay(2)[0].id === 'breakfast');
 // PROJECT.md 1.23: day 1 has no vote — the Round Table slot is the choosing.
 check('day 1 ends with the Toads Meeting', phasesForDay(1).at(-1).id === 'toads-meeting');
 check('day 1 replaces the vote with the choosing', (() => {
@@ -130,6 +141,36 @@ check('the choosing happens at the Pond at 16:00', (() => {
 })());
 check('day 2 votes instead', phasesForDay(2).some((p) => p.id === 'round-table'));
 check('day 2 ends with toads meeting', phasesForDay(2).at(-1).id === 'toads-meeting');
+
+// --- the whole schedule, in order (2.31) --------------------------------
+// Day 1 used to be built by slicing STANDARD_PHASES by index, which broke
+// silently the moment a phase was inserted in the middle: the slice dropped the
+// afternoon and the index picked the Round Table instead of the evening, so day
+// 1 voted twice and never had an evening, with nothing red anywhere. These two
+// spell the whole list out, so the next insertion cannot do it quietly.
+check('day 1 runs its phases in order', phasesForDay(1).map((p) => p.id).join(' → ')
+  === 'arrival → molly-introduction → morning-chats → competition → competition-result → '
+  + 'afternoon → toad-selection → evening → toads-meeting');
+check('day 2 runs its phases in order', phasesForDay(2).map((p) => p.id).join(' → ')
+  === 'breakfast → molly-greeting → morning-chats → competition → competition-result → '
+  + 'afternoon → round-table → evening → toads-meeting');
+check('no day lists the same phase twice',
+  [1, 2].every((n) => new Set(phasesForDay(n).map((p) => p.id)).size === phasesForDay(n).length));
+// Molly comes back to the field with the result before they walk home (2.31).
+check('the result is given on the grounds, between the competition and the afternoon',
+  [1, 2].every((n) => {
+    const ids = phasesForDay(n).map((p) => p.id);
+    const at = ids.indexOf('competition-result');
+    const phase = phasesForDay(n)[at];
+    return at === ids.indexOf('competition') + 1 && ids[at + 1] === 'afternoon'
+      && phase.location === 'the-grounds' && phase.time === '11:30';
+  }));
+check('Molly hosts the result — she is the point of the phase',
+  [1, 2].every((n) => phasesForDay(n).find((p) => p.id === 'competition-result').host !== false));
+// Day 1 shares the object with day 2, so a phase edited in one is edited in both.
+check('day 1 and day 2 share the standard phase objects',
+  phasesForDay(1).find((p) => p.id === 'competition-result')
+  === phasesForDay(2).find((p) => p.id === 'competition-result'));
 check('every phase names a real location',
   [...phasesForDay(1), ...phasesForDay(2)].every((p) => getLocation(p.location)));
 // Molly greets them and then leaves them alone until the competition.
@@ -139,6 +180,20 @@ check('Molly is absent from the morning chats on day 1 too',
   phasesForDay(1).find((p) => p.id === 'morning-chats').host === false);
 check('Molly is back for the competition',
   phasesForDay(2).find((p) => p.id === 'competition').host !== false);
+// The afternoon is the morning chats again, and she has nothing to host in it
+// (2.28) — she was standing there silently in everybody's prompt.
+check('Molly is absent from the afternoon',
+  phasesForDay(2).find((p) => p.id === 'afternoon').host === false);
+check('Molly is absent from the afternoon on day 1 too',
+  phasesForDay(1).find((p) => p.id === 'afternoon').host === false);
+// The invariant, not a literal guest list — phases get added. A phase she
+// attends with nothing to host is a phase she stands silently in, listed as
+// present in every prompt and drawn on the stage, which is what 2.28 was.
+const hostMismatch = [1, 2].flatMap((dayNumber) => phasesForDay(dayNumber)
+  .filter((phase) => (phase.host !== false) !== Boolean(HOST_TASKS[phase.id]))
+  .map((phase) => `day ${dayNumber} ${phase.id}`));
+check(`Molly attends exactly the phases she has a host task for (${hostMismatch.join(', ') || 'all match'})`,
+  hostMismatch.length === 0);
 // She waits at the castle; the boats are the players' own (2.6).
 check('Molly is not on the boats',
   phasesForDay(1).find((p) => p.id === 'arrival').host === false);
@@ -191,14 +246,444 @@ check('Molly is absent from the Toads Meeting', !toads.occupants.some((o) => o.k
 const svg = renderScene(roundTable);
 check('scene renders an svg', svg.tagName === 'svg' && svg.getAttribute('viewBox').split(' ').length === 4);
 check('every occupant is drawn', svg.querySelectorAll('.iso-frog').length === roundTable.occupants.length);
-check('all frogs share one body shape', (() => {
-  const bodies = [...svg.querySelectorAll('.iso-frog-body')].map((g) => g.innerHTML);
-  return bodies.length > 1 && new Set(bodies).size === 1;
+// --- a frog is a function of its seat, and of nothing else (2.34) --------
+//
+// These replace the old 'all frogs share one body shape' check. That one made
+// the anti-tell rule (PROJECT.md 1.4) safe by making every frog identical;
+// these state the rule itself, which is strictly stronger — a look may vary all
+// it likes as long as it varies with the *seat*, which is fixed at season
+// creation, before roles exist.
+const frogsOf = (node) => [...node.querySelectorAll('.iso-frog')].map((g) => g.outerHTML);
+check('a role never changes how a frog is drawn', (() => {
+  const dealt = players.map((player, i) => ({
+    ...player,
+    role: i % 3 === 0 ? 'toad' : 'frog',
+    pondShield: i === 1,
+    removed: i === 2,
+  }));
+  const phase = phasesForDay(2).find((p) => p.id === 'round-table');
+  const before = frogsOf(renderScene(buildScene({ phase, players })));
+  const after = frogsOf(renderScene(buildScene({ phase, players: dealt })));
+  // Byte-identical, colours and classes and all — not merely "same shape".
+  return before.length === players.length + 1 && before.join('|') === after.join('|');
+})());
+check('the same seat is the same frog on every day and in every room', (() => {
+  const look = (node) => [...node.querySelectorAll('.iso-frog:not(.is-host)')]
+    .map((g) => g.innerHTML).sort().join('|');
+  const day1 = renderScene(buildScene({ phase: phasesForDay(1)[0], players }));
+  const day5 = renderScene(buildScene({ phase: phasesForDay(5).find((p) => p.id === 'round-table'), players }));
+  return look(day1).length > 0 && look(day1) === look(day5);
+})());
+check('different seats are different frogs', (() => {
+  const bodies = Array.from({ length: 16 }, (_, i) =>
+    frog(0, 0, { color: '#fff', seat: i + 1 }).querySelector('.iso-frog-body').innerHTML);
+  return new Set(bodies).size === 16;
+})());
+check('a seat past the catalogues wraps, like the palette does', (() => {
+  // The traits cycle with 5, 4, 6, 3, 3 and 5, so the whole appearance repeats
+  // every 60 seats — which is why the sixteen of the palette are all different.
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  return same(appearanceForSeat(61), appearanceForSeat(1))
+    && hasAppearanceShapes(appearanceForSeat(999))
+    && hasAppearanceShapes(appearanceForSeat(null));
+})());
+check('every appearance trait in the catalogue can be drawn', (() => {
+  const every = EYE_TYPES.flatMap((eyes) => BROW_TYPES.flatMap((brow) =>
+    LEG_TYPES.flatMap((legs) => BELLY_TYPES.map((belly) => ({ eyes, brow, legs, belly })))));
+  const whole = { eyes: 'round', brow: 'flat', legs: 'splayed', belly: 'plain' };
+  // ...and an id with no shape is a failure, exactly like an emotion or an item
+  // kind without a glyph.
+  return every.length === EYE_TYPES.length * BROW_TYPES.length * LEG_TYPES.length * BELLY_TYPES.length
+    && every.every(hasAppearanceShapes)
+    // Molly's brow is outside the seat rotation but inside the catalogue.
+    && hasAppearanceShapes(HOST_APPEARANCE)
+    && hasAppearanceShapes({ ...whole, brow: HOST_BROW })
+    && !hasAppearanceShapes({ ...whole, eyes: 'laser' })
+    && !hasAppearanceShapes({ ...whole, brow: 'monocle' })
+    && !hasAppearanceShapes({ ...whole, legs: 'wheels' })
+    && !hasAppearanceShapes({ ...whole, belly: 'tartan' });
+})());
+check('every trait in the catalogue is actually worn by a seat', (() => {
+  const worn = Array.from({ length: 60 }, (_, i) => appearanceForSeat(i + 1));
+  const has = (key, list) => list.every((id) => worn.some((look) => look[key] === id));
+  return has('eyes', EYE_TYPES) && has('brow', BROW_TYPES) && has('legs', LEG_TYPES)
+    && has('belly', BELLY_TYPES)
+    && has('eyeSize', EYE_SIZES) && has('legSize', LEG_SIZES) && has('build', BUILDS);
+})());
+check('a brow never leans, in either direction', (() => {
+  // Mood belongs to the emotion badge, which changes from beat to beat; a brow
+  // is worn for the whole season. So every brow line has to be level end to
+  // end — a slant one way is permanently angry, the other permanently worried,
+  // and either one argues with the badge drawn beside it.
+  const num = /-?\d+(?:\.\d+)?/g;
+  const level = (path) => {
+    const all = path.getAttribute('d').match(num).map(Number);
+    return Math.abs(all[1] - all[all.length - 1]) < 0.01;
+  };
+  let drawn = 0;
+  for (const brow of BROW_TYPES) {
+    // Find a seat wearing this brow and read it off the frog it renders.
+    const seat = Array.from({ length: 60 }, (_, i) => i + 1)
+      .find((s) => appearanceForSeat(s).brow === brow);
+    if (seat === undefined) return false;
+    const lines = [...frog(0, 0, { color: '#fff', seat }).querySelectorAll('.iso-frog-brow')];
+    if (brow === 'bare') { if (lines.length !== 0) return false; continue; }
+    if (!lines.length || !lines.every(level)) return false;
+    drawn += 1;
+  }
+  // Molly's own brow obeys the same rule — she has moods too, and they belong
+  // to her badge.
+  const hers = [...frog(0, 0, { color: '#fff', host: true }).querySelectorAll('.iso-frog-brow')];
+  return drawn === BROW_TYPES.length - 1 && hers.length > 0 && hers.every(level);
+})());
+check('Molly wears a brow no player can be dealt', (() => {
+  const worn = Array.from({ length: 60 }, (_, i) => appearanceForSeat(i + 1).brow);
+  const thin = (node) => [...node.querySelectorAll('.iso-frog-brow')]
+    .map((p) => Number(p.getAttribute('stroke-width') ?? 1.5));
+  // Thinner than a player's line, and thinner still against the 1.8 that
+  // `.iso-frog.is-host` would otherwise give it.
+  return HOST_APPEARANCE.brow === HOST_BROW
+    && !BROW_TYPES.includes(HOST_BROW)
+    && !worn.includes(HOST_BROW)
+    && thin(frog(0, 0, { color: '#fff', host: true })).every((w) => w < 1.5);
+})());
+check('Molly wears eyes no player can be dealt', (() => {
+  // Half-closed is a permanent expression, which is exactly what every player's
+  // face is forbidden (mood belongs to the badge). It is hers because she never
+  // plays: she is allowed a character where they are only allowed a species.
+  const worn = Array.from({ length: 60 }, (_, i) => appearanceForSeat(i + 1).eyes);
+  return HOST_APPEARANCE.eyes === HOST_EYES
+    && !EYE_TYPES.includes(HOST_EYES)
+    && !worn.includes(HOST_EYES)
+    && hasAppearanceShapes({ ...HOST_APPEARANCE });
+})());
+check('Molly’s brow is big, and still inside the headroom', (() => {
+  // "Big" is span and arch, not weight — the weight is capped by the test
+  // above. Both are read off the rendered path rather than trusted: the brow
+  // must reach wider than her eye is across, and its peak must stay inside
+  // FROG_RISE, which is what stops a scene having to zoom out for her.
+  const hers = frog(0, 0, { color: '#fff', host: true }).querySelector('.iso-frog-brow');
+  const nums = (hers.getAttribute('d').match(/-?\d+(\.\d+)?/g) ?? []).map(Number);
+  const xs = nums.filter((_, i) => i % 2 === 0), ys = nums.filter((_, i) => i % 2 === 1);
+  const span = Math.max(...xs) - Math.min(...xs);
+  // A quadratic peaks at (P0 + 2*P1 + P2) / 4, not at its control point.
+  const peak = (ys[0] + 2 * ys[1] + ys[2]) / 4;
+  const eyeAcross = 2 * 4.2 * HOST_APPEARANCE.eyeSize;
+  return span > eyeAcross && Math.abs(peak) < FROG_RISE;
+})());
+check('Molly has her own fixed look, outside the seat rotation', (() => {
+  const hers = frog(0, 0, { color: '#fff', host: true }).querySelector('.iso-frog-body').innerHTML;
+  const seats = Array.from({ length: 60 }, (_, i) =>
+    frog(0, 0, { color: '#fff', seat: i + 1 }).querySelector('.iso-frog-body').innerHTML);
+  return hasAppearanceShapes(HOST_APPEARANCE) && !seats.includes(hers);
+})());
+// The budgets the world's layout rules depend on. Row anchors are spaced 2.6
+// tiles apart in locations.js, and BUBBLE_HEADROOM assumes a head about 55px up.
+check('the widest frog still clears its neighbour in a row',
+  FROG_REACH * frogScale({ build: MAX_BUILD }) < 2.6 * TILE_HALF_W / 2);
+check('the tallest frog stays inside the bubble headroom',
+  FROG_RISE * frogScale({ host: true, build: MAX_BUILD }) < 55
+  && FROG_RISE * frogScale({ build: MAX_BUILD }) < BUBBLE_HEADROOM);
+check('a name is scaled by the same frog it sits under', (() => {
+  // One source of truth: frogLabel must not recompute the scale by hand, or a
+  // big seat's name drifts off it. Seat 8 is the largest build in the rotation.
+  const under = (seat) => Number(frogLabel(0, 0, { color: '#fff', label: 'x', seat }).getAttribute('y'));
+  const small = appearanceForSeat(1).build, big = appearanceForSeat(8).build;
+  return big > small && under(8) > under(1);
 })());
 check('names sit in a layer above every frog', (() => {
   const labels = svg.querySelector('.iso-labels');
   return labels === svg.lastElementChild && labels.querySelectorAll('.iso-label').length === roundTable.occupants.length;
 })());
+
+// --- the choosing: shut eyes, a circuit, and a hand (2.36) --------------
+//
+// Everything here is markup and arithmetic; anything that needs a computed
+// style belongs in tests/ui.html, which is the page that carries the app's
+// stylesheet.
+const choosingPhase = phasesForDay(1).find((p) => p.id === 'toad-selection');
+check('shut eyes are scene state, never a trait a seat can be dealt', (() => {
+  // The whole safety property of 2.34 restated for 2.36: a look may vary with
+  // the seat and with nothing else, so an eye that means "it is this moment of
+  // the day" must be reachable only as a flag about the *scene*.
+  const worn = Array.from({ length: 60 }, (_, i) => appearanceForSeat(i + 1).eyes);
+  return !EYE_TYPES.includes(CLOSED_EYES)
+    && CLOSED_EYES !== HOST_EYES
+    && !worn.includes(CLOSED_EYES)
+    // …and, catalogue discipline all the same: it *is* drawn.
+    && hasAppearanceShapes({ ...HOST_APPEARANCE, eyes: CLOSED_EYES });
+})());
+check('every seat shuts its eyes the same way, and only its eyes change', (() => {
+  const open = (seat) => frog(0, 0, { color: '#fff', seat }).querySelector('.iso-frog-body').innerHTML;
+  const shut = (seat) => frog(0, 0, { color: '#fff', seat, eyesClosed: true }).querySelector('.iso-frog-body').innerHTML;
+  const seats = Array.from({ length: 12 }, (_, i) => i + 1);
+  return seats.every((seat) => shut(seat) !== open(seat))
+    // The white of the eyeball is the only fill on a frog's face; a shut eye
+    // has none, which is what actually reads across the room.
+    && seats.every((seat) => open(seat).includes('#f3f8f5') && !shut(seat).includes('#f3f8f5'))
+    // Legs, belly, brows and mouth are still exactly the seat's own: two seats
+    // that differ awake still differ asleep, and by the same things.
+    && new Set(seats.map(shut)).size === new Set(seats.map(open)).size;
+})());
+check('a shut eye is drawn, not merely emptied', (() => {
+  const shut = frog(0, 0, { color: '#fff', seat: 3, eyesClosed: true });
+  // Two lids and two sets of lashes: the shapes are mirrored, like every other
+  // pair on a frog.
+  return shut.querySelectorAll('.iso-frog-shut').length === 4;
+})());
+check('Molly does not shut her eyes — she is the one walking', (() => {
+  const hers = frog(0, 0, { color: '#fff', host: true, eyesClosed: true });
+  return !hers.querySelector('.iso-frog-shut')
+    && hers.querySelector('.iso-frog-body').innerHTML
+      === frog(0, 0, { color: '#fff', host: true }).querySelector('.iso-frog-body').innerHTML;
+})());
+check('shut eyes still tell nobody anything about a role', (() => {
+  // The 2.34 check again, with the flag on: closing everybody's eyes must not
+  // become a way for a role to change a drawing.
+  const dealt = players.map((player, i) => ({ ...player, role: i % 2 ? 'toad' : 'frog', pondShield: i === 0 }));
+  const one = frogsOf(renderScene(buildScene({ phase: choosingPhase, players, eyesClosed: true })));
+  const two = frogsOf(renderScene(buildScene({ phase: choosingPhase, players: dealt, eyesClosed: true })));
+  return one.length === players.length + 1 && one.join('|') === two.join('|');
+})());
+check('the scene shuts every player’s eyes and none of Molly’s', (() => {
+  const built = buildScene({ phase: choosingPhase, players, eyesClosed: true });
+  const node = renderScene(built);
+  return built.occupants.filter((o) => o.kind === 'player').every((o) => o.eyesClosed === true)
+    && built.occupants.filter((o) => o.kind === 'host').every((o) => !o.eyesClosed)
+    && node.querySelectorAll('.iso-frog:not(.is-host) .iso-frog-shut').length === players.length * 4
+    && node.querySelectorAll('.iso-frog.is-host .iso-frog-shut').length === 0;
+})());
+
+// The circuit itself.
+const pondWalk = walkCircle('the-pond');
+check('only the Pond has a circuit to walk', (() => {
+  const others = Object.keys(LOCATIONS).filter((id) => id !== 'the-pond');
+  return Boolean(pondWalk) && others.every((id) => walkCircle(id) === null);
+})());
+check('the walk starts and ends exactly where Molly stands', (() => {
+  const host = getLocation('the-pond').host;
+  const near = (a, b) => Math.abs(a - b) < 0.05;
+  return near(walkPose(0, pondWalk).x, host.x) && near(walkPose(0, pondWalk).y, host.y)
+    && near(walkPose(1, pondWalk).x, host.x) && near(walkPose(1, pondWalk).y, host.y);
+})());
+check('it is two laps, and half way round is half way through the first', (() => {
+  const half = walkPose(0.25, pondWalk);
+  return walkPose(0, pondWalk).lap === 1 && walkPose(0.75, pondWalk).lap === 2
+    && WALK_LAPS === 2
+    // A quarter of the whole walk is half of lap one: the far side of the table.
+    && Math.abs(half.x - pondWalk.x) < 0.05 && half.y > pondWalk.y;
+})());
+check('the walker clears the seated ring by more than a frog’s width', (() => {
+  const seats = placeOccupants('the-pond', cast(6), null);
+  const gap = seats.map((seat) => Math.hypot(seat.x - pondWalk.x, seat.y - pondWalk.y));
+  // Every seat is on the ring, and the circuit is outside it by over a tile —
+  // she passes behind the chairs rather than through anybody.
+  return gap.every((r) => Math.abs(r - 3.2) < 0.01) && pondWalk.r - 3.2 > 1.1;
+})());
+check('every touch falls on the second lap', (() => {
+  const seats = placeOccupants('the-pond', cast(6), null);
+  const when = seats.map((seat) => touchAt(seatAngle(seat.x, seat.y, pondWalk)));
+  // Strictly inside the back half, and with room for the whole hand animation
+  // either side of it — otherwise the last frog would be touched by a hand
+  // that never lifts off.
+  return when.every((t) => t - TOUCH_SPAN / 2 > 0.5 && t + TOUCH_SPAN / 2 < 1)
+    && new Set(when.map((t) => t.toFixed(4))).size === seats.length;
+})());
+check('she touches them in the order she walks past them', (() => {
+  const built = buildScene({ phase: choosingPhase, players: cast(6), eyesClosed: true });
+  const seats = built.occupants.filter((o) => o.kind === 'player');
+  const touched = seats.map((s) => s.id);
+  const seen = [];
+  for (let t = 0; t <= 1.0001; t += 0.002) {
+    for (const one of walkFrame(t, { circle: pondWalk, seats, touched }).touches) {
+      if (!seen.includes(one.id)) seen.push(one.id);
+    }
+  }
+  const byAngle = [...seats]
+    .sort((a, b) => touchAt(seatAngle(a.x, a.y, pondWalk)) - touchAt(seatAngle(b.x, b.y, pondWalk)))
+    .map((s) => s.id);
+  return seen.length === seats.length && seen.join() === byAngle.join();
+})());
+check('nobody but the chosen is ever touched', (() => {
+  const built = buildScene({ phase: choosingPhase, players: cast(6), eyesClosed: true });
+  const seats = built.occupants.filter((o) => o.kind === 'player');
+  const touched = [seats[1].id, seats[4].id];
+  const seen = new Set();
+  let most = 0;
+  for (let t = 0; t <= 1.0001; t += 0.002) {
+    const frame = walkFrame(t, { circle: pondWalk, seats, touched });
+    most = Math.max(most, frame.touches.length);
+    for (const one of frame.touches) seen.add(one.id);
+  }
+  // …and never two at once: a host with two hands out reads as two hosts.
+  return [...seen].sort().join() === [...touched].sort().join() && most === 1;
+})());
+check('an episode beat carries no detail, so behaviour must read the log', (() => {
+  // The trap that cut the walk to three seconds. `toBeat` copies a fixed set of
+  // fields and not `detail`, because an episode would otherwise carry every
+  // prompt payload in the day — so anything in the player deciding *how a beat
+  // behaves* has to look the entry up in the log. `beatDuration` tested
+  // `beat.detail.walk`, which is undefined on every beat that has ever
+  // existed, and the test silently never fired.
+  const beat = toBeat({
+    id: 'e9', roomId: 'the-pond', kind: 'system', text: 'She walks.',
+    audience: [], detail: { walk: true, prompt: 'x'.repeat(5000) },
+  });
+  return beat.detail === undefined && beat.id === 'e9' && beat.text === 'She walks.';
+})());
+check('the walk runs until both circles are done AND every Toad is touched', (() => {
+  // The two conditions the owner named, as arithmetic. A fixed 18s hold cut
+  // the last hand off: a Toad seated just before the gap Molly starts from is
+  // touched at `when` approaching 1, and half that arc falls past the lap.
+  // A cast of eight, not six: the seat touched last sits at `when` 0.969 with
+  // six and 0.958 with eight, and only past 1 - TOUCH_SPAN/2 (0.964) does the
+  // touch actually run over the end of the lap. Measured, not assumed — at six
+  // the overrun is exactly zero, which is why this test first failed.
+  const built = buildScene({ phase: choosingPhase, players: cast(8), eyesClosed: true });
+  const seats = built.occupants.filter((o) => o.kind === 'player');
+  // The seat touched last — the worst case, and the one that used to be lost.
+  const latest = [...seats].sort((a, b) =>
+    touchAt(seatAngle(b.x, b.y, pondWalk)) - touchAt(seatAngle(a.x, a.y, pondWalk)))[0];
+  const scene = { circle: pondWalk, seats, touched: [latest.id] };
+  const end = walkEnd(scene);
+  // 1. Never less than two full circles, even with nobody to touch.
+  const bare = walkEnd({ circle: pondWalk, seats, touched: [] });
+  // 2. That last hand actually completes: it is still mid-air at t=1, and gone
+  //    by the time the walk ends.
+  const atLap = walkFrame(1, scene).touches;
+  // A hair past the end, not exactly on it: `end` is that touch's own finish
+  // line, and `(end - (when - span/2)) / span` lands on 0.999999999999… rather
+  // than 1 in floating point, so the hand is still nominally on screen for its
+  // last frame. Asking whether it is gone *after* the walk ends is the claim
+  // that was meant anyway.
+  const atEnd = walkFrame(end + 1e-6, scene).touches;
+  // 3. She does not keep walking during the overrun — two laps and no more.
+  const stopped = walkPose(end, pondWalk);
+  const finished = walkPose(1, pondWalk);
+  return bare === 1 && end > 1 && end <= 1 + TOUCH_SPAN / 2 + 1e-9
+    && atLap.length === 1 && atEnd.length === 0
+    && Math.abs(stopped.x - finished.x) < 1e-9 && Math.abs(stopped.y - finished.y) < 1e-9;
+})());
+check('a hand comes down, presses, and lifts away', (() => {
+  const ends = [touchPose(0), touchPose(1)];
+  const middle = touchPose(0.45);
+  return ends.every((pose) => pose.opacity < 0.05 && pose.lift > 15)
+    && middle.opacity === 1 && middle.lift === 0 && middle.press > 0
+    && touchPose(0.15).lift > 0 && touchPose(0.15).lift < 22;
+})());
+check('the hand stays inside the headroom the stage already reserves',
+  // The same budget `FROG_RISE` answers to. Reaching past it would zoom every
+  // scene in the castle out for the sake of one beat on one day.
+  // Worst case both ways: the biggest frog in the catalogue, and Molly's own
+  // scale on top of it.
+  TOUCH_RISE * frogScale({ host: true, build: MAX_BUILD }) + TOUCH_HAND_H < BUBBLE_HEADROOM
+  // …and it must land above the crown of even the tallest frog, at every size —
+  // a fixed screen distance is a fixed distance from the *floor*, which left a
+  // hand hovering over a small frog and buried in a large one.
+  && TOUCH_RISE > FROG_RISE
+  && Array.from({ length: 12 }, (_, i) => i + 1)
+    .every((seat) => touchReach({ seat }) > FROG_RISE * frogScale({ build: appearanceForSeat(seat).build }))
+  && touchReach({ seat: 8 }) !== touchReach({ seat: 1 }));
+check('the hand is a hand, drawn once and posed from outside', (() => {
+  const hand = touchHand(6, 5, { color: '#fff' });
+  const placed = hand.getAttribute('transform');
+  hand.pose(touchPose(0.45));
+  // Three nested groups: position, pose, tilt. A pose written onto the group
+  // that was positioned would snap it to the origin (the emotion-pop rule).
+  const arm = hand.querySelector('.iso-touch-arm');
+  return placed === hand.getAttribute('transform')
+    && hand.querySelectorAll('.iso-touch-finger').length === 2
+    && hand.querySelector('.iso-touch-palm')
+    && hand.querySelector('.iso-touch-cuff')
+    && arm.getAttribute('transform').startsWith('translate(0, 0.0)')
+    && arm.querySelector('.iso-touch-arm-tilt').getAttribute('transform') === 'rotate(-13)';
+})());
+check('paintWalk moves Molly, restacks her, and hangs the hands', (() => {
+  const built = buildScene({ phase: choosingPhase, players: cast(6), eyesClosed: true });
+  const node = renderScene(built);
+  const seats = built.occupants.filter((o) => o.kind === 'player');
+  const chosen = seats[2].id;
+  const when = touchAt(seatAngle(seats[2].x, seats[2].y, pondWalk));
+  paintWalk(node, walkFrame(when, { circle: pondWalk, seats, touched: [chosen] }));
+
+  const molly = node.querySelector('.iso-frog.is-host');
+  const pose = walkPose(when, pondWalk);
+  const at = project(pose.x, pose.y);
+  const hands = [...node.querySelectorAll('.iso-touch')];
+  // The hand is Molly's, and takes Molly's colour. A seat's colour is the one
+  // thing on this stage that says who somebody *is*, so tinting the hand with
+  // the touched frog's would read as that frog having changed — which is the
+  // one thing a look may never say (1.4).
+  const hersNotHis = hands[0]?.getAttribute('stroke') === HOST_COLOR
+    && seats[2].color !== HOST_COLOR;
+  // Painter's order: everybody nearer the camera than she is must be drawn
+  // after her, or she walks *through* the front of the table.
+  const order = [...node.children].filter((child) => child.dataset.depth !== undefined);
+  const stacked = order.every((child, i) => i === 0 || Number(order[i - 1].dataset.depth) <= Number(child.dataset.depth));
+  return molly.getAttribute('transform') === `translate(${at.sx.toFixed(1)}, ${at.sy.toFixed(1)})`
+    && stacked
+    && hands.length === 1 && hands[0].dataset.touch === chosen && hersNotHis
+    // …over the head of the frog she is touching, and nobody else's.
+    && hands[0].getAttribute('transform')
+      === `translate(${project(seats[2].x, seats[2].y).sx.toFixed(1)}, `
+        + `${(project(seats[2].x, seats[2].y).sy - touchReach({ seat: seats[2].seat })).toFixed(1)})`;
+})());
+check('a name walks with its owner', (() => {
+  const built = buildScene({ phase: choosingPhase, players: cast(6), eyesClosed: true });
+  const node = renderScene(built);
+  const before = node.querySelector('.iso-label[data-occupant="molly"]')?.getAttribute('x');
+  moveOccupant(node, 'molly', 2.5, 8.5);
+  const after = node.querySelector('.iso-label[data-occupant="molly"]')?.getAttribute('x');
+  return before !== undefined && before !== after
+    && Number(after) === Number(project(2.5, 8.5).sx.toFixed(1));
+})());
+check('the hands come off again when the moment passes', (() => {
+  const built = buildScene({ phase: choosingPhase, players: cast(6), eyesClosed: true });
+  const node = renderScene(built);
+  const seats = built.occupants.filter((o) => o.kind === 'player');
+  const chosen = seats[2].id;
+  const when = touchAt(seatAngle(seats[2].x, seats[2].y, pondWalk));
+  const paint = (t) => paintWalk(node, walkFrame(t, { circle: pondWalk, seats, touched: [chosen] }));
+  paint(when);
+  const during = node.querySelectorAll('.iso-touch').length;
+  paint(1);
+  return during === 1 && node.querySelectorAll('.iso-touch').length === 0;
+})());
+
+// Reading the choosing back off the log.
+{
+  const window = [
+    { id: 'e1', roomId: 'the-pond', text: 'chat' },
+    { id: 'e2', roomId: 'the-pond', text: 'shut', detail: { eyes: 'closed' } },
+    { id: 'e3', roomId: 'mollys-mind', text: 'a hand', detail: { touched: 'P2' } },
+    { id: 'e4', roomId: 'mollys-mind', text: 'a hand', detail: { touched: 'P5' } },
+    { id: 'e5', roomId: 'the-pond', text: 'she walks', detail: { walk: 'round-table' } },
+    { id: 'e6', roomId: 'the-pond', text: 'open', detail: { eyes: 'open' } },
+    { id: 'e7', roomId: 'the-pond', text: 'after' },
+  ];
+  check('the eyes-shut window is bounded by the log, not by a phase name',
+    !choosingFor(window, 'e1')
+    && choosingFor(window, 'e2')?.eyesClosed === true
+    && choosingFor(window, 'e5')?.eyesClosed === true
+    && !choosingFor(window, 'e6')
+    && !choosingFor(window, 'e7'));
+  check('the walk plays on the one beat that says it is the walk',
+    choosingFor(window, 'e2').walking === false && choosingFor(window, 'e5').walking === true);
+  check('the touches are read out of the room no player can see',
+    choosingFor(window, 'e5').touched.join() === 'P2,P5'
+    // …and are not visible yet on the line before they were decided.
+    && choosingFor(window, 'e2').touched.length === 0);
+  check('a line from an invisible room is never on camera',
+    choosingFor(window, 'e3') === null && choosingFor(window, 'e4') === null);
+  check('the walk is keyed on the window and the beat, so it plays once',
+    choosingFor(window, 'e5').key === choosingFor(window, 'e5').key
+    && choosingFor(window, 'e5').key !== choosingFor(window, 'e2').key);
+  check('an unknown beat, and a day that never had a choosing, draw nothing',
+    choosingFor(window, 'nope') === null
+    && choosingFor([{ id: 'x', roomId: 'the-pond', text: 'hi' }], 'x') === null);
+  check('the walk is slow on purpose, and the beat is stretched to hold it',
+    WALK_MS >= 12000 && WALK_START === -Math.PI / 2);
+}
 check('nothing shares a spot at the Round Table', (() => {
   const all = [...roundTable.occupants];
   return all.every((a, i) => all.every((b, j) => i === j || Math.hypot(a.x - b.x, a.y - b.y) > 1.2));
@@ -652,6 +1137,370 @@ check('a long value gets its own scroll box',
 check('deep nesting falls back to JSON',
   !!detailBoxes({ a: { b: { c: { d: 1 } } } }).querySelector('.detail-value.is-json'));
 
+// --- keys for the inner scroll boxes (2.26) ------------------------------
+// The whole payload is rebuilt on every render, so a box that scrolls inside
+// itself needs a name that outlives the node it was drawn on.
+{
+  const keyed = detailBoxes(
+    { prompt: 'x'.repeat(500), response: 'y'.repeat(500), deep: { a: { b: { c: 1 } } } },
+    { path: 'log:e7' },
+  );
+  const keys = [...keyed.querySelectorAll('[data-scroll-key]')].map((n) => n.dataset.scrollKey);
+  check(`every scrollable box is keyed (${keys.join(' ')})`,
+    keys.includes('log:e7.prompt') && keys.includes('log:e7.response'));
+  check('a JSON dump is keyed too, by its path', keys.some((k) => k.startsWith('log:e7.deep')));
+  check('the keys inside one payload are distinct', new Set(keys).size === keys.length);
+  // The same entry can be open in the log panel and in the Players popup at
+  // once; a shared key would throw one panel's scroll into the other.
+  const popup = detailBoxes({ prompt: 'x'.repeat(500) }, { path: 'popup:e7' });
+  check('a different scope gives a different key',
+    popup.querySelector('[data-scroll-key]').dataset.scrollKey === 'popup:e7.prompt');
+  check('a box with nothing to scroll is not keyed',
+    !detailBoxes({ purpose: 'turn' }, { path: 'log:e7' }).querySelector('[data-scroll-key]'));
+  check('an unscoped payload keys nothing, rather than colliding on bare names',
+    !detailBoxes({ prompt: 'x'.repeat(500) }).querySelector('[data-scroll-key]'));
+}
+
+// --- an act beat gets its own bubble (2.29) ------------------------------
+{
+  const ACT_LINE = 'Hazel picks up the coil of rope.';
+  const plain = speechBubble(2, 2, { text: ACT_LINE, color: '#4fd1a5', word: 0 });
+  const narration = speechBubble(2, 2, { text: ACT_LINE, color: '#4fd1a5', word: 0, variant: 'act' });
+
+  // The dotted box and the italic words are stylesheet rules hanging off this
+  // class — this page carries no app stylesheet, so `tests/ui.html` is where
+  // they are checked as computed style, on a real rendered beat.
+  check('an act bubble is marked as one', narration.classList.contains('is-act'));
+  check('a spoken bubble is not', !plain.classList.contains('is-act'));
+  check('an act bubble is flanked by two chevrons',
+    narration.querySelectorAll('.iso-bubble-chevron').length === 2);
+  check('a spoken bubble has none', plain.querySelectorAll('.iso-bubble-chevron').length === 0);
+  check('the chevrons take the speaker’s colour',
+    [...narration.querySelectorAll('.iso-bubble-chevron')]
+      .every((c) => c.getAttribute('stroke') === '#4fd1a5'));
+  check('one chevron is left of the box and one right of it', (() => {
+    const xs = [...narration.querySelectorAll('.iso-bubble-chevron')]
+      .map((c) => Number(c.getAttribute('d').match(/M ([-\d.]+)/)[1]));
+    return Math.min(...xs) < 0 && Math.max(...xs) > 0;
+  })());
+
+  // The chevrons are horizontal on purpose: BUBBLE_HEADROOM is what sets every
+  // scene's zoom, and a decoration must never be the reason it grows.
+  const boxTop = (node) => Number(node.querySelector('.iso-bubble-box').getAttribute('d').match(/M [-\d.]+,([-\d.]+)/)[1]);
+  check('the act variant reserves exactly the same headroom',
+    boxTop(narration) === boxTop(plain));
+  check('the chevrons stay inside the vertical footprint of the box', (() => {
+    const ys = [...narration.querySelectorAll('.iso-bubble-chevron')]
+      .flatMap((c) => [...c.getAttribute('d').matchAll(/[ML] [-\d.]+,([-\d.]+)/g)].map((m) => Number(m[1])));
+    const top = boxTop(narration);
+    // One line of text: 2 * padY + lineHeight.
+    return Math.min(...ys) >= top && Math.max(...ys) <= top + 50;
+  })());
+
+  // The badge rides the bubble's bottom-left corner (2.18); a chevron sits just
+  // outside the same corner, so they must not land on top of each other.
+  check('the emotion badge still sits inside the box, clear of the left chevron', (() => {
+    const withFace = speechBubble(2, 2, {
+      text: ACT_LINE, color: '#4fd1a5', word: 0, variant: 'act', emotion: 'smug',
+    });
+    const badge = [...withFace.querySelectorAll('g[transform]')]
+      .find((g) => g.querySelector('.iso-emotion'));
+    const shift = Number(badge.getAttribute('transform').match(/translate\(([-\d.]+)/)[1]);
+    const left = Number(withFace.querySelector('.iso-bubble-box').getAttribute('d').match(/M ([-\d.]+)/)[1]);
+    return shift >= left;
+  })());
+
+  // The karaoke has to work on it, which means the same word split.
+  check('an act line splits into the same words a spoken one would',
+    speechWords(ACT_LINE, {}).map((w) => w.text).join(' ') === ACT_LINE);
+  check('an act bubble scrolls a long narration like a speech does', (() => {
+    const long = speechBubble(2, 2, { text: LONG_LINE, color: '#fff', word: 0, variant: 'act' });
+    return [...long.querySelectorAll('.iso-bubble-text')].length <= BUBBLE_MAX_LINES;
+  })());
+}
+
+// --- shortening a model id (2.32) ---------------------------------------
+// The five ids the owner actually runs, plus the shapes OpenRouter throws in.
+check('the vendor prefix goes', shortModelName('anthropic/claude-haiku-4.5') === 'claude-haiku-4.5');
+check('a plain id survives whole', shortModelName('openai/gpt-5.6-luna') === 'gpt-5.6-luna');
+check('a hyphenated vendor is handled', shortModelName('z-ai/glm-5.3-flash') === 'glm-5.3-flash');
+check('a build date is dropped', shortModelName('deepseek/deepseek-v4-flash-0731') === 'deepseek-v4-flash');
+check('a version is not a date', shortModelName('xiaomi/mimo-v2.5') === 'mimo-v2.5');
+check('a long date stamp goes as well',
+  shortModelName('vendor/thing-20250731') === 'thing'
+  && shortModelName('vendor/thing-2025-07-31') === 'thing');
+check('a routing suffix goes too', shortModelName('openai/gpt-5.6-luna:nitro') === 'gpt-5.6-luna');
+check('a vendor echo is kept, because dropping it would name nothing',
+  shortModelName('deepseek/deepseek-v4-flash').startsWith('deepseek'));
+check('an over-long name is cut, not wrapped', (() => {
+  const short = shortModelName('meta-llama/llama-3.3-70b-instruct:free');
+  return short.length === MAX_SHORT_MODEL && short.endsWith('…') && !short.includes('/');
+})());
+check('every model in the owner’s line-up fits the header uncut',
+  ['anthropic/claude-haiku-4.5', 'openai/gpt-5.6-luna', 'z-ai/glm-5.3-flash',
+    'deepseek/deepseek-v4-flash-0731', 'xiaomi/mimo-v2.5']
+    .every((id) => {
+      const short = shortModelName(id);
+      return short && short.length <= MAX_SHORT_MODEL && !short.includes('…');
+    }));
+check('nothing to shorten reads as nothing',
+  shortModelName('') === null && shortModelName(null) === null && shortModelName(undefined) === null);
+
+// --- the bubble header (2.32) -------------------------------------------
+{
+  const HEAD = { name: 'Hazel', model: 'claude-haiku-4.5' };
+  const bare = speechBubble(2, 2, { text: 'Hm.', color: '#4fd1a5', word: 0 });
+  const titled = speechBubble(2, 2, { text: 'Hm.', color: '#4fd1a5', word: 0, speaker: HEAD });
+  const header = titled.querySelector('.iso-bubble-header');
+
+  check('a bubble with a speaker gets a header', Boolean(header));
+  check('a bubble without one does not', !bare.querySelector('.iso-bubble-header'));
+  check('the header names the speaker and the model',
+    header.textContent === 'Hazel (claude-haiku-4.5)');
+  check('the name takes the speaker’s own colour',
+    header.querySelector('.iso-bubble-speaker').getAttribute('fill') === '#4fd1a5');
+  check('the model is its own span, so the stylesheet can bold it',
+    header.querySelector('.iso-bubble-model').textContent.trim() === '(claude-haiku-4.5)');
+  check('a speaker with no known model is still named', (() => {
+    const anon = speechBubble(2, 2, { text: 'Hm.', color: '#fff', speaker: { name: 'Reed', model: null } });
+    const row = anon.querySelector('.iso-bubble-header');
+    return row.textContent === 'Reed' && !row.querySelector('.iso-bubble-model');
+  })());
+
+  // The header must not be inside the group `update()` rebuilds, or it would be
+  // torn down and redrawn five times a second while the karaoke runs.
+  check('the header is outside the group the karaoke redraws',
+    !titled.querySelector('.iso-bubble-lines .iso-bubble-header'));
+  check('advancing the karaoke leaves the header node alone', (() => {
+    const node = speechBubble(2, 2, { text: LONG_LINE, color: '#fff', word: 0, speaker: HEAD });
+    const before = node.querySelector('.iso-bubble-header');
+    node.update(6);
+    return node.querySelector('.iso-bubble-header') === before;
+  })());
+
+  // Geometry: the header grows the box, so the headroom the stage reserves has
+  // to grow with it exactly — less and the bubble clips, more and every scene
+  // zooms out to pay for a caption.
+  const headerBoxTop = (node) =>
+    Number(node.querySelector('.iso-bubble-box').getAttribute('d').match(/M [-\d.]+,([-\d.]+)/)[1]);
+  const headerBoxWidth = (node) =>
+    Number(node.querySelector('.iso-bubble-box').getAttribute('d').match(/h ([-\d.]+)/)[1]);
+  check('a two-line bubble with a header fills BUBBLE_HEADROOM exactly', (() => {
+    // project(0, 0).sy is 0, so the box's top edge *is* the headroom.
+    const two = speechBubble(0, 0, { text: LONG_LINE, color: '#fff', word: 0, speaker: HEAD });
+    return headerBoxTop(two) === -BUBBLE_HEADROOM;
+  })());
+  check('the header cost less than a whole line of speech',
+    headerBoxTop(titled) > headerBoxTop(bare) - 24);
+  check('the speech sits below the header, inside the box', (() => {
+    const rows = [...titled.querySelectorAll('.iso-bubble-text')].map((t) => Number(t.getAttribute('y')));
+    return rows.length > 0
+      && rows.every((y) => y > headerBoxTop(titled) + BUBBLE_PAD_Y + BUBBLE_HEADER_H);
+  })());
+  check('a long header widens the box rather than overflowing it', (() => {
+    const wide = speechBubble(2, 2, {
+      text: 'Hm.', color: '#fff', speaker: { name: 'Bartholomew', model: 'deepseek-v4-flash' },
+    });
+    return headerBoxWidth(wide) > headerBoxWidth(titled);
+  })());
+  check('the act variant carries a header too (2.29 + 2.32)',
+    Boolean(speechBubble(2, 2, { text: 'Hm.', color: '#fff', variant: 'act', speaker: HEAD })
+      .querySelector('.iso-bubble-header')));
+  check('the header does not disturb the emotion badge at the bottom', (() => {
+    const node = speechBubble(2, 2, { text: 'Hm.', color: '#fff', speaker: HEAD, emotion: 'smug' });
+    const badge = [...node.querySelectorAll('g[transform]')].find((g) => g.querySelector('.iso-emotion'));
+    const y = Number(badge.getAttribute('transform').match(/translate\([-\d.]+, *([-\d.]+)/)[1]);
+    return y > headerBoxTop(node);
+  })());
+}
+
+// --- the two charts (2.33) ----------------------------------------------
+{
+  const NAMES = { a: 'Hazel', b: 'Reed', c: 'Pip', d: 'Moss' };
+  const COLORS = { a: '#4fd1a5', b: '#e2b857', c: '#7cb8ff', d: '#f08c74' };
+  const ctx = { nameOf: (id) => NAMES[id] ?? id, colorOf: (id) => COLORS[id] ?? '#fff' };
+
+  const claim = (playerId, urgency, intent, won, canTalk = won, roomId = 'hall') => ({
+    playerId, roomId, urgency, intent, act: urgency > 0 && intent !== 'none',
+    because: 'because', won, canTalk, interjecting: false,
+  });
+  const round = (id, step, rows, phaseId = 'breakfast') => ({
+    id, step, phaseId, roomId: 'the-floor', kind: 'plan', actorId: null, text: 'Round',
+    detail: { floor: rows }, audience: [],
+  });
+  const line = (id, actorId, roomId = 'hall', phaseId = 'breakfast') => ({
+    id, phaseId, roomId, kind: 'say', actorId, text: 'Morning.', audience: ['a', 'b', 'c'],
+  });
+
+  const entries = [
+    round('e1', 3, [claim('a', 84, 'speak', true), claim('b', 40, 'speak', false), claim('c', 0, 'none', false)]),
+    line('e2', 'a'),
+    line('e3', 'b'),
+  ];
+
+  const floor = chartFor(entries, 'e2', ctx);
+  check('the round that won the floor is charted on the line it produced',
+    floor && floor.kind === 'floor' && floor.bars.length === 3);
+  // Continuous, not an interstitial: the same round is still up on every line
+  // it produced, and only a new round replaces it.
+  check('the chart stays up for the whole round', (() => {
+    const next = chartFor(entries, 'e3', ctx);
+    return next && next.key === floor.key;
+  })());
+  check('a new round replaces it', (() => {
+    const later = [...entries,
+      round('e4', 4, [claim('b', 70, 'speak', true), claim('a', 10, 'speak', false), claim('c', 0, 'none', false)]),
+      line('e5', 'b')];
+    const chart = chartFor(later, 'e5', ctx);
+    return chart.key !== floor.key && chart.bars[0].id === 'b';
+  })());
+  check('bars run highest urgency first, and the winner is marked',
+    floor.bars[0].id === 'a' && floor.bars[0].won && !floor.bars[1].won);
+  check('everyone keeps their own seat colour',
+    floor.bars.every((bar) => bar.color === COLORS[bar.id]));
+  check('somebody with nothing to say is present and quiet, not absent', (() => {
+    const quiet = floor.bars.find((bar) => bar.id === 'c');
+    return quiet && quiet.quiet && quiet.valueLabel === 'quiet' && barPct(quiet.value, 100) === MIN_BAR_PCT;
+  })());
+  check('the scale is the urgency scale, so rounds compare', floor.max === MAX_URGENCY);
+  check('the note says who took the floor', /Hazel takes the floor/.test(floor.note));
+  // Two halves, so a growing round number can never wrap the heading.
+  check('the heading names the round beside the title',
+    floor.title === 'Who acts next' && floor.subtitle === 'round 3');
+
+  check('an exact tie is described as an interruption', (() => {
+    const tied = [
+      round('t1', 4, [claim('a', 80, 'speak', true), claim('b', 80, 'speak', true)]),
+      line('t2', 'a'),
+    ];
+    return /talk over each other/.test(chartFor(tied, 't2', ctx).note);
+  })());
+
+  check('the round where nobody wants the floor is charted like any other', (() => {
+    // The most informative chart of the phase: an empty round is what ends a
+    // phase (2.5), and a row of zeroes is what explains that.
+    const quiet = [
+      round('q1', 9, [claim('a', 0, 'none', false), claim('b', 0, 'none', false), claim('c', 0, 'none', false)]),
+      { id: 'q2', phaseId: 'breakfast', roomId: 'hall', kind: 'system', actorId: null, audience: ['a'],
+        text: 'Nobody has anything they want to say, and the moment passes.' },
+    ];
+    const chart = chartFor(quiet, 'q2', ctx);
+    return chart && chart.bars.length === 3
+      && chart.bars.every((bar) => bar.quiet && !bar.won)
+      && /Nobody wants the floor/.test(chart.note);
+  })());
+  check('a chart is up for a line that is not the winner’s, too', (() => {
+    const withHost = [
+      round('m1', 5, [claim('a', 84, 'speak', true)]),
+      { id: 'm2', phaseId: 'breakfast', roomId: 'hall', kind: 'host', actorId: 'molly', text: 'Ahem.', audience: ['a'] },
+    ];
+    return chartFor(withHost, 'm2', ctx)?.bars[0].id === 'a';
+  })());
+  check('an invisible line never carries a chart', (() => {
+    const hidden = [
+      round('h1', 5, [claim('a', 84, 'speak', true)]),
+      { id: 'h2', phaseId: 'breakfast', roomId: 'call-log', kind: 'call', actorId: null, text: 'a → m', audience: [] },
+    ];
+    return chartFor(hidden, 'h2', ctx) === null;
+  })());
+  check('a stale round never reaches the next phase', (() => {
+    const across = [
+      round('x1', 6, [claim('a', 84, 'speak', true)]),
+      line('x2', 'a', 'hall', 'competition'),
+    ];
+    return chartFor(across, 'x2', ctx) === null;
+  })());
+  check('two boats each get their own chart, with only their own frogs', (() => {
+    const boats = [
+      round('b1', 7, [
+        claim('a', 84, 'speak', true, true, 'boat-1'),
+        claim('b', 20, 'speak', false, false, 'boat-1'),
+        claim('c', 60, 'speak', true, true, 'boat-2'),
+      ]),
+      line('b2', 'a', 'boat-1'),
+      line('b3', 'c', 'boat-2'),
+    ];
+    const one = chartFor(boats, 'b2', ctx);
+    const two = chartFor(boats, 'b3', ctx);
+    return one.bars.length === 2 && two.bars.length === 1 && two.bars[0].id === 'c';
+  })());
+
+  // --- the ballot -------------------------------------------------------
+  const ballot = (id, voter, target) => ({
+    id, phaseId: 'round-table', roomId: 'the-pond', kind: 'say', actorId: voter,
+    text: 'A name.', audience: ['a', 'b', 'c'], detail: { vote: true, targetId: target },
+  });
+  const votes = [
+    line('v0', 'a', 'the-pond', 'round-table'),
+    ballot('v1', 'a', 'b'),
+    ballot('v2', 'b', 'c'),
+    ballot('v3', 'c', 'b'),
+    {
+      id: 'v4', phaseId: 'round-table', roomId: 'the-pond', kind: 'host', actorId: 'molly',
+      text: 'Reed, with 2 votes.', audience: ['a', 'b', 'c'], detail: { tally: { b: 2, c: 1 } },
+    },
+  ];
+
+  const first = chartFor(votes, 'v1', ctx);
+  check('the tally starts with the first ballot read out',
+    first.kind === 'ballot' && first.bars.length === 1 && first.bars[0].id === 'b');
+  check('a candidate gets no bar before the room has heard their name',
+    !first.bars.some((bar) => bar.id === 'c'));
+  check('the tally grows a vote at a time', (() => {
+    const second = chartFor(votes, 'v2', ctx);
+    const third = chartFor(votes, 'v3', ctx);
+    return second.bars.length === 2 && third.bars.find((bar) => bar.id === 'b').value === 2;
+  })());
+  check('bars keep the order they were first named in, so none jumps rows', (() => {
+    const third = chartFor(votes, 'v3', ctx);
+    return third.bars.map((bar) => bar.id).join() === 'b,c';
+  })());
+  check('the scale is the whole ballot, so bars never rescale mid-reveal',
+    first.max === 3 && chartFor(votes, 'v3', ctx).max === 3);
+  check('the bar that just grew is the one picked out',
+    chartFor(votes, 'v2', ctx).bars.find((bar) => bar.won).id === 'c');
+  check('the outcome is animated when the tally lands', (() => {
+    const final = chartFor(votes, 'v4', ctx);
+    return final.bars.find((bar) => bar.won).id === 'b' && /exit door/.test(final.note);
+  })());
+  check('a tie names its leaders', (() => {
+    const tied = [...votes.slice(0, 3), {
+      id: 'v5', phaseId: 'round-table', roomId: 'the-pond', kind: 'host', actorId: 'molly',
+      text: 'A tie.', audience: ['a'], detail: { tie: ['b', 'c'], tally: { b: 1, c: 1 } },
+    }];
+    const final = chartFor(tied, 'v5', ctx);
+    return final.bars.filter((bar) => bar.won).length === 2 && /A tie between/.test(final.note);
+  })());
+  check('a line that is neither a ballot nor a round has no chart',
+    chartFor(votes, 'v0', ctx) === null);
+
+  // --- the node ---------------------------------------------------------
+  check('nothing to chart draws nothing', chartPanel(null) === null);
+  const panel = chartPanel(floor);
+  check('the panel draws one row per player', panel.querySelectorAll('.stage-chart-row').length === 3);
+  check('names are drawn in the seat colours', (() => {
+    const names = [...panel.querySelectorAll('.stage-chart-name')].map((n) => n.style.color);
+    return names.length === 3 && names.every((c) => c && c !== '');
+  })());
+  check('the winner’s row is marked so the stylesheet can pick it out',
+    panel.querySelectorAll('.stage-chart-row.is-won').length === 1);
+  check('the quiet row is marked too',
+    panel.querySelectorAll('.stage-chart-row.is-quiet').length === 1);
+  check('a bar’s width is its share of the scale', (() => {
+    const fill = panel.querySelector('.stage-chart-row .stage-chart-fill');
+    // CSSOM normalises "84.0%" to "84%", so compare as a number.
+    return parseFloat(fill.style.width) === 84;
+  })());
+  check('rows stagger, so the bars rise one after another',
+    [...panel.querySelectorAll('.stage-chart-row')].every((row, i) => row.style.getPropertyValue('--row') === String(i)));
+  // The same rule as the emotion pop (2.21): a render that did not move the
+  // playhead must not replay the animation, and the wait ticker renders once a
+  // second while generating.
+  check('a chart that is not a fresh beat is settled, not replayed',
+    chartPanel(floor, { animate: false }).classList.contains('is-settled')
+    && !chartPanel(floor, { animate: true }).classList.contains('is-settled'));
+}
+
 // --- a failure, whole (2.7) ---------------------------------------------
 // The real body the owner hit: the useful half is `metadata.raw`, which the
 // old 400-character cap cut off mid-sentence.
@@ -773,6 +1622,114 @@ check('every retry is announced, so three tries never look like one slow call', 
   // One announcement per retry — the final failure is the caller's to report.
   return seen.join() === Array.from({ length: CALL_ATTEMPTS - 1 }, (_, i) => i + 1).join();
 })());
+
+// --- salvaging an answer that is nearly JSON (2.35) ---------------------
+// "unexpected character at line 1 column 1" is a formatting fault, not a lost
+// answer: there is a character there, and it is a fence, a preamble or a
+// paragraph of reasoning wrapped round a perfectly good object.
+const JS_SCHEMA = {
+  name: 'action',
+  schema: {
+    type: 'object',
+    properties: { action: { type: 'string' }, speech: { type: ['string', 'null'] } },
+    required: ['action', 'speech'],
+  },
+};
+const jsonOf = (text, schema = null) => extractJson(text, schema)?.data ?? null;
+
+check('a bare object still parses, and is not called salvaged',
+  extractJson('{"action":"talk","speech":"hi"}').source === 'raw');
+check('a ```json fence is stripped',
+  jsonOf('```json\n{"action":"talk","speech":"hi"}\n```')?.action === 'talk');
+check('an untagged fence is stripped too',
+  jsonOf('```\n{"action":"talk","speech":"hi"}\n```')?.speech === 'hi');
+check('a "Here is the JSON:" preamble is ignored',
+  jsonOf('Here is the JSON:\n{"action":"talk","speech":"hi"}')?.action === 'talk');
+check('reasoning before the object is ignored',
+  jsonOf('I should speak up now, so I will talk.\n\n{"action":"talk","speech":"hi"}\nHope that helps!')
+    ?.speech === 'hi');
+check('a salvaged answer says how it was wrapped',
+  extractJson('```json\n{"action":"talk","speech":"hi"}\n```').source === 'fence'
+  && extractJson('Sure!\n{"action":"talk","speech":"hi"}').source === 'embedded');
+check('braces inside strings do not end the object',
+  jsonOf('{"action":"talk","speech":"a { and a } and a \\" quote"}')?.speech
+    === 'a { and a } and a " quote');
+check('nested objects survive whole', (() => {
+  const data = jsonOf('noise {"action":"use","speech":null,"extra":{"a":{"b":1}}} noise');
+  return data?.extra?.a?.b === 1;
+})());
+check('the candidate that answers the contract beats one it merely talked about',
+  jsonOf('I considered {"action":"nothing"} but decided:\n{"action":"talk","speech":"hi"}', JS_SCHEMA)
+    ?.speech === 'hi');
+check('genuine prose with no object in it is still a failure',
+  extractJson('I am sorry, I cannot help with that request.') === null);
+check('an empty answer has nothing to salvage',
+  extractJson('   ') === null && extractJson(null) === null);
+check('a fence with prose in it is not JSON',
+  extractJson('```\nI cannot answer that.\n```') === null);
+check('salvage never repairs — a broken object stays broken',
+  extractJson('{"action":"talk", "speech":') === null);
+check('a stray brace in the prose does not hide the answer that follows it',
+  jsonOf('A brace, {, is not an object. Here: {"action":"talk","speech":"hi"}')?.action === 'talk');
+
+// --- the evidence is kept (2.35) ----------------------------------------
+const jsFailure = new InvalidJsonError('vendor/model', 'unexpected character', {
+  text: 'Sure! Here is what I would say: I think Reed is lying.',
+  failures: 1,
+});
+check('an InvalidJsonError carries what the model actually said',
+  jsFailure.body === 'Sure! Here is what I would say: I think Reed is lying.');
+check('it names the model that produced it', jsFailure.model === 'vendor/model');
+check('one bad answer is not yet a verdict on the model', jsFailure.hopeless === false);
+check('a model that keeps doing it is called out by name', (() => {
+  const hopeless = new InvalidJsonError('vendor/model', 'unexpected character', {
+    text: 'nope', failures: HOPELESS_AFTER,
+  });
+  return hopeless.hopeless
+    && /give that seat a different model/.test(hopeless.message)
+    && hopeless.message.includes('vendor/model');
+})());
+check('the old two-argument form still works', new InvalidJsonError('m', 'nope').body === '');
+
+// --- escalating across retries (2.35) -----------------------------------
+resetLlmMemory();
+check('attempt 1 asks the way it always has', escalationFor('vendor/model', 1) === 0);
+check('each attempt asks harder than the last',
+  escalationFor('vendor/model', 2) === 1 && escalationFor('vendor/model', 3) === 2);
+check('the ladder has a top', escalationFor('vendor/model', 9) === MAX_ESCALATION);
+
+const escMessages = [{ role: 'user', content: 'What do you do?' }];
+const esc0 = buildStructuredRequest({ model: 'vendor/model', messages: escMessages, schema: JS_SCHEMA, level: 0 });
+const esc1 = buildStructuredRequest({ model: 'vendor/model', messages: escMessages, schema: JS_SCHEMA, level: 1 });
+const esc2 = buildStructuredRequest({ model: 'vendor/model', messages: escMessages, schema: JS_SCHEMA, level: 2 });
+
+check('rung 0 is the request that has always been sent',
+  esc0.responseFormat.type === 'json_schema'
+  && esc0.responseFormat.json_schema.strict === true
+  && esc0.provider === null
+  && esc0.messages[0].content === 'What do you do?');
+check('rung 1 routes only to providers that honour the parameters',
+  esc1.provider?.require_parameters === true
+  && esc1.responseFormat.type === 'json_schema');
+check('rung 1 also says it in the prompt',
+  /single JSON object and nothing else/.test(esc1.messages.at(-1).content));
+check('rung 2 falls back to plain JSON mode',
+  esc2.responseFormat.type === 'json_object' && esc2.provider === null);
+check('rung 2 puts the schema keys in the prompt, since the schema is gone',
+  /action, speech/.test(esc2.messages.at(-1).content));
+check('the three rungs are three different requests',
+  JSON.stringify(esc0) !== JSON.stringify(esc1)
+  && JSON.stringify(esc1) !== JSON.stringify(esc2));
+check('escalation never mutates the caller’s messages',
+  escMessages.length === 1 && escMessages[0].content === 'What do you do?');
+check('a call with no schema is left completely alone', (() => {
+  const plain = buildStructuredRequest({ model: 'm', messages: escMessages, schema: null, level: 2 });
+  return plain.responseFormat === null && plain.provider === null && plain.messages === escMessages;
+})());
+check('a provider constraint that starved the model is worth one more try',
+  isRetryable(Object.assign(new OpenRouterError(404, '{}'), { providerConstraint: true })));
+check('a 404 that is not ours is still final',
+  !isRetryable(new OpenRouterError(404, '{}')));
 
 // --- who acts next (2.5) -----------------------------------------------
 const say = (playerId, urgency, roomId = 'hall', intent = 'speak') =>

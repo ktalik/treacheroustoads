@@ -96,3 +96,48 @@ export function formatContext(model) {
   if (!model.contextLength) return null;
   return `${Math.round(model.contextLength / 1000)}K ctx`;
 }
+
+/**
+ * The longest a shortened model name may run before it is cut (2.32).
+ *
+ * Chosen against the real line-up rather than a round number: the longest of
+ * the owner's five ids shortens to `deepseek-v4-flash`, seventeen characters,
+ * and the bubble header has room for it beside a name.
+ */
+export const MAX_SHORT_MODEL = 18;
+
+/**
+ * An OpenRouter id as the one word a viewer would use for it (2.32).
+ *
+ * `anthropic/claude-haiku-4.5` is not something to write across the top of a
+ * speech bubble; `claude-haiku-4.5` is. Three cuts, in order, each of which
+ * only ever removes something nobody says out loud:
+ *
+ *   1. the routing suffix — `:free`, `:nitro`, `:batch`;
+ *   2. the vendor prefix, which is already implied by the model's own name;
+ *   3. a trailing build date — `deepseek-v4-flash-0731` is the same model as
+ *      `deepseek-v4-flash`, and the digits are the first thing to go.
+ *
+ * The vendor's echo of itself (`deepseek/deepseek-v4-flash`) is deliberately
+ * *kept*: dropping it leaves `v4-flash`, which names nothing.
+ *
+ * Pure and exported so the shortening is checked as a string function rather
+ * than by looking at a bubble.
+ *
+ * @param {?string} modelId
+ * @returns {?string} null when there is nothing worth printing
+ */
+export function shortModelName(modelId) {
+  const raw = String(modelId ?? '').trim();
+  if (!raw) return null;
+
+  const withoutVariant = raw.split(':')[0];
+  const tail = withoutVariant.split('/').pop() ?? '';
+  // A trailing date stamp: 0731, 20250731, 2025-07-31. Never a version — those
+  // carry a dot or a `v`, which is exactly what tells them apart.
+  const dated = tail.replace(/-(?:\d{4}-\d{2}-\d{2}|\d{8}|\d{6}|\d{4})$/, '');
+  const name = (dated || tail).trim();
+  if (!name) return null;
+
+  return name.length > MAX_SHORT_MODEL ? `${name.slice(0, MAX_SHORT_MODEL - 1)}…` : name;
+}

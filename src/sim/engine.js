@@ -45,6 +45,9 @@ export const DEFAULT_ACTIONS_PER_PHASE = 10;
 /** The one phase where the field is covered in things to handle (1.17). */
 export const ITEM_PHASE = 'competition';
 
+/** Molly comes back with the outcome (2.31). */
+export const RESULT_PHASE = 'competition-result';
+
 /** The rooms a phase runs in, who starts where, and what stands in them. */
 export function roomsForPhase(phase, players) {
   if (phase.rooms === 'boats') {
@@ -255,6 +258,38 @@ export async function* runDay({
       yield* drainEntries();
     }
 
+    // Molly judges the competition before she walks back out to announce it
+    // (2.31). Nothing in the code decides who won, so the result is read off
+    // the field's own log — and written where no player can see it, exactly
+    // like the morning's plan, so her announcement is a decision she already
+    // made rather than something invented while she is talking.
+    if (!resumingMidPhase && phase.id === RESULT_PHASE) {
+      abortIfNeeded();
+      const result = await agents.competitionResult({
+        phase,
+        plan: day.competition ?? null,
+        fieldLog: witnessedByMolly(log, ITEM_PHASE),
+        candidates: alive,
+      });
+      day.competitionResult = result;
+      append(log, {
+        roomId: 'mollys-mind',
+        kind: 'plan',
+        actorName: 'Molly',
+        phaseId: phase.id,
+        time: phase.time,
+        text: `${result.headline || 'The result'} — ${describeOutcome(result)}.`,
+        detail: {
+          succeeded: result.succeeded,
+          prize: result.prize,
+          gold: result.gold,
+          reason: result.reason,
+          standouts: result.standouts.map((id) => agents.names[id]),
+        },
+      });
+      yield* drainEntries();
+    }
+
     // The equipment goes out on the field, and the Shield goes into one of it.
     if (!resumingMidPhase && phase.id === ITEM_PHASE) {
       yield* layOutEquipment({ season, day, log, agents, phase, room: rooms[0], drainEntries });
@@ -292,7 +327,7 @@ export async function* runDay({
         roomId: rooms[0].id,
         roomName: rooms[0].name,
         phase,
-        task: hostTaskFor(phase, day),
+        task: hostTaskFor(phase, day, agents.names),
       });
       append(log, {
         roomId: rooms[0].id,
@@ -358,6 +393,25 @@ export async function* runDay({
           asked: intents.map((one) => `${agents.names[one.playerId]} ${one.urgency} ${one.intent}`
             + (one.because ? ` — ${one.because}` : '')),
           acting: floor.map((slot) => agents.names[slot.playerId]),
+          // The same round as numbers, beside the same round as sentences
+          // (2.33). The text is what the log panel prints; a chart cannot be
+          // drawn from a formatted string, and re-parsing one would be a lie
+          // waiting to happen. It stays in `the-floor`, so it inherits that
+          // room's empty audience and can never reach a player.
+          floor: intents.map((one) => {
+            const slot = floor.find((won) => won.playerId === one.playerId) ?? null;
+            return {
+              playerId: one.playerId,
+              roomId: one.roomId,
+              urgency: one.urgency,
+              intent: one.intent,
+              act: one.act,
+              because: one.because,
+              won: Boolean(slot),
+              canTalk: Boolean(slot?.canTalk),
+              interjecting: Boolean(slot?.interjecting),
+            };
+          }),
         },
       });
       yield* drainEntries();
@@ -418,7 +472,7 @@ export async function* runDay({
           scope: 'action',
           phase,
           checkpoint: snapshotDay({
-            season, day, log, phaseIndex: index, sceneCount, actionsDone: actions,
+            season, day, log, phaseIndex: index, phaseId: phase.id, sceneCount, actionsDone: actions,
           }),
         };
       }
@@ -430,6 +484,14 @@ export async function* runDay({
     // order, because Molly said so. Giving it its own step keeps the log honest
     // about which lines the floor loop is answerable for.
     log.step += 1;
+
+    // The competition is over, so the props come out of everybody's hands and
+    // go back down on the field (2.30). Part of the phase's epilogue rather
+    // than of the next phase's opening, so the line is drained and cut into
+    // this phase's shots like any other.
+    if (phase.id === ITEM_PHASE) {
+      yield* returnEquipment({ log, phase, room: rooms[0], names: agents.names, drainEntries });
+    }
 
     if (phase.id === 'toad-selection') {
       yield* runToadSelection({ season, log, agents, phase, room: rooms[0], abortIfNeeded, drainEntries });
@@ -485,7 +547,11 @@ export async function* runDay({
       type: 'checkpoint',
       scope: 'phase',
       phase,
-      checkpoint: snapshotDay({ season, day, log, phaseIndex: index + 1, sceneCount }),
+      // Named by the phase it *resumes at*, which is the next one — or nothing
+      // at all when this was the last, where the index points past the end.
+      checkpoint: snapshotDay({
+        season, day, log, phaseIndex: index + 1, phaseId: phases[index + 1]?.id ?? null, sceneCount,
+      }),
     };
   }
 
@@ -536,6 +602,90 @@ function* layOutEquipment({ season, day, log, agents, phase, room, drainEntries 
   yield* drainEntries();
 }
 
+/**
+ * Everything still in somebody's hands when the competition ends, put back on
+ * the field (2.30).
+ *
+ * Without this a rope picked up at ten o'clock stayed picked up: `itemsIn`
+ * resolves a held item through its holder's current room, so the equipment
+ * followed whoever was carrying it into the afternoon, the Round Table and the
+ * Toads Meeting — into every one of their prompts, and onto the stage in every
+ * later scene, because the player keeps any item with a `holderId`.
+ *
+ * Three things this is careful about:
+ *
+ * - **One entry, not one per prop.** The returns ride together in
+ *   `detail.itemMoves`, which the player's `itemsUpTo` replays exactly like the
+ *   singular `detail.itemMove` a single handling beat writes.
+ * - **Returned, not deleted.** They lie on the grounds while Molly announces
+ *   the result (2.31), and fall out of later scenes on their own because their
+ *   `roomId` no longer matches the room being staged.
+ * - **The Pond Shield is not part of this and is never named.** It is not an
+ *   item on the field at all — it is `conceals` on a prop, already converted
+ *   into hidden season state by `revealShield` the moment the prop was picked
+ *   up. Handing that prop back reveals nothing and says nothing.
+ *
+ * Idempotent: with nothing held it writes no entry at all, so a phase replayed
+ * from a mid-phase checkpoint does not gather the field up twice.
+ */
+function* returnEquipment({ log, phase, room, names, drainEntries }) {
+  const held = Object.values(log.items ?? {}).filter((item) => item.holderId);
+  if (!held.length) return;
+
+  const returned = held.map((item) => {
+    const carrier = names[item.holderId] ?? null;
+    dropItem(log, item.id, room.id);
+    return { item, carrier };
+  });
+
+  append(log, {
+    roomId: room.id,
+    kind: 'system',
+    phaseId: phase.id,
+    time: phase.time,
+    // The names go after a colon, not first and not inside dashes. An item is
+    // named "the long rope", so a sentence opening with one reads as a typo —
+    // and a system line containing " — " is indistinguishable from a phase
+    // header to anything reading the log back.
+    text: 'The competition is over. The equipment is gathered up and left on the field: '
+      + `${listOf(returned.map(({ item }) => item.name))}.`,
+    objectIds: returned.map(({ item }) => item.id),
+    detail: {
+      // The same shape one handling beat writes, so replay needs no new rule
+      // beyond reading a list where it read a single move.
+      itemMoves: returned.map(({ item }) => ({ id: item.id, holderId: null, roomId: room.id })),
+      returned: returned.map(({ item, carrier }) => (carrier ? `${item.name} (from ${carrier})` : item.name)),
+    },
+  });
+  yield* drainEntries();
+}
+
+/** "a, b and c" — the equipment read out the way a caption would say it. */
+function listOf(names) {
+  if (names.length <= 1) return names[0] ?? '';
+  return `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+}
+
+/**
+ * What Molly herself saw of a phase (2.31).
+ *
+ * Audience is the existing mechanism for this and it is exactly right here: the
+ * invisible rooms have no audience at all, and the one thing the field kept
+ * from her — a frog finding The Pond Shield — was appended with an audience of
+ * one. So she is handed the public record and nothing else, with no filter that
+ * has to remember what the secrets are.
+ */
+function witnessedByMolly(log, phaseId) {
+  return log.entries.filter((entry) => entry.phaseId === phaseId && entry.audience.includes('molly'));
+}
+
+/** The result in one clause, for the line Molly writes in her own notebook. */
+function describeOutcome(result) {
+  const outcome = { yes: 'they did it', partly: 'they half did it', no: 'they did not do it' }[result.succeeded]
+    ?? 'they half did it';
+  return `${outcome}, ${result.prize || 'no prize'}`;
+}
+
 export const HOST_TASKS = {
   'molly-introduction':
     'Welcome everyone to the castle and set the game up. They have just stepped off the boats. '
@@ -548,6 +698,11 @@ export const HOST_TASKS = {
     + 'competition tease — the teasing words alone, and nothing more about it.',
   breakfast: 'Say good morning as people come down to eat.',
   competition: 'Announce the competition and explain the rules you planned this morning.',
+  'competition-result':
+    'The competition is over and they are all still out on the grounds. Walk back onto the '
+    + 'field and tell them how it went: whether they did it, what it turned on, and what they '
+    + 'have won. Say it to their faces, warmly or bluntly as it deserves, and then let them '
+    + 'react — you are not explaining a scoreboard, you are giving them the result.',
   'round-table':
     'Open the Round Table. Invite them to start naming who they believe is a Toad, and remind them '
     + 'that anyone may stay silent.',
@@ -567,8 +722,26 @@ export const HOST_TASKS = {
  * instruction that they are the entire subject. What she plans is on the field
  * at eleven, not at breakfast.
  */
-function hostTaskFor(phase, day) {
+function hostTaskFor(phase, day, names = {}) {
   const task = HOST_TASKS[phase.id];
+  // The result was decided a moment ago, in her own notebook (2.31). Handing it
+  // to her here is what makes the announcement the *same* result the log says
+  // she reached, rather than a second, freshly improvised one.
+  if (phase.id === RESULT_PHASE) {
+    const result = day.competitionResult;
+    if (!result) return task;
+    const standouts = result.standouts.map((id) => names[id] ?? id);
+    return `${task}\n\nWhat you decided, and what you must now say:\n`
+      + `- Did they do it: ${result.succeeded}.\n`
+      + `- Your headline: "${result.headline}"\n`
+      + `- The prize: ${result.prize || 'nothing today'}`
+      + `${result.gold > 0 ? ` (${result.gold.toLocaleString('en-GB')} gold pieces)` : ''}.\n`
+      + `- Why: ${result.reason}\n`
+      + (standouts.length ? `- Worth a word: ${standouts.join(', ')}.\n` : '')
+      + '\nSay all of that in your own voice, in a few sentences. Do not change the verdict or '
+      + 'the prize, and do not mention The Pond Shield — not whether one was hidden, not whether '
+      + 'anyone found one.';
+  }
   const plan = day.competition;
   if (!plan) return task;
   if (phase.id === 'molly-greeting' || phase.id === 'molly-introduction') {
@@ -795,7 +968,7 @@ export function passthroughScenes({ batch, phase }) {
   return cut.shots;
 }
 
-function toBeat(entry) {
+export function toBeat(entry) {
   return {
     id: entry.id,
     actorId: entry.actorId,

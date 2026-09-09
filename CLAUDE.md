@@ -11,8 +11,8 @@ mid-iteration three times now — so re-read it rather than trusting remembered 
 assuming there is nothing left.
 
 The game plays end to end: Molly picks Toads on day 1, the Round Table votes from day 2,
-the Toads take someone each night, competitions put real equipment on the field, and a
-season ends when one side wins.
+the Toads take someone each night, competitions put real equipment on the field and Molly
+comes back at 11:30 with the result and the prize, and a season ends when one side wins.
 
 A new day carries `status: 'pending'` and no scenes until it is generated. A day that
 stopped part-way carries a `checkpoint` and can be carried on rather than re-run.
@@ -68,7 +68,25 @@ layout rules below were only visible in a screenshot.
 **Reuse one `--user-data-dir` and delete it.** A profile is 50–150MB; a long session filled
 the disk with about 130 of them and writes started failing with ENOSPC. If a run needs a
 cold profile (see the caching note below), delete it afterwards rather than leaving it
-behind. `run-tests.sh` now deletes its own — it was the main offender, six per run.
+behind. `run-tests.sh` deletes its own — it was the main offender, six per run.
+
+**But a `rm -rf` at the end is not the guarantee, and twice now it has not been.** It only
+runs when the process reaches it, and a Ctrl-C or a killed agent skips it — which is the
+common case, not the rare one. Worse, the profile is *locked* while Chrome still has it
+open, so the `rm -rf` fails silently and reports nothing. A batch of killed runs once left
+**108 orphaned `chrome.exe`** alive, each holding its profile directory open and eating
+enough RAM that unrelated commands began failing with "insufficient system resources";
+free space was down to 224MB. Killing the processes released the locks and 7.8GB.
+
+So: **`sh clean-chrome.sh` sweeps on the way in, not on the way out** — `run-tests.sh`
+calls it first thing, and a `SubagentStop`/`SessionEnd` hook in `.claude/settings.json`
+runs it whenever an agent or a session ends, which is the only step that survives however
+the last run died. It kills only Chrome started with a `--user-data-dir` under `/tmp` named
+`tt-*` — a real browsing profile can never match, and that filter is the whole safety
+argument — and only after five minutes, so a run genuinely in flight is left alone.
+`--all` drops the age test. One thing it cost to learn: **glob with `/tmp`, never `$TEMP`**,
+which Git Bash sets to a backslashed Windows path the shell will not expand, so the loop
+matched nothing and cheerfully reported success.
 
 Uncaught JS errors show up on stderr as `INFO:CONSOLE` lines — grep for those; a silently empty `#app` almost always means a module failed to parse.
 
@@ -103,14 +121,32 @@ The game (a Mafia/Traitors variant) is what the code simulates, so the domain vo
 
 ### The day as the core structure
 
-A **season** contains **days**; one **episode** covers one full day. The day schedule in `PROJECT.md` is a fixed sequence of phases (Breakfast → Molly greeting → Morning chats → Competition → Afternoon → Round Table → Evening → Toads Meeting), and it is the backbone of both the simulation and the playback timeline. It lives in `src/schedule.js` as data — `phasesForDay(n)` is the single source of truth, used by both the player and (eventually) generation. Add phase behaviour there, not inline in a view.
+A **season** contains **days**; one **episode** covers one full day. The day schedule in `PROJECT.md` is a fixed sequence of phases (Breakfast → Molly greeting → Morning chats → Competition → **The result** → Afternoon → Round Table → Evening → Toads Meeting), and it is the backbone of both the simulation and the playback timeline. It lives in `src/schedule.js` as data — `phasesForDay(n)` is the single source of truth, used by both the player and (eventually) generation. Add phase behaviour there, not inline in a view.
+
+**Day 1 selects standard phases by id, never by index** (2.31). It used to slice
+`STANDARD_PHASES` — `slice(2, 5)` and `[6]` — which is a trap that springs in total
+silence: inserting the result phase at index 4 turned that slice into "morning chats,
+competition, the result" with the afternoon **dropped**, and `[6]` into a second Round
+Table instead of the evening, so day 1 voted twice and had no evening with nothing red
+anywhere. `standard(...ids)` throws on an id the list does not have, and
+`tests/index.html` spells the whole ordered id list out for both days.
 
 **Molly does not attend every phase.** `host: false` on a phase keeps her off the stage and
-out of the room's audience. She hosts the greeting, the competition and the Round Table;
-the arrival by boats, the morning chats, the evening and the Toads Meeting happen without
-her — she waits at the castle, greets the players, and then leaves them alone until the
-competition. Miss the flag and she is silently placed in `rooms[0]`, which put her in boat
-one: listed as a passenger in every prompt and standing on the stage (2.6).
+out of the room's audience. She attends exactly the phases she has a `HOST_TASKS` entry
+for — breakfast, the greeting, the competition, **the result** and the Round Table; the
+arrival by boats, the morning chats, the **afternoon**, the evening and the Toads Meeting
+happen without her.
+Miss the flag and she is silently placed in `rooms[0]`: listed as a passenger in every
+prompt and standing on the stage. That put her in boat one (2.6), and then in the afternoon
+for a whole phase (2.28) — where, having no host task and not being in `livingPlayers`, she
+never spoke and never acted, which is exactly what hid it. **A phase with no `HOST_TASKS`
+entry needs `host: false`**; the schedule test asserts the whole guest list, not one flag.
+
+**The result (11:30am)** is its own phase (2.31), on the grounds, between the competition
+and the walk back to the castle. Molly judges the competition privately and then announces
+it there, over the equipment the competition's epilogue just put back down. It gets an
+ordinary floor loop like every other phase — the players reacting to the verdict is the
+point of it, and "nobody wants the floor" already ends a quiet phase.
 
 Two phases carry the game's state transitions:
 - **Round Table (4:00pm)** — open nomination (players self-select speaking order, silence is allowed, Molly may cut off off-topic discussion or call time at 5:00pm), then a secret written vote revealed in order. Plurality leaves; role revealed at the exit door.
@@ -142,6 +178,8 @@ Views are **functions returning a DOM node**, not components. `src/app.js` mount
 | `src/storage/files.js` | The folder on disk: FSA store, remembered handle, `memoryStore` |
 | `src/storage/vault.js` | The on-disk layout, and reading a whole vault back |
 | `src/world/palette.js` | The fixed per-seat player colours |
+| `src/world/chart.js` | The two vote charts: derived from the log, drawn over the stage |
+| `src/world/choosing.js` | Day 1's choosing on camera: the shut-eye window, Molly's circuit, the touch |
 | `src/world/locations.js` | Rooms as structures: walls, objects, and where occupants stand |
 | `src/world/items.js` | The twelve portable item kinds, and where equipment is laid out |
 | `src/world/iso.js` | Isometric projection and the wireframe primitives |
@@ -170,6 +208,21 @@ remaining space to the scene. Three things this depends on:
   log list scrolls inside its own panel.
 
 Dialogs cap at `calc(100dvh - 2rem)` with sticky actions, so the buttons stay reachable.
+
+**A dialog's own width has to be chosen for the type scale, not inherited from a smaller
+one** (2.25). `.modal` was `max-width: 560px`, picked when the type was 100%; at 156% that
+is about 359px of dialog, and "Regenerate from this line?" measured its three buttons at
+679px inside a 543px column. Two things made that worse than a bit of spill: a grid item's
+automatic minimum size is its *min-content* width, so the `nowrap` action row set the
+column and every paragraph was laid out at 679px; and **`overflow-y: auto` computes
+`overflow-x` to `auto` too**, so instead of overflowing visibly the dialog grew a
+horizontal scrollbar and cut every line of prose in half. It is now
+`width: min(720px, calc(100vw - 2rem))`, `.modal > * { min-width: 0 }` so nothing inside can
+set the width, and `.modal-actions` wraps again — the *row* gives way, never a label, since
+a two-line "Whole day instead" stops reading as one choice. `.quoted-line` and `.modal p`
+carry `overflow-wrap: anywhere`, because a quoted line is a model's own words and can be
+one long token. `tests/ui.html` opens the real dialog and asserts `scrollWidth <=
+clientWidth`.
 
 **The control bar is a fixed 66px and nothing on it wraps** (2.22). It used to
 `flex-wrap: wrap`, so the moment the call info grew — "2 calls — 7s" is wider than
@@ -200,10 +253,13 @@ grows with the window without swallowing the stage.
 
 `html { font-size: 156% }` is the single type-scale knob: everything in the UI is sized in
 `rem`, so changing that one value rescales the whole interface. **In-scene SVG text is the
-exception** — `.iso-label`, `.iso-room-label` and `.iso-bubble-text` are in SVG user units
-and are scaled by hand. If you change `.iso-bubble-text`, update the geometry constants in
-`speechBubble()` (`lineHeight`, `padX`, `padY`, the per-character width) in the same edit,
-or the text will overflow its box.
+exception** — `.iso-label`, `.iso-room-label`, `.iso-bubble-text` and `.iso-bubble-header`
+are in SVG user units and are scaled by hand. If you change `.iso-bubble-text`, update the
+geometry constants in `speechBubble()` (`lineHeight`, `padX`, `BUBBLE_PAD_Y`, `CHAR_W`) in
+the same edit, or the text will overflow its box; the header has its own pair
+(`HEADER_CHAR_W`, `HEADER_BOLD_CHAR_W`) under the same rule — `.iso-bubble-model` is
+`text-transform: uppercase`, and capitals are much wider than the face they were first
+measured against.
 
 ### Speech bubbles read themselves out (2.8)
 
@@ -234,15 +290,116 @@ speech was simply lost. Instead the bubble is a **two-line window over the whole
 - **The karaoke is a chain of timeouts, not an interval**, because every word now waits a
   different length. `state.word` indexes the durations, so restarting mid-line — which the
   speed slider does — picks up from wherever the highlight is.
-- **A beat lasts exactly as long as its words take**, plus a tail: `beatDuration` sums the
-  same per-word durations, with a `MIN_BEAT_MS` floor and **no upper cap** — the old 5.2s
-  ceiling was the other half of why long lines were unreadable. `speechWords()` is the one
-  place the player and the bubble agree on how the line splits; re-splitting in the view
-  would drift from the wrap.
+- **A beat lasts exactly as long as its words take**, plus a tail: `beatMs()` sums the
+  same per-word durations from `wordDurations()`, with a `MIN_BEAT_MS` floor and **no upper
+  cap** — the old 5.2s ceiling was the other half of why long lines were unreadable. Both
+  are pure and exported, so the pacing is checkable without a running player.
+  `speechWords()` is the one place the player and the bubble agree on how the line splits;
+  re-splitting in the view would drift from the wrap.
 - **The current word is white and bold, never tinted** (2.17). It briefly took the
   speaker's colour, which is darker than the text around it — so the "highlight" read as
   the word being dimmed. `wordMs()` combines `WORD_MS` (520, the 1× pace) with the speed
   the user picked; it is the only place the two meet.
+
+### The bubble says who is talking, and on what (2.32)
+
+A header row along the top of the box: the speaker's name in their own seat colour, then
+`shortModelName(player.modelId)` in bold **capitals** in parentheses. Molly gets one too —
+she is a configured model like anybody. `speechBubble({speaker: {name, model}})`; omit it
+and the box is the size it always was.
+
+- **It is a row inside the box, not a caption above it.** Above costs the same headroom and
+  reads as a separate object; inside it takes the box's own dark fill and stays legible over
+  a lit scene.
+- **The headroom was paid down, not simply grown.** `BUBBLE_PAD_Y` went 13 → 9 to fund a
+  15-unit header and a 6-unit `BUBBLE_HEADER_GAP`, so `BUBBLE_HEADROOM` went 132 → **145** —
+  thirteen units, not the ~40 an extra line plus margin would have cost. It is now written
+  as arithmetic on those three constants rather than as a literal, so they cannot drift; the
+  test asserts a two-line bubble with a header lands exactly on it. Screenshots at 1536×760
+  before and after are indistinguishable — in most rooms the tallest wall binds `minY`, not
+  the headroom.
+- **The header is outside `lineGroup`.** `bubble.update(word)` rebuilds only that group, five
+  times a second; a header inside it would flicker on every word.
+- **It is measured into the box width.** On a short line the name plus the model is easily
+  the longest thing in the box, and `width` takes a maximum over both.
+- **The gap under it is its own constant.** Flush, only the four pixels between a descender
+  and a cap separated the header from the message and it read as the first line of speech.
+- The emotion badge is untouched: it rides the *bottom*-left corner. Composes with the act
+  variant (2.29) unchanged.
+
+**Model names are secret to the players, and there is a test that proves it.** Nothing has
+ever put a model id into a prompt — `agents.call()` takes `who` (a name) separately from
+`model` — but "prompt-wise" is a safety property, so `tests/sim.html` runs two whole days on
+a season of sentinel model ids, captures every `{messages, schema, who}` the simulation would
+send, and asserts the sentinel appears in none of them, in no personal log, in no private
+note, and nowhere in the day's entries except the debug `call-log`. It also asserts every one
+of the eleven call purposes was exercised, so the block cannot pass vacuously.
+
+### Who acts next, and the vote, are drawn as charts (2.33)
+
+`src/world/chart.js` is both charts and it is **pure**: `chartFor(entries, entryId, ctx)`
+returns plain data or null, `chartPanel(data, {animate})` returns a node, and neither touches
+a session, a player or a layout. Small names in seat colours, bars in the same colour.
+
+- **Chart A, the floor.** The round of intents (2.5) behind whatever is on screen. `engine.js`
+  now records the round **twice** in the same `the-floor` entry: the sentence the log panel
+  prints, and `detail.floor` — `{playerId, roomId, urgency, intent, act, because, won,
+  canTalk, interjecting}` per player. A chart cannot be drawn from a formatted string and
+  re-parsing one would be a lie waiting to happen.
+- **Chart B, the ballot.** Built from the **revealed** votes only, which `ceremonies.js`
+  already writes as `detail: {vote, targetId}` in reveal order, with `detail: {tally}` (and
+  `tie`) on the closing entry. It accumulates a bar at a time as the papers are read.
+
+Five rules:
+
+- **Derived, never stored.** No chart data reaches the episode, a scene, a beat or any entry.
+  `the-floor` has an empty audience by construction and `formatForPrompt` only reads
+  `entry.text`, so the structured round is unreachable from a prompt or a personal log — the
+  hard rule of 2.5 is preserved by construction, and asserted. It also means a day reloaded
+  from disk redraws both charts, exactly like `itemsUpTo` rebuilds the field.
+- **Continuous, not an interstitial.** A lookup of state at a point in the log: the latest
+  round in this beat's phase, narrowed to this beat's room, up whoever is talking. A round
+  never crosses a phase boundary, and one chart shows one room (five boats are asked at once;
+  the camera is in one of them).
+- **The empty round is charted like any other.** A round where nobody wants the floor is what
+  *ends* a phase, and a row of zeroes is the only thing that explains that. Everyone keeps
+  their row, marked `is-quiet`, with the word "quiet" instead of a 0, and a note saying so —
+  an empty chart with no sentence reads as one that failed to load.
+- **It animates once per *round*, not once per render or once per beat.** Same trap as the
+  emotion pop (2.21), but keyed on `chart.key` in `chartedKey`, because a continuous chart on
+  a beat key would replay its bars on every line of the round. `is-settled` turns it off.
+- **Bottom-right, absolutely positioned.** Not top-right: a bubble is always drawn *above*
+  its frog and the cast stands centre-floor, so the top third belongs to the bubbles and a
+  right-hand speaker ran straight into the panel — visible only in a screenshot. The
+  bottom-right corner is empty in every room for the same reason the caption owns the
+  bottom-left one. Rows use `line-height: 1.3`, not the body's 1.6: nine frogs in one room is
+  a legal cast and at the inherited leading the panel climbed back into the bubbles.
+
+### An act gets a bubble too (2.29)
+
+`kind: 'act'` — "Hazel picks up the coil of rope." — used to be a caption only. It is now
+the same bubble in a **variant**: `speechBubble({variant: 'act'})` adds `is-act`, which the
+stylesheet turns into a dotted box and italic words, and draws a big `<` and `>` either
+side in the speaker's colour. It is narration, so it must never be mistaken for a line
+somebody said.
+
+- **`bubbleKind(beat)` is the one predicate**, exported from `day.js`, and it returns the
+  variant. Three places have to agree — the stage draws the bubble, `beatWordDurations`
+  paces the karaoke through it, `beatMs` holds the beat for exactly that long. When the
+  bubble said yes and the pacing said no, the line went out fully lit and was gone in
+  `MIN_BEAT_MS`. `move`, `emote` and `idle` stay captions.
+- **The chevrons are horizontal because `BUBBLE_HEADROOM` is not allowed to grow.** The act
+  variant's box top is identical to a spoken one's, and the test asserts it. The width does
+  grow by ~40px; measured across a whole dry-run day, act bubbles overflow the viewBox by
+  **0px** (the worst overflow in a day is 36px and it comes from an existing *speech*
+  bubble, which is left alone — fitting the viewBox to bubble extents would rezoom every
+  scene).
+- **Italic needed no second constant.** `CHAR_W` (11.1) is deliberately generous: a full
+  34-character line measures ~272 user units against the 411 it reserves. Measured, not
+  assumed — and this is the check CLAUDE.md's rule above is asking for.
+- **`tests/index.html` carries no app stylesheet**, only its own inline one, so
+  `getComputedStyle` there sees none of the `.iso-*` rules. Markup and geometry go there;
+  anything that reads computed style belongs in `tests/ui.html`.
 
 ### Playback settings (2.17)
 
@@ -285,10 +442,98 @@ Five rules learned by looking at the output — break them and the stage stops r
 - **Rings leave a gap at the top** (`{ gapTop: true }`) because that is where Molly stands and where the tall props sit.
 - **A screen-horizontal row is a row of constant depth**, not of constant `y`. Equal `y` projects to a diagonal, which is how the competition equipment ended up marching through the cast on its first attempt. `itemSpots()` holds `x + y` fixed and varies `x - y`; `tests/index.html` asserts both the level row and that nothing sorts in front of it.
 - **Walls only ever run along `x = 0` and `y = 0`.** The camera looks down the +x+y diagonal, so a near-side wall stands in front of everybody. `backWalls()` in `locations.js` is the only way to make a room's walls.
+- **An occupant who moves after the scene is rendered has to be re-slotted into the
+  painter's stack** (2.36). Depth sorts whole objects, so a walker left at her chair's depth
+  is drawn behind every frog she passes in front of. `renderScene` stamps `data-depth` on
+  every drawable and `data-occupant` on every frog and name; `moveOccupant()` in `stage.js`
+  is the only way to move one — a new transform, one `insertBefore`, and the name goes with
+  it. Do **not** re-render to move somebody: that restarts the karaoke, the emotion pop and
+  the chart along with it.
 
 Names are drawn in a single `.iso-labels` layer above every body — per-frog labels get hidden by whoever stands in front.
 
-Every frog is generated from identical path data and differs only by stroke colour: the silhouette must never hint at who is a Toad. `tests/index.html` asserts this.
+**A frog's look is a pure function of its seat, and of nothing else** (2.34).
+`src/world/appearance.js` holds closed catalogues — five eye types, five eyebrows, four leg
+types, six belly markings, plus eye, leg and overall size multipliers — and
+`appearanceForSeat(seat)` picks from them exactly the way `colorForSeat(seat)` picks a
+colour. An id with no drawing in `iso.js` is a test failure, like an emotion or an item
+kind.
+
+**Every brow is level end to end**, and that is a rule, not a coincidence. A brow is the
+strongest mood signal a face has, and mood is already taken: an emotion is drawn by
+`emotionFace()` in a badge beside the frog and changes from beat to beat, so a brow angled
+down toward the nose reads angry in *every* scene and contradicts the badge the moment it
+says `happy`. The catalogue is arches, flats, tufts and ridges; the expressive diagonals
+are deliberately absent, and `tests/index.html` reads the endpoints off every brow line and
+asserts they sit at the same height.
+
+That is how variety and 1.4 are reconciled, and the reconciliation is the whole safety
+property: a seat is fixed when the season is created, and roles are dealt on the evening of
+day 1, so a look is decided **before the role exists**. Nothing afterwards may move it —
+not the role, not the Pond Shield, not a removal, not anything a player does. `frog()` is
+told a seat and never anything else. `tests/index.html` renders one scene twice, plain and
+with roles dealt, and asserts every `.iso-frog` is byte-identical; it also asserts
+determinism across days, that different seats really are different frogs, and that the
+catalogue is closed.
+
+Molly has no seat, so she gets `HOST_APPEARANCE` — fixed, and proven to be no player's
+frog. Her body is the calmest combination in the catalogue, so the host reads as the
+reference the players vary from. **Two traits are hers alone**, in neither catalogue a seat
+can be dealt from, and the tests assert that: `HOST_BROW` (`'host-arch'`), a big high arch
+flaring outward, and `HOST_EYES` (`'host-lidded'`), the lid down to the middle of the eye.
+
+**Half-closed is a permanent expression, which is exactly what a player's face is
+forbidden** — mood belongs to the emotion badge, which changes from beat to beat. She may
+have one because she never plays: she never votes and is never voted for, so it reads as
+character rather than as a mood contradicting her own badge.
+
+Three numbers in her face are floors rather than taste, each learned from a screenshot:
+
+- **A brow's inner end must stop short of `EYE_X` (6.4).** The shape is mirrored, so an
+  inner end past the centreline meets its own reflection — at `r * 1.35` the pair joined
+  into one unbroken bar across both eyes. Size goes *outward*, where nothing collides.
+- **Her brow's stroke stays under 1.5.** An explicit width is needed anyway, since
+  `.iso-frog.is-host` sets a heavier 1.8 that children inherit; but past a player's 1.5 the
+  line stops reading as groomed and starts reading as bushy. The test holds it there, so
+  "big" has to come from span and arch — which is also why the arch is bounded: the ends
+  sit at `by + 3` and the control at `by - 6`, peaking at `by - 1.5`, inside `FROG_RISE`.
+- **The lid covers half, not two thirds.** At `0.3r` below centre too little white was
+  left, and at stage scale both eyes read as dark smudges rather than as eyes.
+
+She is drawn at 1.62 against the players' 1.45, so she is the one most likely to reach the
+speech bubble's clearance — the headroom check uses her scale.
+
+**Shut eyes are scene state, not a trait** (2.36). At the choosing everybody closes their
+eyes at the same moment and opens them at the same moment, so `CLOSED_EYES` lives in
+`iso.js`, is in no catalogue, is dealt to no seat, and reaches `frog()` as a flag about the
+*scene* — true for every player on the stage or for none of them. Putting it in `EYE_TYPES`
+or `appearanceForSeat()` would make it something a *frog* can be, which is the whole thing
+the rule above exists to prevent; `tests/index.html` runs the byte-identical roles check
+again with the flag on. Molly keeps `HOST_EYES` throughout — she is the one walking round.
+Anything else that ever depends on the moment rather than on the seat belongs on the scene
+the same way.
+
+Three budgets go with the size variation, all checked rather than assumed:
+
+- **`FROG_REACH`** (20 local units) times the largest build must stay inside half the 2.6-tile
+  row spacing. The widest variant is 57px across, against the 61px of the frog it replaced.
+- **`FROG_RISE`** (29 local units) must stay inside `BUBBLE_HEADROOM`'s ~55px head clearance.
+  The tallest variant is 42px, so no scene had to zoom out. **`TOUCH_RISE`** (2.36) is the
+  third: 30 local units, one clear of `FROG_RISE`, and it is *local* on purpose — a reach in
+  screen units is a fixed distance from the **floor**, not from the head, so the touching
+  hand hovered 13px over a small frog and sat on the brow of a large one.
+- **`frogScale()` is the single source of truth for size.** `frogLabel()` calls it rather
+  than repeating the expression, or a big seat's name drifts off its owner; so do
+  `frogLabelAt()` (which `moveOccupant` uses to walk a name with its owner) and
+  `touchReach()`.
+
+The eyes are the one deliberate fill in the world: a white ball with a dark circle in it, on
+every type, in fixed colours rather than the seat's. On a dark stage an outline-only eye has
+nothing to look at you with. Both colours are presentation attributes, not rules in
+`styles.css`, because `.iso-frog-body`'s dark fill is inherited and an attribute is what
+beats it — `.iso-frog-pupil` is still `currentColor` and is what the nostrils use. The
+`patch` belly is the other fill, and it has to be *lighter* than the body: darker, it reads
+as a hole punched through the frog.
 
 **A location is a vector structure** (`locations.js`): `walls` are polylines with a height, `objects` are furniture / plants / decoration / doors, and every one has a stable `id`, a `kind` and a `name`. The ids are load-bearing — a log entry carries `objectIds` naming what it was about, the beat carries them into the episode, and the stage adds `is-focus` to those nodes. `findObject(id)` resolves one from anywhere in the castle.
 
@@ -318,6 +563,19 @@ without adding a face is a test failure, not a blank bubble. Three things to kee
   away and back pops again. Same class of bug as the karaoke's `bubble.update(word)`,
   fixed the other way round.
 
+**Three things now animate once per beat, and they all key off `freshBeat`.** The emotion
+pop (2.21), the floor/ballot chart via `chartedKey` (2.33), and the choosing's walk via the
+same `poppedBeatKey` (2.36). A fourth will want the same treatment: an animation that starts
+on a *render* replays every second while generation runs, which reads as a loop.
+
+The walk is the one that also has a *position*, so it follows the karaoke's other half as
+well: `state.walkT` lives in view state beside `state.word`, and a render that lands
+mid-circuit redraws Molly where she had got to. Its ticker is `setTimeout` at
+`WALK_FRAME_MS`, not `requestAnimationFrame` — rAF does not run at a useful rate in the
+headless browser the tests are driven from, so the circuit finished a fifth of a lap in and
+every touch fell between two frames. The position is read off `Date.now()` rather than
+counted in frames, so a stuttering circuit still ends when the beat does.
+
 ### LLM access
 
 `src/llm.js` is the only place that calls a model. It reads the key through `src/env.js`, which fetches `.env` from the served root — no build step, so the key is readable by anything that can reach the dev server. `.env` is gitignored; `.env.example` is the template. `openRouterKey()` returns `null` for a missing file or an unfilled placeholder — treat that as "ask the user to fill in `.env`", never as a retryable error.
@@ -342,6 +600,30 @@ the day quietly stopping. The rule now is that a day must always fail *loudly*:
   `required` list that is already in the schema — which is why the check lives
   in `llm.js` and covers every call site for free. A field typed
   `['string', 'null']` is allowed to be null; a plain `string` is not.
+- **A model that ignores the schema entirely is salvaged, not lost** (2.35).
+  "Unexpected character at line 1 column 1" does not mean the model said nothing
+  — an empty answer is `EmptyResponseError`, with a different complaint. It means
+  the first character is not `{`: a ```` ```json ```` fence, a "Here is the
+  JSON:" preamble, or reasoning wrapped round a perfectly good object.
+  `extractJson()` tries the whole text, then each fenced block, then each
+  balanced `{…}` span in the prose, and prefers a candidate that satisfies the
+  schema over one the model merely talked about. Two rules: **salvage, never
+  repair** — whatever comes out still has to `JSON.parse` on its own, because a
+  half-understood answer reaches the log as a line somebody said — and **a brace
+  inside a string is not a brace**, so it is a scanner with string and escape
+  state, not a regex. A salvaged answer is a working call and a warning at once:
+  the call-log row says so, and the model's escalation floor rises.
+- **Never truncate what the model actually said, either** (2.35).
+  `InvalidJsonError` carries the raw content in `body`, `EmptyResponseError` too
+  — the same rule as 2.7 applied to a parse failure instead of a refusal. The old
+  error kept only the parser's complaint, which is why ten identical failures
+  taught the owner nothing. Every error thrown after the response arrives also
+  carries `callInfo`: the generation id (`payload.id`, what you type into
+  openrouter.ai/activity), the **provider that actually served it**
+  (`payload.provider` — a routed request can reach any of a dozen under one model
+  id), the served model, the response-format mode and rung, the finish reason and
+  the token counts. Both reach the FAILED row in the call log as well as the
+  error card: the card is one screen, the saved day log is still there tomorrow.
 - **Never let an entry with a non-string `text` reach the log.** It renders
   once, then throws in `renderEntryRow` on *every* subsequent frame — and that
   crash is what actually froze the player, a long way from the model that caused
@@ -363,6 +645,21 @@ the day quietly stopping. The rule now is that a day must always fail *loudly*:
   leads with the sentence, lists the fields, and puts the raw payload one click
   away. The card must also wrap and cap its height — on a fixed-height page a
   wall of JSON otherwise pushes the stage off screen.
+- **The card copies itself** (2.27). `debugReport()` is pure and exported, and
+  assembles everything a bug report needs: the message, the parsed provider
+  fields, the raw body *whole*, the attempt count, and the context the error
+  cannot carry — season, day, phase, the failing call, the run's terms, how far
+  the day got. Since 2.35 it also carries **what the model actually said**, the
+  OpenRouter generation id and serving provider, the response-format mode and
+  rung reached, the token counts, and which models are failing structured output
+  and how often. The failing call comes from the log, not the exception:
+  `agents.call()` writes a FAILED row into `call-log` naming the model, the
+  purpose and whose turn it was before it rethrows, so `failedCall()` walks the
+  entries backwards for the last one with `detail.error` and no `retrying`.
+  Copying has three rungs — `navigator.clipboard` (missing on an insecure
+  origin, and it rejects when the document is unfocused), a hidden textarea and
+  `execCommand`, then the text on screen in a selectable `<pre>` — and none of
+  them may throw into the render.
 - **`fill()` names the prompt in its error.** A missing placeholder stops the
   whole day, and "placeholder "floorNote" has no value" does not say which of
   nine files asked for it (2.9).
@@ -377,6 +674,37 @@ the day quietly stopping. The rule now is that a day must always fail *loudly*:
   `attempts`, and the error card offers **Try again**, which resumes from the
   last action checkpoint rather than remaking anything. `createAgents` takes
   `retryDelayMs` purely so the tests need not wait out the backoff.
+
+- **A retry must differ from the try before it** (2.35). The three attempts used
+  to send a byte-identical request, so a deterministic formatting failure failed
+  three deterministic times — which is how the same model failed ten runs in a
+  row. The attempt number now travels from `withRetry` through `agents.call()`
+  and `session.callModel()` into `chat({attempt})`, and
+  `buildStructuredRequest()` climbs a three-rung ladder: **0** the `json_schema`
+  request that has always been sent; **1** the same plus
+  `provider: {require_parameters: true}` (a real OpenRouter provider-routing
+  field: only providers that support every parameter in the request) plus a
+  "reply with a single JSON object and nothing else" instruction appended to the
+  prompt; **2** `response_format: {type: 'json_object'}` with the schema's keys
+  written into the prompt, and no provider constraint — the widest routing.
+  Two things this rests on:
+  - **The ladder has a memory.** `structuredModeFor(model)` is the rung a model's
+    calls *start* on, raised whenever it ignores the response format. A day is
+    300+ calls; paying for the climb on every one of them is the actual cost of
+    "ten times in a row". `resetLlmMemory()` clears it, and only the tests need
+    that.
+  - **`require_parameters` can starve a model of providers**, which comes back as
+    a 4xx that would otherwise be final. When we sent the constraint and got a
+    4xx, the model goes into `constraintRejected` (it never gets the constraint
+    again) and the error is marked `providerConstraint` — the one 4xx
+    `isRetryable()` says yes to, because the next attempt does not send it.
+- **A model that is simply broken is named, never replaced** (2.35). `llm.js`
+  counts structured-output failures per model for the session; past
+  `HOPELESS_AFTER` the `InvalidJsonError` message gains a paragraph naming the
+  model and telling the user to give that seat a different one, and
+  `modelHealth()` rides on the error so the debug block can list every offender.
+  The cast is the user's configuration — silently substituting a model would be
+  changing the game to hide a fault.
 
 **`session.inFlight` is a list, not a single call** (2.14). It used to hold one —
 whichever started last — which was wrong the moment the floor loop began asking
@@ -469,11 +797,19 @@ the only thing that explains why a phase went the way it did, and no player may 
 it. `fakeModel` cycles through `INTENT_URGENCIES` chosen so a round reliably contains a
 clear winner, an exact tie, and somebody with nothing to say.
 
+**The round is now visible to the viewer** (2.33) — but only to the viewer. It is recorded
+twice in the same entry: the sentence, and `detail.floor` as structured rows, which
+`src/world/chart.js` draws on the stage. Nothing about that chart is stored anywhere a player
+can reach; see "Who acts next, and the vote, are drawn as charts" above. Anything added to
+`detail` here inherits `the-floor`'s empty audience, so it stays secret — but only as long as
+nothing starts feeding `entry.detail` into a prompt.
+
 **Cost.** Metaprompting everybody every round is expensive: 6 players at 10 actions/phase
-measured **313 calls for one day** (220 intent + 80 turn + the rest), against ~96 under the
-old step loop. `estimateCalls` therefore returns a **range** — `min` assumes every round
-fills the budget, `calls` assumes one action per round — and the generate dialog shows both
-before anything is spent.
+measured **355 calls for one day** (313 before the result phase was added in 2.31; ~96
+under the old step loop), and `estimateCalls` brackets it at 211..605. `estimateCalls`
+returns a **range** — `min` assumes every round fills the budget, `calls` assumes one
+action per round — and the generate dialog shows both before anything is spent. **A new
+phase costs a whole floor loop**, which is where nearly all of that 42 went.
 
 ### The title-bar popups
 
@@ -517,9 +853,22 @@ given entry id. Four things this rests on:
   tally that has already been counted. The dialog says so when the rewind lands earlier
   than the line the user picked.
 - **A mid-phase resume must not replay the phase's opening.** `resumingMidPhase` in
-  `runDay` skips the header, the overnight removal, Molly's plan, the equipment, the
-  introductions and her host turn — all of which are already in the log — and leaves
-  occupancy as the checkpoint restored it rather than putting everyone back at the door.
+  `runDay` skips the header, the overnight removal, Molly's plan and her judging of the
+  competition, the equipment, the introductions and her host turn — all of which are
+  already in the log — and leaves occupancy as the checkpoint restored it rather than
+  putting everyone back at the door. It is an **opening**-only guard: the phase's epilogue
+  (the ceremonies, and the equipment going back on the field) has *not* happened yet at a
+  mid-phase checkpoint and must still run. Idempotence, not a flag, is what keeps a replay
+  honest there.
+- **A checkpoint names its phase, and the name wins** (2.31). `snapshotDay` stores
+  `phaseId` beside `phaseIndex`, and `restoreDay` resolves the id first, falling back to
+  the index when it is absent or names a phase the schedule no longer has. An index is only
+  meaningful against the schedule it was written against, and the schedule grows — 2.31
+  inserted a phase in the middle of it. `phaseId` is null at the end of a day, where the
+  index deliberately points one past the last phase. **This does not repair days saved
+  before the field existed**: those have no id and still resume by index, so a Season 3 day
+  that stopped after the competition comes back one phase to the left. Nothing in the file
+  could say otherwise.
 - **A rewind can land inside a shot.** With no editor a shot is a stream that keeps growing
   (2.3), so `restoreDay` trims each surviving scene's beats to entries below the
   checkpoint's `nextId`, and `uncutCut(phase, startIndex)` numbers new shots past the ones
@@ -562,7 +911,7 @@ The rules now:
 refuse, walks every route out of the day view that could clear it, and asserts the day is
 untouched. Keep that test honest if you touch these dialogs.
 
-### The log follows the playhead, and nothing else (2.13, 2.15)
+### The log follows the playhead, and nothing else (2.13, 2.15, 2.26)
 
 The log list is rebuilt on every render and starts at the top, so its offset lives in
 `state.logScroll` and is restored by default. It only *re-centres* when `followLog` is set,
@@ -570,6 +919,23 @@ which the three deliberate moves do — playback's `advance()`, `goToScene()`, `
 Before that it re-centred on every render, so expanding a call-log row threw the list back
 to the current scene, and starting generation — which resets the cursor to the first line —
 threw it to the top of the day.
+
+**The same applies one level down, to the scroll boxes inside an expanded payload** (2.26).
+A prompt or a response gets its own `max-height` and `overflow-y: auto`, and the whole
+payload is a new node on every frame — so while generating, the wait ticker's once-a-second
+render snapped a prompt somebody was reading back to line one. `state.detailScroll` holds
+the offsets and `restoreDetailScroll()` re-applies them at the end of every `render()`.
+Three things it rests on:
+
+- **A box that is thrown away needs a name.** `detailBoxes(detail, {path})` threads a key
+  through its recursion — the caller's scope plus the property names — giving
+  `log:e42.prompt`. Only boxes that can actually scroll are keyed.
+- **The scope is the caller's.** `renderEntryRow` takes `scrollScope`: `log` from the panel,
+  `popup` from the Players popup, `error` from the error card. The same entry can be open in
+  the panel and in a popup over it, and a shared key would throw one panel's scroll into the
+  other.
+- **No scope means no key at all.** A bare `prompt` would be the same key for every entry in
+  the panel; remembering the wrong offset is worse than remembering none.
 
 So the engine yields `{type: 'checkpoint'}` at every phase boundary, snapshotting roles,
 removals, the Shield, the envelope, past competitions, occupancy, notes, items, and both
@@ -613,6 +979,22 @@ same and no model can be talked into telling anyone. Finding it appends an entry
 **explicit `audience` of one** — the rules let the finder tell nobody, and audience is
 otherwise taken from the room.
 
+**Everything still held goes back on the field when the competition ends** (2.30).
+`returnEquipment()` in the phase's **epilogue** — the region after `log.step += 1`, beside
+the ceremonies, so the line drains and cuts into that phase's own shots — drops every held
+prop back into the competition room in **one** entry carrying `detail.itemMoves`, a list of
+the same shape a single handling beat writes as `detail.itemMove`. `itemsUpTo()` in
+`day.js` reads both; the singular is still there because days on disk use it. Without this
+a rope followed its holder for the rest of the day: `itemsIn` resolves a held item through
+`log.occupancy[holderId]`, so the equipment turned up in the afternoon, the Round Table and
+the Toads Meeting — in every prompt and on every stage. **Returned, not deleted**: the
+props lie on the grounds while Molly gives the result, and fall out of later scenes on
+their own because `roomId` stops matching. It is **idempotent** and takes no
+`resumingMidPhase` guard — a mid-phase resume has not run the epilogue yet, so skipping it
+would reinstate the bug; with nothing held it writes nothing. The Shield is untouched by
+all of this and is never named: it is `conceals` on a prop, already turned into hidden
+season state by `revealShield()` when the prop was picked up.
+
 ### Game rules
 
 `src/sim/rules.js` holds the decisions (toad count, tallying, the Pond Shield, win
@@ -620,11 +1002,46 @@ conditions) and `src/sim/ceremonies.js` the three moments that change who is pla
 
 - **Day 1 has no vote** (point 23). Molly touches 2 or 3 shoulders at the Round Table; the
   roles land in `mollys-mind`, which no player can read.
+
+  **The choosing is animated (2.36), and the animation is the sharpest secrecy problem in
+  the codebase.** The ceremony writes four markers and nothing else changed: `detail.eyes`
+  is `'closed'` / `'open'` on the two host lines that bracket it, each per-shoulder entry in
+  `mollys-mind` carries `detail: { touched: <playerId> }`, and **one** visible `system` line
+  carries `detail: { walk: … }` — a chair going back and feet on stone, naming nobody, which
+  is the beat the walk plays across. `src/world/choosing.js` reads all of that back
+  (`choosingFor`) and draws it; nothing about the walk is ever written into the episode, a
+  scene, a caption or a player's log, so a reload and a rewind both reproduce it exactly.
+  The rule to hold: **the stage may show who was touched, the log the players read may
+  not** — never add a room-visible entry, beat or caption that names a Toad here.
+  `tests/sim.html` asserts it across a whole generated day 1, comparing what a line *says*
+  (text, detail, actor, addressee) rather than its `audience`, which of course lists
+  everyone in the room.
+
+  The visible walk line is a beat like any other, so **an editor may cut it** — with no
+  editor (the default) `uncutCut` keeps it and the ceremony always plays.
 - **From day 2** the Round Table takes secret ballots (written to `mollys-mind`), reads
   them out in order as room speech, and removes the plurality. The departing player may
   lie about their role at the exit door; Molly's correction is final.
 - **The Toads Meeting** is Toads-only and seals a name that Molly opens at the next
   greeting.
+
+**A competition result is judged, not computed** (2.31). Nothing decides who won — see
+"Still to build" — so `agents.competitionResult()` asks Molly, in the same shape as her
+morning plan: a `competition_result` schema (`succeeded` yes/partly/no, a headline, `gold`,
+the `prize`, a reason, `standouts`), written into `mollys-mind` as a `kind: 'plan'` entry,
+and then folded into her host turn by `hostTaskFor` so the announcement is the verdict the
+log already holds rather than a second improvised one. `gold` is a separate integer from
+`prize` so the usual thousands-of-gold case is data while the spec's bonus and item prizes
+still fit the string. Every id comes back through the living cast, as everywhere else.
+
+**What she is shown is `witnessedByMolly(log, 'competition')`** — entries of that phase
+whose `audience` includes her. That is the whole Shield defence and it needs no list of
+secrets: invisible rooms have no audience, and the find was appended with an explicit
+audience of one, so neither reaches her. The prompt and the host task also say it in words,
+because a schema description is a request, not a guarantee. The result is persisted on the
+day next to `day.competition` (`saveDayProgress` takes `competitionResult`), not in the
+checkpoint — replaying the phase re-judges it, exactly as replaying the greeting re-invents
+the competition.
 
 ### The Video Editor is optional
 
@@ -680,9 +1097,30 @@ The generate dialog shows the estimated call count before the user agrees.
 
 ### Still to build
 
-Milestone 1 is finished, and so is **all of milestone 2 as written** (points 1–24).
-**`PROJECT.md` keeps growing** — points have been added mid-iteration three times — so
-re-read it before assuming there is nothing left.
+Milestone 1 is finished, and so are milestone 2 points **1–36**. **`PROJECT.md` keeps
+growing** — points have been added mid-iteration four times now, and 30+ arrived while
+iteration 17 was running — so re-read it before assuming there is nothing left. A point
+covered by a documented iteration is marked `[ITERATION n]` immediately and that marker is
+**replaced** by `[DONE]` when the work lands.
+- **An editor can cut the choosing's walk line** (2.36). With no editor — the default for a
+  new season — `uncutCut` keeps every visible beat and the circuit always plays; a season
+  with one hands the phase to a model that may drop that `system` line like any other, and
+  the choosing then reads as it did before. Protecting particular lines from the cut would
+  be a new rule about what an editor is for.
+- **The walk's position is view state, not day state** (2.36). Reloading on the walk beat
+  starts the circuit again from the gap rather than from where it had got to. Putting
+  `state.walkT` on the day would be storing presentation in the episode.
+- **`TOUCH_RISE` tracks the build, not the brow.** A `bare`-browed frog is touched with
+  about five pixels to spare where a `ridge`-browed one of the same size is touched exactly.
+  Closing that means a height per brow id, for five pixels.
+- **The floor chart shares the frame with the speech bubble.** That is what 2.33 asks for
+  ("for now"), and at the owner's viewport the two are cleanly separated — bubbles upper
+  middle, chart lower right. At `MAX_CHART_ROWS` (nine) the panel is about 300px tall and
+  starts to reach back into the bubble band; a cast that big would want two columns or a
+  shorter row.
+- **The Toads Meeting is not charted.** Their picks are logged as plain speech with no
+  `detail.vote`, so there is nothing to accumulate — and it is a sealed decision the room
+  never hears, which is a different thing from a vote read out loud.
 - **A line mid-action still rewinds to the boundary before it.** 2.12 keeps the selected
   line when a snapshot sits exactly after it; otherwise the nearest restart point is
   earlier and the few beats above are remade too. The dialog says so, but a finer grain
@@ -690,7 +1128,16 @@ re-read it before assuming there is nothing left.
 - **A paused long speech shows only its first two lines.** The karaoke makes the whole line
   readable *while playing*; stopped on a line longer than the window, the rest is in the
   log panel rather than on the stage. Growing the bubble when paused would change the
-  stage's zoom mid-scene, so it was left alone.
+  stage's zoom mid-scene, so it was left alone. Same for the act variant (2.29).
+- **A wide speech bubble can hang about 36px past the viewBox.** The frame is fitted from
+  occupant positions and `BUBBLE_HEADROOM`, not from the bubble node, so a wide line over a
+  frog near an edge is clipped. Measured across a whole day; pre-existing, and the act
+  variant does not add to it. Fitting the viewBox to bubble extents would rezoom every
+  scene that has ever had a wide line in it.
+- **`localStorage` throws `QuotaExceededError` on a big day.** `[store] could not save
+  state` in the console; caught, not fatal, and the folder-on-disk store is unaffected — but
+  a day of 200+ entries carrying full prompts is past the 5MB budget, so a browser with no
+  folder connected silently stops persisting.
 - **`day.checkpoints` grows with the day.** One snapshot per action, each carrying the
   cast, occupancy, notes and items — a few KB each, a couple of hundred KB over a day.
   Written only at phase boundaries, so the write *frequency* is unchanged, but the day
@@ -700,13 +1147,19 @@ re-read it before assuming there is nothing left.
   frog at a time and drains after each, so the log and the episode both move per line. The
   gap that remains is the round itself: everyone is asked at once, and nothing reaches the
   screen while that batch is outstanding. The transport line names the model it is waiting
-  on, but a round of six looks like one long wait.
+  on, so a round of six is still one long wait. **2.33 softens it rather than fixing it**:
+  the wait is unchanged — it is one `Promise.all` — but what lands afterwards is now the
+  whole round on a chart, who wanted the floor and by how much, instead of one line with no
+  context. Actually closing the gap would mean streaming the metaprompts as they return,
+  which would have to be an incomplete chart that fills in.
 - **A competition is not yet a task with a state machine.** Players pick things up, put
   them down and use them, and it is all logged — but nothing checks whether the rope
-  actually got round the post, so the game is still won by talking about it.
+  actually got round the post, so the game is still won by talking about it. 2.31 does not
+  change that: Molly *judges* the result from what the log says happened, which is a
+  reading of the talk, not a measurement of the task.
 - **Item state during replay is reconstructed from the log**, beat by beat, from the
-  `placed` and `itemMove` payloads on entries. Exact, but an episode whose log was pruned
-  would lose the field.
+  `placed`, `itemMove` and `itemMoves` payloads on entries. Exact, but an episode whose log
+  was pruned would lose the field.
 - **Ceremonies have no faces.** The vote, the exit statement and the Toads' decision are
   the most charged moments of the day and none of them carries an emotion — each would
   need its own schema field (see `.claude/iterations/05-faces-and-shorter-logs.md`).
@@ -715,6 +1168,37 @@ re-read it before assuming there is nothing left.
   rejected — cutting a host mid-sentence is worse than a long greeting.
 - **The call info disappears below about 440px of stage.** The divider allows that width;
   the owner's 1536px window never reaches it.
+- **The escalation ladder has never met a real provider** (2.35). Every rung is exercised
+  against a stubbed `fetch` — the request bodies are asserted to differ, the salvage is
+  asserted on four shapes of wrapped answer — but whether
+  `provider: {require_parameters: true}` finds a provider for the models in the owner's
+  cast, and whether a real `json_object` answer honours the prompt-level key list, only a
+  live call can say. The escape hatch for being starved of providers exists precisely
+  because that is the untested half. Nor do we yet know *what* the failing model actually
+  said: the evidence was being discarded, and this is also the instrument that will tell
+  us. If it turns out to be a refusal rather than a fence, the fix is a prompt.
+
+### A beat carries no `detail` — read the log
+
+`toBeat()` in `engine.js` copies a fixed set of fields onto an episode beat and deliberately
+**not** `detail`: an episode would otherwise carry every prompt and response in the day.
+So anything in the player that decides *how a beat behaves* has to look the entry up in
+`state.entries`, the way `itemsUpTo()` and `choosingFor()` already do.
+
+This is written down because it cost the choosing's walk. `beatDuration` tested
+`beat?.detail?.walk` to decide whether to hold the beat open for Molly's two circuits —
+undefined on every beat that has ever existed, so the hold never once fired, the walk fell
+back to `MIN_BEAT_MS` and was cut at three seconds, a sixth of the way round the table.
+The comment above it claimed to be preventing exactly that. It goes through
+`choosingFor(state.entries, beat.id)` now, which is also the predicate the *stage* uses, so
+the hold and the animation cannot disagree again. `tests/index.html` asserts `toBeat` drops
+`detail`, which is the trap rather than the symptom.
+
+The walk is then held to **`walkEnd`**: the later of two full laps and the last hand coming
+off the last Toad. Both conditions matter — a chosen seat close to the gap she sets off
+from is touched at `when` approaching 1, and half that arc falls past the lap, so a cast of
+eight overruns by 82ms and a cast of six by nothing at all. `walkPose` clamps at one
+lap-pair, so those frames hold her still at the gap rather than walking a third circuit.
 
 Keep event generation and scene presentation separate: an episode is "day events" *plus*
 "how they are presented on camera."

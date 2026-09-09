@@ -224,6 +224,55 @@ check('the resumed day still assigned Toads and sealed an envelope',
   && Boolean(reloadedDay.overnight?.targetId));
 check('nobody was removed twice', livingPlayers(reloaded).length === 6);
 
+// --- stopping across the competition boundary (2.30, 2.31) --------------
+// `stopAfter: 4` lands exactly here: the competition is complete and the
+// result phase has not started, which is the one boundary the props have to
+// have crossed empty-handed.
+check('the run stopped at the boundary the props are returned on',
+  part.checkpoint.phaseId === 'competition-result'
+  && phasesForDay(1)[part.checkpoint.phaseIndex].id === 'competition-result');
+check('somebody was carrying something during that competition',
+  part.log.entries.some((e) => e.detail?.itemMove?.holderId));
+check('the checkpoint itself carries the props back on the field',
+  Object.values(part.checkpoint.items).length > 0
+  && Object.values(part.checkpoint.items).every((item) => !item.holderId));
+check('and the day it was reloaded into agrees',
+  Object.values(reloadedDay.log.items).every((item) => !item.holderId));
+check('carrying on does not gather the field up a second time',
+  session.log.entries.filter((e) => e.detail?.itemMoves).length === 1);
+check('nothing is held at the end of the resumed day',
+  Object.values(session.log.items).every((item) => !item.holderId));
+check('the resumed day still gave out the result exactly once',
+  session.log.entries.filter((e) => e.roomId === 'mollys-mind'
+    && e.phaseId === 'competition-result').length === 1);
+
+// A stored phase index is only meaningful against the schedule it was written
+// against, and the schedule grows. The name is checked first for that reason.
+check('a checkpoint resumes by the phase it names, not the index it was written with', (() => {
+  const spare = makeSeason('Reindexed');
+  const at = restoreDay({
+    season: spare, day: spare.days[0], log: createLog(), scenes: [],
+    checkpoint: { ...part.checkpoint, phaseIndex: 0, phaseId: 'evening' },
+  });
+  return at.phaseIndex === phasesForDay(1).findIndex((p) => p.id === 'evening');
+})());
+check('a checkpoint written before the name existed still resumes by its index', (() => {
+  const spare = makeSeason('Legacy');
+  const { phaseId, ...legacy } = part.checkpoint;
+  const at = restoreDay({
+    season: spare, day: spare.days[0], log: createLog(), scenes: [], checkpoint: legacy,
+  });
+  return phaseId === 'competition-result' && at.phaseIndex === legacy.phaseIndex;
+})());
+check('a name the schedule no longer has falls back to the index', (() => {
+  const spare = makeSeason('Renamed');
+  const at = restoreDay({
+    season: spare, day: spare.days[0], log: createLog(), scenes: [],
+    checkpoint: { ...part.checkpoint, phaseId: 'a-phase-that-was-deleted' },
+  });
+  return at.phaseIndex === part.checkpoint.phaseIndex;
+})());
+
 // One phase at a time must also land on a checkpoint every time.
 resetFakeModel();
 const stepwise = makeSeason('Stepwise');

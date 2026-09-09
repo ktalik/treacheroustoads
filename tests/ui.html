@@ -2,8 +2,9 @@
 <link rel="stylesheet" href="../assets/styles.css">
 <body><pre id="out">running…</pre><div id="host"></div><div id="host2"></div><div id="host3"></div><div id="host4"></div>
 <script type="module">
-import { createSeason, getSeason, getDay, saveDayProgress, getPref, deleteSeason } from '../src/store.js';
-import { dayView, fitFontSize, MIN_TRANSPORT_FONT_PX, sliderToSpeed, speedToSlider, describeSpeed } from '../src/views/day.js';
+import { createSeason, getSeason, getDay, saveDayProgress, getPref, setPref, deleteSeason } from '../src/store.js';
+import { dayView, fitFontSize, MIN_TRANSPORT_FONT_PX, sliderToSpeed, speedToSlider, describeSpeed,
+  bubbleKind, wordDurations, beatMs, debugReport } from '../src/views/day.js';
 import { seasonFormView } from '../src/views/seasonForm.js';
 
 const out = [];
@@ -135,6 +136,39 @@ check('scene counter is shown', /scene \d+ \/ \d+/.test(host.textContent));
   check('the dialog still offers the whole day',
     [...regen.querySelectorAll('button')].some((b) => b.textContent === 'Whole day instead'));
   check('the dialog offers a dry run', !!regen.querySelector('input[type="checkbox"]'));
+
+  // 2.25: it has to fit its own box. `overflow-y: auto` computes the other axis
+  // to `auto` as well, so a row of buttons wider than the dialog did not spill
+  // visibly — it grew a horizontal scrollbar and cut every paragraph in half.
+  {
+    const modal = regen.querySelector('.modal');
+    const actions = modal.querySelector('.modal-actions');
+    check(`the dialog does not overflow sideways (${modal.scrollWidth} in ${modal.clientWidth})`,
+      modal.scrollWidth <= modal.clientWidth + 1);
+    check(`the action row fits the dialog (${actions.scrollWidth} in ${actions.clientWidth})`,
+      actions.scrollWidth <= actions.clientWidth + 1);
+    check('every button is inside the dialog', (() => {
+      const box = modal.getBoundingClientRect();
+      return [...actions.querySelectorAll('button')].every((button) => {
+        const b = button.getBoundingClientRect();
+        return b.left >= box.left - 1 && b.right <= box.right + 1;
+      });
+    })());
+    check('the dialog fits the window it is in',
+      modal.getBoundingClientRect().height <= window.innerHeight);
+    // The sticky action row is what keeps the buttons reachable on a short
+    // window; wrapping them must not have cost that.
+    check('the actions are still sticky', getComputedStyle(actions).position === 'sticky');
+    // 2.16: a destructive button has to look destructive at rest, not on hover.
+    const destructive = [...actions.querySelectorAll('button')]
+      .find((b) => b.textContent === 'Whole day instead');
+    check('the destructive option still reads as destructive',
+      destructive.classList.contains('btn-danger'));
+    // A model's line can be one unbroken token; it must not set the width.
+    const quote = regen.querySelector('.quoted-line');
+    check('a quoted line breaks rather than widening the dialog',
+      ['anywhere', 'break-word'].includes(getComputedStyle(quote).overflowWrap));
+  }
 
   // Actually do it, dry, and check the day comes back complete and consistent.
   const target = host.querySelector('.log-row.is-current').dataset.entry;
@@ -390,6 +424,80 @@ check('scene counter is shown', /scene \d+ \/ \d+/.test(host.textContent));
   cap.remove();
 }
 
+// 4g2. …and neither do the scroll boxes *inside* an expanded payload (2.26).
+//
+// A prompt and a response each get their own box with its own scrollbar. The
+// whole payload is rebuilt on every render, and the wait ticker renders once a
+// second while generating, so without a remembered offset a prompt somebody was
+// reading snapped back to line one every second.
+{
+  const hidden = host.querySelector('.log-head-bar input[type="checkbox"]');
+  const wasChecked = hidden.checked;
+  hidden.checked = true;
+  hidden.dispatchEvent(new Event('change'));
+  await sleep(40);
+
+  // Two of them, so a box the user never touched can be watched as well.
+  const callRows = [...host.querySelectorAll('.log-row.is-call')]
+    .filter((row) => row.querySelector('.log-more'))
+    .slice(0, 2);
+  check('there are LLM call rows to expand', callRows.length === 2);
+  const callIds = callRows.map((row) => row.dataset.entry);
+  for (const id of callIds) {
+    host.querySelector(`.log-row[data-entry="${id}"]`).click();
+    await sleep(40);
+  }
+
+  const boxes = () => [...host.querySelectorAll('[data-scroll-key]')];
+  const byKey = (key) => host.querySelector(`[data-scroll-key="${key}"]`);
+  check(`the expanded payloads key their scroll boxes (${boxes().length})`, boxes().length >= 2);
+  check('the keys name the entry and the property they belong to',
+    boxes().every((box) => callIds.some((id) => box.dataset.scrollKey.startsWith(`log:${id}.`))));
+  check('the keys are distinct', new Set(boxes().map((b) => b.dataset.scrollKey)).size === boxes().length);
+
+  const scrollable = boxes().find((box) => box.scrollHeight > box.clientHeight + 4);
+  check('at least one of them has more in it than fits', !!scrollable);
+  const key = scrollable.dataset.scrollKey;
+  const untouched = boxes().find((box) => box.dataset.scrollKey !== key)?.dataset.scrollKey;
+
+  byKey(key).scrollTop = 60;
+  byKey(key).dispatchEvent(new Event('scroll'));
+  const parked = byKey(key).scrollTop;
+  const before = byKey(key);
+  check(`the box can be scrolled away from the top (${parked})`, parked > 0);
+
+  // Step a line: the same render the wait ticker fires once a second.
+  const step = () => {
+    const button = host.querySelector('.btn-line[title="Previous line"]');
+    check('the step button is live', !button.disabled);
+    button.click();
+  };
+  step();
+  await sleep(40);
+  check('the payload survived the re-render', !!byKey(key));
+  // Without this the check below would pass for the wrong reason — a render
+  // that did not happen leaves the old node, and its scroll with it.
+  check('the render really did rebuild the box', byKey(key) !== before);
+  check(`the box is still where it was left (${parked} → ${byKey(key)?.scrollTop})`,
+    Math.abs((byKey(key)?.scrollTop ?? -1) - parked) < 4);
+  check('a box nobody touched is still at the top',
+    !untouched || byKey(untouched).scrollTop === 0);
+
+  // A second render must not drift either — the offset is re-read, not nudged.
+  step();
+  await sleep(40);
+  check('and after another one', Math.abs((byKey(key)?.scrollTop ?? -1) - parked) < 4);
+
+  // Leave the log as it was found: `state.expanded` outlives this block.
+  for (const id of callIds) {
+    host.querySelector(`.log-row[data-entry="${id}"]`).click();
+    await sleep(40);
+  }
+  hidden.checked = wasChecked;
+  hidden.dispatchEvent(new Event('change'));
+  await sleep(40);
+}
+
 // 4h. A call is visible while it is still in flight (2.14).
 {
   const slow = createSeason({
@@ -501,6 +609,139 @@ check('scene counter is shown', /scene \d+ \/ \d+/.test(host.textContent));
   check('Escape closes Settings', !document.querySelector('.popup'));
 }
 
+// 4j. A failure, copyable in one click (2.27).
+//
+// The assembly is a pure function so it can be checked without a clipboard —
+// the same reason `fitFontSize` and `sliderToSpeed` are.
+{
+  const RAW_BODY = JSON.stringify({
+    error: {
+      message: 'Provider returned error',
+      code: 429,
+      metadata: {
+        raw: 'anthropic/claude-haiku-4.5 is temporarily rate-limited upstream. Please retry '
+          + 'shortly, or add your own key: https://openrouter.ai/settings/integrations',
+        provider_name: 'Alibaba',
+      },
+    },
+  });
+  const error = Object.assign(
+    new Error('Model anthropic/claude-haiku-4.5 returned invalid JSON for a structured request: '
+      + 'JSON.parse: unexpected character at line 1 column 1 of the JSON data'),
+    {
+      name: 'InvalidJsonError',
+      status: 429,
+      attempts: 3,
+      detail: {
+        message: 'Provider returned error', code: 429, provider: 'Alibaba',
+        raw: 'temporarily rate-limited upstream — add your own key',
+      },
+      body: RAW_BODY,
+    },
+  );
+  const context = {
+    error,
+    season: getSeason(season.id),
+    day: { number: 1 },
+    phase: { id: 'competition', time: '10:00', title: 'Competition' },
+    call: { who: 'Hazel', model: 'anthropic/claude-haiku-4.5', purpose: 'turn' },
+    actionsPerPhase: 10,
+    dryRun: false,
+    entryCount: 142,
+    sceneCount: 18,
+    at: new Date('2026-09-08T20:47:31.061Z'),
+    userAgent: 'Mozilla/5.0 (probe)',
+  };
+  const text = debugReport(context);
+
+  check('the report leads with the message the user saw',
+    text.includes('returned invalid JSON for a structured request'));
+  check('it names the error type', /InvalidJsonError/.test(text));
+  check('it says how many attempts were made (2.11)', /Attempts\s+3/.test(text));
+  check('it names the season by id', text.includes(season.id));
+  check('it names the day and the phase',
+    /Day\s+1/.test(text) && /10:00 — Competition/.test(text));
+  check('it names the call that failed — who, which model, what for',
+    /Hazel → anthropic\/claude-haiku-4\.5 \(turn\)/.test(text));
+  check('it records the terms the run was started on',
+    /live OpenRouter/.test(text) && /10 actions per phase/.test(text));
+  check('a dry run says so instead',
+    /dry run/.test(debugReport({ ...context, dryRun: true })));
+  check('it records how far the day had got', /142 log entries, 18 scenes/.test(text));
+  check('it carries a timestamp', text.includes('2026-09-08T20:47:31.061Z'));
+  check('it carries the browser', text.includes('Mozilla/5.0 (probe)'));
+  check('it lists the cast’s models', text.includes('fake/p0'));
+  check('the parsed provider fields are all there',
+    /provider: Alibaba/.test(text) && /code: 429/.test(text)
+    && /raw: temporarily rate-limited/.test(text));
+  // 2.7: the useful half of a refusal is the end of it, so the body goes in whole.
+  check('the raw response is included verbatim, never truncated',
+    text.includes(RAW_BODY) && text.includes(`(${RAW_BODY.length} chars)`));
+  check('it is plain text a human can paste', !/[<>]/.test(text.replace(/[^\S\n]*→[^\n]*/g, '')));
+
+  // A failure with nothing but a message must still produce a usable report.
+  const bare = debugReport({
+    error: new Error('Prompt placeholder "floorNote" has no value'),
+    season: getSeason(season.id), day: { number: 2 },
+    at: new Date('2026-09-08T20:47:31.061Z'),
+  });
+  check('a bare error still reports', /floorNote/.test(bare) && /Day\s+2/.test(bare));
+  check('a bare error says the phase and the call are unknown',
+    /Phase\s+unknown/.test(bare) && /Failing call\s+not recorded/.test(bare));
+  check('a bare error does not invent an attempt count or a raw response',
+    !/Attempts/.test(bare) && !/Raw response/.test(bare));
+
+  // 2.35 — the two questions the old report could not answer: what did the
+  // model actually say, and which call was this on OpenRouter's side? The
+  // owner sent two of these reports and neither contained a single character
+  // of the answer that failed to parse.
+  const proseFailure = debugReport({
+    ...context,
+    error: Object.assign(
+      new Error('Model vendor/model returned invalid JSON for a structured request: '
+        + 'JSON.parse: unexpected character at line 1 column 1 of the JSON data'),
+      {
+        name: 'InvalidJsonError',
+        attempts: 3,
+        body: 'Sure! Here is the JSON you asked for:\n\n(I could not decide on a name.)',
+        callInfo: {
+          generationId: 'gen-abc123',
+          provider: 'Fireworks',
+          servedModel: 'vendor/model',
+          requestedFormat: 'json_object (escalation 2)',
+          finishReason: 'stop',
+          nativeFinishReason: null,
+          promptTokens: 1200,
+          completionTokens: 14,
+          totalTokens: 1214,
+        },
+        modelHealth: [
+          { model: 'vendor/model', failures: 9, hopeless: true },
+          { model: 'other/model', failures: 1, hopeless: false },
+        ],
+      },
+    ),
+  });
+
+  check('the report carries the answer that failed to parse, verbatim',
+    proseFailure.includes('Sure! Here is the JSON you asked for:')
+    && proseFailure.includes('(I could not decide on a name.)'));
+  check('it names the OpenRouter generation id, so the call can be looked up',
+    /generationId: gen-abc123/.test(proseFailure));
+  check('it names the provider that actually served the call',
+    /provider: Fireworks/.test(proseFailure));
+  check('it says how the call asked for JSON and which rung it reached',
+    /requestedFormat: json_object \(escalation 2\)/.test(proseFailure));
+  check('it carries the token counts',
+    /promptTokens: 1200/.test(proseFailure) && /completionTokens: 14/.test(proseFailure));
+  check('it names the model that keeps failing, and says to change the seat',
+    /vendor\/model: 9/.test(proseFailure) && /change this seat/.test(proseFailure));
+  check('a model that failed once is not accused of anything',
+    /other\/model: 1$/m.test(proseFailure));
+  check('a report with no call behind it invents no call section',
+    !/OpenRouter call/.test(bare) && !/Structured-output failures/.test(bare));
+}
+
 // 5. Hidden rooms are shown from the start now (2.19), and the checkbox turns
 //    them off rather than on.
 const beforeToggle = host.querySelectorAll('.log-row.is-invisible').length;
@@ -561,6 +802,488 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
   check('the highlight moves along the line as it plays', moved);
   check('the bubble never shows more than two lines at once',
     host.querySelectorAll('.iso-bubble .iso-bubble-text').length <= 2);
+}
+
+// 6c. An `act` beat gets a bubble of its own (2.29).
+//
+// Built by hand rather than fished out of a generated day: whether the fake
+// model reaches for a rope in the competition, and whether the editor keeps it,
+// is not something a check about presentation should depend on.
+{
+  const acted = createSeason({
+    name: 'Acted', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
+    editor: { enabled: false, modelId: '', modelName: '' },
+    players: Array.from({ length: 5 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
+  });
+  const cast = getSeason(acted.id).players;
+  const entry = (id, kind, text, extra = {}) => ({
+    id, kind, text, roomId: 'the-grounds', phaseId: 'competition', time: '10:00',
+    actorId: cast[0].id, actorName: 'Bramble', toId: null, emotion: null,
+    objectIds: [], audience: cast.map((p) => p.id), detail: null, ...extra,
+  });
+  const entries = [
+    entry('e1', 'say', 'Hold the far end, would you?'),
+    entry('e2', 'act', 'Bramble picks up the long coil of rope and drags it clear.'),
+    entry('e3', 'move', 'Bramble arrives from The Castle.'),
+  ];
+  saveDayProgress(acted.id, 1, {
+    status: 'generated',
+    log: { entries, notes: {}, occupancy: {}, items: [], nextId: 4, step: 0 },
+    scenes: [{
+      id: 'competition-r1', phaseId: 'competition', roomId: 'the-grounds', camera: 'wide',
+      focusIds: [], caption: 'Competition', uncut: true,
+      logIds: entries.map((e) => e.id),
+      beats: entries.map((e) => ({
+        id: e.id, actorId: e.actorId, actorName: e.actorName, toId: null, emotion: null,
+        objectIds: [], kind: e.kind, text: e.text, audience: e.audience,
+      })),
+    }],
+  });
+
+  const actHost = document.createElement('div');
+  document.body.append(actHost);
+  actHost.append(dayView({ params: { seasonId: acted.id, dayNumber: '1' }, rerender() {} }));
+  await sleep(40);
+  const pause = actHost.querySelector('.btn-play');
+  if (/Pause/.test(pause.textContent)) pause.click();
+
+  const jump = (id) => { actHost.querySelector(`.log-row[data-entry="${id}"]`).click(); };
+
+  jump('e2');
+  await sleep(40);
+  const narration = actHost.querySelector('.iso-bubble');
+  check('an act beat is drawn as a bubble, not only as a caption', !!narration);
+  check('the act bubble is marked as narration', narration?.classList.contains('is-act'));
+  check('the act bubble carries the line',
+    /picks up the long coil/.test(narration?.textContent ?? ''));
+  check('the act bubble is dotted rather than solid',
+    getComputedStyle(narration.querySelector('.iso-bubble-box')).strokeDasharray !== 'none');
+  check('the act bubble sets its words in italic',
+    getComputedStyle(narration.querySelector('.iso-bubble-text')).fontStyle === 'italic');
+  check('the act bubble is flanked by a chevron either side',
+    narration.querySelectorAll('.iso-bubble-chevron').length === 2);
+  check('the act bubble reads itself out like a spoken one',
+    narration.querySelectorAll('.iso-bubble-word').length > 1
+    && narration.querySelectorAll('.iso-bubble-word.is-now').length === 1);
+
+  jump('e1');
+  await sleep(40);
+  const spoken = actHost.querySelector('.iso-bubble');
+  check('a spoken beat is still a plain bubble',
+    spoken && !spoken.classList.contains('is-act')
+    && spoken.querySelectorAll('.iso-bubble-chevron').length === 0);
+  check('a spoken bubble keeps a solid box',
+    getComputedStyle(spoken.querySelector('.iso-bubble-box')).strokeDasharray === 'none');
+  check('a spoken bubble stays upright',
+    getComputedStyle(spoken.querySelector('.iso-bubble-text')).fontStyle === 'normal');
+
+  jump('e3');
+  await sleep(40);
+  check('a move is still only a caption', !actHost.querySelector('.iso-bubble'));
+
+  actHost.remove();
+  deleteSeason(acted.id);
+}
+
+// 6d-bis. The bubble header (2.32) and the two charts (2.33), on a real stage.
+//
+// Hand-built for the same reason 6c is: this is about what the stage draws, and
+// it must not depend on whether the fake model happened to hold a vote. The
+// model ids are the owner's real line-up, because the header's width is
+// measured against them.
+{
+  const shown = createSeason({
+    name: 'Shown', molly: { modelId: 'openai/gpt-5.6-luna', modelName: 'Luna' },
+    editor: { enabled: false, modelId: '', modelName: '' },
+    players: ['anthropic/claude-haiku-4.5', 'z-ai/glm-5.3-flash', 'deepseek/deepseek-v4-flash-0731',
+      'xiaomi/mimo-v2.5', 'openai/gpt-5.6-luna']
+      .map((modelId, i) => ({ modelId, modelName: 'M' + i })),
+  });
+  const seats = getSeason(shown.id).players;
+  const heard = seats.map((p) => p.id);
+  const base = {
+    roomId: 'the-grounds', phaseId: 'competition', time: '10:00', toId: null,
+    emotion: null, objectIds: [], audience: heard, detail: null,
+  };
+  const claim = (playerId, urgency, intent, won) => ({
+    playerId, roomId: 'the-grounds', urgency, intent, act: urgency > 0 && intent !== 'none',
+    because: 'because', won, canTalk: won, interjecting: false,
+  });
+  const chartEntries = [
+    { ...base, id: 'z1', kind: 'system', actorId: null, actorName: null, text: 'The competition begins.' },
+    {
+      ...base, id: 'f1', roomId: 'the-floor', kind: 'plan', actorId: null, actorName: 'The floor',
+      audience: [], text: 'Round 1', step: 1,
+      detail: {
+        asked: [], acting: [],
+        floor: [claim(seats[0].id, 84, 'speak', true), claim(seats[1].id, 31, 'speak', false),
+          claim(seats[2].id, 0, 'none', false)],
+      },
+    },
+    { ...base, id: 'f2', kind: 'say', actorId: seats[0].id, actorName: 'Bramble', text: 'Hold the far end, would you? I have the knot.' },
+    { ...base, id: 'f3', kind: 'host', actorId: 'molly', actorName: 'Molly', text: 'Two minutes left, my dears.' },
+    { ...base, id: 'v1', kind: 'say', actorId: seats[0].id, actorName: 'Bramble', text: 'Reed.', detail: { vote: true, targetId: seats[1].id } },
+    { ...base, id: 'v2', kind: 'say', actorId: seats[1].id, actorName: 'Reed', text: 'Bramble.', detail: { vote: true, targetId: seats[0].id } },
+    { ...base, id: 'v3', kind: 'say', actorId: seats[2].id, actorName: 'Pip', text: 'Reed.', detail: { vote: true, targetId: seats[1].id } },
+    {
+      ...base, id: 'v4', kind: 'host', actorId: 'molly', actorName: 'Molly',
+      text: 'Reed, with 2 votes.', detail: { tally: { [seats[1].id]: 2, [seats[0].id]: 1 } },
+    },
+  ];
+  const onCamera = chartEntries.filter((e) => e.roomId !== 'the-floor');
+  saveDayProgress(shown.id, 1, {
+    status: 'generated',
+    log: { entries: chartEntries, notes: {}, occupancy: {}, items: [], nextId: 20, step: 1 },
+    scenes: [{
+      id: 'competition-r1', phaseId: 'competition', roomId: 'the-grounds', camera: 'wide',
+      focusIds: [], caption: 'Competition', uncut: true,
+      logIds: onCamera.map((e) => e.id),
+      beats: onCamera.map((e) => ({
+        id: e.id, actorId: e.actorId, actorName: e.actorName, toId: null, emotion: null,
+        objectIds: [], kind: e.kind, text: e.text, audience: e.audience,
+      })),
+    }],
+  });
+
+  const showHost = document.createElement('div');
+  document.body.append(showHost);
+  showHost.append(dayView({ params: { seasonId: shown.id, dayNumber: '1' }, rerender() {} }));
+  await sleep(40);
+  const showPause = showHost.querySelector('.btn-play');
+  if (/Pause/.test(showPause.textContent)) showPause.click();
+  const jumpTo = async (id) => {
+    showHost.querySelector(`.log-row[data-entry="${id}"]`).click();
+    await sleep(40);
+  };
+
+  // --- the header -------------------------------------------------------
+  await jumpTo('f2');
+  const head = showHost.querySelector('.iso-bubble-header');
+  check('a speech bubble carries a header', !!head);
+  // These players never introduced themselves, so the header falls back to the
+  // seat exactly as every other view does — `player.name` is null until day 1.
+  check('the header names the speaker and their model',
+    head.textContent === `Player ${seats[0].seat} (claude-haiku-4.5)`);
+  check('the name is drawn in that seat’s own colour',
+    head.querySelector('.iso-bubble-speaker').getAttribute('fill') === seats[0].color);
+  check('the model is bold',
+    Number(getComputedStyle(head.querySelector('.iso-bubble-model')).fontWeight) >= 700);
+  check('the model is set in capitals',
+    getComputedStyle(head.querySelector('.iso-bubble-model')).textTransform === 'uppercase');
+  // The one check that actually keeps HEADER_CHAR_W honest: the header as it is
+  // really rendered, against the box the constants sized for it.
+  check('the header fits inside the box it sized', (() => {
+    const box = showHost.querySelector('.iso-bubble-box');
+    const width = Number(box.getAttribute('d').match(/h ([-\d.]+)/)[1]);
+    return head.getComputedTextLength() <= width - 24;
+  })());
+  check('the header sits above the speech, not on it', (() => {
+    const first = showHost.querySelector('.iso-bubble-text');
+    return Number(head.getAttribute('y')) + 6 <= Number(first.getAttribute('y'));
+  })());
+
+  await jumpTo('f3');
+  check('Molly gets a header too — she is a configured model like anybody',
+    /^Molly \(gpt-5\.6-luna\)$/.test(showHost.querySelector('.iso-bubble-header').textContent));
+
+  // --- chart A ----------------------------------------------------------
+  await jumpTo('z1');
+  const bareFrame = showHost.querySelector('.stage-frame').clientHeight;
+  check('a line before the first round has no chart', !showHost.querySelector('.stage-chart'));
+
+  await jumpTo('f2');
+  const floorChart = showHost.querySelector('.stage-chart');
+  check('the round that decided the line is charted', !!floorChart);
+  check('it is the floor chart', floorChart.classList.contains('is-floor'));
+  check('one row per frog who was asked',
+    floorChart.querySelectorAll('.stage-chart-row').length === 3);
+  check('the winner’s row is picked out',
+    floorChart.querySelectorAll('.stage-chart-row.is-won').length === 1);
+  check('somebody with nothing to say still has a row',
+    floorChart.querySelectorAll('.stage-chart-row.is-quiet').length === 1);
+  check('names are drawn in the seat colours, one each', (() => {
+    const colours = [...floorChart.querySelectorAll('.stage-chart-name')]
+      .map((node) => getComputedStyle(node).color);
+    return colours.length === 3 && new Set(colours).size === 3
+      && colours.every((colour) => colour && colour !== 'rgb(0, 0, 0)');
+  })());
+  check('the names are small', (() => {
+    const name = parseFloat(getComputedStyle(floorChart.querySelector('.stage-chart-name')).fontSize);
+    const caption = parseFloat(getComputedStyle(showHost.querySelector('.stage-summary')).fontSize);
+    return name < caption;
+  })());
+  // A fixed-height app: the chart floats over the scene and must never move it.
+  check('the chart floats over the scene rather than pushing it',
+    getComputedStyle(floorChart).position === 'absolute'
+    && showHost.querySelector('.stage-frame').clientHeight === bareFrame);
+  check('the chart and the speech bubble are both on screen',
+    Boolean(showHost.querySelector('.iso-bubble')) && Boolean(showHost.querySelector('.stage-chart')));
+
+  await jumpTo('f3');
+  check('the chart stays up for the whole round, not just the winning line',
+    showHost.querySelectorAll('.stage-chart.is-floor .stage-chart-row').length === 3);
+
+  // --- chart B ----------------------------------------------------------
+  await jumpTo('v1');
+  const firstBallot = showHost.querySelector('.stage-chart');
+  check('the first ballot read out starts the tally',
+    firstBallot.classList.contains('is-ballot')
+    && firstBallot.querySelectorAll('.stage-chart-row').length === 1);
+  await jumpTo('v3');
+  check('the tally grows as the papers are read',
+    showHost.querySelectorAll('.stage-chart-row').length === 2);
+  await jumpTo('v4');
+  check('the count picks out whoever leaves',
+    showHost.querySelectorAll('.stage-chart.is-ballot .stage-chart-row.is-won').length === 1);
+  check('the outcome is spelled out under the bars',
+    /exit door/.test(showHost.querySelector('.stage-chart-note').textContent));
+
+  showHost.remove();
+  deleteSeason(shown.id);
+}
+
+// 6e. The field is replayed from the log, and the props go home (2.30).
+//
+// Built by hand for the same reason 6c is: this is about what the stage does
+// with `detail.placed`, `detail.itemMove` and `detail.itemMoves`, not about
+// whether a stand-in model happened to pick a rope up today.
+{
+  const field = createSeason({
+    name: 'Field', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
+    editor: { enabled: false, modelId: '', modelName: '' },
+    players: Array.from({ length: 5 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
+  });
+  const cast = getSeason(field.id).players;
+  const rope = { id: 'item-1', kind: 'rope', name: 'the long rope', roomId: 'the-grounds', x: 6, y: 2, holderId: null };
+  const beat = (id, roomId, phaseId, time, text, detail = null) => ({
+    id, kind: 'act', text, roomId, phaseId, time,
+    actorId: cast[0].id, actorName: 'Bramble', toId: null, emotion: null,
+    objectIds: [], audience: cast.map((p) => p.id), detail,
+  });
+  const entries = [
+    beat('e1', 'the-grounds', 'competition', '10:00', 'Waiting on the field: the long rope.',
+      { placed: [rope] }),
+    beat('e2', 'the-grounds', 'competition', '10:00', 'Bramble picks up the long rope.',
+      { itemMove: { id: 'item-1', holderId: cast[0].id, roomId: 'the-grounds' } }),
+    // The competition's epilogue: one entry, every prop at once.
+    beat('e3', 'the-grounds', 'competition', '10:00',
+      'The competition is over. The long rope is gathered up and left on the field.',
+      { itemMoves: [{ id: 'item-1', holderId: null, roomId: 'the-grounds' }] }),
+    beat('e4', 'castle-hall', 'afternoon', '12:00', 'Bramble sits down heavily.'),
+  ];
+  const shot = (id, roomId, phaseId, ids) => ({
+    id, phaseId, roomId, camera: 'wide', focusIds: [], caption: phaseId, uncut: true,
+    logIds: ids,
+    beats: ids.map((entryId) => {
+      const e = entries.find((one) => one.id === entryId);
+      return {
+        id: e.id, actorId: e.actorId, actorName: e.actorName, toId: null, emotion: null,
+        objectIds: [], kind: e.kind, text: e.text, audience: e.audience,
+      };
+    }),
+  });
+  saveDayProgress(field.id, 1, {
+    status: 'generated',
+    log: { entries, notes: {}, occupancy: {}, items: {}, nextId: 5, step: 0 },
+    scenes: [
+      shot('competition-r1', 'the-grounds', 'competition', ['e1', 'e2', 'e3']),
+      shot('afternoon-r1', 'castle-hall', 'afternoon', ['e4']),
+    ],
+  });
+
+  const fieldHost = document.createElement('div');
+  document.body.append(fieldHost);
+  fieldHost.append(dayView({ params: { seasonId: field.id, dayNumber: '1' }, rerender() {} }));
+  await sleep(40);
+  const pauseField = fieldHost.querySelector('.btn-play');
+  if (/Pause/.test(pauseField.textContent)) pauseField.click();
+  const goTo = async (id) => {
+    fieldHost.querySelector(`.log-row[data-entry="${id}"]`).click();
+    await sleep(40);
+  };
+
+  await goTo('e1');
+  check('a prop laid on the field is on the stage', fieldHost.querySelectorAll('.iso-item').length === 1);
+  await goTo('e2');
+  check('and it is still there once somebody is holding it',
+    fieldHost.querySelectorAll('.iso-item').length === 1);
+  await goTo('e3');
+  check('the gather-up leaves it lying in the competition room',
+    fieldHost.querySelectorAll('.iso-item').length === 1);
+  // The bug this replaces: a held prop is drawn wherever its holder is, so a
+  // rope carried out of the competition turned up in the afternoon, the Round
+  // Table and the Toads Meeting.
+  await goTo('e4');
+  check('and nothing follows anybody into the afternoon (2.30)',
+    fieldHost.querySelectorAll('.iso-item').length === 0);
+
+  fieldHost.remove();
+  deleteSeason(field.id);
+}
+
+// 6d. …and the player and the bubble agree about which beats those are (2.29).
+{
+  check('a spoken beat bubbles as speech', bubbleKind({ kind: 'say' }) === 'speech');
+  check('Molly bubbles as speech', bubbleKind({ kind: 'host' }) === 'speech');
+  check('a handled prop bubbles as narration', bubbleKind({ kind: 'act' }) === 'act');
+  check('moves, faces and silences stay captions',
+    ['move', 'emote', 'idle', 'system', 'call'].every((kind) => bubbleKind({ kind }) === null));
+  check('nothing at all is nothing', bubbleKind(null) === null);
+
+  // The whole point of the shared predicate: an act line is now paced by its
+  // words instead of being flashed up whole and gone in MIN_BEAT_MS.
+  const ACT = 'Bramble picks up the long coil of rope and drags it clear.';
+  const timings = wordDurations(ACT);
+  check(`an act line has one duration per word (${timings.length})`,
+    timings.length === ACT.split(' ').length);
+  check('a longer word is held longer',
+    wordDurations('a cartographer')[1] > wordDurations('a cartographer')[0]);
+  check('a word that ends a sentence is held longer than the same word mid-line',
+    wordDurations('rope. and')[0] > wordDurations('rope and')[0]);
+  check('an act beat now lasts as long as its words, not the floor',
+    beatMs(timings) > beatMs([]));
+  check('a beat with no bubble still gets the floor', beatMs([]) === beatMs([], 1));
+  check('a faster speed makes the same line shorter',
+    beatMs(wordDurations(ACT, { speed: 4 }), 4) < beatMs(wordDurations(ACT), 1));
+}
+
+// 6f. The choosing, on a real stage (2.36).
+//
+// Built by hand for the same reason 6c and 6e are: this is about what the
+// player does with `detail.eyes`, `detail.walk` and the hidden `detail.touched`
+// entries, not about which two frogs a stand-in model happened to pick today.
+// That the engine writes those markers, and that they never name a Toad
+// anywhere a player can read, is `tests/sim.html`'s job.
+{
+  const pond = createSeason({
+    name: 'Choosing', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
+    editor: { enabled: false, modelId: '', modelName: '' },
+    players: Array.from({ length: 5 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
+  });
+  const pondCast = getSeason(pond.id).players;
+  const touched = [pondCast[1].id, pondCast[3].id];
+  const room = (id, kind, text, detail, roomId = 'the-pond') => ({
+    id, kind, text, roomId, phaseId: 'toad-selection', time: '16:00',
+    actorId: kind === 'host' ? 'molly' : null, actorName: kind === 'system' ? null : 'Molly',
+    toId: null, emotion: null, objectIds: [],
+    audience: roomId === 'the-pond' ? pondCast.map((p) => p.id) : [],
+    detail,
+  });
+  const entries = [
+    room('e1', 'host', 'Everyone close your eyes, please.', { eyes: 'closed' }),
+    room('e2', 'plan', 'A hand on a shoulder.', { touched: touched[0] }, 'mollys-mind'),
+    room('e3', 'plan', 'A hand on a shoulder.', { touched: touched[1] }, 'mollys-mind'),
+    room('e4', 'system', 'A chair goes back. Molly walks slowly around the Round Table.', { walk: 'round-table' }),
+    room('e5', 'host', 'Open your eyes.', { eyes: 'open' }),
+  ];
+  const visible = ['e1', 'e4', 'e5'];
+  saveDayProgress(pond.id, 1, {
+    status: 'generated',
+    log: { entries, notes: {}, occupancy: {}, items: {}, nextId: 6, step: 1 },
+    scenes: [{
+      id: 'toad-selection-r1', phaseId: 'toad-selection', roomId: 'the-pond',
+      camera: 'wide', focusIds: [], caption: 'The choosing', uncut: true, logIds: visible,
+      beats: visible.map((id) => {
+        const one = entries.find((e) => e.id === id);
+        return {
+          id, kind: one.kind, text: one.text, actorId: one.actorId, actorName: one.actorName,
+          toId: null, emotion: null, objectIds: [], audience: one.audience, detail: one.detail,
+        };
+      }),
+    }],
+  });
+
+  const pondHost = document.createElement('div');
+  document.body.append(pondHost);
+  pondHost.append(dayView({ params: { seasonId: pond.id, dayNumber: '1' }, rerender() {} }));
+  await sleep(40);
+  const pausePond = pondHost.querySelector('.btn-play');
+  if (/Pause/.test(pausePond.textContent)) pausePond.click();
+  const jump = async (id) => {
+    pondHost.querySelector(`.log-row[data-entry="${id}"]`).click();
+    await sleep(40);
+  };
+
+  await jump('e1');
+  {
+    const frogs = [...pondHost.querySelectorAll('.iso-frog:not(.is-host)')];
+    check('every player has their eyes shut the moment they are told to',
+      frogs.length === pondCast.length && frogs.every((one) => one.querySelector('.iso-frog-shut')));
+    const lid = pondHost.querySelector('.iso-frog-shut');
+    check('a shut eye is drawn heavier than the bulge around it',
+      Boolean(lid)
+      && parseFloat(getComputedStyle(lid).strokeWidth)
+        > parseFloat(getComputedStyle(pondHost.querySelector('.iso-frog:not(.is-host)')).strokeWidth));
+    check('Molly’s eyes stay open — she is the one doing the walking',
+      pondHost.querySelectorAll('.iso-frog.is-host').length === 1
+      && pondHost.querySelectorAll('.iso-frog.is-host .iso-frog-shut').length === 0);
+    check('nothing is touched before she has got up',
+      pondHost.querySelectorAll('.iso-touch').length === 0);
+  }
+
+  await jump('e5');
+  check('eyes are open again on the line that opens them',
+    pondHost.querySelectorAll('.iso-frog-shut').length === 0);
+  // Where she stands when she is not walking: the gap in the ring, which is
+  // also where the circuit begins and ends.
+  const homeSpot = pondHost.querySelector('.iso-frog.is-host').getAttribute('transform');
+
+  // The walk itself, hurried along with the playback slider rather than with a
+  // knob of its own — which is the point of putting it on that clock.
+  const wasSpeed = getPref('karaokeSpeed', 1);
+  setPref('karaokeSpeed', 4);
+  await jump('e4');
+  {
+    const at = () => pondHost.querySelector('.iso-frog.is-host')?.getAttribute('transform');
+    const seen = new Set();
+    let moved = false;
+    let together = 0;
+    for (let i = 0; i < 140; i += 1) {
+      await sleep(50);
+      for (const hand of pondHost.querySelectorAll('.iso-touch')) seen.add(hand.dataset.touch);
+      together = Math.max(together, pondHost.querySelectorAll('.iso-touch').length);
+      if (at() !== homeSpot) moved = true;
+      if (moved && seen.size >= touched.length && at() === homeSpot) break;
+    }
+    check('Molly leaves her place and walks', moved);
+    check('…and comes back to it', at() === homeSpot);
+    check(`exactly the frogs she chose are touched (${seen.size} of ${touched.length})`,
+      [...seen].sort().join() === [...touched].sort().join());
+    check('and never two hands at once', together === 1);
+    check('the players keep their eyes shut for the whole circuit',
+      [...pondHost.querySelectorAll('.iso-frog:not(.is-host)')].every((one) => one.querySelector('.iso-frog-shut')));
+    check('a hand is a wireframe, like everything else on this stage',
+      [...pondHost.querySelectorAll('.iso-touch *')].every((node) => !node.textContent.trim()));
+  }
+  setPref('karaokeSpeed', wasSpeed);
+
+  // The walk is keyed to the beat, not to the render (2.21's rule again): a
+  // render that did not move the playhead must leave her exactly where she is.
+  {
+    const spot = () => (pondHost.querySelector('.iso-frog.is-host')?.getAttribute('transform') ?? '')
+      .match(/-?\d+(\.\d+)?/g)?.map(Number) ?? [0, 0];
+    setPref('karaokeSpeed', 1);
+    // Away and back: the circuit is keyed on the beat, so it plays again for
+    // somebody who steps off the line and returns to it — a *same beat* rule,
+    // not a once-ever one, exactly like the emotion pop.
+    await jump('e1');
+    await jump('e4');
+    const home = (homeSpot.match(/-?\d+(\.\d+)?/g) ?? []).map(Number);
+    const gone = () => Math.hypot(spot()[0] - home[0], spot()[1] - home[1]);
+    await sleep(700);
+    const midway = gone();
+    // A render that does not move the playhead: clicking the line already on
+    // screen expands its payload and rebuilds the whole stage — which is the
+    // same thing the wait ticker does once a second while generating.
+    pondHost.querySelector('.log-row[data-entry="e4"]').click();
+    await sleep(40);
+    check(`a circuit under way is not restarted by a re-render (${midway.toFixed(0)}px out, then ${gone().toFixed(0)}px)`,
+      midway > 20 && gone() >= midway * 0.9);
+    setPref('karaokeSpeed', wasSpeed);
+  }
+
+  pondHost.remove();
+  deleteSeason(pond.id);
 }
 
 // 7. Emotions on the stage (1.16). Driven by clicking the log rather than

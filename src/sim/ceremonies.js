@@ -24,6 +24,11 @@ export async function* runToadSelection({ season, log, agents, phase, room, abor
     roomId: room.id, kind: 'host', actorId: 'molly', actorName: 'Molly',
     phaseId: phase.id, time: phase.time,
     text: 'Everyone close your eyes, please. No peeking — not tonight of all nights.',
+    // The two markers the player draws the choosing from (2.36). They are
+    // *flags*, never names: that the eyes are shut is public and the room can
+    // see it; who gets touched inside that window is not, and stays in
+    // `mollys-mind` where it always was.
+    detail: { eyes: 'closed' },
   });
   yield* drainEntries();
 
@@ -61,12 +66,31 @@ export async function* runToadSelection({ season, log, agents, phase, room, abor
     append(log, {
       roomId: 'mollys-mind', kind: 'plan', actorName: 'Molly', phaseId: phase.id, time: phase.time,
       text: `A hand on ${agents.names[id]}'s shoulder.`,
+      // Which frog the hand comes down on (2.36). Structured so the *stage* can
+      // animate it, and written here — in the room with the empty audience — so
+      // it can never be read by a player, put in a prompt, or reach a personal
+      // log. The order is the order she walks past them; the animation places
+      // each touch from where its frog is sitting, not from this list.
+      detail: { touched: id },
     });
   }
+  // The circuit itself, said out loud in the room (2.36).
+  //
+  // It is deliberately the **only** visible line the choosing adds, it names
+  // nobody, and it comes *after* the touches are decided — so by the time the
+  // player has this beat on screen, the hidden record it animates from is
+  // already complete. Everyone's eyes are shut; a chair going back and feet on
+  // stone is exactly what they would know about it.
+  append(log, {
+    roomId: room.id, kind: 'system', phaseId: phase.id, time: phase.time,
+    text: 'A chair goes back. Molly walks slowly around the Round Table, once, and then again.',
+    detail: { walk: 'round-table' },
+  });
   append(log, {
     roomId: room.id, kind: 'host', actorId: 'molly', actorName: 'Molly',
     phaseId: phase.id, time: phase.time,
     text: 'Open your eyes. Some of you are not what you were a minute ago. Sleep well.',
+    detail: { eyes: 'open' },
   });
   yield* drainEntries();
   yield { type: 'roles', toads: chosen };

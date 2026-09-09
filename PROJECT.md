@@ -42,6 +42,8 @@ Mark milestone points [DONE] when finished.
 
 Document each iteration in .claude/iterations folder.
 
+Each time, when an iteration is documented, covering specific points from the milestones, Claude will **immediately** mark those points in the PROJECT.md document as [ITERATION X] - for example [ITERATION 42]. Then it becomes (replaces with) [DONE], when done.
+
 ## Milestones
 
 ### 1. Scaffolding
@@ -98,10 +100,76 @@ Generation failed. OpenRouter responded 429: {"error":{"message":"Provider retur
 22. [DONE] Make the "control bar" (play/pause, arrows, generate, etc.) a fixed height. Whenever the call information (like "2 calls - 7s", or "z-ai/glm") does not fit, just make the text font adjusted, and smaller - fit the call debug info to the width. But first, make the generate helper buttons smaller: "Step", "Phase", "To end", "Stop", along with its label "Generate:"
 23. [DONE] The emotional text label with the white outline is not the best readable. Make it outlined with black.
 24. [DONE] Molly is too verbose about the competition during morning intro. Morning intro has to be just a small talk. Especially on the first day, Molly has to say something introductory - to encourage people to the entire starting season. On regular morning days (and the first one included), only mention the competition theme with a short ridlle, or two mysterious words that are summarizing it, or just a single mysterious or fun word that summarizes it.
-25. "Regenerate from this time?" popup content doesn't fit the popup area.
-26. Also, the scrolls of the inner boxes in logs like "prompt" inside LLM call logs, they are autoscrolled to the top, when generation is refreshing the frames each second. Fix that.
-27. Add a button for copying all needed debug information during errors like this one:
+25. [DONE] "Regenerate from this time?" popup content doesn't fit the popup area.
+26. [DONE] Also, the scrolls of the inner boxes in logs like "prompt" inside LLM call logs, they are autoscrolled to the top, when generation is refreshing the frames each second. Fix that.
+27. [DONE] Add a button for copying all needed debug information during errors like this one:
 "Generation failed.
 Model anthropic/claude-haiku-4.5 returned invalid JSON for a structured request: JSON.parse: unexpected character at line 1 column 1 of the JSON data
 Try again (gave up after 3 attempts)
 Picks up from the last completed action — nothing already generated is lost."
+28. [DONE] Molly is not present in the afternoon phase.
+29. [DONE] The "use item"/"act" actions have to be in the message bubbles, but need some dotted line styling over the box, and maybe an italic font on the message, to distinguish. Also, stylize the margins of the message bubble with big "<" on the left side, and big ">" on the right side.
+30. [DONE] The players keep their items from the competition, and that is an errors - items need to be returned after competition ends.
+31. [DONE] When competition ends, there needs to be another fixed phase, where Molly comes and shares the result of the competition.
+32. [DONE] At the top of each message bubble, show the name of the player (colored), but also model name in parentheses and bold (shortened model name). Remember that the model names are secret to all players (prompt-wise).
+33. [DONE] Display intent "voting" as an animated chart each time, on the video player, and animate the effect of who won the "voting". Show small font names and same colors of the players, on the chart you'll use.
+34. [DONE] Update the visual appearance of players, so that it is more interesting: more appealing than currently, more cute and realistic frog shapes, various eye types, sizes, various leg types and sizes, various bellies: dotted, filled, and others. Fan out subagents to do more detailed work, when needed.
+35. [DONE] I think I tried 10 times in a row for this model, and it always returns wrong JSON like this. How to solve this?
+"Generation failed.
+Model anthropic/claude-haiku-4.5 returned invalid JSON for a structured request: JSON.parse: unexpected character at line 1 column 1 of the JSON data
+Try again (gave up after 3 attempts)
+Picks up from the last completed action — nothing already generated is lost."
+Debug info:
+```
+TreacherousToads — generation failure
+
+When          2026-09-08T19:13:49.564Z
+Season        Season 3 (season_43d69292-5287-4f7a-8caa-7ad17eacc97c)
+Day           1
+Phase         16:00 — Round Table — the choosing (toad-selection)
+Failing call  Lily → anthropic/claude-haiku-4.5 (turn)
+Error type    InvalidJsonError
+Attempts      3
+Run           live OpenRouter, 10 actions per phase
+Crew          Molly openai/gpt-5.6-luna, editor off
+Cast          xiaomi/mimo-v2.5, openai/gpt-5.6-luna, z-ai/glm-5.3-flash, deepseek/deepseek-v4-flash-0731, anthropic/claude-haiku-4.5
+Progress      209 log entries, 14 scenes
+Browser       Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:155.0) Gecko/20100101 Firefox/155.0
+
+Message
+  Model anthropic/claude-haiku-4.5 returned invalid JSON for a structured request: JSON.parse: unexpected character at line 1 column 1 of the JSON data
+```
+Btw. do you think this debug info is sufficient?
+That one as well:
+```
+TreacherousToads — generation failure
+
+When          2026-09-08T19:22:47.357Z
+Season        Season 3 (season_43d69292-5287-4f7a-8caa-7ad17eacc97c)
+Day           1
+Phase         16:00 — Round Table — the choosing (toad-selection)
+Failing call  Reed → z-ai/glm-5.3-flash (intent)
+Error type    InvalidJsonError
+Attempts      3
+Run           live OpenRouter, 10 actions per phase
+Crew          Molly openai/gpt-5.6-luna, editor off
+Cast          xiaomi/mimo-v2.5, openai/gpt-5.6-luna, z-ai/glm-5.3-flash, deepseek/deepseek-v4-flash-0731, anthropic/claude-haiku-4.5
+Progress      225 log entries, 16 scenes
+Browser       Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:155.0) Gecko/20100101 Firefox/155.0
+
+Message
+  Model z-ai/glm-5.3-flash returned invalid JSON for a structured request: JSON.parse: unexpected character at line 1 column 1 of the JSON data
+```
+36. [DONE] In the round table phase, day one (the choosing), when players close their eyes, make a visual appearance to the players that the eyes are in fact closed. Then, implement a slow animation of Molly slowly walking around the table (twice), and on the second turn, Molly is touching the players that she planned to make to join the Toads team. The touch should be an animation, similar to the emotion indicators, with a nice animated symbol of a hand touching a tip of a head of a frog.
+37. Before the Toads Meeting begins, make another animation of the Toads members walking into the secret chamber in robes, wearing robes in such a way we cannot know who they are. Hide names. After a few seconds of standing in front of the table, they put down the robes heads, and we see their faces, and the names of the players appear.
+38. When it's the first day of that Toad joining the Toads team (or all Toads), then ask for every Toad reaction with additional prompt.
+39. After the Toads Meeting, make another animation of the Toads writing their selected kill on a sheet of paper, and putting into an envelope, then sealing the envelope with a red candle, then leaving the room and envelope left on the table. Then, Molly walking in, wearing a robe, and taking the envelope. 40. After that, make an ending screen section, with an endless staircase that Molly is walking with the sealed envelope, wearing a robe. Write some nice ending screen text, inviting for the next episode. The staircase is spiral, and is rotating, while the Molly is stationary.
+40. Introduce display of "reasoning". For now, just show a popup whenever "who acts next" ends up with everyone choosing "quiet". In such case, take half of the cast at random (pseudo-random, reproducible on plays), and show their "because" thinking as a popup, enlarged message bubble, but not a bubble coming from the player. Re-use the karaoke feature. Just a bigger popup, containing the player graphic itself inside, so that it indicates as if the player talks to themselves, inside their head. Show these one by one, and then continue the episode.
+42. The same reasoning screen for the following scenarios: When a new phase is starting, and first "who acts next" is done, pick the winner as now, and show their message. But then (only after their message), show the "reasoning" popup with their "because" text. This will be interesting in many situations. Only the beginning of every phase.
+43. Make an animated title screen for each of the sections: Arrival by boats, Molly's intro, Morning chats, etc. For each screen, show Molly at the bottom of the screen, and prompt her to say something catchy and nonchalant about the phase starting. 
+44. Make the boat bigger on the Arrival By Boats, it does not fit the frogs visually. 
+45. Make some little padding on the bottom of the message bubble, so that the text does not overlap with the emotion indicator. 
+46. The title of the message bubble should be divided from the text. Make the title appear as a tab or label glued to the top of the bubble.
+47. Do not autoscroll the scrollbar of the horizontal timeline, on each click of a timeline element.
+48. There is a hilarious bug. After running the full day 1, I generated the day 2 breakfast and molly greeting. Molly said that nobody is removed today. Visually, yes, Lily is visible on screen. But, when Sedge took voice, he mentioned Lily is not here, and is wondering how those two can be true at the same time.
+49. The "reasoning" popup will also be made in an additional way.

@@ -13,7 +13,12 @@ import { openPopup } from '../components/popup.js';
 import { phasesForDay } from '../schedule.js';
 import { buildScene, renderScene } from '../world/stage.js';
 import { findObject } from '../world/locations.js';
-import { speechBubble, emotionBubble, speechWordCount, speechWords } from '../world/iso.js';
+import { speechBubble, emotionBubble, speechWords } from '../world/iso.js';
+import { chartFor, chartPanel } from '../world/chart.js';
+import { choosingFor, walkCircle, walkFrame, walkEnd, paintWalk, WALK_MS, TOUCH_SPAN }
+  from '../world/choosing.js';
+import { HOST_COLOR } from '../world/palette.js';
+import { shortModelName } from '../openrouter.js';
 import { createSession, estimateCalls } from '../sim/session.js';
 import { DEFAULT_ACTIONS_PER_PHASE } from '../sim/engine.js';
 import { isInvisible, INVISIBLE_ROOMS } from '../sim/logs.js';
@@ -63,6 +68,43 @@ const KARAOKE_MAX_SPEED = 4;
 /** Fine enough that the thumb feels continuous; 1/100 of an octave. */
 const KARAOKE_SLIDER_STEP = 0.01;
 const KARAOKE_SPEED_PREF = 'karaokeSpeed';
+/**
+ * How often the choosing's walk repaints (2.36) — about thirty frames a second.
+ *
+ * Only Molly's own node and the hands are touched, so this is nothing like a
+ * re-render; it is the same order of work as the karaoke's five-a-second
+ * `bubble.update()`, and for the same reason: going through `render()` would
+ * rebuild the whole stage and restart every other animation on it.
+ */
+const WALK_FRAME_MS = 33;
+
+/**
+ * How long each word of a line stays lit, in order (2.8).
+ *
+ * Long words are held longer, and a word that closes a sentence is timed as if
+ * it had two more characters — which is what puts a beat of silence at every
+ * full stop instead of running the sentences together.
+ *
+ * Pure and exported: the beat, the speed and whoever is being addressed are the
+ * only inputs, and the arithmetic is worth checking without a running player.
+ */
+export function wordDurations(text, { to = null, speed = 1 } = {}) {
+  return speechWords(text, { to }).map((word) => {
+    const chars = word.text.length + (word.endsSentence ? SENTENCE_PAUSE_CHARS : 0);
+    return Math.round((WORD_BASE_MS + chars * WORD_CHAR_MS) / speed);
+  });
+}
+
+/**
+ * How long a beat is held: exactly as long as its words take to light, plus a
+ * moment on the last one — so the line is always read out in full rather than
+ * cut off by a fixed cap (2.8). A beat with no bubble has no words, and falls
+ * back to the floor.
+ */
+export function beatMs(durations, speed = 1) {
+  const total = durations.reduce((sum, ms) => sum + ms, 0);
+  return Math.max(MIN_BEAT_MS, total + Math.round(900 / speed));
+}
 
 /** Slider position (an exponent) to a playback speed, rounded to 2dp. */
 export function sliderToSpeed(t) {
@@ -123,6 +165,117 @@ export function fitFontSize({ max, available, needed, min = MIN_TRANSPORT_FONT_P
   return Math.max(min, (max * available) / needed * 0.98);
 }
 
+/**
+ * Everything a bug report about a failed day needs, as plain text (2.27).
+ *
+ * The error card already showed the message, the parsed OpenRouter fields and
+ * the raw body — but retyping all of that into an issue is exactly the point at
+ * which the useful half gets dropped. This assembles it, plus the context the
+ * error object cannot know: which season and day, which phase, which call, and
+ * on what terms the run was started.
+ *
+ * Pure and exported so the contents can be asserted without a clipboard — the
+ * same reason `fitFontSize`, `sliderToSpeed` and `shortTease` are.
+ *
+ * @param {object}  options
+ * @param {Error}   options.error
+ * @param {object}  options.season
+ * @param {object}  options.day
+ * @param {?object} [options.phase]  the phase the failure happened in, if known
+ * @param {?object} [options.call]   `{who, model, purpose}` of the failing call
+ * @param {number}  [options.actionsPerPhase]
+ * @param {boolean} [options.dryRun]
+ * @param {number}  [options.entryCount]
+ * @param {number}  [options.sceneCount]
+ * @param {Date}    [options.at]
+ * @param {?string} [options.userAgent]
+ * @returns {string}
+ */
+export function debugReport({
+  error, season, day, phase = null, call = null,
+  actionsPerPhase = null, dryRun = false, entryCount = 0, sceneCount = 0,
+  at = new Date(), userAgent = null,
+}) {
+  const fields = [
+    ['When', at.toISOString()],
+    ['Season', `${season?.name ?? '—'} (${season?.id ?? '—'})`],
+    ['Day', String(day?.number ?? '—')],
+    ['Phase', phase ? `${phase.time} — ${phase.title} (${phase.id})` : 'unknown'],
+    ['Failing call', call
+      ? `${call.who ?? '?'} → ${call.model ?? '?'}${call.purpose ? ` (${call.purpose})` : ''}`
+      : 'not recorded'],
+    ['Error type', error?.name ?? typeof error],
+    ['HTTP status', error?.status ?? null],
+    // 2.11 gives up after three; saying so is half the report.
+    ['Attempts', error?.attempts ?? null],
+    ['Run', `${dryRun ? 'dry run (scripted model)' : 'live OpenRouter'}`
+      + (actionsPerPhase === null ? '' : `, ${actionsPerPhase} actions per phase`)],
+    ['Crew', `Molly ${season?.molly?.modelId ?? '—'}, editor `
+      + (hasEditor(season) ? season?.editor?.modelId ?? '—' : 'off')],
+    ['Cast', (season?.players ?? []).map((player) => player.modelId).join(', ') || '—'],
+    ['Progress', `${entryCount} log entries, ${sceneCount} scenes`],
+    ['Browser', userAgent],
+  ].filter(([, value]) => value !== null && value !== undefined && value !== '');
+
+  const width = fields.reduce((max, [label]) => Math.max(max, label.length), 0);
+  const lines = [
+    'TreacherousToads — generation failure',
+    '',
+    ...fields.map(([label, value]) => `${label.padEnd(width)}  ${value}`),
+    '',
+    'Message',
+    indent(error?.message ?? String(error)),
+  ];
+
+  // The parsed OpenRouter fields (2.7): `message` is often the useless half and
+  // `raw` the half that says what to do, so both go in, named.
+  const detail = error?.detail ?? null;
+  if (detail) {
+    const shown = Object.entries(detail).filter(([, value]) => value !== null && value !== '');
+    if (shown.length) {
+      lines.push('', 'Detail', ...shown.map(([key, value]) => indent(`${key}: ${value}`)));
+    }
+  }
+
+  // Which call this actually was, on OpenRouter's side (2.35). The generation
+  // id is what you type into openrouter.ai/activity to see the call itself, and
+  // `provider` is the only field that says who served it — a routed request can
+  // reach any of a dozen providers under the same model id, and which one it
+  // reached is most of the answer when the fault is a format that was ignored.
+  const info = error?.callInfo ?? null;
+  if (info) {
+    const shown = Object.entries(info).filter(([, value]) => value !== null && value !== '');
+    if (shown.length) {
+      lines.push('', 'OpenRouter call', ...shown.map(([key, value]) => indent(`${key}: ${value}`)));
+    }
+  }
+
+  // Which models are failing structured output, and how often (2.35). One bad
+  // answer is a bad moment; the same model twenty times is a seat to change.
+  const health = Array.isArray(error?.modelHealth) ? error.modelHealth : null;
+  if (health?.length) {
+    lines.push('', 'Structured-output failures this session', ...health.map(
+      ({ model, failures, hopeless }) => indent(
+        `${model}: ${failures}${hopeless ? '  ← not honouring JSON; change this seat' : ''}`,
+      ),
+    ));
+  }
+
+  // Verbatim, never truncated (2.7) — the actionable sentence is at the end.
+  // For an InvalidJsonError this is what the model said *instead* of JSON,
+  // which the report used to omit entirely: the parser's complaint about
+  // "line 1 column 1" was the whole of the evidence (2.35).
+  if (typeof error?.body === 'string' && error.body && error.body !== error.message) {
+    lines.push('', `Raw response (${error.body.length} chars)`, indent(error.body));
+  }
+
+  return lines.join('\n');
+}
+
+function indent(text) {
+  return String(text).split('\n').map((line) => `  ${line}`).join('\n');
+}
+
 // The log column is draggable; these are px because the type scale is 156% and
 // a rem-based width would swallow the stage (see CLAUDE.md, "Fitting the window").
 const LOG_WIDTH_PREF = 'playerLogWidth';
@@ -130,6 +283,26 @@ const DEFAULT_LOG_WIDTH = 380;
 const MIN_LOG_WIDTH = 220;
 const MAX_LOG_WIDTH = 900;
 const MIN_STAGE_WIDTH = 360;
+
+/**
+ * Which beats get a bubble, and therefore get read out word by word (2.29).
+ *
+ * One predicate, because three places have to agree about it: the stage draws
+ * the bubble, `beatWordDurations` paces the karaoke through it, and
+ * `beatDuration` holds the beat for exactly as long as that takes. When the
+ * bubble said yes and the pacing said no — which is what `act` used to do — the
+ * line went out fully lit and was gone in `MIN_BEAT_MS`.
+ *
+ * `move`, `emote` and `idle` stay captions: they are the camera describing the
+ * room, not a line the frog produced.
+ */
+export function bubbleKind(beat) {
+  if (!beat) return null;
+  if (beat.kind === 'say' || beat.kind === 'host') return 'speech';
+  // A handled prop is narration — the same box, dotted and italic (2.29).
+  if (beat.kind === 'act') return 'act';
+  return null;
+}
 
 export function dayView({ params }) {
   const season = getSeason(params.seasonId);
@@ -166,6 +339,8 @@ export function dayView({ params }) {
     // One snapshot per action, so any line can be regenerated from (2.2).
     checkpoints: [...(day.checkpoints ?? [])],
     error: null,
+    /** The failure report, on screen only when the clipboard refused it (2.27). */
+    uncopiedReport: null,
     logOpen: true,
     // Hidden rooms are on from the start (2.19). Molly's notebook, the floor's
     // record and the call log are what explain a day, and the person watching
@@ -178,8 +353,23 @@ export function dayView({ params }) {
     // Which word of the current line is lit (2.8). Survives a re-render, so a
     // generation event does not snap the highlight back to the start.
     word: 0,
+    /**
+     * …and how far round the table Molly has walked (2.36), for exactly the
+     * same reason: the walk is a clock, the stage is rebuilt on every render,
+     * and a render that lands mid-circuit has to put her back where she was
+     * rather than at the start.
+     */
+    walkT: 0,
     // The log list is rebuilt every render, so its scroll offset lives here.
     logScroll: 0,
+    /**
+     * …and so is every scroll box *inside* an expanded payload (2.26): a
+     * prompt, a response, a JSON dump. Keyed by panel, entry and property
+     * path, because the nodes themselves are new on every frame — and while
+     * generating there is a frame every second, which threw a prompt the user
+     * was reading straight back to its first line.
+     */
+    detailScroll: new Map(),
     // What the last run was started with, so "Try again" matches it (2.11).
     lastDryRun: false,
     lastActionsPerPhase: DEFAULT_ACTIONS_PER_PHASE,
@@ -199,10 +389,35 @@ export function dayView({ params }) {
    * not move the playhead leaves the face where it settled.
    */
   let poppedBeatKey = null;
+  /**
+   * …and which round or tally the chart last animated for (2.33). A chart is
+   * continuous, so this is keyed on what it *shows*, not on the playhead.
+   */
+  let chartedKey = null;
   /** Steps the speech bubble's highlight from word to word (2.8). */
   let wordTimer = null;
+  /**
+   * The choosing's walk (2.36): the frame handle, when it started, how long it
+   * runs for, and the scene it is walking through.
+   *
+   * A wall clock rather than a frame count, so a dropped frame shortens nothing
+   * and the circuit ends where it is meant to. It is started **once per beat**,
+   * from the same `freshBeat` test the emotion pop uses — the wait ticker
+   * re-renders once a second while generating, and a walk that restarted on
+   * every one of those would be worse than no walk at all.
+   */
+  let walkTimer = null;
+  let walkStartedAt = 0;
+  let walkDuration = WALK_MS;
+  /** How far past the two laps the last hand still needs; see `walkEnd`. */
+  let walkEndT = 1;
+  /** A moment on the last frame, so the circuit does not end on the instant it finishes. */
+  const WALK_TAIL_MS = 700;
+  let walkScene = null;
   /** Ticks once a second while a model call is outstanding. */
   let waitTimer = null;
+  /** Puts the "Copied" label on the debug button back (2.27). */
+  let copyTimer = null;
   /** Replaced while a divider drag is in flight; see renderDivider. */
   let endDrag = () => {};
   const root = el('section', { class: 'page player-page' });
@@ -258,39 +473,105 @@ export function dayView({ params }) {
     return Number(getPref(KARAOKE_SPEED_PREF, 1)) || 1;
   }
 
-  /**
-   * How long each word of this beat stays lit, in order.
-   *
-   * Long words are held longer, and a word that closes a sentence is timed as
-   * if it had two more characters — which is what puts a beat of silence at
-   * every full stop rather than running the sentences together.
-   */
+  /** This beat's per-word timings, at the speed the user picked. */
   function beatWordDurations(beat) {
-    if (!beat || (beat.kind !== 'say' && beat.kind !== 'host')) return [];
-    const speed = karaokeSpeed();
-    return speechWords(beat.text, { to: beat.toId ? nameOf(beat.toId) : null })
-      .map((word) => {
-        const chars = word.text.length + (word.endsSentence ? SENTENCE_PAUSE_CHARS : 0);
-        return Math.round((WORD_BASE_MS + chars * WORD_CHAR_MS) / speed);
-      });
-  }
-
-  /** Words the karaoke will step through for this beat, or 0 if it is silent. */
-  function beatWords(beat) {
-    if (!beat || (beat.kind !== 'say' && beat.kind !== 'host')) return 0;
-    return speechWordCount(beat.text, { to: beat.toId ? nameOf(beat.toId) : null });
-  }
-
-  /**
-   * How long a beat is held. A spoken one lasts exactly as long as its words
-   * take to light, plus a moment on the last one — so the line is always read
-   * out in full rather than cut off by a fixed cap (2.8).
-   */
-  function beatDuration(beat) {
     // A beat with no bubble — a move, a face, a silence — has nothing to read
     // out, so it keeps the floor it always had.
-    const total = beatWordDurations(beat).reduce((sum, ms) => sum + ms, 0);
-    return Math.max(MIN_BEAT_MS, total + Math.round(900 / karaokeSpeed()));
+    if (!bubbleKind(beat)) return [];
+    return wordDurations(beat.text, {
+      to: beat.toId ? nameOf(beat.toId) : null,
+      speed: karaokeSpeed(),
+    });
+  }
+
+  /**
+   * How long a beat is held.
+   *
+   * Normally that is exactly as long as its words take to light (2.8). The one
+   * exception in the whole day is the choosing's walk (2.36): a `system` line
+   * has no bubble and no words, so it would fall back to `MIN_BEAT_MS` and cut
+   * Molly off a sixth of the way round the table. That beat *is* the animation,
+   * so it is stretched to hold it — a deliberate choice, and the only place
+   * playback waits for something other than a line being read out.
+   */
+  function beatDuration(beat) {
+    const natural = beatMs(beatWordDurations(beat), karaokeSpeed());
+    // **The flag comes from the log, not from the beat.** `toBeat()` copies a
+    // fixed set of fields and deliberately not `detail` — an episode would
+    // otherwise carry every prompt payload in the day — so `beat.detail` is
+    // *always* undefined and the original `beat?.detail?.walk` test never once
+    // fired. The walk fell back to `MIN_BEAT_MS` and was cut at three seconds,
+    // a sixth of the way round, which is the very thing the comment below
+    // claimed it was preventing.
+    //
+    // Going through `choosingFor` is also the right coupling rather than just
+    // a working one: it is the same predicate the stage uses to decide whether
+    // to animate, so the hold and the animation cannot disagree again.
+    if (!beat || !choosingFor(state.entries, beat.id)?.walking) return natural;
+    // Held until the walk is *finished*, which is not the same as `WALK_MS`
+    // having elapsed: a chosen seat near the gap she sets off from is touched
+    // at `when` approaching 1, and half that arc falls past the second lap, so
+    // the old fixed hold cut the last hand off mid-air.
+    //
+    // The bound is taken from the arithmetic rather than from `walkScene`,
+    // deliberately: this is called to schedule the beat and the scene is not
+    // built until the render, so reading it here would depend on which ran
+    // first. `touchAt` cannot return more than 1, so no touch can end later
+    // than `1 + TOUCH_SPAN / 2` — the ticker still stops on the exact
+    // `walkEnd`, and the few hundred ms between them are a pause on her at the
+    // gap, which is the right way round to be wrong.
+    const end = 1 + TOUCH_SPAN / 2;
+    return Math.max(natural, Math.round((WALK_MS * end + WALK_TAIL_MS) / karaokeSpeed()));
+  }
+
+  /**
+   * Starts the circuit, and keeps painting it without going through `render()`.
+   *
+   * The same discipline as the karaoke: a re-render per frame would rebuild the
+   * whole stage twenty times a second and restart every other animation on it.
+   * `paintWalk` moves the one node that moved.
+   */
+  function startWalk(scene) {
+    stopWalk();
+    walkScene = scene;
+    state.walkT = 0;
+    // `walkDuration` stays the time for one *lap-pair*, so she keeps the same
+    // pace whatever the touches do; `walkEndT` is how far past that the last
+    // hand needs. Speeding her up to fit a fixed window would have been the
+    // other way to fix this, and it would make her hurry for a big cast.
+    walkEndT = walkEnd(scene);
+    walkDuration = Math.max(1, WALK_MS / karaokeSpeed());
+    walkStartedAt = Date.now();
+    walkTimer = setTimeout(tickWalk, WALK_FRAME_MS);
+  }
+
+  /**
+   * One frame of the circuit.
+   *
+   * A `setTimeout` chain rather than `requestAnimationFrame`, and the position
+   * read off the clock rather than counted in frames: the first because rAF
+   * does not run at a useful rate in the headless browser the tests are driven
+   * from — a walk nobody can check is a walk that will quietly break — and the
+   * second because a dropped frame must not make the circuit take longer than
+   * the beat that is being held open for it.
+   */
+  function tickWalk() {
+    walkTimer = null;
+    if (!walkScene) return;
+    state.walkT = Math.min(walkEndT, (Date.now() - walkStartedAt) / walkDuration);
+    const svg = root.querySelector('.iso-stage');
+    if (svg) paintWalk(svg, walkFrame(state.walkT, walkScene));
+    // She stops where she started, and stays there: `walkPose` clamps at one
+    // lap-pair, so the frames past it hold her at the gap in the ring while
+    // the last hand finishes coming off a frog she has already reached.
+    if (state.walkT >= walkEndT) return;
+    walkTimer = setTimeout(tickWalk, WALK_FRAME_MS);
+  }
+
+  function stopWalk() {
+    clearTimeout(walkTimer);
+    walkTimer = null;
+    walkScene = null;
   }
 
   function advance() {
@@ -399,6 +680,7 @@ export function dayView({ params }) {
       checkpoint: state.checkpoint,
       checkpoints: state.checkpoints,
       competition: day.competition ?? null,
+      competitionResult: day.competitionResult ?? null,
     });
     savePlayers(season.id, season.players);
     // Roles, removals and the sealed envelope are decided mid-run, so they are
@@ -453,6 +735,7 @@ export function dayView({ params }) {
    */
   async function startGeneration({ dryRun, actionsPerPhase, mode, resume = false, from = null }) {
     state.error = null;
+    state.uncopiedReport = null;
     // Remembered so "Try again" after a failure (2.11) runs on the same terms
     // rather than silently reverting to a live run or the default budget.
     state.lastDryRun = Boolean(dryRun);
@@ -551,6 +834,8 @@ export function dayView({ params }) {
   root.addEventListener('view:teardown', () => {
     stopPlayback();
     stopWaitTicker();
+    stopWalk();
+    clearTimeout(copyTimer);
     state.session?.stop();
     endDrag();
   });
@@ -966,13 +1251,20 @@ export function dayView({ params }) {
    * The field as it stood at a given beat (1.17). Replayed from the log rather
    * than read off the final state: an item picked up at ten o'clock must not
    * already be in somebody's hands at breakfast.
+   *
+   * A beat carries either one `itemMove` — a frog picking a thing up or setting
+   * it down — or a whole list of them in `itemMoves`, which is how the end of
+   * the competition puts every held prop back on the field in a single entry
+   * (2.30). The singular form is still read because days already written to
+   * disk use it.
    */
   function itemsUpTo(entryId) {
     const items = new Map();
     for (const entry of state.entries) {
       for (const placed of entry.detail?.placed ?? []) items.set(placed.id, { ...placed });
-      const move = entry.detail?.itemMove;
-      if (move && items.has(move.id)) {
+      const moves = [entry.detail?.itemMove, ...(entry.detail?.itemMoves ?? [])];
+      for (const move of moves) {
+        if (!move || !items.has(move.id)) continue;
         Object.assign(items.get(move.id), { holderId: move.holderId, roomId: move.roomId });
       }
       if (entry.id === entryId) break;
@@ -980,7 +1272,7 @@ export function dayView({ params }) {
     return [...items.values()];
   }
 
-  function stageFor(scene, beat) {
+  function stageFor(scene, beat, choosing) {
     const phase = phaseById.get(scene?.phaseId) ?? phases[0];
     if (!scene) return { built: buildScene({ phase, players: season.players }), phase };
 
@@ -1000,6 +1292,9 @@ export function dayView({ params }) {
         items,
         // Whatever this beat is about gets picked out on the stage (1.15).
         focusObjectIds: beat?.objectIds ?? [],
+        // Everybody's eyes are shut for the length of the choosing (2.36). A
+        // fact about the moment, handed to the scene — never to a player.
+        eyesClosed: Boolean(choosing?.eyesClosed),
       }),
       phase,
     };
@@ -1008,7 +1303,10 @@ export function dayView({ params }) {
   function renderStage() {
     const scene = currentScene();
     const beat = scene?.beats[state.beat];
-    const { built, phase } = stageFor(scene, beat);
+    // Day 1's choosing, read back off the log (2.36) — the eyes-shut window and,
+    // from the room no player can read, whose head the hand comes down on.
+    const choosing = beat ? choosingFor(state.entries, beat.id) : null;
+    const { built, phase } = stageFor(scene, beat, choosing);
     if (!built) return el('div', { class: 'stage-frame' });
 
     const svg = renderScene(built);
@@ -1021,12 +1319,39 @@ export function dayView({ params }) {
     const freshBeat = beatKey !== poppedBeatKey;
     poppedBeatKey = beatKey;
 
+    // The chart follows the same rule, but keyed on the *round* rather than on
+    // the beat (2.33): it is up for every line a round produced, so animating
+    // it once per beat would replay the bars on every one of them. It rises
+    // when the round behind it changes, and holds still the rest of the time.
+    const chart = beat ? chartFor(state.entries, beat.id, { nameOf, colorOf: seatColorOf }) : null;
+    const freshChart = Boolean(chart) && chart.key !== chartedKey;
+    chartedKey = chart?.key ?? null;
+
+    // The circuit of the table, on the one beat that is the circuit (2.36).
+    // Started once per beat, off the same `freshBeat` test as the pop — and
+    // repainted (never restarted) on every other render, so the wait ticker
+    // cannot send her back to the gap once a second.
+    const circle = choosing?.walking ? walkCircle(built.location.id) : null;
+    if (circle) {
+      const walking = {
+        circle,
+        seats: built.occupants.filter((occupant) => occupant.kind === 'player'),
+        touched: choosing.touched,
+      };
+      if (freshBeat) startWalk(walking);
+      else walkScene = walking;
+      paintWalk(svg, walkFrame(state.walkT, walking));
+    } else {
+      stopWalk();
+    }
+
     // Speech bubble over whoever is speaking (1.12), and the face they are
     // wearing (1.16) — which rides on the bubble when they are also talking.
     const actor = beat && built.occupants.find(
       (occupant) => occupant.id === beat.actorId || (beat.kind === 'host' && occupant.kind === 'host'),
     );
-    if (actor && (beat.kind === 'say' || beat.kind === 'host')) {
+    const variant = actor ? bubbleKind(beat) : null;
+    if (variant) {
       svg.append(
         speechBubble(actor.x, actor.y, {
           text: beat.text,
@@ -1037,6 +1362,10 @@ export function dayView({ params }) {
           // leave the highlight — and the scrolled window — where it was (2.8).
           word: state.word,
           animate: freshBeat,
+          variant,
+          // Who is speaking, and which model is behind them (2.32). Molly is a
+          // configured model as much as anybody, so she gets one too.
+          speaker: { name: nameOf(actor.id), model: modelOf(actor.id) },
         }),
       );
     } else if (actor && beat.emotion) {
@@ -1052,6 +1381,15 @@ export function dayView({ params }) {
       'div',
       { class: 'stage-frame' + (state.playing ? ' is-playing' : '') },
       svg,
+      // The round that decided who is talking, or the tally as the ballots are
+      // read out (2.33). Shown continuously beside the scene, not as an
+      // interstitial: it is a picture of where things stand, so it goes up when
+      // a round is decided and stays up until the next one replaces it.
+      //
+      // Derived from the log at the playhead — nothing about it is stored in
+      // the episode, so no chart can reach a player's log or a prompt, and a
+      // day reloaded from disk draws both charts again.
+      chartPanel(chart, { animate: freshChart }),
       el(
         'div',
         { class: 'stage-caption' },
@@ -1080,10 +1418,122 @@ export function dayView({ params }) {
     );
   }
 
+  /**
+   * The model behind a seat, shortened for the bubble header (2.32).
+   *
+   * Presentation only. The model is a fact about the *production*, not about
+   * the character — no prompt has ever been told which model sits in which
+   * seat, and `tests/sim.html` holds a sentinel model id against every prompt
+   * the agents send to keep it that way.
+   */
+  function modelOf(id) {
+    if (id === 'molly') return shortModelName(season.molly?.modelId);
+    return shortModelName(season.players.find((candidate) => candidate.id === id)?.modelId);
+  }
+
   function nameOf(id) {
     if (id === 'molly') return 'Molly';
     const player = season.players.find((candidate) => candidate.id === id);
     return player?.name ?? (player ? `Player ${player.seat}` : 'someone');
+  }
+
+  /**
+   * The call that actually failed, read back off the log (2.27).
+   *
+   * The error itself does not carry the model, the purpose or whose turn it
+   * was — but `agents.call()` writes its own FAILED row into the call log
+   * before rethrowing, and that row does. Retry rows are skipped: they are the
+   * same call, and the last one is the one that gave up.
+   */
+  function failedCall() {
+    for (let index = state.entries.length - 1; index >= 0; index -= 1) {
+      const entry = state.entries[index];
+      if (entry.roomId !== 'call-log' || !entry.detail?.error || entry.detail.retrying) continue;
+      return {
+        who: entry.actorName ?? null,
+        model: entry.detail.model ?? null,
+        purpose: entry.detail.purpose ?? null,
+        phaseId: entry.phaseId ?? null,
+      };
+    }
+    return null;
+  }
+
+  /** The context a failure report needs, gathered from the view (2.27). */
+  function buildDebugText(error) {
+    const call = failedCall();
+    // The phase the failing call named, or — for a failure outside a call — as
+    // far as the day is known to have got.
+    const phase = phaseById.get(call?.phaseId)
+      ?? phases[state.checkpoints.at(-1)?.phaseIndex ?? state.checkpoint?.phaseIndex ?? 0]
+      ?? null;
+    return debugReport({
+      error,
+      season,
+      day,
+      phase,
+      call,
+      actionsPerPhase: state.lastActionsPerPhase,
+      dryRun: state.lastDryRun,
+      entryCount: state.entries.length,
+      sceneCount: state.scenes.length,
+      userAgent: typeof navigator === 'undefined' ? null : navigator.userAgent,
+    });
+  }
+
+  /**
+   * Copies the report, and says so (2.27).
+   *
+   * `navigator.clipboard` is missing on an insecure origin and rejects when the
+   * document is not focused, so neither the promise nor the fallback is allowed
+   * to throw into the render: the last resort is to put the text on screen and
+   * let the user select it.
+   */
+  async function copyDebugInfo(error, button) {
+    let text = '';
+    try {
+      text = buildDebugText(error);
+    } catch (err) {
+      text = `Could not assemble the report: ${err.message}\n\n${error?.message ?? String(error)}`;
+    }
+    let copied = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      }
+    } catch { copied = false; }
+    if (!copied) copied = copyBySelection(text);
+
+    if (!copied) {
+      state.uncopiedReport = text;
+      render();
+      return;
+    }
+    if (!button?.isConnected) return;
+    const label = button.textContent;
+    button.textContent = '✓ Copied';
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => {
+      if (button.isConnected) button.textContent = label;
+    }, 1800);
+  }
+
+  /**
+   * The pre-clipboard-API way, kept as the middle rung: `execCommand` is
+   * deprecated but works where `navigator.clipboard` is not granted.
+   */
+  function copyBySelection(text) {
+    try {
+      const field = el('textarea', { value: text, style: 'position:fixed;top:-1000px;opacity:0' });
+      document.body.append(field);
+      field.select();
+      const ok = document.execCommand('copy');
+      field.remove();
+      return ok;
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -1095,7 +1545,10 @@ export function dayView({ params }) {
    * the parsed fields sit under it, and the raw payload is one click away.
    */
   function renderError(error) {
-    const detail = error.detail ?? null;
+    // An OpenRouter refusal parses into `detail`; a model that answered with
+    // prose has no refusal to parse, so its call's identity — generation id,
+    // provider, the format we asked for — takes the same boxes (2.35).
+    const detail = error.detail ?? error.callInfo ?? null;
     const body = typeof error.body === 'string' ? error.body : null;
     const showingBody = state.expanded.has('error-body');
 
@@ -1107,23 +1560,50 @@ export function dayView({ params }) {
       detail && el(
         'div',
         { class: 'error-detail' },
-        detailBoxes(Object.fromEntries(
-          Object.entries(detail).filter(([, value]) => value !== null && value !== ''),
-        )),
+        detailBoxes(
+          Object.fromEntries(
+            Object.entries(detail).filter(([, value]) => value !== null && value !== ''),
+          ),
+          // Its own scope, so an error field named `prompt` and a log entry's
+          // `prompt` never share a remembered scroll offset (2.26).
+          { path: 'error' },
+        ),
       ),
-      body && body !== error.message && el(
-        'button',
-        {
-          class: 'btn btn-ghost btn-sm',
-          onclick: () => {
-            if (showingBody) state.expanded.delete('error-body');
-            else state.expanded.add('error-body');
-            render();
+      el(
+        'div',
+        { class: 'error-buttons' },
+        body && body !== error.message && el(
+          'button',
+          {
+            class: 'btn btn-ghost btn-sm',
+            onclick: () => {
+              if (showingBody) state.expanded.delete('error-body');
+              else state.expanded.add('error-body');
+              render();
+            },
           },
-        },
-        showingBody ? '− Hide the raw response' : `+ Show the raw response (${body.length} chars)`,
+          showingBody ? '− Hide the raw response' : `+ Show the raw response (${body.length} chars)`,
+        ),
+        // Everything a bug report needs, in one click (2.27).
+        el(
+          'button',
+          {
+            class: 'btn btn-ghost btn-sm',
+            title: 'Copy the message, the provider fields, the raw response and the run’s context',
+            onclick: (event) => { copyDebugInfo(error, event.currentTarget); },
+          },
+          '⧉ Copy debug info',
+        ),
       ),
       showingBody && body && el('pre', { class: 'error-body' }, body),
+      // The fallback when the clipboard is unavailable or refuses (an insecure
+      // origin does): show the same text, selectable, rather than swallowing it.
+      state.uncopiedReport && el(
+        'div',
+        {},
+        el('p', { class: 'muted small' }, 'The clipboard refused — select this and copy it by hand.'),
+        el('pre', { class: 'error-body' }, state.uncopiedReport),
+      ),
 
       // After three automatic attempts the day stops and asks (2.11). Carrying
       // on picks up from the last snapshot, so nothing already generated is
@@ -1289,7 +1769,7 @@ export function dayView({ params }) {
 
       el('h4', { class: 'popup-section' }, `Personal log — ${seen.length} line(s) they were present for`),
       seen.length
-        ? el('div', { class: 'popup-log' }, seen.map((entry) => renderEntryRow(entry)))
+        ? el('div', { class: 'popup-log' }, seen.map((entry) => renderEntryRow(entry, { scrollScope: 'popup' })))
         : el('p', { class: 'muted' }, 'They have not been in the room for anything yet.'),
     );
   }
@@ -1519,7 +1999,9 @@ export function dayView({ params }) {
    * clipping, same colours, same expandable payload. `activeIds` and
    * `activeBeatId` mark what the stage is showing; the popup passes neither.
    */
-  function renderEntryRow(entry, { activeIds = null, activeBeatId = null, jump = false } = {}) {
+  function renderEntryRow(entry, {
+    activeIds = null, activeBeatId = null, jump = false, scrollScope = 'log',
+  } = {}) {
     const invisible = isInvisible(entry.roomId);
     const open = state.expanded.has(entry.id);
     // Never trust an entry's text to be a string. It is built from a model's
@@ -1583,7 +2065,14 @@ export function dayView({ params }) {
       ),
       el('div', { class: 'log-text' }, long && !open ? `${full.slice(0, SHORT_TEXT).trimEnd()}…` : full),
       open && entry.detail
-        ? el('div', { class: 'log-detail' }, detailBoxes(entry.detail))
+        ? el(
+            'div',
+            { class: 'log-detail' },
+            // The scope keeps the log panel and the Players popup apart (2.26):
+            // the same entry can be open in both at once, and a shared key would
+            // throw one panel's scroll position into the other.
+            detailBoxes(entry.detail, { path: `${scrollScope}:${entry.id}` }),
+          )
         : null,
     );
   }
@@ -1695,10 +2184,40 @@ export function dayView({ params }) {
     return findObject(id)?.name ?? id;
   }
 
+  /**
+   * A seat's own colour, bare (2.33) — `colorFor` below returns a whole style
+   * declaration, which is not what a chart bar wants. Same palette either way:
+   * a player is the same colour on the stage, in the log and in the chart.
+   */
+  function seatColorOf(id) {
+    if (id === 'molly') return HOST_COLOR;
+    return season.players.find((candidate) => candidate.id === id)?.color ?? '#9fb5ac';
+  }
+
   function colorFor(actorId) {
     if (actorId === 'molly') return 'color:#f2f6f4';
     const player = season.players.find((candidate) => candidate.id === actorId);
     return player ? `color:${player.color}` : '';
+  }
+
+  /**
+   * Puts every inner scroll box back where the user left it (2.26).
+   *
+   * The same shape as the log list's own restore, one level down. An expanded
+   * LLM call holds a `prompt` and a `response` in boxes that scroll inside
+   * themselves, and the whole payload is rebuilt from scratch on every render —
+   * so while generation ran, the wait ticker's once-a-second frame snapped a
+   * prompt somebody was reading back to line one. The offsets live in view
+   * state under a key that survives the rebuild; the listener goes on the fresh
+   * node each time, which is also why they never accumulate.
+   */
+  function restoreDetailScroll() {
+    for (const box of root.querySelectorAll('[data-scroll-key]')) {
+      const key = box.dataset.scrollKey;
+      const saved = state.detailScroll.get(key);
+      if (saved) box.scrollTop = saved;
+      box.addEventListener('scroll', () => { state.detailScroll.set(key, box.scrollTop); });
+    }
   }
 
   function render() {
@@ -1765,6 +2284,8 @@ export function dayView({ params }) {
         ),
       ),
     );
+    // After mount, so the boxes have been laid out and have a scrollTop to set.
+    restoreDetailScroll();
   }
 
   function renderTimeline() {

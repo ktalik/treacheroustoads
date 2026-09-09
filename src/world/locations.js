@@ -144,6 +144,14 @@ export const LOCATIONS = {
     ],
     host: { x: 6, y: 1 },
     anchors: (count) => ring(6, 5.4, 3.2, count, { gapTop: true }),
+    // The circuit Molly walks at the choosing (2.36), around the outside of the
+    // seated ring. The radius is picked so that the top of the circle — where
+    // the ring's own gap is, and where she stands the rest of the time — is
+    // exactly `host`: the walk therefore begins and ends where she already is,
+    // with nothing to slide into place first. 4.4 also clears the seats at 3.2
+    // by more than the 1.1 tiles a frog is wide, so she passes *behind* each
+    // chair rather than through it.
+    walk: { x: 6, y: 5.4, r: 4.4 },
   },
 
   'chimney-room': {

@@ -16,6 +16,8 @@
 // A resume restores the snapshot and rewinds the log and the episode to match.
 // Anything generated after that point is discarded and generated again.
 
+import { phasesForDay } from '../schedule.js';
+
 /**
  * Everything mutable about a season and a day, as of one moment in it.
  *
@@ -24,14 +26,19 @@
  * @param {object} options.day
  * @param {object} options.log
  * @param {number} options.phaseIndex     the phase a resume should start at
+ * @param {?string} [options.phaseId]     that phase by name (2.31) — preferred
+ *   on restore, because an index is only meaningful against the schedule that
+ *   was current when it was written. Null at the end of the day, where the
+ *   index deliberately points past the last phase.
  * @param {number} options.sceneCount     scenes in the episode at this point
  * @param {number} [options.actionsDone]  actions of that phase already taken;
  *   above zero means resume *inside* the floor loop, skipping the phase's
  *   opening (its header, Molly's plan, the equipment, the introductions)
  */
-export function snapshotDay({ season, day, log, phaseIndex, sceneCount, actionsDone = 0 }) {
+export function snapshotDay({ season, day, log, phaseIndex, phaseId = null, sceneCount, actionsDone = 0 }) {
   return {
     phaseIndex,
+    phaseId,
     sceneCount,
     actionsDone,
     // Entry ids are handed out by `append`, one per entry, so the count and the
@@ -124,9 +131,33 @@ export function restoreDay({ season, day, log, scenes = [], checkpoint }) {
 
   return {
     scenes: trimScenes(scenes.slice(0, checkpoint.sceneCount), checkpoint.nextId),
-    phaseIndex: checkpoint.phaseIndex,
+    phaseIndex: phaseIndexOf(checkpoint, day),
     actionsDone: checkpoint.actionsDone ?? 0,
   };
+}
+
+/**
+ * Which phase a checkpoint means (2.31).
+ *
+ * A stored index is only meaningful against the schedule that was current when
+ * it was written, and the schedule grows: inserting the result phase shifted
+ * every index after the competition, so a day saved before it would resume one
+ * phase to the left and replay work it had already done. The id is checked
+ * first for exactly that reason.
+ *
+ * The fallback is not a nicety — checkpoints written before this field existed
+ * have no id at all, and those genuinely can only resume by index. A day of the
+ * owner's saved seasons that stopped after the competition will come back at
+ * the wrong phase; there is nothing in the file that could say otherwise.
+ * `phaseId` is null on purpose at the end of a day, where the index points one
+ * past the last phase and there is no phase to name.
+ */
+function phaseIndexOf(checkpoint, day) {
+  if (checkpoint.phaseId) {
+    const index = phasesForDay(day?.number ?? 1).findIndex((phase) => phase.id === checkpoint.phaseId);
+    if (index >= 0) return index;
+  }
+  return checkpoint.phaseIndex;
 }
 
 /**

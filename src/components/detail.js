@@ -14,9 +14,21 @@ const MAX_DEPTH = 2;
 /** Values this long get their own scroll box, so one prompt cannot fill the panel. */
 const LONG_VALUE = 400;
 
-export function detailBoxes(detail, depth = 0) {
+/**
+ * @param {*} detail
+ * @param {object} [options]
+ * @param {number} [options.depth]  how deep this box already is
+ * @param {?string} [options.path]  a stable name for this subtree, used to key
+ *   the scroll offset of every box inside it (2.26). The caller supplies the
+ *   scope — which entry, in which panel — and the property names are appended
+ *   as the recursion descends, so `log:e42.prompt` names the same box on every
+ *   render even though the node itself is thrown away and rebuilt each time.
+ *   Omit it and nothing is keyed: a bare `prompt` would be the same key for
+ *   every entry in the panel, which is worse than remembering nothing.
+ */
+export function detailBoxes(detail, { depth = 0, path = null } = {}) {
   if (detail === null || detail === undefined) return null;
-  if (typeof detail !== 'object') return valueNode(detail, depth);
+  if (typeof detail !== 'object') return valueNode(detail, depth, path);
 
   const entries = Array.isArray(detail)
     ? detail.map((item, index) => [`${index + 1}`, item])
@@ -33,12 +45,21 @@ export function detailBoxes(detail, depth = 0) {
       'div',
       { class: 'detail-box' },
       el('div', { class: 'detail-key' }, key),
-      valueNode(value, depth),
+      valueNode(value, depth, path === null ? null : `${path}.${key}`),
     )),
   );
 }
 
-function valueNode(value, depth) {
+/**
+ * A box that scrolls inside itself has to be findable again after the render
+ * that replaced it (2.26). Boxes with no scrollbar are left unkeyed — there is
+ * nothing to remember, and an attribute on every value node would be noise.
+ */
+function scrollable(path) {
+  return path ? { dataset: { scrollKey: path } } : {};
+}
+
+function valueNode(value, depth, path = null) {
   if (value === null || value === undefined) {
     return el('div', { class: 'detail-value is-empty' }, value === null ? 'null' : '—');
   }
@@ -47,7 +68,10 @@ function valueNode(value, depth) {
     const long = value.length > LONG_VALUE;
     return el(
       'div',
-      { class: `detail-value is-md${long ? ' is-long' : ''}` },
+      {
+        class: `detail-value is-md${long ? ' is-long' : ''}`,
+        ...(long ? scrollable(path) : {}),
+      },
       renderMarkdown(value),
     );
   }
@@ -67,8 +91,12 @@ function valueNode(value, depth) {
   }
 
   if (depth >= MAX_DEPTH) {
-    return el('pre', { class: 'detail-value is-json' }, JSON.stringify(value, null, 2));
+    return el('pre', { class: 'detail-value is-json', ...scrollable(path) }, JSON.stringify(value, null, 2));
   }
 
-  return el('div', { class: 'detail-value is-object' }, detailBoxes(value, depth + 1));
+  return el(
+    'div',
+    { class: 'detail-value is-object' },
+    detailBoxes(value, { depth: depth + 1, path }),
+  );
 }

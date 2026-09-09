@@ -19,6 +19,7 @@ import { estimateCalls } from '../src/sim/session.js';
 import { isInvisible as invisible } from '../src/sim/logs.js';
 import { colorForSeat } from '../src/world/palette.js';
 import { phasesForDay } from '../src/schedule.js';
+import { chartFor } from '../src/world/chart.js';
 
 const out = [];
 const check = (label, ok) => out.push((ok ? 'PASS ' : 'FAIL ') + label);
@@ -195,6 +196,111 @@ check('day 2 sealed an envelope of its own', (() => {
   return target.role === 'Frog' && !target.removed && day2.overnight !== day1.overnight;
 })());
 check('day 2 used the standard schedule', phasesForDay(2).some((p) => p.id === 'round-table'));
+
+// --- the props go back, and Molly gives the result (2.30, 2.31) ---------
+for (const [label, dayLog, theDay] of [['day 1', log, day1], ['day 2', log2, day2]]) {
+  check(`${label} left nothing in anybody's hands`,
+    Object.values(dayLog.items).every((item) => !item.holderId));
+  check(`${label} left every prop lying on the grounds`,
+    Object.values(dayLog.items).length > 0
+    && Object.values(dayLog.items).every((item) => item.roomId === 'the-grounds'));
+  check(`${label} gathered the field up once, inside the competition`, (() => {
+    const rows = dayLog.entries.filter((e) => e.detail?.itemMoves);
+    return rows.length === 1 && rows[0].phaseId === 'competition';
+  })());
+  check(`${label} ran the result phase once, between the competition and the afternoon`, (() => {
+    const ids = [...new Set(dayLog.entries.map((e) => e.phaseId).filter(Boolean))];
+    const at = ids.indexOf('competition-result');
+    return at > 0 && at === ids.indexOf('competition') + 1 && ids[at + 1] === 'afternoon';
+  })());
+  check(`${label}: Molly announced the result she had already decided`, (() => {
+    const verdict = dayLog.entries.find((e) => e.roomId === 'mollys-mind'
+      && e.phaseId === 'competition-result');
+    const said = dayLog.entries.find((e) => e.roomId === 'call-log' && e.detail?.purpose === 'host'
+      && e.phaseId === 'competition-result');
+    return !!verdict && !!said && said.detail.prompt.includes(verdict.detail.reason)
+      && said.detail.prompt.includes(`Did they do it: ${verdict.detail.succeeded}.`);
+  })());
+  check(`${label}: the result is kept on the day, beside the plan`,
+    ['yes', 'partly', 'no'].includes(theDay.competitionResult?.succeeded));
+  // She may not announce what she was never shown: the find has an audience of
+  // one, so it is not part of what she witnessed and not part of her prompt.
+  check(`${label}: the field she judges from never mentions The Pond Shield`, (() => {
+    const judging = dayLog.entries.filter((e) => e.roomId === 'call-log'
+      && e.detail?.purpose === 'competition result');
+    return judging.length === 1 && judging.every((e) => {
+      const field = (e.detail.prompt.split('## What happened on the field')[1] ?? '')
+        .split('## How to judge it')[0];
+      return !/Pond Shield/.test(field);
+    });
+  })());
+}
+
+// --- the two charts, off a real day (2.33) -------------------------------
+// The unit tests in `tests/index.html` drive the derivation from synthetic
+// entries. These hold it against a day the engine actually produced, which is
+// the half that would rot silently if the log's shape ever moved.
+{
+  const chartCtx = { nameOf: (id) => id, colorOf: () => '#4fd1a5' };
+
+  check('a real round of the floor is charted on the line it produced', (() => {
+    const index = log2.entries.findIndex((e) => e.roomId === 'the-floor'
+      && e.detail?.floor?.some((row) => row.won));
+    const round = log2.entries[index];
+    const next = log2.entries.slice(index + 1)
+      .find((e) => e.actorId && !invisible(e.roomId) && e.phaseId === round.phaseId);
+    const chart = chartFor(log2.entries, next.id, chartCtx);
+    return chart && chart.kind === 'floor' && chart.bars.length > 0
+      && chart.bars.some((bar) => bar.won);
+  })());
+
+  check('the Round Table tally is drawn from the votes the room heard', (() => {
+    const ballots = log2.entries.filter((e) => e.detail?.vote === true);
+    const chart = chartFor(log2.entries, ballots[ballots.length - 1].id, chartCtx);
+    return chart && chart.kind === 'ballot'
+      && chart.max === ballots.length
+      && chart.bars.reduce((sum, bar) => sum + bar.value, 0) === ballots.length;
+  })());
+  check('the tally grows one vote at a time as they are read out', (() => {
+    const ballots = log2.entries.filter((e) => e.detail?.vote === true);
+    return ballots.every((entry, i) => {
+      const chart = chartFor(log2.entries, entry.id, chartCtx);
+      return chart && chart.bars.reduce((sum, bar) => sum + bar.value, 0) === i + 1;
+    });
+  })());
+  check('the closing beat picks out whoever leaves', (() => {
+    const closing = log2.entries.find((e) => e.detail?.tally);
+    const chart = chartFor(log2.entries, closing.id, chartCtx);
+    return chart && chart.bars.some((bar) => bar.won);
+  })());
+  check('the secret papers are never what the chart is built from', (() => {
+    // Everything the chart reads has an audience; the ballots in Molly's
+    // notebook do not, and are not `detail.vote` entries at all.
+    const ballots = log2.entries.filter((e) => e.detail?.vote === true);
+    return ballots.length > 0 && ballots.every((e) => e.roomId !== 'mollys-mind' && e.audience.length > 0);
+  })());
+  check('a round where nobody wanted the floor is charted like any other', (() => {
+    const empty = log2.entries.find((e) => e.roomId === 'the-floor'
+      && e.detail?.floor?.length && !e.detail.floor.some((row) => row.won));
+    if (!empty) return true; // no quiet round in this run; index.html covers the shape
+    const after = log2.entries.slice(log2.entries.indexOf(empty) + 1)
+      .find((e) => !invisible(e.roomId) && e.phaseId === empty.phaseId);
+    const chart = chartFor(log2.entries, after.id, chartCtx);
+    return chart && chart.bars.length > 0 && chart.bars.every((bar) => !bar.won);
+  })());
+  check('an invisible line never draws a chart', log2.entries
+    .filter((e) => invisible(e.roomId))
+    .every((e) => chartFor(log2.entries, e.id, chartCtx) === null));
+  check('a phase never inherits the round before it', (() => {
+    // The first line of a phase, before its own first round, has nothing to show.
+    const firstOfPhase = new Map();
+    for (const entry of log2.entries) {
+      if (invisible(entry.roomId)) continue;
+      if (!firstOfPhase.has(entry.phaseId)) firstOfPhase.set(entry.phaseId, entry);
+    }
+    return [...firstOfPhase.values()].every((e) => chartFor(log2.entries, e.id, chartCtx) === null);
+  })());
+}
 
 // --- the floor: a real conversational algorithm (2.5) --------------------
 
@@ -445,7 +551,10 @@ check('every checkpoint counts the shots opened before it', (() => {
 
 const withEditor = { ...uncutSeason, editor: { enabled: true, modelId: 'fake/e' } };
 const est = (season) => estimateCalls({ season, day: { number: 1 }, actionsPerPhase: 8 }).calls;
-check('turning the editor off costs 8 fewer calls', est(withEditor) - est(uncutSeason) === 8);
+// One cut per phase, so the saving is exactly the length of the schedule —
+// written that way rather than as a literal, because the schedule grows (2.31).
+check(`turning the editor off costs ${uncutPhaseCount} fewer calls`,
+  est(withEditor) - est(uncutSeason) === uncutPhaseCount);
 
 // The same day with an editor, as the contrast: there the episode genuinely
 // cannot catch up until the phase is over, because that is when the cut exists.

@@ -6,9 +6,11 @@ import { runDay, roomsForPhase, applyAction, toScenes, HOST_TASKS } from '../src
 import { EMOTIONS } from '../src/emotions.js';
 import { fakeModel, resetFakeModel } from '../src/sim/fakeModel.js';
 import { colorForSeat } from '../src/world/palette.js';
-import { chat, schemaViolations, InvalidJsonError, CALL_ATTEMPTS } from '../src/llm.js';
+import { chat, schemaViolations, InvalidJsonError, CALL_ATTEMPTS,
+  withRetry, resetLlmMemory, escalationFor, MAX_ESCALATION } from '../src/llm.js';
 import { createSession } from '../src/sim/session.js';
 import { setKeyOverride } from '../src/env.js';
+import { TOAD } from '../src/sim/rules.js';
 
 const out = [];
 // Written through on every line: a suite that stalls still shows how far it got.
@@ -121,6 +123,35 @@ check('boat 2 members are absent from boat 1 talk', (() => {
   const boat1 = log.entries.filter((e) => e.roomId === 'boat-1' && e.kind === 'say');
   return boat1.every((e) => !e.audience.includes('p6'));
 })());
+
+// --- the floor's record, as numbers (2.33) ------------------------------
+// The chart cannot be drawn from a formatted sentence, so the round is kept
+// twice: as the text the log panel prints, and as the rows the chart reads.
+{
+  const rounds = log.entries.filter((e) => e.roomId === 'the-floor' && e.detail?.floor);
+  check('every round is recorded as structured rows, not only as a sentence',
+    rounds.length > 0 && rounds.length === log.entries.filter((e) => e.roomId === 'the-floor').length);
+  check('a row carries who, where, how badly and whether they got it',
+    rounds.every((r) => r.detail.floor.every((row) =>
+      typeof row.playerId === 'string' && typeof row.roomId === 'string'
+      && Number.isInteger(row.urgency) && row.urgency >= 0 && row.urgency <= 100
+      && typeof row.intent === 'string' && typeof row.won === 'boolean'
+      && typeof row.canTalk === 'boolean' && typeof row.interjecting === 'boolean')));
+  check('everybody who was asked is in the rows, not just the winners',
+    rounds.every((r) => r.detail.floor.length >= r.detail.asked.length));
+  check('the winners in the rows are the ones the text names',
+    rounds.every((r) => r.detail.floor.filter((row) => row.won).length === r.detail.acting.length));
+  check('an interjection is recorded as one', (() => {
+    const rows = rounds.flatMap((r) => r.detail.floor);
+    return rows.some((row) => row.interjecting) ? rows.every((row) => !row.interjecting || row.won) : true;
+  })());
+  // The one thing no player may ever read (2.5) — and adding data to it must
+  // not have changed that.
+  check('the floor’s record still has no audience at all',
+    log.entries.filter((e) => e.roomId === 'the-floor').every((e) => e.audience.length === 0));
+  check('no personal log contains a round',
+    season.players.every((p) => personalLog(log, p.id).every((e) => e.roomId !== 'the-floor')));
+}
 
 check('notes are recorded', season.players.some((p) => getNotes(log, p.id).length > 0));
 check('notes respect the limit', season.players.every((p) => getNotes(log, p.id).length <= NOTES_LIMIT));
@@ -435,6 +466,77 @@ check('the turn prompt only offers item actions where there are items', (() => {
   return withItems.length > 0 && withItems.every((e) => e.phaseId === 'competition');
 })());
 
+// --- the props go back on the field when the competition ends (2.30) -----
+// A rope picked up at ten used to stay picked up: `itemsIn` resolves a held
+// item through its holder's current room, so the equipment followed whoever
+// was carrying it into the afternoon, the Round Table and the Toads Meeting —
+// into their prompts, and onto the stage in every later scene.
+const gatherUp = log.entries.find((e) => e.detail?.itemMoves);
+check('somebody was carrying something during the competition',
+  log.entries.some((e) => e.detail?.itemMove?.holderId));
+check('nothing is still in anybody’s hands once the day is over',
+  Object.values(log.items).every((item) => !item.holderId));
+check('the field is gathered up in one entry, not one per prop', (() => {
+  const rows = log.entries.filter((e) => e.detail?.itemMoves);
+  return rows.length === 1 && rows[0].phaseId === 'competition' && rows[0].kind === 'system';
+})());
+check('the gather-up returns every prop it names to the competition room',
+  !!gatherUp && gatherUp.detail.itemMoves.length > 0
+  && gatherUp.detail.itemMoves.every((move) => move.holderId === null && move.roomId === 'the-grounds')
+  && gatherUp.objectIds.join() === gatherUp.detail.itemMoves.map((move) => move.id).join());
+// The Shield is not an item on the field — it is `conceals` on a prop, already
+// turned into hidden season state the moment that prop was picked up. Handing
+// the prop back must reveal nothing and say nothing.
+check('the gather-up never names The Pond Shield',
+  !!gatherUp && !/shield/i.test(gatherUp.text + JSON.stringify(gatherUp.detail)));
+check('the whole room saw the field gathered up', !!gatherUp && gatherUp.audience.length > 1);
+check('no equipment follows anyone out of the grounds', (() => {
+  const rooms = new Set(log.entries.map((e) => e.roomId).filter((id) => id !== 'the-grounds'));
+  return rooms.size > 1 && [...rooms].every((roomId) => itemsIn(log, roomId).length === 0);
+})());
+
+// --- Molly comes back with the result (2.31) -----------------------------
+const verdict = log.entries.find((e) => e.roomId === 'mollys-mind' && e.phaseId === 'competition-result');
+const announced = log.entries.find((e) => e.kind === 'host' && e.phaseId === 'competition-result');
+const judging = log.entries.find((e) => e.roomId === 'call-log' && e.detail?.purpose === 'competition result');
+check('the result phase ran once, on the grounds', (() => {
+  const rows = log.entries.filter((e) => e.phaseId === 'competition-result' && e.kind === 'system'
+    && /The result/.test(e.text));
+  return rows.length === 1 && rows[0].roomId === 'the-grounds';
+})());
+check('Molly judged the competition where no player can read it',
+  !!verdict && verdict.audience.length === 0
+  && ['yes', 'partly', 'no'].includes(verdict.detail.succeeded));
+check('she judged it before she announced it', (() => {
+  const at = (entry) => log.entries.indexOf(entry);
+  return !!verdict && !!announced && at(announced) > at(verdict);
+})());
+check('what she announces is the verdict she reached, not a second one', (() => {
+  const said = log.entries.find((e) => e.roomId === 'call-log' && e.detail?.purpose === 'host'
+    && e.phaseId === 'competition-result');
+  return !!said && said.detail.prompt.includes(`Did they do it: ${verdict.detail.succeeded}.`)
+    && said.detail.prompt.includes(verdict.detail.prize);
+})());
+check('and that announcement is told to leave The Pond Shield out of it', (() => {
+  const said = log.entries.find((e) => e.roomId === 'call-log' && e.detail?.purpose === 'host'
+    && e.phaseId === 'competition-result');
+  return !!said && /do not mention The Pond Shield/i.test(said.detail.prompt);
+})());
+check('she judges from the field, not from the floor’s record',
+  !!judging && /## What happened on the field/.test(judging.detail.prompt)
+  && !/Round \d+: /.test(judging.detail.prompt));
+// The finder may tell nobody, so the one entry with an audience of one is not
+// part of what Molly witnessed — and therefore not part of what she is given.
+check('the field she is shown never mentions The Pond Shield', (() => {
+  if (!judging) return false;
+  const field = judging.detail.prompt.split('## What happened on the field')[1] ?? '';
+  return !/Pond Shield/.test(field.split('## How to judge it')[0]);
+})());
+check('a standout who is not in the game is dropped',
+  !!verdict && !verdict.detail.standouts.includes('nobody-by-that-name'));
+check('the result is kept on the day so a replay need not judge it twice',
+  ['yes', 'partly', 'no'].includes(day.competitionResult?.succeeded));
+
 // --- emotions (1.16) ---------------------------------------------------
 check('players emoted', log.entries.some((e) => e.kind === 'emote'));
 check('an emote reads as a line of its own', log.entries
@@ -553,7 +655,7 @@ check('a first sentence that is itself too long is cut rather than kept', (() =>
 check('a missing tease is an empty string, not a crash',
   shortTease(null) === '' && shortTease(undefined) === '');
 
-check('8 phases ran', phases === 8);
+check('9 phases ran', phases === 9);
 check('boats only on day 1', roomsForPhase({ rooms: 'boats' }, season.players).length === 2
   && roomsForPhase({ location: 'the-pond' }, season.players).length === 1);
 
@@ -606,6 +708,154 @@ for (const [label, payload] of badAnswers) {
     model: 'stub/model', messages: [{ role: 'user', content: 'x' }], schema: INTRO_SCHEMA,
   }));
   check(`chat() rejects ${label}`, settled.rejected);
+}
+
+// --- an answer that is nearly JSON is salvaged, not lost (2.35) ---------
+// The reported failure — "unexpected character at line 1 column 1" — is what a
+// fence, a preamble or a paragraph of reasoning looks like to `JSON.parse`.
+// The object is in there; only the wrapping was wrong.
+{
+  const good = '{"name":"Reed","profession":"sculler","speech":"hi"}';
+  const wrapped = [
+    ['a ```json fence', '```json\n' + good + '\n```', 'fence'],
+    ['a "Here is the JSON:" preamble', 'Here is the JSON:\n' + good, 'embedded'],
+    ['reasoning around the object', 'Let me think about this.\n\n' + good + '\n\nThat is my answer.', 'embedded'],
+    ['a bare object, which is not salvage at all', good, null],
+  ];
+  for (const [label, content, source] of wrapped) {
+    resetLlmMemory();
+    const settled = await withStubbedOpenRouter({ choices: [{ message: { content } }] }, () => chat({
+      model: 'stub/model', messages: [{ role: 'user', content: 'x' }], schema: INTRO_SCHEMA,
+    }));
+    check(`chat() recovers the answer from ${label}`,
+      !settled.rejected && settled.value.data?.name === 'Reed' && settled.value.salvaged === source);
+  }
+  resetLlmMemory();
+}
+
+// When there really is no JSON, the failure has to carry the evidence (2.35).
+{
+  resetLlmMemory();
+  const prose = 'I am sorry, but I cannot take part in a game about deception.';
+  const settled = await withStubbedOpenRouter({
+    id: 'gen-abc123',
+    provider: 'Fireworks',
+    model: 'stub/served',
+    usage: { prompt_tokens: 1200, completion_tokens: 14, total_tokens: 1214 },
+    choices: [{ message: { content: prose }, finish_reason: 'stop' }],
+  }, () => chat({
+    model: 'stub/model', messages: [{ role: 'user', content: 'x' }], schema: INTRO_SCHEMA,
+  }));
+  check('an answer with no JSON in it still fails',
+    settled.rejected && settled.error.name === 'InvalidJsonError');
+  check('the failure carries what the model said, verbatim', settled.error?.body === prose);
+  check('the message says what it replied with instead',
+    /characters of text beginning/.test(settled.error?.message ?? ''));
+  check('the failure names the generation id and the provider that served it',
+    settled.error?.callInfo?.generationId === 'gen-abc123'
+    && settled.error?.callInfo?.provider === 'Fireworks');
+  check('the failure carries the token counts',
+    settled.error?.callInfo?.promptTokens === 1200
+    && settled.error?.callInfo?.completionTokens === 14);
+  check('the failure says how the call asked for JSON',
+    /json_schema \(escalation 0\)/.test(settled.error?.callInfo?.requestedFormat ?? ''));
+  check('the failure lists which models are failing structured output',
+    settled.error?.modelHealth?.some((m) => m.model === 'stub/model' && m.failures === 1));
+  resetLlmMemory();
+}
+
+// Three attempts must be three different requests (2.35). Repeating a
+// byte-identical one is why ten runs in a row failed identically.
+{
+  resetLlmMemory();
+  const sent = [];
+  const realFetch = window.fetch;
+  setKeyOverride('sk-or-v1-stub-key-not-a-real-one');
+  window.fetch = (input, init) => {
+    const url = typeof input === 'string' ? input : input.url;
+    if (!url.includes('openrouter.ai/api/v1/chat/completions')) return realFetch(input, init);
+    sent.push(JSON.parse(init.body));
+    return Promise.resolve(new Response(JSON.stringify({
+      choices: [{ message: { content: 'I will not reply in JSON.' } }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+  };
+  let failure = null;
+  try {
+    await withRetry((attempt) => chat({
+      model: 'stub/stubborn', messages: [{ role: 'user', content: 'x' }],
+      schema: INTRO_SCHEMA, attempt,
+    }), { delayMs: 0 });
+  } catch (err) {
+    failure = err;
+  } finally {
+    window.fetch = realFetch;
+    setKeyOverride('');
+  }
+
+  check(`${CALL_ATTEMPTS} attempts are ${CALL_ATTEMPTS} different requests`,
+    sent.length === CALL_ATTEMPTS
+    && new Set(sent.map((body) => JSON.stringify(body))).size === CALL_ATTEMPTS);
+  check('the first attempt is the request that has always been sent',
+    sent[0]?.response_format?.type === 'json_schema' && sent[0]?.provider === undefined);
+  check('the second asks OpenRouter for a provider that honours the parameters',
+    sent[1]?.provider?.require_parameters === true);
+  check('the third falls back to plain JSON mode',
+    sent[2]?.response_format?.type === 'json_object');
+  check('the harder attempts say it in the prompt as well',
+    /single JSON object and nothing else/.test(sent[2]?.messages?.at(-1)?.content ?? ''));
+  check('a model that never answers with JSON still stops the day',
+    failure?.name === 'InvalidJsonError' && failure.attempts === CALL_ATTEMPTS);
+  check('the next call to that model starts where the last one ended up',
+    escalationFor('stub/stubborn', 1) === MAX_ESCALATION);
+  resetLlmMemory();
+}
+
+// The evidence has to survive the whole way to the view (2.35). The owner's
+// report reached the error card with nothing in it but the parser's complaint,
+// which is a long way from where the fault was.
+{
+  resetLlmMemory();
+  const prose = 'Certainly! Let me think about who I want to be…';
+  const proseSeason = {
+    id: 'prose', name: 'Prose', molly: { modelId: 'prose/molly' }, editor: { enabled: false },
+    players: Array.from({ length: 5 }, (_, i) => ({
+      id: 'x' + i, seat: i + 1, name: null, color: colorForSeat(i + 1), modelId: 'prose/model',
+    })),
+  };
+  const realFetch = window.fetch;
+  setKeyOverride('sk-or-v1-stub-key-not-a-real-one');
+  window.fetch = (input, init) => {
+    const url = typeof input === 'string' ? input : input.url;
+    if (!url.includes('openrouter.ai/api/v1/chat/completions')) return realFetch(input, init);
+    return Promise.resolve(new Response(JSON.stringify({
+      id: 'gen-view-1', provider: 'SomeProvider',
+      choices: [{ message: { content: prose }, finish_reason: 'stop' }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+  };
+
+  let shown = null;
+  let session = null;
+  try {
+    session = createSession({
+      season: proseSeason, day: { number: 1, status: 'pending', scenes: [] },
+      dryRun: false, actionsPerPhase: 2,
+      onEvent: (event) => { if (event.type === 'error') shown = event.error; },
+    });
+    await session.run();
+  } catch { /* the day is meant to stop */ } finally {
+    window.fetch = realFetch;
+    setKeyOverride('');
+  }
+
+  check('a model that answers everything with prose stops the day',
+    shown?.name === 'InvalidJsonError');
+  check('what reaches the view carries the answer itself', shown?.body === prose);
+  check('and the call it was', shown?.callInfo?.generationId === 'gen-view-1');
+  check('the FAILED row keeps the response, so it is still there tomorrow',
+    (session?.log.entries ?? []).some(
+      (e) => e.roomId === 'call-log' && e.detail?.response === prose && e.detail?.call?.provider === 'SomeProvider',
+    ));
+  resetLlmMemory();
 }
 
 // A provider that never answers must not stop the day for ever.
@@ -685,6 +935,146 @@ for (const [label, payload] of badAnswers) {
   check('a failed resume re-emits nothing the day already held',
     handed.length > 0 && handed.every((id) => !already.has(id)));
   check('a failed resume hands over each entry once', handed.length === new Set(handed).size);
+}
+
+// --- a model name never reaches a model (2.32) --------------------------
+//
+// "Remember that the model names are secret to all players (prompt-wise)."
+// Putting the model on screen is presentation; letting it into a prompt would
+// be a live information leak — a Toad who knows which seat is a cheap model
+// plays the game differently.
+//
+// Every LLM call in the codebase goes through `agents.call()`, so wrapping the
+// model function sees *everything* the simulation would ever send: the prompt
+// bodies, the schemas, the roster and candidate lines, `formatForPrompt`, the
+// metaprompt, Molly's briefs and the editor's batch. Two whole days are run so
+// the day-1-only calls (introductions, the choosing) and the day-2-only ones
+// (the vote, the exit statement) are both exercised.
+{
+  const SENTINEL = 'zqxleakcanary';
+  const leakSeason = {
+    id: 'leak', name: 'Leak',
+    molly: { modelId: SENTINEL + '-vendor/' + SENTINEL + '-molly' },
+    editor: { enabled: true, modelId: SENTINEL + '-vendor/' + SENTINEL + '-editor' },
+    players: Array.from({ length: 5 }, (_, i) => ({
+      id: 'L' + i, seat: i + 1, name: null, color: colorForSeat(i + 1),
+      modelId: SENTINEL + '-vendor/' + SENTINEL + '-cast-' + i,
+      modelName: SENTINEL + ' Cast ' + i,
+    })),
+  };
+
+  /** Everything that would have gone over the wire, minus the `model` field. */
+  const sent = [];
+  const models = [];
+  const purposes = new Set();
+  const watchful = async (args) => {
+    models.push(args.model);
+    purposes.add(args.purpose);
+    sent.push(JSON.stringify({ messages: args.messages, schema: args.schema, who: args.who }));
+    return fakeModel(args);
+  };
+
+  resetFakeModel();
+  const leakLog1 = createLog();
+  const leakDay1 = { number: 1, status: 'pending', scenes: [] };
+  for await (const _ of runDay({
+    season: leakSeason, day: leakDay1, log: leakLog1,
+    agents: createAgents({ season: leakSeason, log: leakLog1, callModel: watchful }),
+    actionsPerPhase: 4,
+  })) { /* drained */ }
+
+  const leakLog2 = createLog();
+  const leakDay2 = { number: 2, status: 'pending', scenes: [], overnight: leakDay1.overnight };
+  for await (const _ of runDay({
+    season: leakSeason, day: leakDay2, log: leakLog2,
+    agents: createAgents({ season: leakSeason, log: leakLog2, callModel: watchful }),
+    actionsPerPhase: 4,
+  })) { /* drained */ }
+
+  say(`sentinel run: ${sent.length} calls, purposes ${[...purposes].sort().join(' ')}`);
+
+  // Without this the whole block could pass by never having run a sentinel
+  // model at all.
+  check('the sentinel really is the model behind every call',
+    models.length > 40 && models.every((id) => id.includes(SENTINEL)));
+  check('every kind of call was exercised',
+    ['intent', 'turn', 'introduction', 'host', 'competition plan', 'competition result',
+      'cut', 'vote', 'choose toads', 'exit statement', 'toads decision']
+      .every((purpose) => purposes.has(purpose)));
+
+  check('no model name ever reaches a prompt, a schema or a caller label',
+    sent.every((payload) => !payload.includes(SENTINEL)));
+  check('no model name reaches any player’s own log',
+    leakSeason.players.every((player) =>
+      [...personalLog(leakLog1, player.id), ...personalLog(leakLog2, player.id)]
+        .every((entry) => !JSON.stringify(entry).includes(SENTINEL))));
+  check('the only place a model name appears at all is the debug call log',
+    [...leakLog1.entries, ...leakLog2.entries]
+      .filter((entry) => entry.roomId !== 'call-log')
+      .every((entry) => !JSON.stringify(entry).includes(SENTINEL)));
+  check('nobody wrote a model name into their private notes',
+    Object.values({ ...leakLog1.notes, ...leakLog2.notes })
+      .every((note) => !String(note).includes(SENTINEL)));
+
+  // --- and a Toad's name never reaches a player either (2.36) -----------
+  //
+  // The touch is now *drawn* — a hand comes down on each chosen frog's head
+  // while everybody's eyes are shut. That is right for the viewer and would be
+  // fatal for the game, so this is the check that matters most in 2.36: the
+  // whole of the choosing, as everyone except the audience experiences it,
+  // must contain nothing that identifies a Toad.
+  //
+  // The window is taken from the log's own markers rather than from the phase,
+  // because it is the same window the stage animates.
+  {
+    const names = Object.fromEntries(leakSeason.players.map((p) => [p.id, p.name]));
+    const toads = leakSeason.players.filter((p) => p.role === TOAD);
+    const shutAt = leakLog1.entries.findIndex((e) => e.detail?.eyes === 'closed');
+    const openAt = leakLog1.entries.findIndex((e) => e.detail?.eyes === 'open');
+    const ceremony = leakLog1.entries.slice(shutAt, openAt + 1);
+    const mentions = (thing) => toads.some((toad) =>
+      String(thing).includes(toad.id) || (names[toad.id] && String(thing).includes(names[toad.id])));
+    // Everything a player could *read* off an entry. Deliberately not the
+    // whole record: `audience` is the list of everyone who was in the room,
+    // which of course includes the Toads and is not a leak — the players can
+    // see each other. What must not name them is what the line says.
+    const said = (entry) => JSON.stringify({
+      text: entry.text,
+      detail: entry.detail,
+      actorId: entry.actorId,
+      actorName: entry.actorName,
+      toId: entry.toId,
+      objectIds: entry.objectIds,
+    });
+    const mentionsEntry = (entry) => mentions(said(entry));
+
+    check('the choosing happened, and is bracketed on the record',
+      shutAt >= 0 && openAt > shutAt && toads.length >= 2 && toads.every((t) => names[t.id]));
+    check('every touch is written in the room with no audience',
+      ceremony.filter((e) => e.detail?.touched).length === toads.length
+      && ceremony.filter((e) => e.detail?.touched).every((e) => isInvisible(e.roomId))
+      && ceremony.filter((e) => e.detail?.touched)
+        .every((e) => toads.some((toad) => toad.id === e.detail.touched)));
+    check('the one visible line the walk hangs on names nobody',
+      ceremony.filter((e) => e.detail?.walk).length === 1
+      && ceremony.filter((e) => e.detail?.walk).every((e) => !isInvisible(e.roomId))
+      && !mentionsEntry(ceremony.find((e) => e.detail?.walk)));
+    check('nothing the room can see, in the whole ceremony, names a Toad',
+      ceremony.filter((e) => !isInvisible(e.roomId)).every((entry) => !mentionsEntry(entry)));
+    check('no player’s own log carries a name out of the choosing',
+      leakSeason.players.every((player) => personalLog(leakLog1, player.id)
+        .filter((entry) => ceremony.some((one) => one.id === entry.id))
+        .every((entry) => !mentionsEntry(entry))));
+    check('nor does any scene the episode kept',
+      (leakDay1.scenes ?? [])
+        .flatMap((scene) => [
+          scene.caption,
+          ...(scene.beats ?? []).filter((b) => ceremony.some((one) => one.id === b.id)).map(said),
+        ])
+        .every((thing) => !mentions(thing)));
+    check('and the audience of a touch is nobody at all',
+      ceremony.filter((e) => e.detail?.touched).every((e) => (e.audience ?? []).length === 0));
+  }
 }
 
 const failures = out.filter((l) => l.startsWith('FAIL')).length;

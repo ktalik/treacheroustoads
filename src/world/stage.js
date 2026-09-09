@@ -20,9 +20,15 @@ const CARRY_OFFSET = { x: 0.62, y: 0.18 };
  * @param {?string} [options.roomId]         the room the scene happened in, if not the phase's own
  * @param {Array}   [options.items]          items in this room, from `log.items` (1.17)
  * @param {Array}   [options.focusObjectIds] ids the current beat refers to, highlighted (1.15)
+ * @param {boolean} [options.eyesClosed]     the choosing: every *player* has their eyes
+ *   shut for this beat (2.36). Scene state — it is true for everybody or for
+ *   nobody, and is never derived from anything about one player — so it goes on
+ *   the scene and not into an appearance.
  * @returns {{location, walls, objects, items, occupants, rooms}}
  */
-export function buildScene({ phase, players, roomId = null, items = [], focusObjectIds = [] }) {
+export function buildScene({
+  phase, players, roomId = null, items = [], focusObjectIds = [], eyesClosed = false,
+}) {
   // A scene from the episode names the room it happened in; the phase overview
   // just uses the phase's own location.
   const location = getLocation(roomId && roomId !== phase.location ? roomId : phase.location);
@@ -73,7 +79,11 @@ export function buildScene({ phase, players, roomId = null, items = [], focusObj
     walls: location.walls,
     objects: location.objects.map(withFocus(focus)),
     items: placeItems(items, occupants, focus),
-    occupants,
+    // One flag for the whole room, copied onto the players and not onto the
+    // host: she is the one walking round while they cannot see (2.36).
+    occupants: eyesClosed
+      ? occupants.map((one) => (one.kind === 'player' ? { ...one, eyesClosed: true } : one))
+      : occupants,
     rooms: [],
   };
 }
@@ -146,14 +156,20 @@ export function renderScene(scene) {
   }
 
   for (const occupant of occupants) {
-    drawables.push({
-      depth: iso.depth(occupant.x, occupant.y, 0.5),
-      node: iso.frog(occupant.x, occupant.y, {
-        color: occupant.color,
-        host: occupant.kind === 'host',
-        dimmed: occupant.dimmed,
-      }),
+    const node = iso.frog(occupant.x, occupant.y, {
+      color: occupant.color,
+      host: occupant.kind === 'host',
+      dimmed: occupant.dimmed,
+      // The seat is the *only* thing that shapes a frog (2.34). Nothing about
+      // a player's role, or anything they have done, is passed here — and
+      // `buildScene` never copies those onto an occupant in the first place.
+      seat: occupant.seat,
+      // …and this one is about the *moment*, not about the frog (2.36).
+      eyesClosed: Boolean(occupant.eyesClosed),
     });
+    node.dataset.occupant = occupant.id;
+    if (Number.isFinite(occupant.seat)) node.dataset.seat = String(occupant.seat);
+    drawables.push({ depth: iso.depth(occupant.x, occupant.y, 0.5), node });
   }
 
   for (const entry of items ?? []) {
@@ -165,18 +181,26 @@ export function renderScene(scene) {
   }
 
   drawables.sort((a, b) => a.depth - b.depth);
+  // The painter's order, written down on the nodes themselves. An occupant who
+  // moves *after* the scene is rendered — Molly on her circuit (2.36) — has to
+  // be re-slotted into it, and re-rendering the stage to do that would restart
+  // the karaoke, the emotion pop and the chart with it.
+  for (const drawable of drawables) drawable.node.dataset.depth = String(drawable.depth);
 
   // Names and room titles live above every body, so nothing standing in front
   // can hide who someone is.
   const labels = [...occupants]
     .sort((a, b) => iso.depth(a.x, a.y) - iso.depth(b.x, b.y))
-    .map((occupant) =>
-      iso.frogLabel(occupant.x, occupant.y, {
+    .map((occupant) => {
+      const node = iso.frogLabel(occupant.x, occupant.y, {
         color: occupant.color,
         label: occupant.label,
         host: occupant.kind === 'host',
-      }),
-    );
+        seat: occupant.seat,
+      });
+      node.dataset.occupant = occupant.id;
+      return node;
+    });
 
   // Only the item the beat is about gets a tag; labelling all of them turns the
   // field into a word cloud.
@@ -226,6 +250,46 @@ export function renderScene(scene) {
     ...drawables.map((item) => item.node),
     iso.s('g', { class: 'iso-labels' }, ...roomLabels, ...labels, ...itemLabels),
   );
+}
+
+/**
+ * Moves one already-rendered occupant, name and all (2.36).
+ *
+ * The stage is a painter's-algorithm stack, so moving a frog is two things:
+ * a new transform, and a new place in that stack. Both are done in the DOM
+ * rather than by rebuilding the scene — a render per frame would restart every
+ * other animation on the stage (2.21) and cost a whole SVG twenty times a
+ * second. The node keeps its identity, so the walk survives whatever else
+ * re-renders around it.
+ *
+ * @param {SVGElement} svg  from `renderScene`
+ * @param {string} id       an occupant id — `'molly'`, or a player's
+ * @param {number} x        tile coordinates to move them to
+ * @param {number} y
+ */
+export function moveOccupant(svg, id, x, y) {
+  const node = svg.querySelector(`.iso-frog[data-occupant="${id}"]`);
+  if (!node) return;
+  const { sx, sy } = iso.project(x, y);
+  node.setAttribute('transform', `translate(${sx.toFixed(1)}, ${sy.toFixed(1)})`);
+
+  const at = iso.depth(x, y, 0.5);
+  node.dataset.depth = String(at);
+  const parent = node.parentNode;
+  const ahead = [...parent.children].find(
+    (other) => other !== node && other.dataset?.depth !== undefined && Number(other.dataset.depth) > at,
+  );
+  parent.insertBefore(node, ahead ?? parent.querySelector('.iso-labels'));
+
+  const label = svg.querySelector(`.iso-label[data-occupant="${id}"]`);
+  if (label) {
+    const spot = iso.frogLabelAt(x, y, {
+      host: node.classList.contains('is-host'),
+      seat: node.dataset.seat ? Number(node.dataset.seat) : null,
+    });
+    label.setAttribute('x', spot.x.toFixed(1));
+    label.setAttribute('y', spot.y.toFixed(1));
+  }
 }
 
 /**

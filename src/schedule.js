@@ -37,9 +37,27 @@ export const STANDARD_PHASES = [
       'The day\u2019s main event: a collaborative field game testing teamwork, communication and persistence under stress.',
   },
   {
+    // Molly comes back onto the field and says how it went (2.31). She hosts
+    // it — she is the whole point of the phase — and the props are still lying
+    // where the competition's epilogue left them (2.30), so the result is
+    // announced over the equipment rather than in an empty field.
+    id: 'competition-result',
+    location: 'the-grounds',
+    time: '11:30',
+    title: 'The result',
+    summary:
+      'Molly returns to the field with the outcome of the competition, the prize, and who she noticed.',
+  },
+  {
     id: 'afternoon',
     location: 'castle-hall',
     rooms: ['castle-hall', 'castle-nook'],
+    // The afternoon is the morning chats again, with new information (2.28).
+    // Molly has nothing to host here — there is no `HOST_TASKS.afternoon` — so
+    // without this she was placed in the hall and stood there silently for the
+    // whole phase, listed as present in every player's prompt and drawn on the
+    // stage. She hosts the competition and then leaves them to talk.
+    host: false,
     time: '12:00',
     title: 'Afternoon',
     summary: 'Back at the Castle with fresh information and feelings.',
@@ -72,6 +90,25 @@ export const STANDARD_PHASES = [
   },
 ];
 
+/**
+ * The standard phases with these ids, in the order asked for.
+ *
+ * Day 1 used to reach into `STANDARD_PHASES` by index — `slice(2, 5)` and
+ * `[6]` — which is a trap that springs silently. Inserting the result phase at
+ * index 4 (2.31) turned that slice into "morning chats, competition, the
+ * result" with the afternoon dropped, and `[6]` into a second Round Table
+ * instead of the evening: day 1 would have voted twice and never had an
+ * evening, with nothing red anywhere. Names cannot drift like that, and an id
+ * that stops existing throws here rather than quietly yielding the wrong phase.
+ */
+function standard(...ids) {
+  return ids.map((id) => {
+    const phase = STANDARD_PHASES.find((candidate) => candidate.id === id);
+    if (!phase) throw new Error(`schedule: there is no standard phase "${id}"`);
+    return phase;
+  });
+}
+
 /** Day 1 differs: arrival by boats, no breakfast, and the first Toads are chosen. */
 export const FIRST_DAY_PHASES = [
   {
@@ -94,7 +131,7 @@ export const FIRST_DAY_PHASES = [
     title: 'Molly\u2019s introduction',
     summary: 'Molly welcomes everyone and introduces the game. There is no breakfast today.',
   },
-  ...STANDARD_PHASES.slice(2, 5),
+  ...standard('morning-chats', 'competition', 'competition-result', 'afternoon'),
   {
     id: 'toad-selection',
     location: 'the-pond',
@@ -104,7 +141,7 @@ export const FIRST_DAY_PHASES = [
       'No vote on the first day. Everyone closes their eyes; Molly walks the table and touches the two or three '
       + 'who become Toads. Only they will ever know.',
   },
-  STANDARD_PHASES[6],
+  ...standard('evening'),
   {
     id: 'toads-meeting',
     location: 'secret-chamber',

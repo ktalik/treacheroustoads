@@ -7,7 +7,7 @@
 import { createLog } from './logs.js';
 import { createAgents } from './agents.js';
 import { restoreDay, logFromStored } from './checkpoint.js';
-import { runDay, DEFAULT_ACTIONS_PER_PHASE, HOST_TASKS } from './engine.js';
+import { runDay, DEFAULT_ACTIONS_PER_PHASE, HOST_TASKS, RESULT_PHASE } from './engine.js';
 import { fakeModel } from './fakeModel.js';
 import { chat } from '../llm.js';
 import { phasesForDay } from '../schedule.js';
@@ -70,6 +70,11 @@ export function estimateCalls({ season, day, actionsPerPhase = DEFAULT_ACTIONS_P
 
     // Molly plans the competition where nobody can hear.
     if (phase.id === 'molly-greeting' || phase.id === 'molly-introduction') both(1);
+
+    // And judges it where nobody can hear, before announcing it (2.31). Her
+    // host turn in that phase is counted below with every other host turn; this
+    // is the structured call that decides what she will say.
+    if (phase.id === RESULT_PHASE) both(1);
 
     // Day 1 in the boats: a name and a profession each.
     if (phase.rooms === 'boats') both(alive);
@@ -140,13 +145,15 @@ export function createSession({
   const inFlight = new Map();
   let nextCallId = 1;
 
-  async function callModel({ model, messages, schema, who = null, purpose = null }) {
+  async function callModel({
+    model, messages, schema, who = null, purpose = null, attempt = 1,
+  }) {
     const id = `c${nextCallId++}`;
     inFlight.set(id, { id, model, who, purpose, startedAt: Date.now() });
     try {
       return await (dryRun
         ? fakeModel({ model, messages, schema })
-        : chat({ model, messages, schema, signal: controller.signal }));
+        : chat({ model, messages, schema, attempt, signal: controller.signal }));
     } finally {
       inFlight.delete(id);
     }

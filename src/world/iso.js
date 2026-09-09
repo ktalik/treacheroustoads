@@ -2,6 +2,7 @@
 // stroke-first, and built here from tile coordinates (PROJECT.md milestone 1.4).
 
 import { normalizeEmotion } from '../emotions.js';
+import { appearanceForSeat, HOST_APPEARANCE, HOST_BROW, HOST_EYES } from './appearance.js';
 
 export const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -11,8 +12,35 @@ export const TILE_HALF_W = 26;
 export const TILE_HALF_H = 13;
 export const UNIT_Z = 20;
 
-/** Headroom a two-line speech bubble needs above a frog, in screen units. */
-export const BUBBLE_HEADROOM = 58 + 2 * 24 + 2 * 13;
+/**
+ * The speech bubble's vertical padding, the height of the header row that names
+ * the speaker and their model (2.32), and the air between that row and the
+ * first line of speech.
+ *
+ * The gap is its own constant rather than padding inside `BUBBLE_HEADER_H`,
+ * because it is the thing that gets tuned: with the two rows flush, only the
+ * four pixels between a descender and a cap separated the title from the
+ * message and the header read as the first line of what was said.
+ *
+ * Declared up here, above `BUBBLE_HEADROOM`, because that constant is
+ * arithmetic on all three and they must never be able to drift apart — the
+ * headroom is what the stage reserves, and the bubble is what fills it.
+ */
+export const BUBBLE_PAD_Y = 9;
+export const BUBBLE_HEADER_H = 15;
+export const BUBBLE_HEADER_GAP = 6;
+
+/**
+ * Headroom a two-line speech bubble needs above a frog, in screen units:
+ * clearance over the head, the header row (2.32), the gap under it, two lines
+ * of speech, and the padding either side of them.
+ *
+ * This is what sets every scene's zoom, so it is the number a decoration is not
+ * allowed to grow casually. The header and its gap cost thirteen units rather
+ * than a whole line and a margin, because the vertical padding was cut from 13
+ * to 9 in the same edit to pay for most of it — see `speechBubble`.
+ */
+export const BUBBLE_HEADROOM = 58 + BUBBLE_HEADER_H + BUBBLE_HEADER_GAP + 2 * 24 + 2 * BUBBLE_PAD_Y;
 
 /** SVG element helper — createElement does not work in the SVG namespace. */
 export function s(tag, props = {}, ...children) {
@@ -330,32 +358,437 @@ export function itemLabel(x, y, label) {
   );
 }
 
+// ------------------------------------------------------------------- frogs
+//
+// A frog's shape varies from seat to seat (2.34) and from **nothing else**.
+// `appearance.js` explains why that is the only safe axis: the seat is fixed at
+// season creation, before roles exist, so the silhouette cannot correlate with
+// who is a Toad. Everything below is driven by an appearance record and never
+// sees a role, a removal, or the Pond Shield.
+//
+// The whole frog is drawn against a body about 21 units tall with the anchor at
+// its feet, and each half is mirrored with `scale(-1, 1)` rather than by
+// negating coordinates by hand — one set of numbers to keep honest, and a -1
+// scale leaves stroke widths alone.
+
 /**
- * One frog. Every frog is drawn from exactly the same path data — the shape can
- * never hint at who is a Toad — and is told apart only by `color` and `label`.
+ * The two budgets every appearance has to stay inside, in local units before
+ * the stage's scale — asserted in `tests/index.html` against the spacing in
+ * `locations.js` and against `BUBBLE_HEADROOM`, so widening a leg or raising a
+ * brow past them fails a check rather than quietly overlapping a neighbour.
+ *
+ * `FROG_REACH` is how far the widest variant goes either side of its anchor;
+ * `FROG_RISE` is how far the tallest one goes above it.
  */
-export function frog(x, y, { color, dimmed = false, host = false } = {}) {
+export const FROG_REACH = 20;
+export const FROG_RISE = 29;
+
+/** The blob every frog shares: a chubby squatting body with the head built in. */
+const FROG_SILHOUETTE = 'M -12.4,-3.2 C -15.4,-9.6 -13.6,-17.6 -7.6,-20.4'
+  + ' C -3.6,-22.2 3.6,-22.2 7.6,-20.4 C 13.6,-17.6 15.4,-9.6 12.4,-3.2'
+  + ' C 8,0.6 -8,0.6 -12.4,-3.2 Z';
+
+/** The grin, with the corners curled up, and two nostrils above it. */
+const FROG_MOUTH = 'M -9.6,-16 Q -9,-13.8 -5.8,-12.8 Q 0,-11 5.8,-12.8 Q 9,-13.8 9.6,-16';
+
+/** Where an eye bulge sits on top of the head, and its base radius. */
+const EYE_X = 6.4;
+const EYE_Y = -20.4;
+const EYE_R = 4.2;
+
+/**
+ * The two colours every frog's eyes are made of, whatever their seat colour.
+ *
+ * Both are constants rather than `currentColor`, and both are set as
+ * presentation attributes rather than as rules in `styles.css` — the
+ * stylesheet fills `.iso-frog-body` dark and the shapes inherit that, so an
+ * attribute on the shape is what wins. (`.iso-frog-pupil` still exists and is
+ * still the frog's own colour: it is what the nostrils use.)
+ */
+const EYE_WHITE = '#f3f8f5';
+const EYE_PUPIL = '#0a1412';
+
+/**
+ * Shut eyes (2.36) — and the one eye id in this file that is **not** an
+ * appearance trait.
+ *
+ * `EYE_TYPES` and `HOST_EYES` are dealt by seat and never change; this is
+ * transient *scene* state. At the choosing everybody shuts their eyes at the
+ * same moment and opens them at the same moment, so it applies to every player
+ * on the stage equally and to none of them individually. That is the whole
+ * reason it lives here rather than in `appearance.js`: putting it in a
+ * catalogue would make it something a *frog* could be, and the safety property
+ * of 2.34 is that nothing about one frog's drawing may ever differ from
+ * another's for a reason other than the seat. `frog()` takes it as a flag about
+ * the scene, and `tests/index.html` holds it out of every catalogue.
+ *
+ * Molly is the exception: she is the one doing the walking, so she keeps
+ * `HOST_EYES` throughout.
+ */
+export const CLOSED_EYES = 'shut';
+
+const n = (value) => Number(value.toFixed(2));
+
+/**
+ * The right-hand eye for one type, at `size` (a multiplier from `EYE_SIZES`).
+ * Mirrored for the left, so both eyes always match — an odd eye would be a
+ * per-frog tell that reads as a wink rather than as a species.
+ *
+ * Every id in `EYE_TYPES` must appear here; `tests/index.html` asserts it.
+ */
+function eyeShapes(type, size) {
+  const r = EYE_R * size;
+  // A white eyeball with a dark circle in it, on every frog and every eye type.
+  // The stage is a dark room and the rest of the frog is bare stroke, so this
+  // is the one place a fill earns its keep: an eye that is only an outline has
+  // nothing to look at you with, and the cast reads as wireframe rather than as
+  // creatures. The two colours are constants, not the seat's colour — a tinted
+  // eyeball goes muddy against a light stroke and loses the pupil.
+  const ball = (props) => s(props.r ? 'circle' : 'ellipse', { ...props, fill: EYE_WHITE });
+  const pupil = (cx, cy, pr) => s('circle', {
+    class: 'iso-frog-eye', cx: n(cx), cy: n(cy), r: n(pr), fill: EYE_PUPIL, stroke: 'none',
+  });
+  switch (type) {
+    case 'round':
+      return [ball({ cx: EYE_X, cy: EYE_Y, r: n(r) }), pupil(EYE_X + 0.4, EYE_Y + 0.2, r * 0.44)];
+    case 'wide':
+      return [ball({ cx: EYE_X, cy: EYE_Y, rx: n(r * 1.14), ry: n(r * 0.92) }),
+        pupil(EYE_X + 0.5, EYE_Y + 0.2, r * 0.48)];
+    case 'oval':
+      return [ball({ cx: EYE_X, cy: EYE_Y - 0.4, rx: n(r * 0.8), ry: n(r * 1.2) }),
+        pupil(EYE_X + 0.3, EYE_Y - 0.7, r * 0.4)];
+    case 'hooded':
+      return [ball({ cx: EYE_X, cy: EYE_Y, r: n(r) }),
+        // A shallow lid capping the top of the eye, not covering it: a deeper
+        // curve changes the frog's expression rather than its eye type, and
+        // three sleepy frogs among twelve wide-awake ones look like a different
+        // character model.
+        // The lid is filled dark rather than left as a line, so it reads as a
+        // lid lowered over the white rather than as a stray stroke across it.
+        s('path', {
+          fill: EYE_PUPIL,
+          d: `M ${n(EYE_X - r * 0.92)},${n(EYE_Y - r * 0.42)}`
+            + ` Q ${EYE_X},${n(EYE_Y - r * 1.24)} ${n(EYE_X + r * 0.92)},${n(EYE_Y - r * 0.42)}`,
+        }),
+        pupil(EYE_X + 0.3, EYE_Y + r * 0.3, r * 0.38)];
+    case 'beady':
+      // A small ball with a big pupil. It used to carry a brow of its own;
+      // brows are their own trait now, so it would have worn two.
+      return [ball({ cx: EYE_X, cy: EYE_Y, r: n(r * 0.8) }),
+        pupil(EYE_X, EYE_Y, r * 0.46)];
+    case CLOSED_EYES:
+      // Not a trait. See the note over `CLOSED_EYES`.
+      //
+      // The bulge keeps its outline so the head does not change shape, but the
+      // white ball and the pupil are gone — that is most of what reads as
+      // "shut" at the ~55px a frog is actually drawn at, because the white is
+      // the only fill on the whole face and its absence is visible across the
+      // room. The lid is a bow curving *down* into the eye, with a lash at each
+      // end, so a closed eye is never mistaken for the plain circle of a frog
+      // drawn before the eyes were added.
+      return [
+        s('circle', { cx: EYE_X, cy: EYE_Y, r: n(r), fill: 'none' }),
+        s('path', {
+          class: 'iso-frog-shut',
+          fill: 'none',
+          d: `M ${n(EYE_X - r * 0.86)},${n(EYE_Y - r * 0.24)}`
+            + ` Q ${EYE_X},${n(EYE_Y + r * 0.82)} ${n(EYE_X + r * 0.86)},${n(EYE_Y - r * 0.24)}`,
+        }),
+        s('path', {
+          class: 'iso-frog-shut',
+          fill: 'none',
+          d: `M ${n(EYE_X - r * 0.86)},${n(EYE_Y - r * 0.24)} l ${n(-r * 0.34)},${n(r * 0.3)}`
+            + ` M ${n(EYE_X + r * 0.86)},${n(EYE_Y - r * 0.24)} l ${n(r * 0.34)},${n(r * 0.3)}`,
+        }),
+      ];
+    case HOST_EYES:
+      // Molly's, and only Molly's: half closed, watching from under the lid.
+      //
+      // The lid follows the ball's *own* top arc rather than a curve of its
+      // own — the `hooded` lid is a shallow cap and leaves a white crescent
+      // above it, which at half height would read as a stray band across the
+      // eye instead of a lowered lid. So: the upper semicircle, closed by a
+      // gently bowed edge just past the middle, filled in the pupil's dark.
+      // The pupil then sits low in what is left, so she is still looking at
+      // the room rather than asleep in it.
+      return [ball({ cx: EYE_X, cy: EYE_Y, r: n(r) }),
+        s('path', {
+          fill: EYE_PUPIL,
+          d: `M ${n(EYE_X - r)},${EYE_Y}`
+            + ` A ${n(r)},${n(r)} 0 0 1 ${n(EYE_X + r)},${EYE_Y}`
+            + ` Q ${EYE_X},${n(EYE_Y + r * 0.08)} ${n(EYE_X - r)},${EYE_Y} Z`,
+        }),
+        // Half, and no more. The lid first dipped to `0.3r` below centre,
+        // which is about two thirds of the eye — at stage scale, where she is
+        // 40px tall, that left too little white and both eyes read as dark
+        // smudges rather than as eyes. The pupil is large in what remains so
+        // there is still something looking back from across the room.
+        pupil(EYE_X + 0.3, EYE_Y + r * 0.42, r * 0.4)];
+    default:
+      return null;
+  }
+}
+
+/**
+ * The right-hand eyebrow, above an eye of radius `r`. Mirrored for the left.
+ *
+ * **Every shape here is symmetric about the eye and level end to end.** Brows
+ * are the strongest mood signal a face has, and mood is already taken: an
+ * emotion is drawn by `emotionFace()` in a badge beside the frog, and it
+ * changes from beat to beat. A brow angled down toward the nose reads angry in
+ * every scene and flatly contradicts the badge the moment it says `happy`; up
+ * toward the nose reads worried the same way. So the catalogue is arches,
+ * flats, tufts and ridges — shapes that read as *character* — and the
+ * expressive diagonals are deliberately not in it.
+ *
+ * The brow rides on the eye rather than at a fixed height, so a large-eyed frog
+ * does not wear its brow on its eyelid. The highest anything reaches is
+ * `EYE_Y - r * 1.28 - 1.9` — about 28.5 units on the biggest eyes, inside
+ * `FROG_RISE` and therefore inside `BUBBLE_HEADROOM`.
+ *
+ * Every id in `BROW_TYPES` must appear here; `tests/index.html` asserts it.
+ * `bare` draws nothing on purpose, exactly as `plain` does for a belly.
+ */
+function browShapes(type, size) {
+  const r = EYE_R * size;
+  const by = EYE_Y - r * 1.28;
+  // `.iso-frog-brow` is the brow line itself, written with absolute commands
+  // only and level end to end — `tests/index.html` reads the first and last
+  // coordinate off every one of these and asserts they sit at the same height.
+  // A tuft is a decoration standing on that line, and is tagged separately so
+  // it is not mistaken for a slant.
+  const line = (d) => s('path', { class: 'iso-frog-brow', fill: 'none', d });
+  const tuft = (d) => s('path', { class: 'iso-frog-brow-tuft', fill: 'none', d });
+  switch (type) {
+    case 'bare':
+      return [];
+    case 'flat':
+      return [line(`M ${n(EYE_X - r * 0.9)},${n(by + 0.4)} L ${n(EYE_X + r * 0.9)},${n(by + 0.4)}`)];
+    case 'arched':
+      return [line(`M ${n(EYE_X - r * 0.95)},${n(by + 0.9)}`
+        + ` Q ${EYE_X},${n(by - 1.6)} ${n(EYE_X + r * 0.95)},${n(by + 0.9)}`)];
+    case 'bushy':
+      // Three tufts standing on a shallow line: reads as a bristly brow rather
+      // than as any particular feeling about anything.
+      return [line(`M ${n(EYE_X - r * 0.8)},${n(by + 0.8)} Q ${EYE_X},${n(by - 0.2)} ${n(EYE_X + r * 0.8)},${n(by + 0.8)}`),
+        tuft(`M ${n(EYE_X - r * 0.55)},${n(by + 0.5)} l -0.3,-1.6`),
+        tuft(`M ${EYE_X},${n(by - 0.1)} l 0,-1.8`),
+        tuft(`M ${n(EYE_X + r * 0.55)},${n(by + 0.5)} l 0.3,-1.6`)];
+    case 'ridge':
+      // Two shallow arcs hugging the eye — a heavy brow bone, level end to end.
+      return [line(`M ${n(EYE_X - r)},${n(by + 1)} Q ${EYE_X},${n(by - 0.8)} ${n(EYE_X + r)},${n(by + 1)}`),
+        line(`M ${n(EYE_X - r * 0.8)},${n(by + 2.1)} Q ${EYE_X},${n(by + 0.5)} ${n(EYE_X + r * 0.8)},${n(by + 2.1)}`)];
+    case HOST_BROW:
+      // Molly's, and only Molly's: a big, high, sweeping arch that peaks
+      // outward of the eye rather than over its centre, and reaches well past
+      // it at both ends — wider than the eye is across, which is most of what
+      // reads as "big" at stage scale. Weight is the other half, but only some
+      // of it is available: an explicit stroke width is needed anyway, because
+      // `.iso-frog.is-host` sets a heavier 1.8 on everything else she is drawn
+      // with and children merely inherit it, so an attribute wins — and it has
+      // to stay under a player's 1.5 or the line stops reading as *groomed*
+      // and starts reading as bushy, which is the opposite of the intent.
+      // `tests/index.html` holds it there.
+      //
+      // Height is bounded, not free: the ends sit at `by + 3` and the control
+      // at `by - 6`, so the curve peaks at `by - 1.5` — about 28.1 units up on
+      // her eyes, still inside `FROG_RISE` and therefore inside the bubble
+      // headroom. Arching it further is what would push a scene to zoom out.
+      //
+      // Still level end to end, like every other brow here: she has moods too,
+      // and they belong to her badge.
+      return [s('path', {
+        class: 'iso-frog-brow',
+        fill: 'none',
+        'stroke-width': 1.4,
+        // The inner end stops at `r * 0.92`, and that number is a floor, not a
+        // taste: the brow is mirrored, so an inner end past `EYE_X` (6.4)
+        // crosses the centreline and meets its own reflection. At `1.35` it
+        // did exactly that and the pair read as one unbroken bar across both
+        // eyes — a unibrow, which is not the word anybody used. The size goes
+        // outward instead, where there is nothing to collide with.
+        d: `M ${n(EYE_X - r * 0.92)},${n(by + 3)}`
+          + ` Q ${n(EYE_X + r * 0.3)},${n(by - 6)} ${n(EYE_X + r * 1.8)},${n(by + 3)}`,
+      })];
+    default:
+      return null;
+  }
+}
+
+/**
+ * The right-hand legs — one hind leg and one little foreleg — for one type, at
+ * `size` (a multiplier from `LEG_SIZES`). Mirrored for the left.
+ *
+ * Every reach is written as `base + span * size` so the widest possible frog is
+ * arithmetic rather than a guess: at `size` 1.22 no leg passes 19 units, which
+ * is the width budget `appearance.js` sets out.
+ *
+ * Every id in `LEG_TYPES` must appear here; `tests/index.html` asserts it.
+ */
+function legShapes(type, size) {
+  const line = (d) => s('path', { d });
+  // The little front foot is the same on every frog: it is what makes the pose
+  // read as "sitting", and varying it as well made the poses look unrelated.
+  const front = line('M 5.4,-2.8 q 2.2,1.8 1.3,3.2 M 6.7,0.4 l 1.7,-1 M 6.7,0.4 l 1.6,0.7');
+  switch (type) {
+    // Each thigh starts near the body's own edge and bulges *outside* the
+    // silhouette before dropping to the foot. Drawn any tighter it disappears
+    // behind the body's fill and every leg type looks like the same pair of
+    // toes; the legs are drawn before the body so the join is hidden and only
+    // the haunch shows.
+    case 'splayed': {
+      const out = 11.4 + 4.4 * size;
+      return [
+        line(`M 9.5,-13 C 15,-13.4 ${n(out + 2)},-8.6 ${n(out)},-1.8`),
+        line(`M ${n(out)},-1.8 q 0.7,1.4 -0.4,1.8`),
+        line(`M ${n(out - 0.4)},0 l 1.9,-1.4 M ${n(out - 0.4)},0 l 2.2,0.2 M ${n(out - 0.4)},0 l 1.3,1.3`),
+        front,
+      ];
+    }
+    case 'tucked': {
+      // A tighter knee, not a shorter leg. Drawn any closer in than this the
+      // foot lands under the body outline and the frog looks legless.
+      const out = 10.8 + 3.6 * size;
+      return [
+        line(`M 8.6,-14 C 14.4,-15.4 ${n(out + 2.6)},-10.4 ${n(out)},-2.2`),
+        line(`M ${n(out)},-2.2 q 1,1.5 0,2.2`),
+        line(`M ${n(out)},0 l 1.6,-1.2 M ${n(out)},0 l 1.8,0.5`),
+        front,
+      ];
+    }
+    case 'webbed': {
+      const out = 11 + 4.2 * size;
+      return [
+        line(`M 9.5,-12.4 C 14.6,-12.8 ${n(out + 2)},-7.6 ${n(out - 0.6)},-2`),
+        // The web itself: a fan between the toes, with the toe bones across it.
+        line(`M ${n(out - 2.8)},-0.4 Q ${n(out + 0.4)},-2.8 ${n(out + 2.3)},0.2`
+          + ` Q ${n(out - 0.2)},1.1 ${n(out - 2.8)},-0.4 Z`),
+        line(`M ${n(out - 0.6)},-2 L ${n(out - 2)},-0.1 M ${n(out - 0.6)},-2 L ${n(out + 0.3)},-1`
+          + ` M ${n(out - 0.6)},-2 L ${n(out + 1.7)},-0.2`),
+        front,
+      ];
+    }
+    case 'sturdy': {
+      const out = 11 + 3.8 * size;
+      return [
+        line(`M 9,-13.8 C 14.8,-14 ${n(out + 2.4)},-9 ${n(out + 0.6)},-1.6`),
+        line(`M 9.6,-8.6 C 12.4,-9 ${n(out - 1.6)},-6.4 ${n(out - 2.4)},-1.6`),
+        line(`M ${n(out - 2.6)},-1.6 q -0.2,1.6 0.4,1.9 l 3.4,0 q 0.6,-0.5 0.4,-1.9`),
+        front,
+      ];
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * The belly marking, drawn low and centred so it never fights the mouth.
+ * Symmetric, so unlike the eyes and legs it is drawn whole rather than mirrored.
+ *
+ * `patch` and `speckled` are the only things in the world besides a pupil that
+ * carry a fill, and they get it as an attribute rather than a rule in
+ * `styles.css`: the stylesheet fills `.iso-frog-body` dark and children inherit
+ * that, so a presentation attribute on the mark is what wins.
+ *
+ * Every id in `BELLY_TYPES` must appear here; `tests/index.html` asserts it.
+ * `plain` draws nothing on purpose — an empty list is a valid answer, `null` is
+ * what "I cannot draw this" means.
+ */
+function bellyShapes(type) {
+  const line = (d) => s('path', { d });
+  const dot = (cx, cy, r, fill) => s('circle', { cx, cy, r, fill });
+  switch (type) {
+    case 'plain':
+      return [];
+    // Every marking is kept to about the same number of strokes as the next
+    // one. A busy belly beside a plain one stops reading as the same species
+    // once the stage shrinks the frog to ~55px, which is the size that counts.
+    case 'dotted':
+      return [dot(-4.4, -8.4, 1.3, 'none'), dot(0.8, -9.4, 1.2, 'none'), dot(4.8, -7.4, 1.3, 'none'),
+        dot(-1.6, -4.8, 1.2, 'none')];
+    case 'speckled':
+      return [dot(-4.6, -8.8, 0.8, 'currentColor'), dot(-0.6, -9.6, 0.75, 'currentColor'),
+        dot(3.6, -8.4, 0.8, 'currentColor'), dot(-3.2, -5.4, 0.75, 'currentColor'),
+        dot(1.2, -5, 0.8, 'currentColor')];
+    case 'banded':
+      return [line('M -8,-9 q 8,3.2 16,0'), line('M -6.6,-4.8 q 6.6,2.6 13.2,0')];
+    case 'patch':
+      // The one filled marking the spec asks for. It has to be *lighter* than
+      // the body it sits on — a dark blob on a stroke-only character reads as a
+      // hole punched through the frog rather than as a belly.
+      return [s('ellipse', {
+        cx: 0, cy: -7, rx: 6.4, ry: 4.2, fill: 'currentColor', 'fill-opacity': 0.5,
+      })];
+    case 'chevron':
+      return [line('M -6.2,-9.4 l 6.2,3.6 l 6.2,-3.6'), line('M -6.2,-5.2 l 6.2,3.6 l 6.2,-3.6')];
+    default:
+      return null;
+  }
+}
+
+/** Whether `iso.js` can draw every part of this appearance. */
+export function hasAppearanceShapes({ eyes, legs, belly, brow }) {
+  return eyeShapes(eyes, 1) !== null && legShapes(legs, 1) !== null
+    && bellyShapes(belly) !== null && browShapes(brow, 1) !== null;
+}
+
+/**
+ * How big one frog is drawn, the single source of truth for the whole stage.
+ *
+ * `frogLabel` needs the identical number to sit a name under its owner, so it
+ * calls this rather than repeating the expression — with per-seat builds a
+ * second copy would drift and names would land on the wrong frogs.
+ */
+export function frogScale({ host = false, build = 1 } = {}) {
+  return (host ? 1.62 : 1.45) * build * (TILE_HALF_W / 26);
+}
+
+/** The appearance for one occupant: the host's fixed look, or the seat's. */
+function lookOf(seat, host) {
+  return host ? HOST_APPEARANCE : appearanceForSeat(seat);
+}
+
+/**
+ * One frog, told apart by `color`, `label`, and the appearance its **seat**
+ * gives it. Nothing here reads a role: see the note at the top of this section
+ * and the head of `appearance.js`.
+ */
+export function frog(x, y, {
+  color, dimmed = false, host = false, seat = null, eyesClosed = false,
+} = {}) {
   const { sx, sy } = project(x, y);
+  const look = lookOf(seat, host);
+  // Scene state, not a trait (2.36): the same substitution for every player on
+  // the stage, decided by what moment of the day it is and by nothing about
+  // whose frog this is. Molly keeps her own eyes — she is the one walking.
+  const eyes = eyesClosed && !host ? CLOSED_EYES : look.eyes;
   // Sized against the tile, so a frog stays about a tile wide whatever the
   // room. Molly is a touch bigger than the players.
-  const scale = (host ? 1.62 : 1.45) * (TILE_HALF_W / 26);
+  const scale = frogScale({ host, build: look.build });
   const cls = ['iso-frog', dimmed && 'is-dimmed', host && 'is-host'].filter(Boolean).join(' ');
+
+  // Both halves from one set of numbers: the right side is drawn, then drawn
+  // again inside a mirror.
+  const paired = (shapes) => [
+    s('g', {}, shapes()),
+    s('g', { transform: 'scale(-1, 1)' }, shapes()),
+  ];
 
   const body = s(
     'g',
     { class: 'iso-frog-body' },
-    // Haunches and feet.
-    s('path', { d: 'M -13,-4 q -5,4 -3,8 M 13,-4 q 5,4 3,8' }),
-    s('path', { d: 'M -16,4 l -5,2 m 5,-2 l -4,4 M 16,4 l 5,2 m -5,-2 l 4,4' }),
-    // Body.
-    s('ellipse', { cx: 0, cy: -8, rx: 13, ry: 9 }),
-    // Head.
-    s('path', { d: 'M -10,-15 q 10,-9 20,0 q -10,5 -20,0 Z' }),
-    // Eyes — same on every frog.
-    s('circle', { cx: -5.4, cy: -17.4, r: 3.1 }),
-    s('circle', { cx: 5.4, cy: -17.4, r: 3.1 }),
-    s('circle', { class: 'iso-frog-pupil', cx: -5.4, cy: -17.4, r: 1 }),
-    s('circle', { class: 'iso-frog-pupil', cx: 5.4, cy: -17.4, r: 1 }),
+    // Legs first, so the body sits in front of where they meet it.
+    ...paired(() => legShapes(look.legs, look.legSize)),
+    s('path', { d: FROG_SILHOUETTE }),
+    ...bellyShapes(look.belly),
+    s('path', { d: FROG_MOUTH }),
+    s('circle', { class: 'iso-frog-pupil', cx: -2.8, cy: -17.6, r: 0.7 }),
+    s('circle', { class: 'iso-frog-pupil', cx: 2.8, cy: -17.6, r: 0.7 }),
+    // Eyes last: the bulges sit on top of the head and cover its outline.
+    ...paired(() => eyeShapes(eyes, look.eyeSize)),
+    // Brows last, over the eyeball they sit on.
+    ...paired(() => browShapes(look.brow, look.eyeSize)),
   );
 
   return s(
@@ -364,7 +797,7 @@ export function frog(x, y, { color, dimmed = false, host = false } = {}) {
     s(
       'g',
       { transform: `scale(${scale.toFixed(3)})` },
-      s('ellipse', { class: 'iso-shadow', cx: 0, cy: 2, rx: 15, ry: 7 }),
+      s('ellipse', { class: 'iso-shadow', cx: 0, cy: 1.4, rx: 14, ry: 6.4 }),
       body,
     ),
   );
@@ -528,19 +961,97 @@ function popClass(animate) {
  */
 export const BUBBLE_MAX_LINES = 2;
 
-export function speechBubble(x, y, { text, color, to = null, maxChars = 34, emotion = null, word = null, animate = true } = {}) {
+/**
+ * The stage-direction chevrons that flank an `act` bubble (2.29) — how far
+ * clear of the box they sit, and how big they are.
+ *
+ * They are horizontal, so they cost nothing in headroom: `BUBBLE_HEADROOM` is
+ * what sets every scene's zoom, and growing it to make room for a decoration
+ * would pull the whole castle away from the camera.
+ */
+const CHEVRON_GAP = 9;
+const CHEVRON_W = 11;
+const CHEVRON_H = 15;
+
+/**
+ * Screen width of one character of `.iso-bubble-text`, for sizing the box.
+ *
+ * Tuned against the 18px face in styles.css and deliberately generous — a full
+ * 34-character line measures about 272 units against the 411 this reserves.
+ * That slack is what let the act variant go italic without a second constant:
+ * the same face obliqued lays out to the same advances, and the overhang on the
+ * last glyph is a fraction of the margin already there. Measured, not assumed.
+ */
+const CHAR_W = 11.1;
+
+/**
+ * Screen width of one character of the header row (2.32) — the plain half, and
+ * the bold half, which is the model and is wider.
+ *
+ * The same measurement as `CHAR_W`, taken against the 14px face the header is
+ * drawn in, and generous for the same reason. It exists so a header can never
+ * be the thing that overflows the box: it is one of the widths `width` takes a
+ * maximum over.
+ *
+ * **Re-measured for the uppercase model rule.** `.iso-bubble-model` is set in
+ * caps, and capitals are much wider: `(claude-haiku-4.5)` goes from 6.83 to
+ * 7.87 units a character, and the widest realistic id measured — a name that is
+ * nearly all letters — comes to 9.08. Change `text-transform` on that class and
+ * this number has to move in the same edit; `tests/ui.html` measures the real
+ * rendered header against the real box, which is what actually keeps them
+ * honest.
+ */
+const HEADER_CHAR_W = 8.8;
+const HEADER_BOLD_CHAR_W = 9.9;
+
+/**
+ * @param {number} x
+ * @param {number} y
+ * @param {object} options
+ * @param {string} [options.variant] `'speech'` (the default) or `'act'` — a
+ *   beat where the frog *did* something rather than said it (2.29). Same box,
+ *   same karaoke, but dotted, italic, and flanked by chevrons so a narrated
+ *   line is never mistaken for a line somebody spoke.
+ * @param {?{name: string, model: ?string}} [options.speaker] the header row
+ *   (2.32): who is talking, in their own colour, and the shortened model behind
+ *   them in bold parentheses. Omitted entirely when not given, which is what
+ *   keeps a bare bubble the size it always was.
+ */
+export function speechBubble(x, y, {
+  text, color, to = null, maxChars = 34, emotion = null, word = null, animate = true,
+  variant = 'speech', speaker = null,
+} = {}) {
   const { sx, sy } = project(x, y);
+  const act = variant === 'act';
   const lines = wrap(to ? `→ ${to}: ${text}` : text, maxChars);
   const words = wordsOf(lines);
   // Tuned to the 18px bubble text in styles.css — change both together.
   const lineHeight = 24;
   const padX = 17;
-  const padY = 13;
+  const padY = BUBBLE_PAD_Y;
   // The window is fixed at BUBBLE_MAX_LINES however long the speech is, so the
   // headroom the stage reserves never has to grow (2.8). Longer text scrolls.
   const visible = Math.min(Math.max(lines.length, 1), BUBBLE_MAX_LINES);
-  const width = Math.max(140, Math.min(maxChars, longest(lines)) * 11.1 + padX * 2);
-  const height = visible * lineHeight + padY * 2;
+
+  // The header is a row *inside* the box, not a caption riding above it. Above
+  // it would have cost the same headroom and read as a separate thing; inside
+  // it is what the spec asks for — "at the top of each message bubble" — and it
+  // takes the box's own background, so it stays legible over the scene.
+  const header = speaker?.name
+    ? { name: String(speaker.name), model: speaker.model ? String(speaker.model) : null }
+    : null;
+  const headerH = header ? BUBBLE_HEADER_H + BUBBLE_HEADER_GAP : 0;
+  // The header can easily be the longest line in the box, so it is measured
+  // into the width like any other. Without this a name plus a model overflowed
+  // its own box on any short line.
+  const headerW = header
+    ? (header.name.length + 1) * HEADER_CHAR_W
+      + (header.model ? (header.model.length + 3) * HEADER_BOLD_CHAR_W : 0)
+      + padX * 2
+    : 0;
+
+  const width = Math.max(140, Math.min(maxChars, longest(lines)) * CHAR_W + padX * 2, headerW);
+  const height = visible * lineHeight + headerH + padY * 2;
   // Sit clear of the frog's head, which reaches about 55px above the anchor.
   const top = sy - 58 - height;
 
@@ -566,7 +1077,7 @@ export function speechBubble(x, y, { text, color, to = null, maxChars = 34, emot
       const row = s('text', {
         class: 'iso-bubble-text',
         x: 0,
-        y: (top + padY + 17 + (index - topLine) * lineHeight).toFixed(1),
+        y: (top + padY + headerH + 17 + (index - topLine) * lineHeight).toFixed(1),
         'text-anchor': 'middle',
       });
       for (const one of words.filter((candidate) => candidate.line === index)) {
@@ -591,9 +1102,25 @@ export function speechBubble(x, y, { text, color, to = null, maxChars = 34, emot
   }
   paint(word);
 
+  // The brackets a stage direction is written between (2.29). Drawn rather than
+  // set as glyphs so they take the speaker's own stroke, like everything else
+  // on this stage, and so their size does not follow the text.
+  const chevronY = top + height / 2;
+  const chevron = (side) => {
+    const outer = side * (width / 2 + CHEVRON_GAP + CHEVRON_W);
+    const inner = side * (width / 2 + CHEVRON_GAP);
+    return s('path', {
+      class: 'iso-bubble-chevron',
+      stroke: color,
+      d: `M ${inner.toFixed(1)},${(chevronY - CHEVRON_H).toFixed(1)}`
+        + ` L ${outer.toFixed(1)},${chevronY.toFixed(1)}`
+        + ` L ${inner.toFixed(1)},${(chevronY + CHEVRON_H).toFixed(1)}`,
+    });
+  };
+
   const bubble = s(
     'g',
-    { class: 'iso-bubble', transform: `translate(${sx.toFixed(1)}, 0)` },
+    { class: `iso-bubble${act ? ' is-act' : ''}`, transform: `translate(${sx.toFixed(1)}, 0)` },
     s('path', {
       class: 'iso-bubble-box',
       stroke: color,
@@ -601,6 +1128,24 @@ export function speechBubble(x, y, { text, color, to = null, maxChars = 34, emot
         + ` a 7,7 0 0 1 -7,7 h ${-(width / 2 - 8)} l -8,11 l -3,-11 h ${-(width / 2 - 3)}`
         + ` a 7,7 0 0 1 -7,-7 v ${-(height - 14)} a 7,7 0 0 1 7,-7 z`,
     }),
+    act ? chevron(-1) : null,
+    act ? chevron(1) : null,
+    // The header sits outside `lineGroup` on purpose (2.32). `update()` redraws
+    // only that group, five times a second while the karaoke runs — a header
+    // inside it would be torn down and rebuilt on every word.
+    header
+      ? s(
+        'text',
+        {
+          class: 'iso-bubble-header',
+          x: (-width / 2 + padX).toFixed(1),
+          y: (top + padY + 11).toFixed(1),
+          'text-anchor': 'start',
+        },
+        s('tspan', { class: 'iso-bubble-speaker', fill: color }, header.name),
+        header.model ? s('tspan', { class: 'iso-bubble-model' }, ` (${header.model})`) : null,
+      )
+      : null,
     lineGroup,
     (() => {
       const face = emotionFace(emotion, { color, r: EMOTION_BADGE_R });
@@ -695,18 +1240,120 @@ function wrap(text, maxChars) {
  * A frog's name tag. Drawn separately from the frog so every tag can sit in a
  * layer above every body — otherwise a frog in front hides the name behind it.
  */
-export function frogLabel(x, y, { color, label, host = false } = {}) {
-  const { sx, sy } = project(x, y);
-  const scale = (host ? 1.62 : 1.45) * (TILE_HALF_W / 26);
+export function frogLabel(x, y, { color, label, host = false, seat = null } = {}) {
+  const at = frogLabelAt(x, y, { host, seat });
   return s(
     'text',
     {
       class: 'iso-label',
-      x: sx.toFixed(1),
-      y: (sy + 12 * scale + 16).toFixed(1),
+      x: at.x.toFixed(1),
+      y: at.y.toFixed(1),
       'text-anchor': 'middle',
       fill: color,
     },
     label,
   );
+}
+
+/**
+ * Where that tag sits, in screen units.
+ *
+ * Split out of `frogLabel` because a frog that *moves* after it is drawn — Molly
+ * on her circuit of the Round Table (2.36) — has to take its name with it, and
+ * the scale is per-seat (2.34): a second copy of the expression would drift and
+ * a name would slide off its owner.
+ */
+export function frogLabelAt(x, y, { host = false, seat = null } = {}) {
+  const { sx, sy } = project(x, y);
+  const scale = frogScale({ host, build: lookOf(seat, host).build });
+  return { x: sx, y: sy + 12 * scale + 16 };
+}
+
+// ------------------------------------------------------------ the touch (2.36)
+
+/**
+ * How far above a frog's anchor the fingertips land, in the frog's **own local
+ * units** — the same units `FROG_RISE` is in, and one unit clear of it.
+ *
+ * It is local, and therefore scaled per frog, because a fixed screen distance
+ * is a fixed distance from the *floor*, not from the head: a big frog was
+ * touched on the brow and a small one had a hand hovering 13px over its crown.
+ * The build varies by seat (2.34), so the reach has to as well.
+ *
+ * It clears the tallest brow a frog of that size can wear, so a bare-browed one
+ * is touched with a few pixels to spare rather than through the skull. Going
+ * finer than that would mean a per-brow height table for about five pixels.
+ */
+export const TOUCH_RISE = 30;
+export const TOUCH_HAND_H = 34;
+
+/**
+ * …and the same thing in screen units, for one frog.
+ *
+ * The budget it answers to is `BUBBLE_HEADROOM`, exactly like `FROG_RISE`: the
+ * viewBox reserves that much over the highest occupant and nothing else, so a
+ * decoration reaching past it would zoom every scene in the castle out.
+ * `tests/index.html` checks the worst case — the biggest build — against it.
+ */
+export function touchReach({ seat = null, host = false } = {}) {
+  return TOUCH_RISE * frogScale({ host, build: lookOf(seat, host).build });
+}
+
+/**
+ * A hand coming down on the top of a frog's head (2.36).
+ *
+ * Wireframe like everything else on this stage — an emoji or a raster glyph
+ * would sit outside the language — and drawn once, at the local origin, with
+ * the fingertips at (0, 0) and the wrist growing upward. The caller positions
+ * it and animates it: two nested groups, because a transform written onto the
+ * group that is being moved would fight the one that placed it (the same rule
+ * the emotion pop is built on).
+ *
+ * @returns {SVGElement} whose `.pose(pose)` sets the frame from `touchPose`.
+ */
+export function touchHand(x, y, { color, seat = null } = {}) {
+  const { sx, sy } = project(x, y);
+  const reach = touchReach({ seat });
+  const inner = s(
+    'g',
+    // Tipped over a little, and not symmetric: a hand square on to the camera
+    // with four even fingers under a dome reads as a rake standing in a bucket.
+    // The tilt, the thumb out to one side and the knuckle line across the back
+    // are what make it a hand at the ~30px it is actually drawn at.
+    { class: 'iso-touch-arm-tilt', transform: 'rotate(-13)' },
+    // The back of the hand, filled with the scene's own dark so the fingers in
+    // front of the frog's head stay readable.
+    s('path', { class: 'iso-touch-palm', d: 'M -8.6,-11 C -10.4,-18.6 -7,-23.6 0,-23.6 C 7,-23.6 10.4,-18.6 8.6,-11 Z' }),
+    s('path', { class: 'iso-touch-knuckles', d: 'M -8.6,-11.4 Q 0,-8.6 8.6,-11.4' }),
+    // Four fingers, unevenly long and splaying slightly, reaching for the crown.
+    s('path', {
+      class: 'iso-touch-finger',
+      d: 'M -7.2,-11 q -1.6,5.4 -1.2,9.4 M -2.4,-10.2 q -0.8,6.6 -0.2,10.6'
+        + ' M 2.4,-10.2 q 0.8,6.4 0.4,9.8 M 6.8,-11 q 1.8,5 1.6,8.4',
+    }),
+    // The thumb, folded out to one side.
+    s('path', { class: 'iso-touch-finger', d: 'M 8.8,-16.4 q 7,0.4 6.4,6.2 q -0.6,4 -4.6,4.2' }),
+    // A wrist and a cuff, so the hand belongs to somebody.
+    s('path', {
+      class: 'iso-touch-cuff',
+      d: `M -6.2,-22.4 L -7.6,-${TOUCH_HAND_H - 4} M 6.2,-22.4 L 7.6,-${TOUCH_HAND_H - 4}`
+        + ` M -8.4,-${TOUCH_HAND_H - 4} Q 0,-${TOUCH_HAND_H} 8.4,-${TOUCH_HAND_H - 4}`,
+    }),
+  );
+  // Three groups, not two, and for the same reason the emotion pop needs two:
+  // whatever writes a transform owns that element's transform completely. The
+  // outer one places the hand over the head, the middle one is the frame the
+  // walk writes, and the tilt lives one level further in where nothing
+  // overwrites it.
+  const arm = s('g', { class: 'iso-touch-arm' }, inner);
+  const node = s(
+    'g',
+    { class: 'iso-touch', transform: `translate(${sx.toFixed(1)}, ${(sy - reach).toFixed(1)})`, stroke: color, fill: 'none' },
+    arm,
+  );
+  node.pose = (pose) => {
+    arm.setAttribute('transform', `translate(0, ${(-pose.lift).toFixed(1)}) scale(${(1 + pose.press).toFixed(3)})`);
+    node.setAttribute('opacity', pose.opacity.toFixed(2));
+  };
+  return node;
 }
