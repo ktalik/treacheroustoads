@@ -87,6 +87,31 @@ const INTENT_SCHEMA = {
   },
 };
 
+/**
+ * "How do you feel? What do you think?" (2.49), asked of the two players who
+ * wanted the floor most and least across a phase.
+ *
+ * It carries a face as well as words. Every other private moment in this game
+ * is expressionless — "ceremonies have no faces" is a standing complaint — and
+ * a card showing somebody alone with their own thoughts is the cheapest place
+ * to put one back.
+ */
+const REFLECTION_SCHEMA = {
+  name: 'player_reflection',
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['thoughts', 'emotion'],
+    properties: {
+      thoughts: {
+        type: 'string',
+        description: 'Two or three sentences, to yourself. Nobody else ever reads this.',
+      },
+      emotion: EMOTION_FIELD,
+    },
+  },
+};
+
 const HOST_TURN_SCHEMA = {
   name: 'host_turn',
   schema: {
@@ -362,6 +387,7 @@ function floorNote({ canTalk, interjecting }) {
  */
 export const SCHEMA_FOR_PURPOSE = {
   intent: INTENT_SCHEMA,
+  reflection: REFLECTION_SCHEMA,
   introduction: INTRODUCTION_SCHEMA,
   host: HOST_TURN_SCHEMA,
   'competition plan': COMPETITION_SCHEMA,
@@ -545,6 +571,49 @@ export function createAgents({ season, log, callModel, retryDelayMs }) {
         purpose: 'intent',
       });
       return normalizeIntent(data);
+    },
+
+    /**
+     * "How do you feel? What do you think?" (2.49) — asked once at the end of a
+     * phase's floor loop, of the player who wanted the floor most and of the
+     * player who wanted it least.
+     *
+     * The answer goes into `the-thoughts`, which is invisible, so it reaches the
+     * viewer's screen and nothing else: not another player's personal log, not
+     * another player's prompt, not even this player's own next prompt — their
+     * log is the entries they were *present for*, and an invisible room has no
+     * audience at all. The prompt says so in words, because a model that thinks
+     * it might be overheard writes something duller.
+     */
+    async reflection({ player, phase, band, role = 'Frog', roomName, locationName }) {
+      const entries = log.entries.filter((entry) => entry.audience.includes(player.id));
+      const prompt = await renderPrompt('player-reflection', {
+        playerName: names[player.id],
+        professionClause: player.profession ? `, ${player.profession}` : '',
+        role,
+        roleBrief: ROLE_BRIEFS[role] ?? '',
+        time: phase.time,
+        phaseTitle: phase.title,
+        roomName,
+        locationName,
+        // Why they of all people were asked — but never the arithmetic behind
+        // it. "You wanted the floor more than anybody" would be handing them
+        // everyone else's urgencies, which is the one thing 2.5 keeps secret.
+        bandNote: band === 'lowest'
+          ? 'You have been holding back through all of this, and letting it go past you.'
+          : 'You have been pushing to be heard through all of this.',
+        personalLog: formatForPrompt(entries, { names }),
+        notes: getNotes(log, player.id) || '_You have not written anything down yet._',
+      });
+      const { data } = await call({
+        who: names[player.id],
+        model: player.modelId,
+        prompt,
+        schema: REFLECTION_SCHEMA,
+        phase,
+        purpose: 'reflection',
+      });
+      return data;
     },
 
     async playerTurn({

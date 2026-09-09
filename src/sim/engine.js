@@ -20,7 +20,7 @@
 // (2.3) and the player is never a whole phase behind the simulation.
 
 import {
-  append, place, occupantsOf, setNotes, isInvisible,
+  append, place, occupantsOf, setNotes, isInvisible, THOUGHTS_ROOM,
   seedItems, getItem, itemsIn, loose, carriedBy, takeItem, dropItem,
 } from './logs.js';
 import { getLocation, boatRooms, objectsOf, wallsOf } from '../world/locations.js';
@@ -33,7 +33,7 @@ import {
 } from './rules.js';
 import { snapshotDay } from './checkpoint.js';
 import { runToadSelection, runRoundTable, runToadsMeeting } from './ceremonies.js';
-import { chooseFloor } from './intent.js';
+import { chooseFloor, seededShuffle, hashSeed } from './intent.js';
 
 /**
  * Actions in one phase (2.5) — pairs of (player, action), counted across every
@@ -416,14 +416,11 @@ export async function* runDay({
       });
       yield* drainEntries();
 
-      if (!floor.length) {
-        append(log, {
-          roomId: rooms[0].id, kind: 'system', phaseId: phase.id, time: phase.time,
-          text: 'Nobody has anything they want to say, and the moment passes.',
-        });
-        yield* drainEntries();
-        break;
-      }
+      // A round nobody wanted ends the phase. The line that says so is written
+      // by `closeFloor` below rather than here, because the reflections of 2.49
+      // have to be on the record *before* it: that line is the beat the cards
+      // hang on, and a card may only ever look backwards.
+      if (!floor.length) break;
 
       // Highest urgency first, one at a time, so each player hears the one
       // before — and so the episode gets each line the moment it exists (2.3).
@@ -477,6 +474,14 @@ export async function* runDay({
         };
       }
     }
+
+    // The floor loop is over, however it ended: the two reflections (2.49) and
+    // the one line that says the talk here is finished. Part of the loop rather
+    // than of the epilogue below, so the line lands before the ceremonies and
+    // the cards it carries play at the end of the *conversation* rather than
+    // after a vote. It runs on a mid-phase resume too — the loop it closes has
+    // only just finished, whichever run finished it.
+    yield* closeFloor({ day, log, agents, phase, rooms, alive, abortIfNeeded, drainEntries });
 
     // --- the moments that change who is still in the game ---
 
@@ -656,6 +661,134 @@ function* returnEquipment({ log, phase, room, names, drainEntries }) {
       itemMoves: returned.map(({ item }) => ({ id: item.id, holderId: null, roomId: room.id })),
       returned: returned.map(({ item, carrier }) => (carrier ? `${item.name} (from ${carrier})` : item.name)),
     },
+  });
+  yield* drainEntries();
+}
+
+// --- the end of a floor loop (2.41, 2.49) ------------------------------------
+
+/** Every round of one phase, as recorded in `the-floor` (2.5, 2.33). */
+export function floorRounds(log, phaseId) {
+  return log.entries.filter((entry) => entry.roomId === 'the-floor'
+    && entry.phaseId === phaseId
+    && Array.isArray(entry.detail?.floor) && entry.detail.floor.length);
+}
+
+/**
+ * How much each player wanted the floor across a whole phase (2.49).
+ *
+ * Read back off the rounds rather than accumulated in a variable, so a phase
+ * picked up from a mid-phase checkpoint totals everything it already asked
+ * instead of only the rounds this run happened to make.
+ */
+export function urgencyTotals(rounds) {
+  const totals = new Map();
+  for (const round of rounds) {
+    for (const row of round.detail.floor) {
+      totals.set(row.playerId, (totals.get(row.playerId) ?? 0) + (Number(row.urgency) || 0));
+    }
+  }
+  return totals;
+}
+
+/**
+ * Who gets asked how they feel: the loudest and the quietest of the phase
+ * (2.49).
+ *
+ * Pure, and exported so the tie-break is checked as arithmetic. "Take one player
+ * at pseudorandom if there are ex aequo" — the same `seededShuffle`/`hashSeed`
+ * the floor's own ties already use, seeded from the phase and the day so a
+ * replay asks the same two players.
+ *
+ * One player with the floor to themselves is both ends of the same distribution,
+ * so they are asked once and the band that survives is `highest` — being asked
+ * because you talked the most reads better than being asked because you talked
+ * the least, when they are the same fact.
+ */
+export function reflectionBands(totals, seedText) {
+  const rows = [...totals.entries()].map(([playerId, total]) => ({ playerId, total }));
+  if (!rows.length) return [];
+
+  const pick = (want, suffix) => {
+    const tied = rows.filter((row) => row.total === want);
+    return tied.length === 1
+      ? tied[0]
+      : seededShuffle(tied, hashSeed(`${seedText}:${suffix}`))[0];
+  };
+
+  const highest = pick(Math.max(...rows.map((row) => row.total)), 'highest');
+  const lowest = pick(Math.min(...rows.map((row) => row.total)), 'lowest');
+  const bands = [{ band: 'highest', ...highest }];
+  if (lowest.playerId !== highest.playerId) bands.push({ band: 'lowest', ...lowest });
+  return bands;
+}
+
+/**
+ * Closes a phase's floor loop: two reflections, and the line that says the talk
+ * is over (2.41, 2.49).
+ *
+ * The **order is load-bearing**. Both reflections are written into
+ * `the-thoughts` first, and the visible line last, because that line is the beat
+ * the cards hang on and `thoughts.js` may only ever look backwards: while a day
+ * is being generated the player is handed each line as it arrives, so a card
+ * that needed to look ahead would sometimes simply not appear.
+ *
+ * The visible line is the price of that rule, and it is worth stating plainly:
+ * **one short, nameless line per phase now enters every player's log** and
+ * therefore every later prompt. The quiet variant is the sentence this loop has
+ * always written; the other variant is new. Both are true — the room did stop
+ * talking — and neither names anybody or says anything the room does not
+ * already know.
+ *
+ * A reflection that fails is skipped, not fatal. The day has never stopped for a
+ * decoration and must not start now; an abort is a different thing and is
+ * rethrown.
+ */
+async function* closeFloor({ day, log, agents, phase, rooms, alive, abortIfNeeded, drainEntries }) {
+  const rounds = floorRounds(log, phase.id);
+  // A phase whose loop never ran a round — nobody present at all — has nothing
+  // to close and gets no line.
+  if (!rounds.length) return;
+
+  for (const band of reflectionBands(urgencyTotals(rounds), `${phase.id}:${day.number}`)) {
+    const player = alive.find((one) => one.id === band.playerId);
+    if (!player) continue;
+    const where = rooms.find((one) => one.id === log.occupancy[player.id]) ?? rooms[0];
+    abortIfNeeded();
+    let answer = null;
+    try {
+      answer = await agents.reflection({
+        player, phase, band: band.band, role: player.role === TOAD ? TOAD : 'Frog',
+        roomName: where.name, locationName: where.locationName,
+      });
+    } catch (err) {
+      if (err?.name === 'AbortError') throw err;
+      continue;
+    }
+    append(log, {
+      roomId: THOUGHTS_ROOM,
+      kind: 'plan',
+      actorId: player.id,
+      actorName: agents.names[player.id],
+      phaseId: phase.id,
+      time: phase.time,
+      emotion: normalizeEmotion(answer.emotion),
+      text: answer.thoughts,
+      detail: { thought: { playerId: player.id, band: band.band, total: band.total } },
+    });
+    yield* drainEntries();
+  }
+
+  const quiet = rounds.at(-1).detail.floor.every((row) => !row.won);
+  append(log, {
+    roomId: rooms[0].id,
+    kind: 'system',
+    phaseId: phase.id,
+    time: phase.time,
+    text: quiet
+      ? 'Nobody has anything they want to say, and the moment passes.'
+      : 'The talk here runs itself out, and the hour moves on.',
+    detail: { floorEnd: true, quiet },
   });
   yield* drainEntries();
 }

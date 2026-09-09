@@ -1,0 +1,369 @@
+// Thinking out loud (PROJECT.md 2.41, 2.42, 2.49).
+//
+// Three points, one object: a card over the stage holding one frog and one line
+// of what that frog was thinking, read out word by word like a speech bubble.
+// They differ only in *when* the card appears and *where* the words come from:
+//
+//   - **2.42** — the first round of a phase that anybody won. After the
+//     winner's line, one card: why they wanted the floor.
+//   - **2.41** — a round where nobody wanted the floor at all, which is what
+//     ends a phase. Half the room, at random, each saying what they were
+//     thinking instead of speaking.
+//   - **2.49** — the end of the phase's floor loop. The players with the
+//     highest and the lowest total urgency across the whole phase were asked
+//     "how do you feel, what do you think?", and those two answers are cards.
+//
+// The first two cost nothing: `because` has been recorded for every player of
+// every round since 2.5 and has never once been shown. Only the third spends a
+// call, and the engine makes it.
+//
+// The module follows `chart.js` and `choosing.js` exactly, for the same reasons:
+//
+//   - **It is pure.** `thoughtsFor` reads log entries and an entry id and
+//     answers with plain data; `thoughtCard` turns one of those into a node.
+//     Neither touches a session, a player or a layout.
+//   - **It is derived, never stored.** Nothing here is written into the episode,
+//     into a scene, into a caption or into anybody's log, so a day reloaded from
+//     disk plays exactly the same cards, and a rewind replays them.
+//   - **The viewer may see it; a player may not.** Every word on a card comes
+//     out of an invisible room — `the-floor` for the first two, `the-thoughts`
+//     for the third — whose entries have an empty audience by construction
+//     (`logs.js`). `formatForPrompt` reads `entry.text` of entries a player was
+//     *present for*, so neither room can reach a prompt or a personal log. This
+//     module only reads them. `tests/sim.html` proves it on two generated days.
+//
+// **It looks backwards only.** A card hangs on a beat that the log already
+// records the reason for: the round is written before the line it produced, and
+// the reflections are written before the line that closes the floor loop. While
+// a day is being generated the player is shown each line as it arrives, so a
+// card that had to look *ahead* would silently not appear.
+
+import { el } from '../dom.js';
+import { isInvisible, THOUGHTS_ROOM } from '../sim/logs.js';
+import { seededShuffle, hashSeed } from '../sim/intent.js';
+import { frog, FROG_REACH, FROG_RISE, frogScale, speechWords,
+  emotionFace, emotionLabelWidth, EMOTION_BADGE_R } from './iso.js';
+import { MAX_BUILD } from './appearance.js';
+
+/** The wording the points ask for, verbatim. */
+export function innerTitle(name, model) {
+  return `Showing the internal thoughts of ${name}${model ? ` (${model})` : ''}.`;
+}
+
+export function askedTitle(band) {
+  return `Asked the player with the ${band} intent what they are thinking.`;
+}
+
+/**
+ * Half a room, drawn the same way every time (2.41).
+ *
+ * "Half of the cast at random (pseudo-random, reproducible on plays)" — so the
+ * seed is the id of the log entry the cards hang off, which is stable across a
+ * reload, a rewind and a day reopened tomorrow. `seededShuffle`/`hashSeed` are
+ * the ones the floor's own tie-breaks already use; a second generator would be
+ * a second thing to keep deterministic.
+ *
+ * Rounds up, and never returns an empty list for a non-empty room: half of one
+ * is one card, not none.
+ */
+export function pickHalf(ids, seedText) {
+  const list = [...ids];
+  if (list.length <= 1) return list;
+  const want = Math.max(1, Math.round(list.length / 2));
+  const picked = new Set(seededShuffle(list, hashSeed(String(seedText))).slice(0, want));
+  // Back into the order the room was asked in: the shuffle chooses *who*, and
+  // reading them out in a stable order is easier to follow than in a scrambled
+  // one — and much easier to assert.
+  return list.filter((id) => picked.has(id));
+}
+
+/**
+ * The cards to play after the beat `entryId`, in order. `[]` for almost every
+ * beat in the day.
+ *
+ * @param {Array} entries the day log so far, in order, invisible rooms included
+ * @param {string} entryId the beat on screen
+ * @param {{nameOf: function, modelOf: function, colorOf: function, seatOf: function}} ctx
+ * @returns {Array<{key, playerId, name, model, seat, color, title, text, emotion}>}
+ */
+export function thoughtsFor(entries, entryId, ctx = {}) {
+  const list = entries ?? [];
+  const index = list.findIndex((entry) => entry.id === entryId);
+  if (index < 0) return [];
+  // A line from an invisible room is never on camera, so nothing hangs off it.
+  if (isInvisible(list[index].roomId)) return [];
+  return [
+    ...openingCards(list, index, ctx),
+    ...quietCards(list, index, ctx),
+    ...askedCards(list, index, ctx),
+  ];
+}
+
+function cardFor({ key, playerId, title, text, emotion = null }, ctx) {
+  const clean = typeof text === 'string' ? text.trim() : '';
+  if (!clean) return null;
+  return {
+    key,
+    playerId,
+    name: ctx.nameOf?.(playerId) ?? playerId,
+    model: ctx.modelOf?.(playerId) ?? null,
+    seat: ctx.seatOf?.(playerId) ?? null,
+    color: ctx.colorOf?.(playerId) ?? '#9fb5ac',
+    title,
+    text: clean,
+    emotion,
+  };
+}
+
+/** Every round of a phase that was recorded before `index`, oldest first. */
+function roundsBefore(list, index, phaseId) {
+  const out = [];
+  for (let at = 0; at < index; at += 1) {
+    const entry = list[at];
+    if (entry.roomId !== 'the-floor' || entry.phaseId !== phaseId) continue;
+    if (Array.isArray(entry.detail?.floor) && entry.detail.floor.length) out.push(entry);
+  }
+  return out;
+}
+
+/**
+ * 2.42 — the opening of a phase.
+ *
+ * The first round of the phase that anybody won decided who spoke first; this
+ * beat is that line if the speaker is one of the round's winners *and* nothing
+ * of theirs has been on camera since the round was recorded. The second half is
+ * what keeps the card on the opening line rather than on every later line of a
+ * frog who happens to have won the first round too.
+ */
+function openingCards(list, index, ctx) {
+  const target = list[index];
+  if (!target.actorId) return [];
+
+  const rounds = roundsBefore(list, index, target.phaseId);
+  const first = rounds.find((round) => round.detail.floor.some((row) => row.won));
+  if (!first) return [];
+
+  const row = first.detail.floor.find(
+    (one) => one.playerId === target.actorId && one.won && one.roomId === target.roomId,
+  );
+  if (!row) return [];
+
+  // Their first appearance since the round, or nothing.
+  for (let at = list.indexOf(first) + 1; at < index; at += 1) {
+    const between = list[at];
+    if (!isInvisible(between.roomId) && between.actorId === target.actorId) return [];
+  }
+
+  const card = cardFor({
+    key: `opening:${first.id}:${target.id}`,
+    playerId: target.actorId,
+    title: innerTitle(ctx.nameOf?.(target.actorId) ?? target.actorId, ctx.modelOf?.(target.actorId)),
+    text: row.because,
+  }, ctx);
+  return card ? [card] : [];
+}
+
+/**
+ * 2.41 — the round where nobody wanted the floor.
+ *
+ * That round is what *ends* a phase, and it lives in `the-floor`, which is never
+ * on camera — so the cards hang on the line the engine appends to close the
+ * floor loop, which carries `detail.floorEnd` and, when the last round was
+ * empty, `detail.quiet`.
+ *
+ * Narrowed to the room the closing line is in, the same way the floor chart is:
+ * a phase running in five boats asks all five at once and the camera is only
+ * ever in one of them.
+ */
+function quietCards(list, index, ctx) {
+  const target = list[index];
+  if (!target.detail?.floorEnd || !target.detail?.quiet) return [];
+
+  const round = roundsBefore(list, index, target.phaseId).at(-1);
+  if (!round) return [];
+
+  // Only the frogs who actually wrote themselves a line. A card with nothing on
+  // it is worse than no card, so "half the cast" is half of the ones with
+  // something to show.
+  const rows = round.detail.floor.filter(
+    (row) => row.roomId === target.roomId && typeof row.because === 'string' && row.because.trim(),
+  );
+  if (!rows.length) return [];
+
+  const picked = new Set(pickHalf(rows.map((row) => row.playerId), round.id));
+  return rows
+    .filter((row) => picked.has(row.playerId))
+    .map((row) => cardFor({
+      key: `quiet:${round.id}:${row.playerId}`,
+      playerId: row.playerId,
+      title: innerTitle(ctx.nameOf?.(row.playerId) ?? row.playerId, ctx.modelOf?.(row.playerId)),
+      text: row.because,
+    }, ctx))
+    .filter(Boolean);
+}
+
+/**
+ * 2.49 — the two players who were asked.
+ *
+ * The engine writes both answers into `the-thoughts` immediately before the
+ * closing line, so this reads backwards through the phase and finds them in the
+ * order they were asked.
+ */
+function askedCards(list, index, ctx) {
+  const target = list[index];
+  if (!target.detail?.floorEnd) return [];
+
+  const out = [];
+  for (let at = 0; at < index; at += 1) {
+    const entry = list[at];
+    if (entry.roomId !== THOUGHTS_ROOM || entry.phaseId !== target.phaseId) continue;
+    const thought = entry.detail?.thought;
+    if (!thought?.playerId || !thought.band) continue;
+    const card = cardFor({
+      key: `asked:${entry.id}`,
+      playerId: thought.playerId,
+      title: askedTitle(thought.band),
+      text: entry.text,
+      emotion: entry.emotion ?? null,
+    }, ctx);
+    if (card) out.push(card);
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------ the card
+
+/**
+ * Room for the frog inside the card, in px.
+ *
+ * `frog()` draws in its own local units about the anchor — `FROG_REACH` either
+ * side and `FROG_RISE` above — so the viewBox is those budgets times the scale
+ * a seat is actually drawn at, plus a little air. Taking it from the same
+ * constants the stage uses means the biggest build in the catalogue cannot grow
+ * out of its own frame.
+ */
+const CARD_FROG_PAD = 6;
+const CARD_FROG_SCALE = frogScale({ build: MAX_BUILD });
+export const CARD_FROG_W = Math.round(2 * (FROG_REACH * CARD_FROG_SCALE + CARD_FROG_PAD));
+export const CARD_FROG_H = Math.round(FROG_RISE * CARD_FROG_SCALE + 2 * CARD_FROG_PAD);
+
+/** The emotion badge under a card, drawn by the stage's own `emotionFace`. */
+function faceRow(card) {
+  const face = emotionFace(card.emotion, { color: card.color, r: EMOTION_BADGE_R });
+  if (!face) return null;
+  const r = EMOTION_BADGE_R;
+  const width = emotionLabelWidth(card.emotion) + 2 * r + 8;
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('class', 'thought-face-svg');
+  // The face is drawn about its own origin with the name reaching to its left
+  // (2.18), so the box is offset rather than centred.
+  svg.setAttribute('viewBox', `${-(width - r - 4)} ${-r - 4} ${width} ${2 * r + 8}`);
+  svg.setAttribute('width', String(width));
+  svg.setAttribute('height', String(2 * r + 8));
+  svg.append(face);
+  return el('div', { class: 'thought-face' }, svg);
+}
+
+/**
+ * One card, as a node with an `update(word)` method.
+ *
+ * **HTML over the stage, not SVG inside it** — the same decision `chart.js`
+ * made and for the same reason: anything drawn into the isometric SVG is scaled
+ * by the viewBox, so a card of prose would be tiny in a wide room and enormous
+ * in a small one. Only the frog is SVG, in a viewBox of its own, which is what
+ * keeps it the same size in every room.
+ *
+ * The karaoke is the bubble's, word for word: `speechWords` is the one place
+ * the player and the box agree on how a line splits, and `update` redraws only
+ * the words — the same discipline as `speechBubble.update`, because going
+ * through `render()` instead would rebuild the whole stage five times a second.
+ *
+ * @param {object} card from `thoughtsFor`
+ * @param {object} [options]
+ * @param {?number} [options.word] which word is lit, or null for all of them
+ * @param {boolean} [options.animate] false on a render that did not move the
+ *   playhead — otherwise the entry animation replays once a second while
+ *   generating (2.21, and the chart's `is-settled` after it).
+ */
+export function thoughtCard(card, { word = null, animate = true } = {}) {
+  if (!card) return null;
+  const words = speechWords(card.text);
+
+  const line = el('p', { class: 'thought-text' });
+  function paint(at) {
+    const spoken = at === null ? words.length - 1 : Math.max(0, Math.min(at, words.length - 1));
+    while (line.firstChild) line.removeChild(line.firstChild);
+    words.forEach((one, at2) => {
+      if (at2) line.append(document.createTextNode(' '));
+      line.append(el(
+        'span',
+        {
+          class: 'thought-word'
+            + (at === null || at2 < spoken ? ' is-said' : '')
+            + (at !== null && at2 === spoken ? ' is-now' : ''),
+        },
+        one.text,
+      ));
+    });
+  }
+  paint(word);
+
+  const box = el(
+    'div',
+    { class: 'thought-card', style: `--seat:${card.color}` },
+    el('div', { class: 'thought-title' }, card.title),
+    el(
+      'div',
+      { class: 'thought-body' },
+      el(
+        'div',
+        { class: 'thought-frog' },
+        (() => {
+          const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          svg.setAttribute('class', 'thought-frog-svg');
+          svg.setAttribute(
+            'viewBox',
+            `${-CARD_FROG_W / 2} ${-(CARD_FROG_H - CARD_FROG_PAD)} ${CARD_FROG_W} ${CARD_FROG_H}`,
+          );
+          // Their real seat, which is the whole point: this is their own head.
+          // A seat is not a role — 1.4's rule is that a *look* must never say
+          // which team somebody is on, and a look is a pure function of the
+          // seat, decided before the roles exist (2.34).
+          svg.append(frog(0, 0, { color: card.color, seat: card.seat }));
+          return svg;
+        })(),
+        // The trail of a thought bubble, so the card reads as somebody thinking
+        // rather than as somebody talking. The point is explicit that it is
+        // "not a bubble coming from the player".
+        el('span', { class: 'thought-dot is-big' }),
+        el('span', { class: 'thought-dot is-small' }),
+      ),
+      line,
+    ),
+    // The face they would be wearing if anybody were looking (2.49).
+    //
+    // Only a *reflection* has one: it is a field on the schema the engine asks
+    // for, precisely because "ceremonies have no faces" is a standing complaint
+    // and a card of somebody alone with their thoughts is the cheapest place to
+    // answer it. A `because` from the metaprompt carries no emotion, so those
+    // cards have no face and the row is simply absent.
+    faceRow(card),
+  );
+
+  // One node, not two: the veil over the scene and the card on top of it are
+  // the same object as far as the player is concerned, and `update` has to sit
+  // on whatever the karaoke ticker can find with a single selector.
+  const node = el(
+    'div',
+    {
+      class: `thought-layer${animate ? '' : ' is-settled'}`,
+      // Decoration over a log the panel beside it already prints in full; a
+      // screen reader following the day would only hear the same line twice.
+      'aria-hidden': 'true',
+    },
+    box,
+  );
+  node.update = paint;
+  node.wordCount = words.length;
+  return node;
+}

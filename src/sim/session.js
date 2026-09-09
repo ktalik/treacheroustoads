@@ -83,9 +83,16 @@ export function estimateCalls({ season, day, actionsPerPhase = DEFAULT_ACTIONS_P
     if (phase.host !== false && HOST_TASKS[phase.id]) both(1);
 
     // The floor loop — the Toads Meeting is Toads only.
-    const floor = floorCost(phase.id === 'toads-meeting' ? toads : alive);
+    const present = phase.id === 'toads-meeting' ? toads : alive;
+    const floor = floorCost(present);
     calls += floor.max;
     min += floor.min;
+
+    // And its two reflections (2.49): the player who wanted the floor most and
+    // the one who wanted it least, asked how they feel. One call, not two, when
+    // there is only one person in the phase to ask — they are both ends of the
+    // same distribution. A phase that never runs a round asks nobody.
+    if (floor.max > 0) both(Math.min(2, present));
 
     // The ceremonies.
     if (phase.id === 'toad-selection') {

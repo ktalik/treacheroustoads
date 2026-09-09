@@ -963,6 +963,18 @@ for (const [label, payload] of badAnswers) {
     })),
   };
 
+  /**
+   * A canary in every private thought (2.41, 2.42, 2.49).
+   *
+   * The inner-thought cards put two kinds of private text on screen: the
+   * `because` a player writes for themselves in the metaprompt, and the answer
+   * to "how do you feel?" that 2.49 asks for. Both are shown to the viewer and
+   * neither may ever reach a player — so every one of them is marked here, and
+   * the marker is then hunted for in every prompt, every personal log and every
+   * visible entry of two whole days.
+   */
+  const THOUGHT_CANARY = 'qzvinnervoicecanary';
+
   /** Everything that would have gone over the wire, minus the `model` field. */
   const sent = [];
   const models = [];
@@ -971,7 +983,14 @@ for (const [label, payload] of badAnswers) {
     models.push(args.model);
     purposes.add(args.purpose);
     sent.push(JSON.stringify({ messages: args.messages, schema: args.schema, who: args.who }));
-    return fakeModel(args);
+    const result = await fakeModel(args);
+    if (args.schema?.name === 'player_intent') {
+      result.data.because = `${THOUGHT_CANARY} ${result.data.because}`;
+    }
+    if (args.schema?.name === 'player_reflection') {
+      result.data.thoughts = `${THOUGHT_CANARY} ${result.data.thoughts}`;
+    }
+    return result;
   };
 
   resetFakeModel();
@@ -999,7 +1018,7 @@ for (const [label, payload] of badAnswers) {
     models.length > 40 && models.every((id) => id.includes(SENTINEL)));
   check('every kind of call was exercised',
     ['intent', 'turn', 'introduction', 'host', 'competition plan', 'competition result',
-      'cut', 'vote', 'choose toads', 'exit statement', 'toads decision']
+      'cut', 'vote', 'choose toads', 'exit statement', 'toads decision', 'reflection']
       .every((purpose) => purposes.has(purpose)));
 
   check('no model name ever reaches a prompt, a schema or a caller label',
@@ -1074,6 +1093,86 @@ for (const [label, payload] of badAnswers) {
         .every((thing) => !mentions(thing)));
     check('and the audience of a touch is nobody at all',
       ceremony.filter((e) => e.detail?.touched).every((e) => (e.audience ?? []).length === 0));
+  }
+
+  // --- and a private thought never reaches a player either (2.41, 2.49) --
+  //
+  // This is the hard rule of the inner-thought cards, and it is the same shape
+  // as the two above it: the *viewer* is shown what a player was thinking and
+  // no *player* may ever learn it. Both sources are checked at once, because
+  // both end up in the same card:
+  //
+  //   - `because`, which every metaprompt has produced since 2.5 and which is
+  //     recorded in `the-floor`;
+  //   - the answer to "how do you feel?" (2.49), which is a *new* kind of
+  //     content — generated rather than derived — and lives in `the-thoughts`.
+  //
+  // Every one of them was marked with `THOUGHT_CANARY` as it came back from the
+  // model, so this is a search for that marker rather than an argument about
+  // which room things were written to.
+  {
+    const entries = [...leakLog1.entries, ...leakLog2.entries];
+    const carries = (thing) => String(thing).includes(THOUGHT_CANARY);
+    const thoughts = entries.filter((entry) => entry.roomId === 'the-thoughts');
+    const rounds = entries.filter((entry) => entry.roomId === 'the-floor' && entry.detail?.floor?.length);
+    const endings = entries.filter((entry) => entry.detail?.floorEnd);
+
+    // Anti-vacuous: this whole block would pass on a run that never produced a
+    // private thought at all.
+    check('both kinds of private thought were actually produced',
+      thoughts.length >= 8
+      && thoughts.every((entry) => carries(entry.text))
+      && rounds.length >= 8
+      && rounds.every((entry) => entry.detail.floor.every((row) => carries(row.because))));
+    check('a reflection was asked at both ends of the phase, for both days',
+      new Set(thoughts.map((entry) => entry.detail?.thought?.band)).size === 2
+      && thoughts.every((entry) => Number.isFinite(entry.detail?.thought?.total))
+      && leakLog1.entries.some((e) => e.roomId === 'the-thoughts')
+      && leakLog2.entries.some((e) => e.roomId === 'the-thoughts'));
+
+    check('a reflection is written in a room with no audience at all',
+      thoughts.every((entry) => isInvisible(entry.roomId) && (entry.audience ?? []).length === 0));
+    check('no private thought ever reaches a prompt',
+      sent.length > 40 && sent.every((payload) => !carries(payload)));
+    check('no private thought reaches any player’s own log',
+      leakSeason.players.every((player) =>
+        [...personalLog(leakLog1, player.id), ...personalLog(leakLog2, player.id)]
+          .every((entry) => !carries(JSON.stringify(entry)))));
+    check('no private thought appears in any entry a room can see',
+      entries.filter((entry) => !isInvisible(entry.roomId))
+        .every((entry) => !carries(JSON.stringify(entry))));
+    check('nor in any scene the episode kept',
+      [...(leakDay1.scenes ?? []), ...(leakDay2.scenes ?? [])]
+        .every((scene) => !carries(JSON.stringify(scene))));
+    check('nor in anybody’s private notes',
+      Object.values({ ...leakLog1.notes, ...leakLog2.notes }).every((note) => !carries(note)));
+
+    // The one visible line the cards hang on (2.41). It is the price of never
+    // looking forward, so it had better name nobody.
+    const names = Object.fromEntries(leakSeason.players.map((p) => [p.id, p.name]));
+    check('the line that closes a floor loop is visible, and names nobody',
+      endings.length >= 8
+      && endings.every((entry) => !isInvisible(entry.roomId) && entry.kind === 'system')
+      && endings.every((entry) => !entry.actorId && !entry.toId)
+      && endings.every((entry) => leakSeason.players
+        .every((p) => !entry.text.includes(p.id) && !(names[p.id] && entry.text.includes(names[p.id])))));
+    // Whether the loop ran out of budget or ran out of things to say is what
+    // decides whether 2.41's half-the-room cards play, so every closing line
+    // has to say which it was. A scripted day never actually goes quiet — the
+    // stand-in urgencies are a cycle with one zero in eight, so a whole round
+    // of them cannot come back empty — and the quiet branch is exercised
+    // against a hand-built log in `tests/index.html` instead.
+    check('every closing line says how the loop ended',
+      endings.every((entry) => typeof entry.detail.quiet === 'boolean')
+      && endings.some((entry) => entry.detail.quiet === false));
+    check('every closing line comes after the reflections of its own phase',
+      endings.every((entry) => {
+        const log = leakLog1.entries.includes(entry) ? leakLog1 : leakLog2;
+        const mine = log.entries.filter((one) => one.roomId === 'the-thoughts'
+          && one.phaseId === entry.phaseId);
+        return mine.length > 0
+          && mine.every((one) => log.entries.indexOf(one) < log.entries.indexOf(entry));
+      }));
   }
 }
 

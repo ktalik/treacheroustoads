@@ -3,6 +3,11 @@
 # Usage: sh run-tests.sh [page ...]   (default: all of them)
 CHROME="/c/Program Files (x86)/Google/Chrome/Application/chrome.exe"
 PAGES="${*:-index sim ui game estimate storage}"
+# 8777 is the port the run configuration serves on. It is overridable only so a
+# second checkout (a worktree) can be tested while the main one is being served
+# — `py -m http.server` binds one directory, and running the suite against the
+# wrong checkout is a silent way to test somebody else's code.
+PORT="${TT_PORT:-8777}"
 STATUS=0
 
 # Sweep before we start, not just after we finish. The `rm -rf` below only runs
@@ -26,7 +31,7 @@ for page in $PAGES; do
   TMP_PROFILES="$TMP_PROFILES $profile"
   out=$("$CHROME" --headless=new --disable-gpu --user-data-dir="$profile" \
     --enable-logging=stderr --log-level=0 --virtual-time-budget=40000 \
-    --dump-dom "http://127.0.0.1:8777/tests/$page.html?v=$$$page" 2>"$err")
+    --dump-dom "http://127.0.0.1:$PORT/tests/$page.html?v=$$$page" 2>"$err")
   # Each of these is about 150MB, and a fresh one per page per run once filled
   # the disk — writes started failing with ENOSPC mid-session. A cold profile
   # is deliberate (Chrome caches the page otherwise), so it has to be deleted

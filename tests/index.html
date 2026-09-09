@@ -15,6 +15,8 @@ import { validateSeasonConfig, createSeason, getSeasons, deleteSeason, MIN_PLAYE
 import { phasesForDay } from '../src/schedule.js';
 import { loadModels, shortModelName, MAX_SHORT_MODEL } from '../src/openrouter.js';
 import { chartFor, chartPanel, barPct, MIN_BAR_PCT } from '../src/world/chart.js';
+import { thoughtsFor, thoughtCard, pickHalf, innerTitle, askedTitle,
+  CARD_FROG_W, CARD_FROG_H } from '../src/world/thoughts.js';
 import { colorForSeat, PLAYER_COLORS, HOST_COLOR } from '../src/world/palette.js';
 import { getLocation, boatRooms, placeOccupants, BOAT_CAPACITY, LOCATIONS, OBJECT_KINDS,
   objectsOf, wallsOf, findObject, describeObjects } from '../src/world/locations.js';
@@ -38,7 +40,7 @@ import { readErrorBody, OpenRouterError, InvalidJsonError, isRetryable, withRetr
   MAX_ESCALATION, HOPELESS_AFTER } from '../src/llm.js';
 import { chooseFloor, normalizeIntent, MAX_URGENCY } from '../src/sim/intent.js';
 // The schedule and the host tasks have to agree about who attends what (2.28).
-import { HOST_TASKS, toBeat } from '../src/sim/engine.js';
+import { HOST_TASKS, toBeat, floorRounds, urgencyTotals, reflectionBands } from '../src/sim/engine.js';
 import { applyDefaults, resolveModel, DEFAULT_CREW_MODEL, DEFAULT_CAST_MODELS } from '../src/defaults.js';
 
 // These run against the real store, so park whatever the browser already holds
@@ -1499,6 +1501,291 @@ check('nothing to shorten reads as nothing',
   check('a chart that is not a fresh beat is settled, not replayed',
     chartPanel(floor, { animate: false }).classList.contains('is-settled')
     && !chartPanel(floor, { animate: true }).classList.contains('is-settled'));
+}
+
+// --- thinking out loud (2.41, 2.42, 2.49) -------------------------------
+{
+  const NAMES = { a: 'Hazel', b: 'Reed', c: 'Pip', d: 'Moss', e: 'Fen', f: 'Sedge' };
+  const SEATS = { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 };
+  const ctx = {
+    nameOf: (id) => NAMES[id] ?? id,
+    modelOf: (id) => 'MODEL-' + id.toUpperCase(),
+    colorOf: (id) => colorForSeat(SEATS[id] ?? 1),
+    seatOf: (id) => SEATS[id] ?? null,
+  };
+
+  const claim = (playerId, urgency, won, roomId = 'hall') => ({
+    playerId, roomId, urgency, intent: urgency > 0 ? 'speak' : 'none',
+    act: urgency > 0, because: `${NAMES[playerId]} is thinking about ${urgency}.`,
+    won, canTalk: won, interjecting: false,
+  });
+  const round = (id, rows, phaseId = 'breakfast') => ({
+    id, step: 1, phaseId, roomId: 'the-floor', kind: 'plan', actorId: null,
+    text: 'Round', detail: { floor: rows }, audience: [],
+  });
+  const line = (id, actorId, phaseId = 'breakfast', roomId = 'hall') => ({
+    id, phaseId, roomId, kind: 'say', actorId, text: 'Morning.', audience: ['a', 'b', 'c'],
+  });
+  const ending = (id, quiet, phaseId = 'breakfast', roomId = 'hall') => ({
+    id, phaseId, roomId, kind: 'system', actorId: null, detail: { floorEnd: true, quiet },
+    text: quiet ? 'Nobody has anything they want to say, and the moment passes.'
+      : 'The talk here runs itself out, and the hour moves on.',
+    audience: ['a', 'b', 'c'],
+  });
+  const reflection = (id, playerId, band, phaseId = 'breakfast') => ({
+    id, phaseId, roomId: 'the-thoughts', kind: 'plan', actorId: playerId,
+    actorName: NAMES[playerId], emotion: 'thoughtful',
+    text: `${NAMES[playerId]} would rather not say this out loud.`,
+    detail: { thought: { playerId, band, total: 120 } }, audience: [],
+  });
+
+  // 2.42 — the opening of a phase.
+  {
+    const entries = [
+      round('e1', [claim('a', 84, true), claim('b', 40, false), claim('c', 0, false)]),
+      line('e2', 'a'),
+      line('e3', 'b'),
+      line('e4', 'a'),
+    ];
+    const cards = thoughtsFor(entries, 'e2', ctx);
+    check('the winner of a phase’s first round gets one card, after their line',
+      cards.length === 1 && cards[0].playerId === 'a'
+      && cards[0].text === 'Hazel is thinking about 84.');
+    check('the card names the player and the model, in the point’s own words',
+      cards[0].title === 'Showing the internal thoughts of Hazel (MODEL-A).');
+    check('the card carries the seat and the seat’s colour, and nothing else about them',
+      cards[0].seat === 1 && cards[0].color === colorForSeat(1)
+      && !('role' in cards[0]));
+    check('nobody else’s line carries it', !thoughtsFor(entries, 'e3', ctx).length);
+    check('and not the winner’s *second* line either — it is the opening or nothing',
+      !thoughtsFor(entries, 'e4', ctx).length);
+    check('a later round of the same phase opens nothing', (() => {
+      const later = [...entries, round('e5', [claim('b', 90, true)]), line('e6', 'b')];
+      return !thoughtsFor(later, 'e6', ctx).length;
+    })());
+    check('but the first round of the *next* phase does', (() => {
+      const next = [...entries,
+        round('n1', [claim('c', 70, true)], 'afternoon'),
+        line('n2', 'c', 'afternoon')];
+      return thoughtsFor(next, 'n2', ctx).length === 1;
+    })());
+    check('a round with no winner is not the opening round', (() => {
+      const slow = [
+        round('s1', [claim('a', 0, false), claim('b', 0, false)]),
+        round('s2', [claim('b', 55, true)]),
+        line('s3', 'b'),
+      ];
+      return thoughtsFor(slow, 's3', ctx).length === 1
+        && thoughtsFor(slow, 's3', ctx)[0].playerId === 'b';
+    })());
+  }
+
+  // 2.41 — the round where nobody wanted the floor. A scripted day never
+  // actually goes quiet (see `tests/sim.html`), so the branch is exercised here.
+  {
+    const room = ['a', 'b', 'c', 'd', 'e', 'f'];
+    const entries = [
+      round('q1', room.map((id) => claim(id, 0, false))),
+      ending('q2', true),
+    ];
+    const cards = thoughtsFor(entries, 'q2', ctx);
+    check('a quiet round shows half the room, one card each',
+      cards.length === 3 && new Set(cards.map((card) => card.playerId)).size === 3);
+    check('each of them is that player’s own note to themselves',
+      cards.every((card) => card.text === `${card.name} is thinking about 0.`));
+    check('the half is the same half every time it is played',
+      JSON.stringify(thoughtsFor(entries, 'q2', ctx).map((c) => c.playerId))
+      === JSON.stringify(cards.map((c) => c.playerId)));
+    check('a different round picks a different half', (() => {
+      const seen = new Set();
+      for (const id of ['r1', 'r2', 'r3', 'r4', 'r5']) {
+        const other = [round(id, room.map((one) => claim(one, 0, false))), ending(`${id}x`, true)];
+        seen.add(thoughtsFor(other, `${id}x`, ctx).map((card) => card.playerId).join());
+      }
+      return seen.size > 1;
+    })());
+    check('half of one is one card, never none', (() => {
+      const alone = [round('a1', [claim('a', 0, false)]), ending('a2', true)];
+      return thoughtsFor(alone, 'a2', ctx).length === 1;
+    })());
+    check('half of five rounds up to three', pickHalf(['a', 'b', 'c', 'd', 'e'], 'seed').length === 3);
+    check('the picked half keeps the order the room was asked in',
+      pickHalf(room, 'seed').join() === room.filter((id) => pickHalf(room, 'seed').includes(id)).join());
+    check('only the room the closing line is in is asked', (() => {
+      const boats = [
+        round('b1', [claim('a', 0, false, 'boat-1'), claim('b', 0, false, 'boat-1'),
+          claim('c', 0, false, 'boat-2'), claim('d', 0, false, 'boat-2')]),
+        ending('b2', true, 'breakfast', 'boat-1'),
+      ];
+      return thoughtsFor(boats, 'b2', ctx).every((card) => ['a', 'b'].includes(card.playerId));
+    })());
+    check('a loop that ran out of budget shows nobody’s note',
+      !thoughtsFor([round('f1', [claim('a', 80, true)]), ending('f2', false)], 'f2', ctx).length);
+  }
+
+  // 2.49 — the two who were asked.
+  {
+    const entries = [
+      round('t1', [claim('a', 80, true), claim('b', 10, false)]),
+      line('t2', 'a'),
+      reflection('t3', 'a', 'highest'),
+      reflection('t4', 'b', 'lowest'),
+      ending('t5', false),
+    ];
+    const cards = thoughtsFor(entries, 't5', ctx);
+    check('both reflections play on the line that closes the loop',
+      cards.length === 2 && cards[0].playerId === 'a' && cards[1].playerId === 'b');
+    check('their titles say which end of the phase they came from',
+      cards[0].title === 'Asked the player with the highest intent what they are thinking.'
+      && cards[1].title === 'Asked the player with the lowest intent what they are thinking.');
+    check('a reflection brings its face with it', cards[0].emotion === 'thoughtful');
+    check('a reflection from another phase is not shown here', (() => {
+      const mixed = [reflection('x1', 'c', 'highest', 'afternoon'), ...entries];
+      return thoughtsFor(mixed, 't5', ctx).length === 2;
+    })());
+    check('nothing plays on a line that is not the end of the loop',
+      !thoughtsFor(entries, 't2', ctx).some((card) => card.title.startsWith('Asked')));
+    check('a quiet ending plays the room’s notes first and the asked pair after', (() => {
+      const both = [
+        round('z1', [claim('a', 0, false), claim('b', 0, false)]),
+        reflection('z2', 'a', 'highest'),
+        ending('z3', true),
+      ];
+      const played = thoughtsFor(both, 'z3', ctx);
+      return played.length === 2 && played[1].title.startsWith('Asked');
+    })());
+  }
+
+  // Nothing hangs off a line no camera ever sees.
+  check('an invisible line never carries a card', (() => {
+    const hidden = [
+      round('h1', [claim('a', 80, true)]),
+      { id: 'h2', phaseId: 'breakfast', roomId: 'mollys-mind', kind: 'plan', actorId: 'a',
+        text: 'A note.', audience: [] },
+    ];
+    return !thoughtsFor(hidden, 'h2', ctx).length;
+  })());
+  check('an empty log and an unknown id both answer with no cards',
+    !thoughtsFor([], 'nope', ctx).length && !thoughtsFor(null, null, ctx).length);
+  check('a card is never made out of an empty thought', (() => {
+    const blank = [
+      round('w1', [{ ...claim('a', 80, true), because: '   ' }]),
+      line('w2', 'a'),
+    ];
+    return !thoughtsFor(blank, 'w2', ctx).length;
+  })());
+
+  // The card itself.
+  {
+    const [card] = thoughtsFor([
+      round('c1', [claim('a', 84, true)]),
+      line('c2', 'a'),
+    ], 'c2', ctx);
+    const node = thoughtCard(card, { word: 1 });
+    check('the card is one layer holding one box', node.classList.contains('thought-layer')
+      && node.querySelectorAll('.thought-card').length === 1);
+    check('the title is on it, verbatim',
+      node.querySelector('.thought-title').textContent === card.title);
+    check('the player’s own frog is drawn inside it, at their seat',
+      node.querySelectorAll('.thought-frog-svg .iso-frog').length === 1);
+    check('the frog is the same drawing the stage makes of that seat',
+      node.querySelector('.iso-frog').innerHTML
+      === frog(0, 0, { color: card.color, seat: card.seat }).innerHTML);
+    check('the box takes the speaker’s colour and nothing else does',
+      node.querySelector('.thought-card').style.getPropertyValue('--seat') === card.color);
+    check('the words are split exactly the way a speech bubble splits them',
+      node.querySelectorAll('.thought-word').length === speechWords(card.text).length);
+    check('the karaoke lights one word and remembers the ones before it',
+      node.querySelectorAll('.thought-word.is-now').length === 1
+      && node.querySelectorAll('.thought-word.is-said').length === 1
+      && node.querySelectorAll('.thought-word')[1].classList.contains('is-now'));
+    check('update() moves the highlight without rebuilding anything else', (() => {
+      const title = node.querySelector('.thought-title');
+      const drawing = node.querySelector('.iso-frog');
+      node.update(3);
+      return node.querySelectorAll('.thought-word')[3].classList.contains('is-now')
+        && node.querySelector('.thought-title') === title
+        && node.querySelector('.iso-frog') === drawing;
+    })());
+    check('a paused card lights the whole thought, with nothing singled out', (() => {
+      const still = thoughtCard(card, { word: null });
+      return still.querySelectorAll('.thought-word.is-said').length
+        === still.querySelectorAll('.thought-word').length
+        && !still.querySelectorAll('.thought-word.is-now').length;
+    })());
+    // The same contract as the chart (2.33) and the emotion pop (2.21).
+    check('a card that is not a fresh beat is settled, not replayed',
+      thoughtCard(card, { animate: false }).classList.contains('is-settled')
+      && !thoughtCard(card, { animate: true }).classList.contains('is-settled'));
+    check('no card, no node', thoughtCard(null) === null);
+    // Only a reflection carries a face (2.49): a `because` from the metaprompt
+    // has no emotion field to carry one.
+    check('a card with no emotion draws no badge', !node.querySelector('.thought-face'));
+    check('a card with one draws the stage’s own face, named', (() => {
+      const faced = thoughtCard({ ...card, emotion: 'suspicious' }, { word: 0 });
+      const face = faced.querySelector('.thought-face .iso-emotion');
+      return face?.dataset.emotion === 'suspicious'
+        && face.querySelector('.iso-emotion-name').textContent === 'Suspicious';
+    })());
+    check('the frog’s frame is taken from the same budgets the stage uses',
+      CARD_FROG_W > 2 * FROG_REACH * frogScale({ build: MAX_BUILD })
+      && CARD_FROG_H > FROG_RISE * frogScale({ build: MAX_BUILD }));
+  }
+}
+
+// --- who is asked how they feel (2.49) ----------------------------------
+{
+  const rows = (pairs, roomId = 'hall') => pairs.map(([playerId, urgency]) => ({
+    playerId, roomId, urgency, intent: 'speak', act: true, because: '', won: false,
+    canTalk: false, interjecting: false,
+  }));
+  const round = (id, pairs) => ({
+    id, phaseId: 'breakfast', roomId: 'the-floor', kind: 'plan',
+    text: 'Round', detail: { floor: rows(pairs) }, audience: [],
+  });
+  const log = {
+    entries: [
+      round('r1', [['a', 80], ['b', 10], ['c', 0]]),
+      { id: 'r2', phaseId: 'breakfast', roomId: 'hall', kind: 'say', text: 'Hi', audience: [] },
+      round('r3', [['a', 40], ['b', 5], ['c', 0]]),
+      round('r4', [['a', 10], ['b', 90], ['c', 0]]),
+      { id: 'r5', phaseId: 'afternoon', roomId: 'the-floor', kind: 'plan', text: 'Round',
+        detail: { floor: rows([['c', 99]]) }, audience: [] },
+    ],
+  };
+
+  const rounds = floorRounds(log, 'breakfast');
+  check('a phase’s rounds are the ones recorded in the floor’s own room',
+    rounds.length === 3 && rounds.every((entry) => entry.roomId === 'the-floor'));
+  const totals = urgencyTotals(rounds);
+  check('urgency totals add up across every round of the phase',
+    totals.get('a') === 130 && totals.get('b') === 105 && totals.get('c') === 0);
+
+  const bands = reflectionBands(totals, 'breakfast:1');
+  check('the loudest and the quietest of the phase are the two asked',
+    bands.length === 2 && bands[0].band === 'highest' && bands[0].playerId === 'a'
+    && bands[1].band === 'lowest' && bands[1].playerId === 'c');
+  check('a band carries the total it was chosen on', bands[0].total === 130);
+  check('the same phase asks the same two, every replay',
+    JSON.stringify(reflectionBands(totals, 'breakfast:1')) === JSON.stringify(bands));
+  check('a tie is broken at pseudorandom, and stays broken the same way', (() => {
+    const tied = new Map([['a', 50], ['b', 50], ['c', 50]]);
+    const once = reflectionBands(tied, 'breakfast:1');
+    return JSON.stringify(once) === JSON.stringify(reflectionBands(tied, 'breakfast:1'))
+      && once.length === 2 && once[0].playerId !== once[1].playerId;
+  })());
+  check('a different day breaks the same tie differently somewhere', (() => {
+    const tied = new Map([['a', 50], ['b', 50], ['c', 50], ['d', 50], ['e', 50]]);
+    const seen = new Set([1, 2, 3, 4, 5].map((day) =>
+      reflectionBands(tied, `breakfast:${day}`).map((band) => band.playerId).join()));
+    return seen.size > 1;
+  })());
+  check('one player alone is asked once, not twice about themselves', (() => {
+    const solo = reflectionBands(new Map([['a', 7]]), 'x');
+    return solo.length === 1 && solo[0].band === 'highest';
+  })());
+  check('a phase with no rounds asks nobody',
+    !reflectionBands(urgencyTotals(floorRounds(log, 'evening')), 'evening:1').length);
 }
 
 // --- a failure, whole (2.7) ---------------------------------------------
