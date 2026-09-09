@@ -4,8 +4,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project state
 
-**Milestone 1 is complete (23 points), and milestone 2 is done up to point 39, plus 41, 42,
-49 and 50** — with more points past that already written down and unbuilt. `PROJECT.md` is
+**Milestone 1 is complete (23 points), and milestone 2 is done up to point 42, plus 49 and
+50** — with more points past that already written down and unbuilt. `PROJECT.md` is
 the source of truth, **its numbering has shifted before** (points have been inserted
 mid-list), **it keeps growing** (points have been added mid-iteration four times now) and it
 has since been **restructured into sections** — the bug list and the small UI tweaks are now
@@ -17,7 +17,9 @@ the Toads take someone each night, competitions put real equipment on the field 
 comes back at 11:30 with the result and the prize, and a season ends when one side wins.
 The three ceremonies that change who is playing are on camera now — the choosing's circuit
 (2.36, with a face on every frog as she passes it on the first lap since 2.50), the Toads'
-robed arrival (2.37) and the sealing of the envelope (2.39).
+robed arrival (2.37) and the sealing of the envelope (2.39) — and the day closes on an
+ending screen: an endless spiral stair turning under a stationary robed Molly, with the
+sealed envelope in her hand and a card inviting the next episode (2.40).
 
 A new day carries `status: 'pending'` and no scenes until it is generated. A day that
 stopped part-way carries a `checkpoint` and can be carried on rather than re-run.
@@ -138,7 +140,7 @@ The game (a Mafia/Traitors variant) is what the code simulates, so the domain vo
 
 ### The day as the core structure
 
-A **season** contains **days**; one **episode** covers one full day. The day schedule in `PROJECT.md` is a fixed sequence of phases (Breakfast → Molly greeting → Morning chats → Competition → **The result** → Afternoon → Round Table → Evening → Toads Meeting), and it is the backbone of both the simulation and the playback timeline. It lives in `src/schedule.js` as data — `phasesForDay(n)` is the single source of truth, used by both the player and (eventually) generation. Add phase behaviour there, not inline in a view.
+A **season** contains **days**; one **episode** covers one full day. The day schedule in `PROJECT.md` is a fixed sequence of phases (Breakfast → Molly greeting → Morning chats → Competition → **The result** → Afternoon → Round Table → Evening → Toads Meeting → **The Envelope**), and it is the backbone of both the simulation and the playback timeline. It lives in `src/schedule.js` as data — `phasesForDay(n)` is the single source of truth, used by both the player and (eventually) generation. Add phase behaviour there, not inline in a view.
 
 **Day 1 selects standard phases by id, never by index** (2.31). It used to slice
 `STANDARD_PHASES` — `slice(2, 5)` and `[6]` — which is a trap that springs in total
@@ -151,8 +153,11 @@ anywhere. `standard(...ids)` throws on an id the list does not have, and
 **Molly does not attend every phase.** `host: false` on a phase keeps her off the stage and
 out of the room's audience. She attends exactly the phases she has a `HOST_TASKS` entry
 for — breakfast, the greeting, the competition, **the result** and the Round Table; the
-arrival by boats, the morning chats, the **afternoon**, the evening and the Toads Meeting
-happen without her.
+arrival by boats, the morning chats, the **afternoon**, the evening, the Toads Meeting and
+the **ending screen** happen without her. The ending is the odd one: she is the only figure
+on it, but she is drawn by the animation as a `robe()` node rather than seated as an
+occupant, the way `paintSealing` already brings its own robed Molly into a room she does not
+attend.
 Miss the flag and she is silently placed in `rooms[0]`: listed as a passenger in every
 prompt and standing on the stage. That put her in boat one (2.6), and then in the afternoon
 for a whole phase (2.28) — where, having no host task and not being in `livingPlayers`, she
@@ -168,6 +173,17 @@ point of it, and "nobody wants the floor" already ends a quiet phase.
 Two phases carry the game's state transitions:
 - **Round Table (4:00pm)** — open nomination (players self-select speaking order, silence is allowed, Molly may cut off off-topic discussion or call time at 5:00pm), then a secret written vote revealed in order. Plurality leaves; role revealed at the exit door.
 - **Toads Meeting (7:00pm)** — Toads-only; their sealed decision is revealed at the *next* morning's breakfast, not immediately.
+
+**The Envelope (8:00pm)** is the ending screen (2.40), and it is a phase for three reasons
+rather than a line tacked onto the Toads Meeting: phase behaviour belongs in `schedule.js`,
+the meeting **returns early** when one side has already won (which is exactly the day an
+ending matters most), and `uncutCut` groups shots by room, so a phase in a room of its own is
+its own shot. It is the cheapest phase in the day: `roomsForPhase` seats nobody on the stair,
+so the floor loop finds an empty room and stops before asking anything, there is no host turn
+and no ceremony, and even the phase **header** is skipped — a header names the room as a
+*structure* and the stair has no walls, no objects and no floor to name. One entry means one
+shot, which is what the animation hangs on. `estimateCalls` mirrors that with
+`present = 0`; without an editor the whole phase costs nothing at all.
 
 Day 1 is special: arrival by boats of five (chat opportunity), no breakfast, Molly's introduction, and Toads selected that evening.
 
@@ -201,6 +217,7 @@ Views are **functions returning a DOM node**, not components. `src/app.js` mount
 | `src/world/choosing.js` | Day 1's choosing on camera: the shut-eye window, Molly's circuit, the face as she passes, the touch |
 | `src/world/robes.js` | The Toads' robed arrival: the file-in, the hold, the unhooding |
 | `src/world/sealing.js` | The envelope written, sealed, left, and collected |
+| `src/world/staircase.js` | The ending screen: the endless stair, and the card over it |
 | `src/world/locations.js` | Rooms as structures: walls, objects, and where occupants stand |
 | `src/world/items.js` | The twelve portable item kinds, and where equipment is laid out |
 | `src/world/iso.js` | Isometric projection and the wireframe primitives |
@@ -688,7 +705,7 @@ without adding a face is a test failure, not a blank bubble. Three things to kee
 
 **Everything that animates does so once per beat, and it all keys off `freshBeat`.** The
 emotion pop (2.21), the floor/ballot chart via `chartedKey` (2.33), every ceremony
-animation via `poppedBeatKey` (2.36-2.39), and the inner-thought card via `thoughtedKey`
+animation via `poppedBeatKey` (2.36-2.40), and the inner-thought card via `thoughtedKey`
 (2.41). Anything added next wants the same treatment: an animation that starts on a
 *render* replays every second while generation runs, which reads as a loop.
 
@@ -710,15 +727,16 @@ than counted in frames, so a stuttering animation still ends when the beat does.
 ### One ticker, several animations (2.37)
 
 `src/world/ceremony.js` is the list of stage animations and nothing else. There were three
-by the time 2.37 and 2.39 landed and a fourth is specified, so `day.js` holds **one** ticker
-(`startAnim` / `tickAnim` / `stopAnim`, `animCeremony`, `animScene`, `state.animT`) and the
-registry says which animation owns a beat. Three hand-wired copies of iteration 22's six
-moving parts was the whole cost of the iteration.
+by the time 2.37 and 2.39 landed and the ending screen (2.40) made four, so `day.js` holds
+**one** ticker (`startAnim` / `tickAnim` / `stopAnim`, `animCeremony`, `animScene`,
+`state.animT`) and the registry says which animation owns a beat. Three hand-wired copies of
+iteration 22's six moving parts was the whole cost of the iteration.
 
 Every entry has the same members and all of them are pure except `paint`: `for(entries,
 entryId)`, `animates(data)`, `sceneOptions(data)`, `scene(built, data)`, `end(scene)`,
-`maxEnd`, `durationMs`, `frame(t, scene)`, `paint(svg, frame, opts)`. The arithmetic stays in
-the module that owns each animation; this file is an adapter and a list.
+`maxEnd`, `durationMs`, `frame(t, scene)`, `paint(svg, frame, opts)`, and the one optional
+member, `overlay(data, opts)`. The arithmetic stays in the module that owns each animation;
+this file is an adapter and a list.
 
 - **`animates` is separate from `for`** because `choosingFor` answers across its whole
   eyes-shut window but only *walks* on one line of it. Without it the registry cannot say
@@ -734,7 +752,68 @@ the module that owns each animation; this file is an adapter and a list.
   list wins — deterministically, and asserted.
 - **`paint` moves nodes; it never re-renders.** A render per frame restarts the karaoke, the
   emotion pop and the chart. `slotByDepth()` in `stage.js` is how an animation's *own* nodes
-  (a robe, a robed Molly, an envelope) get into the painter's stack.
+  (a robe, a robed Molly, an envelope, a whole staircase) get into the painter's stack.
+- **`overlay` is the one optional member** (2.40), and only the ending has one: an HTML layer
+  over `.stage-frame` for an animation whose point is *words*. It is HTML for the reason
+  written at the top of `chart.js` — anything inside the isometric `<svg>` is scaled by the
+  viewBox, so prose is tiny in a wide frame and enormous in a narrow one. `day.js` calls it
+  with `?.`, which is the coupling the registry exists for: the alternative was testing
+  `ceremony.id === 'ending'`.
+
+### The endless stair (2.40)
+
+`src/world/staircase.js` is the ending screen, and it is the first entry on the registry that
+does **not** paint over a room. Every animation before it moves nodes around a location with
+a floor, walls, furniture and occupants; the stair has none of those and cannot, because it is
+endless. So `locations.js` gives `the-spiral-stair` `ground: 'void'` (which `floor()` draws as
+nothing at all), no walls, no objects and **`anchors: null`** — a location nobody stands in,
+where `placeOccupants` returns an empty cast however many players are handed to it. The 9×9
+grid is not a floor, it is the **frame**: `renderScene` fits the viewBox to it.
+
+**The illusion is arithmetic, and it is the whole module.** A spiral of `STAIR_STEPS` treads
+to the revolution is periodic — turn the flight by one tread's angle and drop it by one
+tread's rise and it is identical to itself. So the animation's period is one **step**, not one
+revolution: `stairFrame(t)` and `stairFrame(t + 1/STAIR_STEPS)` are byte-identical, and
+`tests/index.html` asserts exactly that. Molly is stationary because the stairs move under
+her — she is drawn at one fixed point and never translated at all, which is what the point
+asks for and is also the easy half.
+
+Four numbers in it are floors rather than taste, and three came out of screenshots:
+
+- **`STAIR_RISE` matches the climb of one revolution to the height of the flight's own
+  ellipse.** A revolution climbs `STAIR_STEPS * STAIR_RISE * UNIT_Z`; a circle of radius
+  `STAIR_R1` projects to an ellipse `2 * STAIR_R1 * TILE_HALF_H * √2` tall. At 0.5 the climb
+  was the larger, every turn closed into a disc with clear air above it, and the drawing was
+  three flying saucers on a pole. Matched (0.38), the turn arrives back at the front exactly
+  where the turn below it left off and the flight is one continuous helix. The test checks the
+  match, not the number.
+- **The geometry uses `stepPhase(t)`, never `t`.** The drawn index range is fixed and the
+  treads slide within one step; using `t` directly is the same picture for one step and then a
+  flight descending out of the bottom of the frame for ever.
+- **`STAIR_REACH` and `STAIR_FADE` hide the seam.** Each period both ends of the range slide
+  down one tread and snap back, so somewhere a tread appears and a tread vanishes every step.
+  `REACH * STAIR_RISE * UNIT_Z` has to clear the frame plus a tread's own overhang, and
+  because the log column is draggable "off screen" is not a fixed distance — hence the fade:
+  the last `STAIR_FADE` treads ramp to nothing, keyed on the tread's *position in the flight*
+  and never on its index, or it would flicker.
+- **`STAIR_SKIRT` is what makes it a staircase.** One tread's worth of skirt under each tread
+  hides nothing and the far side of every turn shows through the near side; 2.2 treads is a
+  continuous opaque helical band, which is what a spiral stair's outer stringer does. It has
+  to stay the *darkest* thing in the drawing — darkening the tread tops to hide the far side
+  as well was tried and reverted, because it swallowed the skirts and the flight went flat.
+
+`stairDepth` is the stair's own painter's key, **not `iso.depth`**: that weights elevation at
+0.01, which is a tie-break for two things on one tile, and a helix stacks 55 treads over one
+footprint. Along the camera ray `x + y` and `z` move together at `UNIT_Z / TILE_HALF_H`, so
+that is the weight. Molly sorts in the same stack as the treads rather than on top of it,
+which is what puts the rail she is behind in front of her hand.
+
+Her robe is `robe()` from 2.37, hood up, and the envelope is `envelope()` from 2.39 — both
+gained one optional argument for this and nothing else: `robe().place(x, y, z)`, because a
+figure on the stair is not standing on the floor, and `envelope().pose({scale})`, because at
+full size in her hands it is 36 units across against 48 units of shoulder and read as a
+shield. The location is `host: false`, so she is a node this module owns and removes, exactly
+like the sealing's Molly.
 
 ### A robe is a function of nothing (2.37)
 
@@ -1012,16 +1091,22 @@ can reach; see "Who acts next, and the vote, are drawn as charts" above. Anythin
 nothing starts feeding `entry.detail` into a prompt.
 
 **Cost.** Metaprompting everybody every round is expensive: 6 players at 10 actions/phase
-measured **390 calls for one day** (384 before 2.50's round of feelings at the choosing; 355
+measured **391 calls for one day** (390 before 2.40's ending screen; 384 before 2.50's round
+of feelings at the choosing; 355
 before 2.38's first-night reactions and 2.49's two reflections a phase; 313 before the result
 phase was added in 2.31; ~96 under the old step loop), and `estimateCalls` brackets it at
-246..640. The jump is larger than the calls those
-two points add on their own, and the reason is worth knowing: `fakeModel`'s urgency cycle is
+247..641. **A new phase does not have to cost a floor loop**, and 2.40's does not: the ending
+screen seats nobody, so its whole cost is the one editor cut — a season with no editor (the
+default) pays nothing for it, and measures 381 against an estimate of 237..631. The jump when
+a phase *does* run a loop is larger than the calls its own points add, and the reason is
+worth knowing: `fakeModel`'s urgency cycle is
 consumed by every intent call, so inserting calls anywhere **shifts the cycle** and changes
-how many rounds each phase takes. A measured count is only ever true for one tree. `estimateCalls` returns a **range** - `min` assumes every round fills the
+how many rounds each phase takes. A measured count is only ever true for one tree.
+`estimateCalls` returns a **range** - `min` assumes every round fills the
 budget, `calls` assumes one action per round - and the generate dialog shows both before
-anything is spent. **A new phase costs a whole floor loop**, which is where nearly all of
-that 42 went; 2.49's cost is exactly two calls per phase that runs one, +18 at both ends of
+anything is spent. A phase that runs a loop costs a whole one, which is where nearly all of
+the 42 the result phase added went; 2.49's cost is exactly two calls per phase that runs one,
++18 at both ends of
 the bracket. 2.38 and 2.50 are the only per-*day* costs, and both fall on day 1 alone: one
 first-night reaction per Toad, and one "how do you feel?" per living player at the choosing.
 
@@ -1390,25 +1475,40 @@ The generate dialog shows the estimated call count before the user agrees.
 
 ### Still to build
 
-Milestone 1 is finished, and so are milestone 2 points **1–39**, **41**, **42**, **49** and
+Milestone 1 is finished, and so are milestone 2 points **1–42**, **49** and
 **50**. **`PROJECT.md` keeps
 growing** — points have been added mid-iteration four times now, and 30+ arrived while
 iteration 17 was running — so re-read it before assuming there is nothing left. A point
 covered by a documented iteration is marked `[ITERATION n]` immediately and that marker is
 **replaced** by `[DONE]` when the work lands.
 
-**Point 40 is the ending screen, and it is unbuilt.** An endless spiral staircase, rotating,
-with a stationary robed Molly carrying the sealed envelope, and closing text inviting the next
-episode. It used to run on from point 39's line while the *next* line was numbered 40 as well,
-so the file had two point 40s and the staircase was easy to miss; `PROJECT.md` now gives it
-its own line and the reasoning popup is 41. It was deliberately out of scope for iteration
-23 — a whole new screen rather than an animation over a beat.
-- **An editor can cut any ceremony animation's line** (2.36, 2.37, 2.39). With no editor —
-  the default for a new season — `uncutCut` keeps every visible beat and all three always
-  play; a season with one hands the phase to a model that may drop the walk, the arrival or
-  the sealing line like any other, and each moment then reads as it did before. Protecting
+- **The ending card is authored, not asked of Molly** (2.40). Two templates keyed on the day
+  number and on `winner(season)`, and no model call. Asking her was rejected for one reason
+  that is not cost: **she knows what is in the envelope**, so her prompt would have to be
+  either starved of the day she just hosted or trusted not to say the name, and a schema
+  description is a request rather than a guarantee. Point 43 will want her to introduce every
+  *phase*, which is a different problem — none of those lines has a secret in it.
+- **The stair overlaps the caption.** The caption owns the bottom-left corner of every frame
+  and the flight runs from the top of the frame to the bottom through it, so the two cross.
+  Both are legible (the caption carries a text shadow) and the card has the right half to
+  itself, but moving the axis further right to clear the caption would push the card off the
+  frame.
+- **The ending is a still frame after three turns.** `stairEnd()` is `STAIR_TURNS`, and the
+  ticker stops there — on the frame it started from, since `t = 3` lands on `stepPhase` zero.
+  Keeping a timer alive for ever on a screen nobody is watching is worse than a still frame,
+  and the beat can always be stepped onto again.
+- **The stair does not know which day it is.** `detail.ending` carries the day number and the
+  winner and the card prints them, but the drawing is the same every night: no lamp lit per
+  removal, nothing that counts the season down. Anything of that kind would be state on the
+  ending rather than a template.
+- **An editor can cut any ceremony animation's line** (2.36, 2.37, 2.39, 2.40). With no
+  editor — the default for a new season — `uncutCut` keeps every visible beat and all four
+  always play; a season with one hands the phase to a model that may drop the walk, the
+  arrival, the sealing or the ending line like any other, and each moment then reads as it did
+  before. The ending is the worst case, because its phase writes *only* that line: cut, the
+  whole screen is missing rather than a moment of it. Protecting
   particular lines from the cut would be a new rule about what an editor is for.
-- **An animation's position is view state, not day state** (2.36–2.39). Reloading mid-beat
+- **An animation's position is view state, not day state** (2.36–2.40). Reloading mid-beat
   starts it again from frame one. Putting `state.animT` on the day would be storing
   presentation in the episode.
 - **The robed reveal is a cross-fade, not a hood coming off a visible frog** (2.37). The frog
@@ -1537,7 +1637,7 @@ its own line and the reasoning popup is 41. It was deliberately out of scope for
 **not** `detail`: an episode would otherwise carry every prompt and response in the day.
 So anything in the player that decides *how a beat behaves* has to look the entry up in
 `state.entries`, the way `itemsUpTo()` and every ceremony's `for()` — `choosingFor`,
-`robesFor`, `sealingFor` — already do. That is why the registry's contract takes
+`robesFor`, `sealingFor`, `endingFor` — already do. That is why the registry's contract takes
 `(entries, entryId)` and not a beat.
 
 This is written down because it cost the choosing's walk. `beatDuration` tested

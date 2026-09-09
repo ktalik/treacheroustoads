@@ -88,6 +88,30 @@ export const STANDARD_PHASES = [
     summary:
       'The Toads choose a Frog to remove and seal the decision in an envelope, revealed at the next breakfast.',
   },
+  {
+    // The ending screen (2.40). A phase rather than a line tacked onto the
+    // Toads Meeting, for three reasons: phase behaviour belongs here and not
+    // inline in a view; the meeting *returns early* when one side has already
+    // won, which is exactly the day an ending matters most; and `uncutCut`
+    // groups shots by room, so a phase in a room of its own is its own shot —
+    // which is what "ending screen section" means in this codebase.
+    //
+    // `host: false` like every phase with no `HOST_TASKS` entry. Molly is the
+    // only figure on it, but she is drawn by the animation itself, the way
+    // `paintSealing` brings its own robed Molly into a room she does not
+    // attend — not placed as an occupant, where she would be listed as present
+    // in prompts that this phase never sends anyway.
+    id: 'ending',
+    location: 'the-spiral-stair',
+    host: false,
+    time: '20:00',
+    // Not "The Endless Stair": that is the *location's* name, and the caption
+    // prints the location and the phase one under the other. The phase is named
+    // for what she is carrying up it, which is the thing the next morning opens.
+    title: 'The Envelope',
+    summary:
+      'Molly climbs away with the sealed envelope, and the day closes.',
+  },
 ];
 
 /**
@@ -151,6 +175,7 @@ export const FIRST_DAY_PHASES = [
     summary:
       'The new Toads meet for the first time and seal their choice in an envelope, revealed at the next breakfast.',
   },
+  ...standard('ending'),
 ];
 
 export function phasesForDay(dayNumber) {

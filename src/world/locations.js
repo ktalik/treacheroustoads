@@ -202,6 +202,38 @@ export const LOCATIONS = {
     host: null, // The Toads meet alone; Molly only collects the envelope.
     anchors: (count) => ring(4.5, 3.7, 2.4, count, { gapTop: true }),
   },
+
+  // The ending screen (2.40), and the one entry here that is **not a room**.
+  //
+  // Everything else in this file is a place with a floor, walls, furniture and
+  // people standing on it. The stair has none of those and cannot: it is
+  // endless, so a floor grid under it would be a room with a staircase in it,
+  // and a wall would give the endlessness an edge. `ground: 'void'` draws
+  // nothing at all, `walls` and `objects` are empty, and `anchors: null` says
+  // nobody stands here — `placeOccupants` returns an empty cast rather than
+  // trying to seat one.
+  //
+  // The grid is therefore not a floor, it is the **frame**: `renderScene` fits
+  // the viewBox to it, so 9×9 is the window the flight runs out of, top and
+  // bottom. `stair` is the axis it turns about, read by `staircase.js` the way
+  // `walk` is read by `choosing.js`.
+  'the-spiral-stair': {
+    id: 'the-spiral-stair',
+    name: 'The Endless Stair',
+    grid: { w: 9, h: 9 },
+    ground: 'void',
+    walls: [],
+    objects: [],
+    host: null, // Molly is drawn by the animation, not seated as an occupant.
+    anchors: null,
+    // Off-centre on purpose, and it is the composition of the whole shot: the
+    // frame is much wider than the flight, so the stair takes the left third
+    // and the closing card takes the right half. Centred, the card sat straight
+    // on top of Molly — which was only visible in a screenshot. `sx` is
+    // proportional to `x - y`, so the offset is one coordinate up and the other
+    // down; `x + y` is unchanged, which keeps the axis vertically centred.
+    stair: { x: 2.6, y: 6.4 },
+  },
 };
 
 export function getLocation(id) {
@@ -288,6 +320,10 @@ export function boatRooms(players) {
 export function placeOccupants(locationId, players, host = null) {
   const location = getLocation(locationId);
   if (!location) return [];
+  // A location with no anchors is one nobody stands in — the endless stair
+  // (2.40), which has no floor to stand on. Not an empty room: a room seats
+  // whoever is handed to it, and this one seats nobody however many arrive.
+  if (!location.anchors) return [];
 
   const spots = location.anchors(players.length);
   const placed = players.map((player, index) => ({

@@ -347,6 +347,22 @@ input[type="text"]:focus { outline: none; border-color: var(--accent-dim); box-s
 .iso-envelope .iso-prop-wax { stroke-width: 1.2; }
 .iso-candle .iso-prop-wick { stroke: #dfe7e2; stroke-width: 1.2; }
 
+/* The endless stair (2.40). Stroke-first like everything else, and it reuses
+   `.iso-face` for the two surfaces so the flight is lit the way the furniture
+   is: a faint top face you walk on, a near-opaque left face under it. The left
+   face is what does the occluding — without a solid outer skin the whole helix
+   is transparent and the far side reads as the near side. */
+.iso-stair { stroke: #6fae97; stroke-width: 1.1; fill: none; stroke-linejoin: round; pointer-events: none; }
+/* The tread's own top face keeps the room's near-transparent tint. Darkening it
+   to hide the far side of the turn was tried and reverted: at two thirds opaque
+   it also swallowed the *skirts* of the treads below it, and the whole flight
+   went flat — the dark bands hanging under the near treads are what give it
+   depth, so they have to be the darkest thing in the drawing. */
+.iso-stair .iso-stair-rail { stroke: #8fd0b6; stroke-width: 1.3; stroke-linecap: round; }
+/* Fainter than the treads: the newel is the axis, not a thing in the room, and
+   at full weight two hard verticals cut the picture in half. */
+.iso-stair .iso-stair-newel { stroke: #4d8571; stroke-width: 1.2; }
+
 .iso-labels { pointer-events: none; }
 .iso-label {
   font-size: 13.75px; font-weight: 600; letter-spacing: .02em; stroke: none;
@@ -1043,6 +1059,59 @@ body:has(.player-page) { height: 100dvh; overflow: hidden; }
 /* Same contract as the chart's and the emotion pop's: a render that did not
    move the playhead draws the finished card and nothing moves. */
 .thought-layer.is-settled, .thought-layer.is-settled * { animation: none; }
+
+/* ---------- the ending card (2.40) ---------- */
+
+/* HTML over the frame, not SVG inside it — the same call the chart and the
+   thought card made, for the reason written at the top of `chart.js`: anything
+   in the isometric viewBox is scaled by it, and this text is the one thing on
+   screen the viewer is meant to read. Geometry in px, only the type in rem. */
+/* The words take the **right half** of the frame and the stair takes the left
+   third (see `locations.js` on the axis). Centred, the card was laid straight
+   over Molly and neither could be read — which is only ever visible in a
+   screenshot. */
+.ending-layer {
+  position: absolute; inset: 0; z-index: 3;
+  pointer-events: none;
+  /* Darkest on the right, where the words are, and nearly clear on the left,
+     where the stair is: the flight keeps turning behind the card rather than
+     being replaced by it. */
+  background: linear-gradient(90deg, rgba(4, 11, 9, .06) 0%, rgba(4, 11, 9, .3) 34%, rgba(4, 11, 9, .78) 62%);
+  animation: ending-veil 1s ease-out both;
+}
+/* Absolutely placed rather than laid out by the layer's own grid: a single
+   auto-sized grid track fills its container, so `justify-content: end` had
+   nothing to distribute and the card came out flush left, straight over the
+   stair. `right`/`top` cannot be argued with. */
+.ending-card {
+  position: absolute; right: 5%; top: 50%; transform: translateY(-50%);
+  width: min(460px, 46%);
+  display: grid; gap: 10px;
+  animation: ending-in 1.4s cubic-bezier(.2, .9, .3, 1) both;
+}
+.ending-kicker {
+  margin: 0; font-size: .62rem; letter-spacing: .34em; text-transform: uppercase;
+  color: var(--accent);
+}
+.ending-title {
+  margin: 0; font-size: 1.9rem; line-height: 1.15; font-weight: 600; letter-spacing: .01em;
+  color: #f2fbf6;
+  text-shadow: 0 2px 18px rgba(2, 8, 7, .95);
+}
+.ending-text {
+  margin: 0;
+  font-size: .98rem; line-height: 1.65; color: #b9d2c8;
+  text-shadow: 0 1px 12px rgba(2, 8, 7, .95);
+}
+/* Same contract as the chart's and the card's: a render that did not move the
+   playhead draws the finished card and nothing moves. */
+.ending-layer.is-settled, .ending-layer.is-settled * { animation: none; }
+
+@keyframes ending-veil { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ending-in {
+  from { opacity: 0; transform: translateY(calc(-50% + 18px)); }
+  to { opacity: 1; transform: translateY(-50%); }
+}
 
 @keyframes thought-veil { from { opacity: 0; } to { opacity: 1; } }
 @keyframes thought-in {

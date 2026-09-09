@@ -7,7 +7,7 @@
 import { createLog } from './logs.js';
 import { createAgents } from './agents.js';
 import { restoreDay, logFromStored } from './checkpoint.js';
-import { runDay, DEFAULT_ACTIONS_PER_PHASE, HOST_TASKS, RESULT_PHASE } from './engine.js';
+import { runDay, DEFAULT_ACTIONS_PER_PHASE, HOST_TASKS, RESULT_PHASE, ENDING_PHASE } from './engine.js';
 import { fakeModel } from './fakeModel.js';
 import { chat } from '../llm.js';
 import { phasesForDay } from '../schedule.js';
@@ -82,8 +82,14 @@ export function estimateCalls({ season, day, actionsPerPhase = DEFAULT_ACTIONS_P
     // Molly only speaks in the phases she has something to do.
     if (phase.host !== false && HOST_TASKS[phase.id]) both(1);
 
-    // The floor loop — the Toads Meeting is Toads only.
-    const present = phase.id === 'toads-meeting' ? toads : alive;
+    // The floor loop — the Toads Meeting is Toads only, and the ending screen
+    // (2.40) has nobody on the stair at all: `roomsForPhase` seats no one, so
+    // the loop finds an empty room and stops before it asks anything. Counting
+    // a phase's worth of metaprompts for it would have overstated a day by
+    // about a fifth.
+    const present = phase.id === ENDING_PHASE
+      ? 0
+      : (phase.id === 'toads-meeting' ? toads : alive);
     const floor = floorCost(present);
     calls += floor.max;
     min += floor.min;

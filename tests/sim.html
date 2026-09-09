@@ -658,7 +658,7 @@ check('a first sentence that is itself too long is cut rather than kept', (() =>
 check('a missing tease is an empty string, not a crash',
   shortTease(null) === '' && shortTease(undefined) === '');
 
-check('9 phases ran', phases === 9);
+check('10 phases ran', phases === 10);
 check('boats only on day 1', roomsForPhase({ rooms: 'boats' }, season.players).length === 2
   && roomsForPhase({ location: 'the-pond' }, season.players).length === 1);
 
@@ -1174,6 +1174,42 @@ for (const [label, payload] of badAnswers) {
     check('no second night on day 2: the reaction is the first night only',
       log2Calls('toad reaction').length === 0
       && log2Calls('toads decision').length > 0);
+
+    // --- the ending screen keeps the envelope shut (2.40) ---------------
+    //
+    // The whole point of the envelope is that it is opened at the *next*
+    // morning's breakfast. An ending card that said whose name was in it would
+    // throw the cliffhanger away, so this checks what the card actually says
+    // against the name the night actually sealed.
+    for (const [day, dayLog] of [[1, leakLog1], [2, leakLog2]]) {
+      const ending = dayLog.entries.filter((entry) => entry.detail?.ending);
+      const sealedId = dayLog.entries.find((entry) => entry.detail?.sealed)?.detail?.sealed ?? null;
+      const sealedName = leakSeason.players.find((player) => player.id === sealedId)?.name ?? null;
+      check(`day ${day} ends on the stair, in one line, in a room of its own`,
+        ending.length === 1
+        && ending[0].roomId === 'the-spiral-stair'
+        && ending[0].kind === 'system'
+        // No actor, so no speech bubble: the animation and the card are the
+        // whole content of the beat.
+        && !ending[0].actorId
+        && dayLog.entries.filter((entry) => entry.roomId === 'the-spiral-stair').length === 1
+        // The last thing the *viewer* sees. It is not the last entry in the
+        // log: "no editor" writes its own "Uncut: …" note into the editing room
+        // after every phase, and that is invisible.
+        && ending[0].id === dayLog.entries.filter((entry) => !isInvisible(entry.roomId)).at(-1).id);
+      check(`day ${day}'s ending does not name the sealed player`, (() => {
+        const said = `${ending[0].text} ${JSON.stringify(ending[0].detail)}`;
+        return Boolean(sealedId) && Boolean(sealedName)
+          && !said.includes(sealedId) && !said.includes(sealedName);
+      })());
+      check(`day ${day}'s ending names no player at all`,
+        leakSeason.players.every((player) => !ending[0].text.includes(player.id)
+          && (!player.name || !ending[0].text.includes(player.name))));
+      check(`day ${day}'s ending reaches nobody's own log`,
+        (ending[0].audience ?? []).length === 0
+        && leakSeason.players.every((player) => personalLog(dayLog, player.id)
+          .every((entry) => entry.roomId !== 'the-spiral-stair')));
+    }
   }
 
   // --- and a private thought never reaches a player either (2.41, 2.49) --

@@ -1,4 +1,4 @@
-// The registry of stage animations, and nothing else (2.37–2.39).
+// The registry of stage animations, and nothing else (2.37–2.40).
 //
 // Iteration 22 wired one of these into `day.js` by hand — a `startWalk`, a
 // `tickWalk`, a `stopWalk`, a `walkScene`, a `state.walkT` and a `beatDuration`
@@ -34,6 +34,13 @@
 //                 the only impure member. It moves nodes on an already-rendered
 //                 stage; it must never re-render, because a render restarts the
 //                 karaoke, the emotion pop and the chart along with it.
+//   overlay(data, opts)
+//                 **optional.** An HTML layer over the frame, for an animation
+//                 whose point is words rather than movement — the ending card
+//                 (2.40). It is HTML for the reason written at the top of
+//                 `chart.js`: anything inside the isometric `<svg>` is scaled by
+//                 the viewBox, so prose is tiny in a wide frame. Only one entry
+//                 has one; the view calls it with `?.`.
 //
 // The arithmetic stays in the module that owns each animation. This file is an
 // adapter and a list.
@@ -45,6 +52,10 @@ import { robesFor, robesScene, robesFrame, robesEnd, paintRobes, ROBES_MS } from
 import {
   sealingFor, sealingScene, sealingFrame, sealingEnd, paintSealing, SEALING_MS,
 } from './sealing.js';
+import {
+  endingFor, stairScene, stairFrame, stairEnd, paintEnding, endingCard,
+  STAIR_MS, STAIR_TURNS,
+} from './staircase.js';
 
 /** Day 1's choosing: eyes shut, two laps of the table, a hand on each Toad (2.36). */
 export const CHOOSING = {
@@ -103,16 +114,31 @@ export const SEALING = {
   paint: paintSealing,
 };
 
+/** The endless stair, turning under a stationary robed Molly (2.40). */
+export const ENDING = {
+  id: 'ending',
+  for: endingFor,
+  animates: () => true,
+  sceneOptions: () => ({}),
+  scene: stairScene,
+  end: stairEnd,
+  maxEnd: STAIR_TURNS,
+  durationMs: STAIR_MS,
+  frame: stairFrame,
+  paint: paintEnding,
+  overlay: endingCard,
+};
+
 /**
  * Every animation the stage knows, in the order they are asked.
  *
  * At most one owns a beat. Their windows do not overlap today — the choosing is
- * day 1's Round Table and the other two are the Toads Meeting — and
- * `tests/index.html` asserts that across a whole generated day rather than
- * trusting it. If two ever did claim the same beat, the first in this list
- * wins, deterministically.
+ * day 1's Round Table, the next two are the Toads Meeting and the ending is a
+ * phase of its own — and `tests/index.html` asserts that across a whole
+ * generated day rather than trusting it. If two ever did claim the same beat,
+ * the first in this list wins, deterministically.
  */
-export const CEREMONIES = [CHOOSING, ROBES, SEALING];
+export const CEREMONIES = [CHOOSING, ROBES, SEALING, ENDING];
 
 /**
  * Which animation, if any, owns the beat `entryId` — and what it is doing.

@@ -25,7 +25,7 @@ import { project, depth, emotionFace, emotionBubble, speechBubble, speechWordCou
   hasItemGlyph, item as itemGlyph, wall, wallDepth, frog, frogLabel, hasAppearanceShapes, frogScale,
   FROG_REACH, FROG_RISE, TILE_HALF_W, BUBBLE_HEADER_H, BUBBLE_PAD_Y,
   CLOSED_EYES, touchHand, touchReach, TOUCH_RISE, TOUCH_HAND_H,
-  robe, ROBE_HEM_HALF, ROBE_HEM_Y, ROBE_SHOULDER_HALF, ROBE_COLLAR_Y, ROBE_COLLAR_HALF,
+  floor as isoFloor, robe, ROBE_HEM_HALF, ROBE_HEM_Y, ROBE_SHOULDER_HALF, ROBE_COLLAR_Y, ROBE_COLLAR_HALF,
   ROBE_TOP, ROBE_HOOD_COLLAPSE, sheet, envelope, candle, WAX_RED } from '../src/world/iso.js';
 import { choosingFor, walkCircle, walkPose, walkFrame, walkEnd, seatAngle, touchAt, touchPose,
   paintWalk, passAt, WALK_LAPS, WALK_START, WALK_MS, TOUCH_SPAN, TOUCH_ARC,
@@ -36,10 +36,13 @@ import { sealingFor, sealingScene, sealingFrame, sealingEnd, paintSealing, SEALI
   WRITE_UNTIL, FOLD_UNTIL, SEAL_UNTIL, LEAVE_UNTIL, ALONE_UNTIL, ARRIVE_UNTIL }
   from '../src/world/sealing.js';
 import { CEREMONIES, ceremonyFor, ceremonyMs } from '../src/world/ceremony.js';
+import { endingFor, stairScene, stairFrame, stairEnd, paintEnding, endingCard, stepPhase,
+  stairDepth, Z_DEPTH, STAIR_STEPS, STAIR_RISE, STAIR_R1, STAIR_REACH, STAIR_FADE,
+  STAIR_TURNS, STAIR_MS } from '../src/world/staircase.js';
 import { appearanceForSeat, EYE_TYPES, BROW_TYPES, HOST_BROW, HOST_EYES, LEG_TYPES, BELLY_TYPES,
   EYE_SIZES, LEG_SIZES, BUILDS, HOST_APPEARANCE, MAX_BUILD } from '../src/world/appearance.js';
 import { ITEM_KINDS, normalizeKind, equipmentFor, MAX_COMPETITION_ITEMS } from '../src/world/items.js';
-import { newToads } from '../src/sim/rules.js';
+import { newToads, TOAD, FROG } from '../src/sim/rules.js';
 import { EMOTIONS, normalizeEmotion } from '../src/emotions.js';
 import { renderMarkdown } from '../src/components/markdown.js';
 import { detailBoxes } from '../src/components/detail.js';
@@ -50,7 +53,8 @@ import { readErrorBody, OpenRouterError, InvalidJsonError, isRetryable, withRetr
   MAX_ESCALATION, HOPELESS_AFTER } from '../src/llm.js';
 import { chooseFloor, normalizeIntent, MAX_URGENCY } from '../src/sim/intent.js';
 // The schedule and the host tasks have to agree about who attends what (2.28).
-import { HOST_TASKS, toBeat, floorRounds, urgencyTotals, reflectionBands } from '../src/sim/engine.js';
+import { HOST_TASKS, toBeat, floorRounds, urgencyTotals, reflectionBands,
+  endingText, ENDING_PHASE } from '../src/sim/engine.js';
 import { applyDefaults, resolveModel, DEFAULT_CREW_MODEL, DEFAULT_CAST_MODELS } from '../src/defaults.js';
 
 // These run against the real store, so park whatever the browser already holds
@@ -139,10 +143,11 @@ deleteSeason(played.id);
 
 check('delete works', deleteSeason(created.id) && getSeasons().length === before);
 
-check('day 1 has 9 phases starting with arrival', phasesForDay(1).length === 9 && phasesForDay(1)[0].id === 'arrival');
-check('day 2 has 9 phases starting with breakfast', phasesForDay(2).length === 9 && phasesForDay(2)[0].id === 'breakfast');
+check('day 1 has 10 phases starting with arrival', phasesForDay(1).length === 10 && phasesForDay(1)[0].id === 'arrival');
+check('day 2 has 10 phases starting with breakfast', phasesForDay(2).length === 10 && phasesForDay(2)[0].id === 'breakfast');
 // PROJECT.md 1.23: day 1 has no vote — the Round Table slot is the choosing.
-check('day 1 ends with the Toads Meeting', phasesForDay(1).at(-1).id === 'toads-meeting');
+check('day 1 seals the envelope in the last phase before the ending',
+  phasesForDay(1).at(-2).id === 'toads-meeting');
 check('day 1 replaces the vote with the choosing', (() => {
   const ids = phasesForDay(1).map((p) => p.id);
   return ids.includes('toad-selection') && !ids.includes('round-table');
@@ -152,7 +157,13 @@ check('the choosing happens at the Pond at 16:00', (() => {
   return phase.location === 'the-pond' && phase.time === '16:00';
 })());
 check('day 2 votes instead', phasesForDay(2).some((p) => p.id === 'round-table'));
-check('day 2 ends with toads meeting', phasesForDay(2).at(-1).id === 'toads-meeting');
+check('day 2 seals the envelope in the last phase before the ending',
+  phasesForDay(2).at(-2).id === 'toads-meeting');
+// The ending screen is the last thing on every day (2.40).
+check('every day ends on the stair',
+  [1, 2].every((n) => phasesForDay(n).at(-1).id === 'ending'
+    && phasesForDay(n).at(-1).location === 'the-spiral-stair'
+    && phasesForDay(n).at(-1).host === false));
 
 // --- the whole schedule, in order (2.31) --------------------------------
 // Day 1 used to be built by slicing STANDARD_PHASES by index, which broke
@@ -162,10 +173,10 @@ check('day 2 ends with toads meeting', phasesForDay(2).at(-1).id === 'toads-meet
 // spell the whole list out, so the next insertion cannot do it quietly.
 check('day 1 runs its phases in order', phasesForDay(1).map((p) => p.id).join(' → ')
   === 'arrival → molly-introduction → morning-chats → competition → competition-result → '
-  + 'afternoon → toad-selection → evening → toads-meeting');
+  + 'afternoon → toad-selection → evening → toads-meeting → ending');
 check('day 2 runs its phases in order', phasesForDay(2).map((p) => p.id).join(' → ')
   === 'breakfast → molly-greeting → morning-chats → competition → competition-result → '
-  + 'afternoon → round-table → evening → toads-meeting');
+  + 'afternoon → round-table → evening → toads-meeting → ending');
 check('no day lists the same phase twice',
   [1, 2].every((n) => new Set(phasesForDay(n).map((p) => p.id)).size === phasesForDay(n).length));
 // Molly comes back to the field with the result before they walk home (2.31).
@@ -213,6 +224,65 @@ check('Molly is there to introduce the game once they land',
   phasesForDay(1).find((p) => p.id === 'molly-introduction').host !== false);
 check('Molly still hosts the greeting',
   phasesForDay(2).find((p) => p.id === 'molly-greeting').host !== false);
+
+// --- the ending screen (2.40) -------------------------------------------
+// The stair is the one entry in `locations.js` that is not a room: no floor, no
+// walls, nothing standing in it and nobody standing on it. Each of those is a
+// separate way the rest of the world would otherwise treat it as one.
+const stair = getLocation('the-spiral-stair');
+check('the stair has no floor, no walls and nothing in it',
+  stair.ground === 'void' && stair.walls.length === 0 && stair.objects.length === 0);
+check('the void ground draws nothing at all', isoFloor(9, 9, 'void').childElementCount === 0);
+check('a real ground still draws a floor', isoFloor(9, 9, 'stone').childElementCount > 0);
+check('nobody stands on the stair, however many are handed to it',
+  placeOccupants('the-spiral-stair',
+    [1, 2, 3, 4, 5, 6].map((seat) => ({ id: `p${seat}`, seat, color: '#fff', name: null })),
+    { id: 'molly', name: 'Molly', color: '#fff' }).length === 0);
+check('the stair names the axis its flight turns about',
+  Number.isFinite(stair.stair?.x) && Number.isFinite(stair.stair?.y));
+// A scene of it is a stage with a frame and no cast — which is what the
+// animation paints over.
+check('a staged stair has no occupants and no objects', (() => {
+  const built = buildScene({
+    phase: phasesForDay(2).at(-1),
+    players: [{ id: 'p1', seat: 1, color: '#8fd', name: 'Hazel' }],
+  });
+  return built.location.id === 'the-spiral-stair'
+    && built.occupants.length === 0 && built.objects.length === 0 && built.walls.length === 0;
+})());
+check('the stair renders without a floor grid', (() => {
+  const svg = renderScene(buildScene({ phase: phasesForDay(2).at(-1), players: [] }));
+  return svg.querySelectorAll('.iso-grid').length === 0
+    && svg.querySelectorAll('.iso-floor').length === 0;
+})());
+
+// The card's words are authored, never asked of a model — she knows what is in
+// the envelope. So the *only* thing that varies is the day and who has won.
+check('the ending invites the next day by number',
+  endingText({ day: { number: 3 }, winner: null }).text.includes('Day 4')
+  && endingText({ day: { number: 3 }, winner: null }).title === 'End of day 3');
+check('a decided season ends the season instead',
+  [TOAD, FROG].every((won) => endingText({ day: { number: 5 }, winner: won }).title === 'End of the season'));
+check('the two sides get different words',
+  endingText({ day: { number: 5 }, winner: TOAD }).text
+  !== endingText({ day: { number: 5 }, winner: FROG }).text);
+check('no ending text names a player', (() => {
+  const cards = [null, TOAD, FROG].map((won) => endingText({ day: { number: 2 }, winner: won }));
+  // "Toads"/"Frogs" as *sides* is the season's own vocabulary and is fine; what
+  // must never appear is a person. Nothing here could carry one — the template
+  // is handed a day number and a winner and no cast at all — and this asserts
+  // the shape stays that way if somebody later reaches for `season`.
+  return cards.every((card) => typeof card.title === 'string' && card.title.length > 0
+    && typeof card.text === 'string' && card.text.length > 60
+    && !/\b(Player|seat|P\d)\b/.test(card.text));
+})());
+// A `system` line with a spaced em dash reads as a phase header to everything
+// that walks the log back, which is how the first draft of this text broke
+// `tests/sim.html`'s header count.
+check('no ending text can be mistaken for a phase header',
+  [null, TOAD, FROG].every((won) => !/ — /.test(endingText({ day: { number: 2 }, winner: won }).text)));
+check('the ending phase is the one the engine knows by name',
+  ENDING_PHASE === 'ending' && phasesForDay(1).at(-1).id === ENDING_PHASE);
 
 // --- world -------------------------------------------------------------
 check('palette colours are unique', new Set(PLAYER_COLORS).size === PLAYER_COLORS.length);
@@ -1178,8 +1248,11 @@ check('every ceremony on the registry has the whole contract', CEREMONIES.every(
   && typeof one.end === 'function' && typeof one.frame === 'function'
   && typeof one.paint === 'function'
   && Number.isFinite(one.durationMs) && one.maxEnd >= 1));
-check('the registry is the three animations, in a fixed order',
-  CEREMONIES.map((one) => one.id).join() === 'choosing,robes,sealing');
+check('the registry is the four animations, in a fixed order',
+  CEREMONIES.map((one) => one.id).join() === 'choosing,robes,sealing,ending');
+// `overlay` is the one optional member (2.40), and exactly one entry has it.
+check('only the ending brings an HTML layer of its own',
+  CEREMONIES.filter((one) => typeof one.overlay === 'function').map((one) => one.id).join() === 'ending');
 check('all three windows in one log, and each beat is claimed exactly once', (() => {
   // A whole day 1, compressed: the choosing at the Pond, then the night in the
   // chamber. Written out rather than trusted, because "they never overlap" is
@@ -1192,12 +1265,14 @@ check('all three windows in one log, and each beat is claimed exactly once', (()
     { id: 'x4', roomId: 'secret-chamber', text: 'door', detail: { robes: 'arrival' } },
     { id: 'x5', roomId: 'secret-chamber', text: 'a pick' },
     { id: 'x6', roomId: 'secret-chamber', text: 'seal', detail: { sealed: 'p1', sealing: true } },
+    { id: 'x7', roomId: 'the-spiral-stair', text: 'up she goes', detail: { ending: { day: 2, title: 'End of day 2' } } },
   ];
   const idOf = (id) => ceremonyFor(entries, id)?.ceremony.id ?? null;
   const claims = (id) => CEREMONIES.filter((one) => one.for(entries, id)).length;
   return idOf('x2') === 'choosing' && idOf('x4') === 'robes' && idOf('x6') === 'sealing'
+    && idOf('x7') === 'ending'
     && idOf('x3') === null && idOf('x5') === null
-    && ['x1', 'x2', 'x3', 'x4', 'x5', 'x6'].every((id) => claims(id) <= 1);
+    && ['x1', 'x2', 'x3', 'x4', 'x5', 'x6', 'x7'].every((id) => claims(id) <= 1);
 })());
 check('and if two ever did claim one, the first on the registry wins', (() => {
   // The overlap the log above rules out, forced: an eyes-shut window left open
@@ -1224,7 +1299,10 @@ check('a ceremony beat is held for its own length, plus a tail', (() => {
   const choosing = CEREMONIES[0];
   return ceremonyMs(choosing, 700) === Math.round(WALK_MS * (1 + TOUCH_SPAN / 2) + 700)
     && ceremonyMs(CEREMONIES[1], 700) === ROBES_MS + 700
-    && ceremonyMs(CEREMONIES[2], 700) === SEALING_MS + 700;
+    && ceremonyMs(CEREMONIES[2], 700) === SEALING_MS + 700
+    // The ending runs for three revolutions, so `durationMs` stays "one
+    // revolution" and the pace never changes with `STAIR_STEPS`.
+    && ceremonyMs(CEREMONIES[3], 700) === STAIR_MS * STAIR_TURNS + 700;
 })());
 check('maxEnd is never short of the end the ticker actually stops on', (() => {
   const built = buildScene({ phase: choosingPhase, players: cast(8), eyesClosed: true });
@@ -1232,8 +1310,168 @@ check('maxEnd is never short of the end the ticker actually stops on', (() => {
   const scene = CEREMONIES[0].scene(built, { touched: [seats[1].id, seats[6].id] });
   return CEREMONIES[0].maxEnd >= CEREMONIES[0].end(scene)
     && CEREMONIES[1].maxEnd >= robesEnd()
-    && CEREMONIES[2].maxEnd >= sealingEnd();
+    && CEREMONIES[2].maxEnd >= sealingEnd()
+    && CEREMONIES[3].maxEnd >= stairEnd();
 })());
+
+// --- the endless stair (2.40) -------------------------------------------
+const stairEntries = [
+  { id: 'q1', roomId: 'castle-hall', text: 'earlier' },
+  {
+    id: 'q2',
+    roomId: 'the-spiral-stair',
+    text: 'Molly climbs, and the sealed envelope goes up with her.',
+    detail: { ending: { day: 4, winner: null, title: 'End of day 4' } },
+  },
+  { id: 'q3', roomId: 'mollys-mind', text: 'hidden', detail: { ending: { day: 4, title: 'no' } } },
+];
+check('the ending answers for its own beat and no other',
+  endingFor(stairEntries, 'q2')?.key === 'ending:q2'
+  && endingFor(stairEntries, 'q1') === null
+  // An invisible room is never on camera, so nothing hangs off it.
+  && endingFor(stairEntries, 'q3') === null
+  && endingFor(stairEntries, 'nope') === null);
+check('the card takes its title from the marker and its words from the line',
+  endingFor(stairEntries, 'q2').title === 'End of day 4'
+  && endingFor(stairEntries, 'q2').text.startsWith('Molly climbs')
+  && endingFor(stairEntries, 'q2').day === 4);
+
+const stairAxisScene = stairScene(buildScene({ phase: phasesForDay(2).at(-1), players: [] }), {});
+check('the stair reads its axis off the location', (() => {
+  const axis = getLocation('the-spiral-stair').stair;
+  return stairAxisScene.axis.x === axis.x && stairAxisScene.axis.y === axis.y;
+})());
+check('a room with no axis gets no stair',
+  stairScene(buildScene({ phase: phasesForDay(2)[0], players: cast(4) }), {}) === null);
+
+// **The illusion.** Turn the flight by one tread's angle and drop it by one
+// tread's rise and it is identical to itself — so the animation's period is one
+// *step*, not one revolution, and it loops with no seam. Asserted as byte
+// equality of the projected geometry rather than as a claim about geometry.
+check('one step of the stair puts the picture back exactly', (() => {
+  const a = stairFrame(0.31, stairAxisScene);
+  const b = stairFrame(0.31 + 1 / STAIR_STEPS, stairAxisScene);
+  return JSON.stringify(a) === JSON.stringify(b);
+})());
+check('and a fraction of a step does not', (() => {
+  const a = stairFrame(0.31, stairAxisScene);
+  const b = stairFrame(0.31 + 0.5 / STAIR_STEPS, stairAxisScene);
+  return JSON.stringify(a) !== JSON.stringify(b);
+})());
+check('three whole turns land on the frame they set off from',
+  JSON.stringify(stairFrame(0, stairAxisScene))
+  === JSON.stringify(stairFrame(STAIR_TURNS, stairAxisScene)));
+check('the step phase is where in the tread the flight has got to',
+  stepPhase(0) === 0 && Math.abs(stepPhase(0.5 / STAIR_STEPS) - 0.5) < 1e-9
+  && Math.abs(stepPhase(3.25 / STAIR_STEPS) - 0.25) < 1e-9
+  && stepPhase(-1) === 0);
+// The point asks for it in as many words: the stairs turn, Molly does not.
+check('Molly never moves, at any point in the animation', (() => {
+  const first = stairFrame(0, stairAxisScene).host;
+  return [0.03, 0.4, 1, 1.7, 2.999, 3].every((t) => {
+    const host = stairFrame(t, stairAxisScene).host;
+    return host.x === first.x && host.y === first.y && host.z === first.z
+      && host.depth === first.depth;
+  });
+})());
+check('and the envelope stays in her hand, at her own depth', (() => {
+  const frame = stairFrame(0.4, stairAxisScene);
+  // Offset purely along `x - y`, which is screen-horizontal: `x + y` is what
+  // depth is built on, so the envelope cannot sort away from its owner.
+  return Math.abs((frame.envelope.x + frame.envelope.y) - (frame.host.x + frame.host.y)) < 1e-9
+    && frame.envelope.x > frame.host.x;
+})());
+
+// One revolution has to climb about as far as the flight's own ellipse is tall,
+// or every turn closes into a disc and the drawing is three saucers on a pole.
+check('a revolution climbs about the height of the flight itself', (() => {
+  const climb = STAIR_STEPS * STAIR_RISE * 20;             // UNIT_Z
+  const ellipse = 2 * STAIR_R1 * 13 * Math.SQRT2;          // TILE_HALF_H
+  return Math.abs(climb - ellipse) / ellipse < 0.12;
+})());
+// `STAIR_REACH` is a floor: the solid part of the flight has to leave the frame
+// the location's own grid gives it, or the flight stops in mid air.
+check('the flight is solid all the way out of the frame', (() => {
+  const grid = getLocation('the-spiral-stair').grid;
+  const axisSy = (grid.w / 2 + grid.h / 2) * 13;
+  const halfFrame = Math.max(axisSy + 26, (grid.w + grid.h) * 13 + 26 - axisSy);
+  const overhang = STAIR_R1 * 13 * Math.SQRT2;
+  return (STAIR_REACH - STAIR_FADE) * STAIR_RISE * 20 >= halfFrame + overhang;
+})());
+check('both ends of the flight fade out rather than stopping', (() => {
+  const treads = stairFrame(0, stairAxisScene).treads;
+  return treads.at(0).opacity === 0 && treads.at(-1).opacity === 0
+    && treads[Math.floor(treads.length / 2)].opacity === 1;
+})());
+// The tread that comes and goes each period must do it at nothing: the fade is
+// keyed on the tread's position in the flight, never on its index.
+check('the tread that enters the range enters it invisible', (() => {
+  const before = stairFrame(0, stairAxisScene).treads;
+  const after = stairFrame(0.999 / STAIR_STEPS, stairAxisScene).treads;
+  return before.at(-1).opacity === 0 && after.at(-1).opacity < 0.25
+    && before.at(0).opacity === 0 && after.at(0).opacity === 0;
+})());
+// Elevation is the main term here, not a tie-break: a helix stacks 55 treads
+// over one footprint, so `stairDepth` weights `z` by `UNIT_Z / TILE_HALF_H`.
+check('the stair sorts by elevation as well as by floor position', (() => {
+  const axis = { x: 4, y: 4 };
+  const near = stairDepth(axis, 2, Math.PI / 4, 0);
+  const far = stairDepth(axis, 2, -3 * Math.PI / 4, 0);
+  const above = stairDepth(axis, 2, Math.PI / 4, 1);
+  return near > far && above > near && Math.abs(Z_DEPTH - 20 / 13) < 1e-9;
+})());
+check('Molly stands in front of the far side of her own turn', (() => {
+  const frame = stairFrame(0.2, stairAxisScene);
+  const behind = frame.treads.filter((tread) => tread.depth < frame.host.depth);
+  return behind.length > 0 && behind.length < frame.treads.length;
+})());
+
+// Painting it: the nodes are built once and only their attributes are rewritten,
+// because there are 55 treads and this runs thirty times a second.
+check('the stair paints itself onto an empty stage', (() => {
+  const built = buildScene({ phase: phasesForDay(2).at(-1), players: [] });
+  const svg = renderScene(built);
+  const scene = stairScene(built, {});
+  paintEnding(svg, stairFrame(0.2, scene));
+  const group = svg.querySelector('.iso-stair');
+  const before = svg.querySelectorAll('.iso-stair-step').length;
+  paintEnding(svg, stairFrame(0.7, scene));
+  return group
+    && before === 2 * STAIR_REACH + 1
+    && svg.querySelectorAll('.iso-stair-step').length === before
+    && svg.querySelectorAll('.iso-stair').length === 1
+    // Her robe and the sealed envelope come with the module: the stair is
+    // `host: false` and has no occupants, so there is nobody to move.
+    && group.querySelectorAll('.iso-robe').length === 1
+    && group.querySelectorAll('.iso-envelope').length === 1
+    // In front of the ground layer and behind the names, like every other
+    // animation's own nodes.
+    && group.nextElementSibling?.classList.contains('iso-labels');
+})());
+check('a repaint rewrites the treads rather than adding any', (() => {
+  const built = buildScene({ phase: phasesForDay(2).at(-1), players: [] });
+  const svg = renderScene(built);
+  const scene = stairScene(built, {});
+  paintEnding(svg, stairFrame(0.2, scene));
+  const first = svg.querySelector('.iso-stair-step .iso-face.is-top').getAttribute('d');
+  paintEnding(svg, stairFrame(0.55, scene));
+  const second = svg.querySelector('.iso-stair-step .iso-face.is-top').getAttribute('d');
+  return typeof first === 'string' && first.startsWith('M ') && first !== second;
+})());
+
+// The card follows 2.41's, not the speech bubble's: HTML over the frame, and it
+// settles rather than replaying its fade on a render that moved nothing.
+check('the ending card is HTML with the title and the words on it', (() => {
+  const node = endingCard(endingFor(stairEntries, 'q2'), { animate: true });
+  return node.classList.contains('ending-layer')
+    && !node.classList.contains('is-settled')
+    && node.getAttribute('aria-hidden') === 'true'
+    && node.querySelector('.ending-title').textContent === 'End of day 4'
+    && node.querySelector('.ending-text').textContent.startsWith('Molly climbs');
+})());
+check('a render that did not move the playhead settles the card',
+  endingCard(endingFor(stairEntries, 'q2'), { animate: false }).classList.contains('is-settled'));
+check('no marker, no card', endingCard(null) === null);
 
 // --- a Toad's first night (2.38) ----------------------------------------
 check('the first night in the chamber is day 1, and only day 1', (() => {

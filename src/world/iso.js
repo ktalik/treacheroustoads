@@ -80,6 +80,12 @@ export function depth(x, y, z = 0) {
 
 /** The floor: a wireframe grid with an outlined edge. */
 export function floor(w, h, ground = 'stone') {
+  // `void` is the absence of a floor, not a floor with no texture (2.40). The
+  // endless stair has nothing under it — an outlined grid there would give the
+  // drop a bottom, and the whole point of the shot is that there isn't one.
+  // The group is still returned so the caller has a node to append.
+  if (ground === 'void') return s('g', { class: 'iso-ground is-void' });
+
   const lines = [];
   for (let x = 0; x <= w; x += 1) {
     lines.push(s('line', { class: 'iso-grid', x1: project(x, 0).sx, y1: project(x, 0).sy, x2: project(x, h).sx, y2: project(x, h).sy }));
@@ -1491,8 +1497,11 @@ export function robe(x, y, { color = ROBE_COLOR } = {}) {
   // *placed* can never be the group that is *posed*.
   const node = s('g', { class: 'iso-robe', stroke: color, fill: 'none' }, body, cowl);
   const voidNode = cowl.querySelector('.iso-robe-void');
-  node.place = (tx, ty) => {
-    const spot = project(tx, ty);
+  // `z` so a robed figure can stand on something that is not the floor — the
+  // endless stair (2.40) is 45 treads over one footprint. Optional, so the
+  // sealing's `place(x, y)` is unchanged.
+  node.place = (tx, ty, tz = 0) => {
+    const spot = project(tx, ty, tz);
     node.setAttribute('transform', `translate(${spot.sx.toFixed(1)}, ${spot.sy.toFixed(1)})`);
     return node;
   };
@@ -1589,13 +1598,22 @@ export function envelope() {
   );
   let base = project(0, 0, 0);
   let raised = 0;
+  let sized = 1;
   const settle = () => {
-    node.setAttribute('transform', `translate(${base.sx.toFixed(1)}, ${(base.sy - raised).toFixed(1)})`);
+    node.setAttribute(
+      'transform',
+      `translate(${base.sx.toFixed(1)}, ${(base.sy - raised).toFixed(1)})`
+      + (sized === 1 ? '' : ` scale(${sized.toFixed(3)})`),
+    );
   };
   node.place = (x, y, z = 0) => { base = project(x, y, z); settle(); return node; };
-  node.pose = ({ flap = 0, seal = 0, lift = 0, opacity = 1 } = {}) => {
+  // `scale` so the same envelope can be a prop on a table and a thing carried
+  // in a hand (2.40). At full size in Molly's hands it is 36 units across
+  // against her 48-unit shoulders and read as a shield rather than as post.
+  node.pose = ({ flap = 0, seal = 0, lift = 0, opacity = 1, scale = 1 } = {}) => {
     const open = Math.min(1, Math.max(0, Number(flap)));
     raised = Number(lift) || 0;
+    sized = Number(scale) || 1;
     settle();
     node.setAttribute('opacity', Math.min(1, Math.max(0, Number(opacity))).toFixed(2));
     // The flap stands up as it opens, scaled about the fold, so the two lower

@@ -767,11 +767,22 @@ check('hidden rooms come back', afterToggle > 0);
 
 // 6. Speech bubbles appear as the episode plays (not on scene starts, which are
 //    often the phase header line).
-// Playback may already be rolling — it starts itself as soon as the first
-// scenes are cut, so the button reads Pause.
+//
+// **Rewind to the first shot before playing**, rather than pressing Play
+// wherever playback happened to get to. By this point in the page the day has
+// been generated twice and playback has been running the whole time, so where
+// the playhead sits is a race against how long generation took — and it lost
+// one: 2.40's extra phase pushed it onto the sealing, whose beat is held open
+// for twenty-two seconds of animation, and ten seconds of looking for a bubble
+// found nothing. The first shot of day 1 is the boats, where everybody
+// introduces themselves, so a spoken line is a second or two away.
 const transport = host.querySelector('.btn-play');
 check('transport button is present after generating', !!transport);
-if (transport.textContent.includes('Play')) transport.click();
+const firstShot = host.querySelector('.timeline-step.is-cut');
+check('the timeline can be rewound to the first cut phase', !!firstShot);
+firstShot.click();
+await sleep(30);
+host.querySelector('.btn-play').click();
 let sawBubble = false, bubbleText = '';
 for (let i = 0; i < 400 && !sawBubble; i += 1) {
   await sleep(25);
@@ -783,7 +794,10 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
 
 // 6b. The bubble reads itself out word by word (2.8).
 {
-  const bubble = host.querySelector('.iso-bubble');
+  // Guarded: a missing bubble is a failing check above, and it must not take
+  // the whole page down with a TypeError — a page that throws here reports no
+  // title at all, so every check after this one is lost as well.
+  const bubble = host.querySelector('.iso-bubble') ?? document.createElement('div');
   check('the bubble is built out of separate words',
     bubble.querySelectorAll('.iso-bubble-word').length > 0);
   check('exactly one word is lit at a time',
@@ -802,6 +816,17 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
   check('the highlight moves along the line as it plays', moved);
   check('the bubble never shows more than two lines at once',
     host.querySelectorAll('.iso-bubble .iso-bubble-text').length <= 2);
+}
+
+// Playback has done its job here, so stop it. Every check after this one reads
+// a still page, and it used to get one only by accident: playback reached the
+// end of the day before section 6 began and stopped itself there. Now that the
+// timeline is rewound above, it would otherwise run under sections 7 onwards,
+// re-rendering the transport as it goes.
+{
+  const pause = host.querySelector('.btn-play');
+  if (pause && !pause.textContent.includes('Play')) pause.click();
+  await sleep(40);
 }
 
 // 6c. An `act` beat gets a bubble of its own (2.29).
@@ -1668,6 +1693,112 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
   deleteSeason(night.id);
 }
 
+// 6h. The ending screen, on a real stage (2.40).
+//
+// Hand-built like 6f and 6g: this is about what the player does with
+// `detail.ending`. That the engine writes it, in a room of its own, naming
+// nobody, is `tests/sim.html`'s job.
+{
+  const last = createSeason({
+    name: 'Stair', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
+    editor: { enabled: false, modelId: '', modelName: '' },
+    players: Array.from({ length: 5 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
+  });
+  const endText = 'Molly climbs, and the sealed envelope goes up with her. '
+    + 'What is written inside it will be read out at breakfast, and not one minute before.';
+  const endEntry = {
+    id: 'z9', kind: 'system', text: endText,
+    roomId: 'the-spiral-stair', phaseId: 'ending', time: '20:00',
+    actorId: null, actorName: null, toId: null, emotion: null, objectIds: [],
+    // Nobody is on the stair, so nobody witnessed it.
+    audience: [],
+    detail: { ending: { day: 1, winner: null, title: 'End of day 1' } },
+  };
+  saveDayProgress(last.id, 1, {
+    status: 'generated',
+    log: { entries: [endEntry], notes: {}, occupancy: {}, items: {}, nextId: 10, step: 1 },
+    scenes: [{
+      id: 'ending-r1', phaseId: 'ending', roomId: 'the-spiral-stair',
+      camera: 'wide', focusIds: [], caption: 'The Endless Stair', uncut: true, logIds: ['z9'],
+      beats: [{
+        id: 'z9', kind: 'system', text: endText, actorId: null, actorName: null,
+        toId: null, emotion: null, objectIds: [], audience: [],
+      }],
+    }],
+  });
+
+  const stairHost = document.createElement('div');
+  document.body.append(stairHost);
+  stairHost.append(dayView({ params: { seasonId: last.id, dayNumber: '1' }, rerender() {} }));
+  await sleep(120);
+
+  check('the stair is drawn, and it is the whole room', (() => {
+    const treads = stairHost.querySelectorAll('.iso-stair-step').length;
+    return treads > 40
+      && stairHost.querySelectorAll('.iso-stair-newel').length === 2
+      // No floor and no walls: the location has neither, and `void` draws none.
+      && stairHost.querySelectorAll('.iso-grid').length === 0
+      && stairHost.querySelectorAll('.iso-floor').length === 0
+      && stairHost.querySelectorAll('.iso-wall').length === 0
+      // Nobody stands on it — not even Molly, who is a robe this module owns.
+      && stairHost.querySelectorAll('.iso-frog').length === 0;
+  })());
+  check('Molly is on it in a robe, with the sealed envelope in her hand', (() => {
+    const hers = stairHost.querySelector('.iso-stair .iso-robe[data-robe="molly"]');
+    const env = stairHost.querySelector('.iso-stair .iso-envelope');
+    const wax = env?.querySelector('.iso-prop-wax');
+    return Boolean(hers) && Boolean(env) && Number(wax?.getAttribute('r')) > 4;
+  })());
+  check('the closing card is on screen, and it is HTML over the frame', (() => {
+    const card = stairHost.querySelector('.ending-layer');
+    return Boolean(card)
+      && card.querySelector('.ending-title').textContent === 'End of day 1'
+      && card.querySelector('.ending-text').textContent === endText;
+  })());
+  // A `system` line has no actor, so the animation and the card are the whole
+  // content of the beat — there is no bubble and no karaoke under them.
+  check('nothing is speaking on the ending beat',
+    stairHost.querySelectorAll('.iso-bubble').length === 0
+    && stairHost.querySelectorAll('.thought-layer').length === 0);
+
+  // The stairs turn and Molly does not: the point asks for it in as many words,
+  // and it is the one thing about this animation that can only be seen moving.
+  {
+    const treadOf = () => stairHost.querySelector('.iso-stair-step .iso-face.is-top')
+      ?.getAttribute('d') ?? '';
+    const mollyAt = () => stairHost.querySelector('.iso-stair .iso-robe[data-robe="molly"]')
+      ?.getAttribute('transform') ?? '';
+    const firstTread = treadOf();
+    const firstMolly = mollyAt();
+    let turned = false;
+    let moved = false;
+    for (let i = 0; i < 40 && !turned; i += 1) {
+      await sleep(50);
+      if (treadOf() !== firstTread) turned = true;
+      if (mollyAt() !== firstMolly) moved = true;
+    }
+    check('the flight turns under her', turned);
+    check('and she never moves while it does', !moved && mollyAt() === firstMolly);
+
+    // The trap that has now caught five animations: a render that did not move
+    // the playhead must not send it back to frame one. Clicking the line
+    // already on screen expands its payload and rebuilds the whole stage, which
+    // is exactly what the wait ticker does once a second while generating.
+    stairHost.querySelector('.log-row[data-entry="z9"]').click();
+    await sleep(60);
+    check('a re-render leaves the card settled rather than fading it in again',
+      stairHost.querySelector('.ending-layer')?.classList.contains('is-settled') === true);
+    const afterClick = treadOf();
+    await sleep(300);
+    check('and the flight is still turning afterwards',
+      treadOf() !== afterClick
+      && stairHost.querySelector('.iso-stair-step') !== null);
+  }
+
+  stairHost.remove();
+  deleteSeason(last.id);
+}
+
 // 7. Emotions on the stage (1.16). Driven by clicking the log rather than
 //    waiting on playback, so the check lands on a known beat.
 const faceBeat = (day.scenes ?? []).flatMap((s) => s.beats).find((b) => b.emotion);
@@ -1793,6 +1924,7 @@ if (faceBeat) {
   // either gone or set to a size the stylesheet did not give it.
   check('the squeeze actually made it give ground',
     info.hidden || info.style.fontSize !== '');
+  const squeezedSize = info.hidden ? 0 : (Number.parseFloat(info.style.fontSize) || 0);
 
   // Put it back, or every later check runs against a 560px page.
   host.style.width = '';
@@ -1800,7 +1932,16 @@ if (faceBeat) {
   await sleep(40);
   check('and it goes back to its full size when the room comes back', (() => {
     const back = host.querySelector('.transport-position');
-    return !back.hidden && back.style.fontSize === '';
+    if (back.hidden) return false;
+    // "Full size" is *recovered*, not literally unstyled. At the owner's 1536px
+    // the text needs no shrinking and `fitTransportText` clears the style
+    // outright; a headless window is half that, so whether the untouched size
+    // happens to fit is down to the width of the label — "scene 1 / 10" is one
+    // character wider than "scene 9 / 9", and that one character used to fail
+    // this check. What the fit actually promises is that it gives back the room
+    // it took, and that the text still fits.
+    const now = back.style.fontSize === '' ? Infinity : Number.parseFloat(back.style.fontSize);
+    return now > squeezedSize && back.scrollWidth <= back.clientWidth + 1;
   })());
 }
 

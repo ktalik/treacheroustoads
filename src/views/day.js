@@ -1530,6 +1530,12 @@ export function dayView({ params }) {
       // `update(word)`, so the karaoke drives it in place exactly as it drives
       // a bubble.
       thoughtCard(card, { word: state.word, animate: freshCard }),
+      // An animation whose point is words rather than movement brings its own
+      // HTML layer (2.40): the ending card over the turning stair. Optional on
+      // the registry, and the ending is the only entry that has one — asking
+      // the registry rather than testing `ceremony.id` is the coupling the
+      // registry exists for.
+      active ? active.ceremony.overlay?.(active.data, { animate: freshBeat }) ?? null : null,
       el(
         'div',
         { class: 'stage-caption' },

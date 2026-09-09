@@ -48,6 +48,9 @@ export const ITEM_PHASE = 'competition';
 /** Molly comes back with the outcome (2.31). */
 export const RESULT_PHASE = 'competition-result';
 
+/** The ending screen (2.40): one appended line, and nothing else at all. */
+export const ENDING_PHASE = 'ending';
+
 /** The rooms a phase runs in, who starts where, and what stands in them. */
 export function roomsForPhase(phase, players) {
   if (phase.rooms === 'boats') {
@@ -79,7 +82,11 @@ export function roomsForPhase(phase, players) {
     };
   });
   // Everyone starts in the phase's main room; they may wander from there.
-  // The Toads Meeting is the exception: the Frogs have gone to the hotel.
+  // The Toads Meeting is the exception: the Frogs have gone to the hotel — and
+  // the ending screen is the other one: nobody is on the stair but Molly, and
+  // she is not a player. An empty room is what makes the whole phase free —
+  // the floor loop finds nobody present and stops before it asks anything.
+  if (phase.id === ENDING_PHASE) return rooms;
   rooms[0].players = phase.id === 'toads-meeting'
     ? players.filter((player) => player.role === 'Toad')
     : [...players];
@@ -193,7 +200,30 @@ export async function* runDay({
 
     yield { type: 'phase', phase, rooms };
 
-    if (!resumingMidPhase) {
+    // The ending screen (2.40): one line, and then the phase is over. No
+    // header — a header names the room as a *structure*, and the stair has no
+    // walls, no objects and no floor to name — and no floor loop, because
+    // `roomsForPhase` put nobody on it. One entry means one shot, which is
+    // what the animation hangs on.
+    if (phase.id === ENDING_PHASE) {
+      if (!resumingMidPhase) {
+        const ending = endingText({ day, winner: winner(season) });
+        append(log, {
+          roomId: rooms[0].id,
+          kind: 'system',
+          phaseId: phase.id,
+          time: phase.time,
+          // **It names nobody, and above all not the sealed name.** What is in
+          // the envelope is what the next morning's breakfast exists to
+          // reveal; an ending card that gave it away would throw the whole
+          // cliffhanger away. The text is authored (see `endingText`) rather
+          // than asked of Molly for exactly that reason: she knows.
+          text: ending.text,
+          detail: { ending: { day: day.number, winner: winner(season), title: ending.title } },
+        });
+        yield* drainEntries();
+      }
+    } else if (!resumingMidPhase) {
       // The header names the room as a structure, not just a name (1.15), so the
       // log can be read back against what was actually standing there.
       append(log, {
@@ -833,6 +863,55 @@ function describeOutcome(result) {
   const outcome = { yes: 'they did it', partly: 'they half did it', no: 'they did not do it' }[result.succeeded]
     ?? 'they half did it';
   return `${outcome}, ${result.prize || 'no prize'}`;
+}
+
+/**
+ * The ending card's words (2.40) — authored here, never generated.
+ *
+ * The point says "write some nice ending screen text", and that is the reading
+ * taken: a template keyed on the day number and on who has won, with no model
+ * call at all. The argument for asking Molly is real — she is a configured
+ * model, she is the host, and she is the one on the stair — but it loses on one
+ * thing that is not about cost: **Molly knows what is in the envelope.** Her
+ * prompt would have to be either starved of the day she has just hosted or
+ * trusted not to say the name, and a schema description is a request rather
+ * than a guarantee. A fixed string cannot leak.
+ *
+ * So neither variant names a player, a role, a room or a number of anything.
+ * The only thing that varies is the day, and whether the season is over.
+ *
+ * One typographic rule, and it is not taste: **no spaced em dash.** A `system`
+ * line containing " — " is indistinguishable from a phase header to anything
+ * reading the log back — the same trap `returnEquipment` avoids — and
+ * `tests/sim.html` counts headers exactly that way.
+ *
+ * @param {{number: number}} day
+ * @param {?string} winner  from `winner(season)`, or null while it is still on
+ * @returns {{title: string, text: string}}
+ */
+export function endingText({ day, winner: won = null }) {
+  if (won === TOAD) {
+    return {
+      title: 'End of the season',
+      text: 'The Toads outlasted the table, and the Pond is theirs. Molly climbs anyway, '
+        + 'the way she always does, and somewhere above her another castle is filling up with '
+        + 'another cast who think they will be able to tell.',
+    };
+  }
+  if (won) {
+    return {
+      title: 'End of the season',
+      text: 'Every Toad has been found, and the Frogs keep the Pond. Molly climbs anyway, '
+        + 'the way she always does, and somewhere above her another castle is filling up with '
+        + 'another cast who think they will be able to tell.',
+    };
+  }
+  return {
+    title: `End of day ${day.number}`,
+    text: 'Molly climbs, and the sealed envelope goes up with her. What is written inside it '
+      + 'will be read out at breakfast, and not one minute before. '
+      + `Day ${day.number + 1} begins at eight in the morning; be at the table.`,
+  };
 }
 
 export const HOST_TASKS = {

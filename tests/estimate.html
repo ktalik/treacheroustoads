@@ -92,10 +92,27 @@ check('the floor of the range rises with the budget too',
     season: cast,
     day: { number, status: 'pending', scenes: [] },
     actionsPerPhase: 0,
-    fromPhase: phasesForDay(number).length - 1,
+    // By id, never by index: the schedule grows, and 2.40 put the ending screen
+    // after the meeting — `length - 1` silently became the wrong phase.
+    fromPhase: phasesForDay(number).findIndex((phase) => phase.id === 'toads-meeting'),
   }).calls;
   check(`the first night costs one extra call per Toad (${night(1)} vs ${night(2)})`,
     night(1) - night(2) === 2);
+}
+// 2.40: the ending screen has nobody on the stair, so it costs no floor loop,
+// no reflections and no host turn — only the editor's cut, when there is one.
+{
+  const cast = makeSeason(6);
+  const endingOnly = (editor) => estimateCalls({
+    season: { ...cast, editor: editor ? { modelId: 'f/e' } : { enabled: false } },
+    day: { number: 2, status: 'pending', scenes: [] },
+    actionsPerPhase: 10,
+    fromPhase: phasesForDay(2).findIndex((phase) => phase.id === 'ending'),
+  });
+  check(`the ending screen costs nothing without an editor (${endingOnly(false).calls})`,
+    endingOnly(false).calls === 0 && endingOnly(false).min === 0);
+  check('the ending screen still costs one cut when there is an editor',
+    endingOnly(true).calls === 1);
 }
 
 // 2.50: the choosing asks every player how they feel, so it costs a whole cast
