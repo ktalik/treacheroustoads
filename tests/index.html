@@ -22,12 +22,21 @@ import { buildScene, renderScene, moveOccupant } from '../src/world/stage.js';
 import { project, depth, emotionFace, emotionBubble, speechBubble, speechWordCount, speechWords, BUBBLE_HEADROOM, BUBBLE_MAX_LINES,
   hasItemGlyph, item as itemGlyph, wall, wallDepth, frog, frogLabel, hasAppearanceShapes, frogScale,
   FROG_REACH, FROG_RISE, TILE_HALF_W, BUBBLE_HEADER_H, BUBBLE_PAD_Y,
-  CLOSED_EYES, touchHand, touchReach, TOUCH_RISE, TOUCH_HAND_H } from '../src/world/iso.js';
+  CLOSED_EYES, touchHand, touchReach, TOUCH_RISE, TOUCH_HAND_H,
+  robe, ROBE_HEM_HALF, ROBE_HEM_Y, ROBE_SHOULDER_HALF, ROBE_COLLAR_Y, ROBE_COLLAR_HALF,
+  ROBE_TOP, ROBE_HOOD_COLLAPSE, sheet, envelope, candle, WAX_RED } from '../src/world/iso.js';
 import { choosingFor, walkCircle, walkPose, walkFrame, walkEnd, seatAngle, touchAt, touchPose,
   paintWalk, WALK_LAPS, WALK_START, WALK_MS, TOUCH_SPAN } from '../src/world/choosing.js';
+import { robesFor, robesScene, robesFrame, robesEnd, paintRobes, hoodBack, fileInWindow,
+  ROBES_MS, FILE_IN, STAND_UNTIL, SHED_FROM, UNHOOD_UNTIL } from '../src/world/robes.js';
+import { sealingFor, sealingScene, sealingFrame, sealingEnd, paintSealing, SEALING_MS,
+  WRITE_UNTIL, FOLD_UNTIL, SEAL_UNTIL, LEAVE_UNTIL, ALONE_UNTIL, ARRIVE_UNTIL }
+  from '../src/world/sealing.js';
+import { CEREMONIES, ceremonyFor, ceremonyMs } from '../src/world/ceremony.js';
 import { appearanceForSeat, EYE_TYPES, BROW_TYPES, HOST_BROW, HOST_EYES, LEG_TYPES, BELLY_TYPES,
   EYE_SIZES, LEG_SIZES, BUILDS, HOST_APPEARANCE, MAX_BUILD } from '../src/world/appearance.js';
 import { ITEM_KINDS, normalizeKind, equipmentFor, MAX_COMPETITION_ITEMS } from '../src/world/items.js';
+import { newToads } from '../src/sim/rules.js';
 import { EMOTIONS, normalizeEmotion } from '../src/emotions.js';
 import { renderMarkdown } from '../src/components/markdown.js';
 import { detailBoxes } from '../src/components/detail.js';
@@ -684,6 +693,413 @@ check('the hands come off again when the moment passes', (() => {
   check('the walk is slow on purpose, and the beat is stretched to hold it',
     WALK_MS >= 12000 && WALK_START === -Math.PI / 2);
 }
+
+// --- the robed arrival (2.37) -------------------------------------------
+//
+// The secrecy property here is the mirror image of 2.34's: a frog's look is a
+// pure function of its seat, which is exactly what makes a *robed* frog
+// dangerous. These are the checks that a hooded figure is a function of
+// nothing.
+const chamberPhase = phasesForDay(2).find((p) => p.id === 'toads-meeting');
+const chamber = (n) => buildScene({ phase: chamberPhase, players: cast(n), roomId: 'secret-chamber' });
+
+check('a robe takes no seat, so every hooded figure is the same figure', (() => {
+  const plain = robe(3, 3).outerHTML;
+  return robe(3, 3).outerHTML === plain
+    // The option bag has no `seat` in it at all, so passing one changes nothing.
+    && robe(3, 3, { seat: 4, build: 1.06 }).outerHTML === plain
+    && !robe(3, 3).dataset.seat;
+})());
+check('a chamber of hooded figures is byte-identical however the seats fall', (() => {
+  // The *drawing*, which is what a viewer can see: the shapes and the stroke.
+  // `data-robe` is the wearer's id and the transform is where they are
+  // standing, and neither is a tell — the anchors come from the cast's length
+  // and each figure's place in it, never from a seat.
+  const paint = (players) => {
+    const built = buildScene({ phase: chamberPhase, players, roomId: 'secret-chamber' });
+    const node = renderScene(built);
+    paintRobes(node, robesFrame(0.5, robesScene(built, {})));
+    return [...node.querySelectorAll('.iso-robe')]
+      .map((one) => `${one.getAttribute('stroke')}|${one.innerHTML}`);
+  };
+  const straight = cast(4);
+  // The same four players in different seats, with roles dealt on top — the
+  // full set of things a robe is not allowed to notice.
+  const shuffled = [straight[2], straight[0], straight[3], straight[1]]
+    .map((one, i) => ({ ...one, role: i % 2 ? 'Toad' : 'Frog', pondShield: i === 0 }));
+  const a = paint(straight);
+  const b = paint(shuffled);
+  return a.length === 4 && b.length === 4
+    && a.join() === b.join()
+    // …and no two figures in one room differ from each other either.
+    && new Set(a).size === 1;
+})());
+check('a robe is a hooded figure: broad shoulders, a much narrower cowl', (() => {
+  // What is left of the geometry once anonymity stopped depending on it (see
+  // the note over `robe()`). The step from shoulder to collar is the whole
+  // difference between a hooded figure and a chess pawn, and it has to be a
+  // real step: a third of the shoulder, not a couple of pixels.
+  return ROBE_SHOULDER_HALF - ROBE_COLLAR_HALF >= ROBE_SHOULDER_HALF / 3
+    && ROBE_HEM_HALF > ROBE_SHOULDER_HALF
+    // The hem reaches below the anchor, so the cloth does not end on a flat
+    // line across the floor.
+    && ROBE_HEM_Y > 0
+    // …and it is still about the size of the frog it stands in for, so the
+    // cross-fade at the reveal does not jump.
+    && ROBE_HEM_HALF * 2 > FROG_REACH * frogScale({ build: MAX_BUILD })
+    && -ROBE_TOP > FROG_RISE * frogScale({ build: MAX_BUILD });
+})());
+check('…and its collar is below the face, or the reveal reveals nothing', (() => {
+  // The eyes of the biggest build sit this far up; the collar has to be under
+  // them, or the hood going back uncovers a robe rather than a frog.
+  const eyes = 20.4 * frogScale({ build: MAX_BUILD });
+  return -ROBE_COLLAR_Y < eyes;
+})());
+check('a robe stays inside the headroom that sets every scene’s zoom',
+  -ROBE_TOP < BUBBLE_HEADROOM);
+check('a hooded figure is a wireframe, like everything else on this stage',
+  [...robe(0, 0).querySelectorAll('*')].every((node) => !node.textContent.trim()));
+check('a hooded frog is not on the stage at all', (() => {
+  // The anonymity guarantee, and it is deliberately **not** "the robe covers
+  // the frog". That was the first design and it failed twice in the same way:
+  // containment is a geometry argument that has to hold at every build in the
+  // catalogue, and each time it very nearly did — the frog's own outline came
+  // through the seam where the hood met the shoulders, in the seat's colour.
+  // Nothing to leak is stronger than something covered up.
+  const built = chamber(4);
+  const node = renderScene(built);
+  const scene = robesScene(built, {});
+  const frogs = () => scene.figures.map((figure) => Number(
+    node.querySelector(`.iso-frog[data-occupant="${figure.id}"]`)?.getAttribute('opacity') ?? 1,
+  ));
+  const hooded = robesFrame(0.5, scene);
+  paintRobes(node, hooded);
+  const hidden = frogs();
+  paintRobes(node, robesFrame(1, scene));
+  return hooded.figures.every((one) => one.hood === 0)
+    && hidden.length === 4 && hidden.every((opacity) => opacity === 0)
+    // …and back on the stage once the hoods are down.
+    && frogs().every((opacity) => opacity === 1);
+})());
+check('the frog comes in as the hood goes back, not after it', (() => {
+  const scene = robesScene(chamber(3), {});
+  const at = (t) => robesFrame(t, scene).figures[0];
+  const mid = (STAND_UNTIL + UNHOOD_UNTIL) / 2;
+  return at(STAND_UNTIL).body === 0
+    && at(mid).body > 0 && at(mid).body < 1
+    // The same number, so a face can never appear before the cowl has moved
+    // off it.
+    && at(mid).body === at(mid).hood
+    && at(UNHOOD_UNTIL).body === 1;
+})());
+
+check('robesFor answers on the arrival beat and on no other', (() => {
+  const entries = [
+    { id: 'a1', roomId: 'secret-chamber', text: 'before' },
+    { id: 'a2', roomId: 'secret-chamber', text: 'the door', detail: { robes: 'arrival' } },
+    { id: 'a3', roomId: 'secret-chamber', text: 'after' },
+    { id: 'a4', roomId: 'mollys-mind', text: 'hidden', detail: { robes: 'arrival' } },
+  ];
+  return !robesFor(entries, 'a1')
+    && robesFor(entries, 'a2')?.hooded === true
+    && !robesFor(entries, 'a3')
+    // A line from an invisible room is never on camera in the first place.
+    && robesFor(entries, 'a4') === null
+    && robesFor(entries, 'nope') === null
+    && robesFor(entries, 'a2').key !== robesFor([{ ...entries[1], id: 'a9' }], 'a9').key;
+})());
+check('they file in rather than arriving as a rank', (() => {
+  const windows = [0, 1, 2].map((i) => fileInWindow(i, 3));
+  return windows[0].from === 0
+    && windows[0].from < windows[1].from && windows[1].from < windows[2].from
+    // …and however many of them there are, they are all seated by FILE_IN.
+    && Math.abs(windows[2].to - FILE_IN) < 1e-9
+    && Math.abs(fileInWindow(0, 1).to - FILE_IN * 0.55) < 1e-9;
+})());
+check('the file-in is a procession: one is walking while another has not set off', (() => {
+  const scene = robesScene(chamber(3), {});
+  // Half way into the first figure's window, which is before the last one's
+  // even opens. Their windows overlap — they file in, they do not queue — so
+  // the moment to look at is one that falls inside one and outside another.
+  const frame = robesFrame(fileInWindow(2, 3).from / 2, scene);
+  const first = frame.figures[0];
+  const last = frame.figures[2];
+  return first.x !== scene.door.x && first.x !== scene.figures[0].x && first.robe === 1
+    && last.x === scene.door.x
+    // Nothing that has not set off is on camera at all — not the robe and not
+    // the frog. Three bare Toads standing in the doorway is what this used to
+    // look like.
+    && last.robe === 0 && last.body === 0;
+})());
+check('everybody is at the table, hooded, for the whole stand', (() => {
+  const scene = robesScene(chamber(3), {});
+  const standing = robesFrame((FILE_IN + STAND_UNTIL) / 2, scene);
+  return standing.figures.every((one, i) => one.x === scene.figures[i].x && one.y === scene.figures[i].y)
+    // Hooded, robed, and no frog on the stage under it.
+    && standing.figures.every((one) => one.hood === 0 && one.robe === 1 && one.body === 0)
+    && standing.named === 0;
+})());
+check('the hood is fully back by the end of the unhood, and not before', (() => {
+  const scene = robesScene(chamber(3), {});
+  const at = (t) => robesFrame(t, scene).figures[0].hood;
+  return at(STAND_UNTIL) === 0
+    && at((STAND_UNTIL + UNHOOD_UNTIL) / 2) > 0
+    && at(UNHOOD_UNTIL) === 1;
+})());
+check('the hood comes back fast enough to leave a face on screen', (() => {
+  // Ease-out, because a cowl collapsing about its collar is still across the
+  // eyes at half collapse: a linear hood spent three quarters of its window
+  // showing nothing at all.
+  const eyes = 20.4 * frogScale({ build: MAX_BUILD });
+  // The cowl's remaining height at `hoodBack(0.5)`, from `robe()`'s own scale.
+  // Read off `robe()`'s own constant, not a copy of it: this check exists to
+  // hold the two in step, so a second number here would defeat it.
+  const left = (-ROBE_TOP + ROBE_COLLAR_Y) * (1 - ROBE_HOOD_COLLAPSE * hoodBack(0.5));
+  return hoodBack(0.5) > 0.5 && hoodBack(1) === 1 && hoodBack(0) === 0
+    && -ROBE_COLLAR_Y + left < eyes;
+})());
+check('the name and the robe go together, and the frog stays', (() => {
+  const scene = robesScene(chamber(3), {});
+  const hooded = robesFrame(STAND_UNTIL, scene);
+  const down = robesFrame(UNHOOD_UNTIL, scene);
+  const done = robesFrame(1, scene);
+  return hooded.named === 0 && hooded.figures[0].robe === 1
+    // The cloth is already going by the time the hood is fully back, which is
+    // what gets the whole face out rather than the eyes over a collar.
+    && SHED_FROM < UNHOOD_UNTIL
+    && down.figures[0].robe > 0 && down.figures[0].robe < 1
+    && down.named > 0 && down.named < 1
+    && done.named === 1 && done.figures[0].robe === 0
+    // The *robe* goes; the frog it stood in for does not go with it.
+    && done.figures[0].body === 1
+    && robesEnd() === 1 && ROBES_MS >= 9000;
+})());
+check('a hooded figure has no name in the DOM at all, not even a hidden one', (() => {
+  const built = chamber(3);
+  const node = renderScene(built);
+  const scene = robesScene(built, {});
+  const names = () => [...node.querySelectorAll('.iso-label')]
+    .filter((label) => scene.figures.some((f) => f.id === label.dataset.occupant))
+    .map((label) => label.textContent);
+  const before = names();
+  paintRobes(node, robesFrame(0.5, scene));
+  const hooded = names();
+  paintRobes(node, robesFrame(1, scene));
+  return before.every((text) => text.length > 0)
+    // Blanked, not hidden: hiding it with an attribute or a class would leave
+    // the name in the markup and in the accessibility tree.
+    && hooded.every((text) => text === '')
+    // …and it comes back at the reveal.
+    && names().join() === before.join();
+})());
+check('paintRobes hoods everyone, restacks them, and takes the robes off again', (() => {
+  const built = chamber(4);
+  const node = renderScene(built);
+  const scene = robesScene(built, {});
+  paintRobes(node, robesFrame(0.5, scene));
+  const hooded = node.querySelectorAll('.iso-robe').length;
+  // Painter's order: a robe belongs in front of its own wearer and behind
+  // whoever is standing nearer the camera.
+  const order = [...node.children].filter((child) => child.dataset.depth !== undefined);
+  const stacked = order.every((child, i) => i === 0
+    || Number(order[i - 1].dataset.depth) <= Number(child.dataset.depth));
+  const covered = scene.figures.every((figure) => {
+    const frogNode = node.querySelector(`.iso-frog[data-occupant="${figure.id}"]`);
+    const robeNode = node.querySelector(`.iso-robe[data-robe="${figure.id}"]`);
+    return robeNode && Number(robeNode.dataset.depth) > Number(frogNode.dataset.depth);
+  });
+  paintRobes(node, robesFrame(1, scene));
+  const shed = [...node.querySelectorAll('.iso-robe')].every((one) => one.getAttribute('opacity') === '0.00');
+  return hooded === 4 && stacked && covered && shed;
+})());
+
+// --- the sealing (2.39) -------------------------------------------------
+check('sealingFor needs the flag, so a day saved before 2.39 does not animate', (() => {
+  const entries = [
+    { id: 's1', roomId: 'secret-chamber', text: 'a pick' },
+    // What the ceremony used to write, and still writes on days already on disk.
+    { id: 's2', roomId: 'secret-chamber', text: 'sealed', detail: { sealed: 'p3' } },
+    { id: 's3', roomId: 'secret-chamber', text: 'sealed', detail: { sealed: 'p3', sealing: true } },
+    { id: 's4', roomId: 'mollys-mind', text: 'hidden', detail: { sealing: true } },
+  ];
+  return !sealingFor(entries, 's1')
+    && sealingFor(entries, 's2') === null
+    && sealingFor(entries, 's3')?.sealed === 'p3'
+    && sealingFor(entries, 's4') === null;
+})());
+check('the six shots happen in the order the point gives them', (() => {
+  const scene = sealingScene(chamber(3), {});
+  const at = (t) => sealingFrame(t, scene);
+  const written = at(WRITE_UNTIL);
+  const folded = at(FOLD_UNTIL);
+  const sealed = at(SEAL_UNTIL);
+  const left = at(LEAVE_UNTIL);
+  const alone = at(ALONE_UNTIL);
+  const arrived = at(ARRIVE_UNTIL);
+  return WRITE_UNTIL < FOLD_UNTIL && FOLD_UNTIL < SEAL_UNTIL && SEAL_UNTIL < LEAVE_UNTIL
+    && LEAVE_UNTIL < ALONE_UNTIL && ALONE_UNTIL < ARRIVE_UNTIL && ARRIVE_UNTIL < 1
+    // 1. the name is written…
+    && at(0).sheet.written === 0 && written.sheet.written === 1
+    // 2. …and the sheet goes in, so the flap shuts behind it and the sheet goes.
+    && written.sheet.opacity === 1 && folded.sheet.opacity === 0
+    && written.envelope.flap === 1 && folded.envelope.flap === 0
+    // 3. the wax only runs once the flap is down.
+    && written.envelope.seal === 0 && sealed.envelope.seal === 1
+    // 4. the Toads cross to the door and are gone.
+    && sealed.figures[0].x === scene.figures[0].x
+    && left.figures.every((one) => one.x === scene.door.x && one.opacity === 0)
+    // 5. …and the envelope is on the table on its own: no host yet.
+    && sealed.host === null && alone.host === null
+    // 6. Molly comes in, and takes it.
+    && arrived.host !== null && arrived.envelope.carried === false
+    && at(1).envelope.carried === true;
+})());
+check('the candle is lit throughout and only tips while the wax is running', (() => {
+  const scene = sealingScene(chamber(3), {});
+  const at = (t) => sealingFrame(t, scene).candle;
+  return [0, 0.2, 0.5, 0.8, 1].every((t) => at(t).flame === 1)
+    && at(WRITE_UNTIL).tilt === 0
+    && at((FOLD_UNTIL + SEAL_UNTIL) / 2).tilt > 20
+    && at(SEAL_UNTIL).tilt === 0
+    // Clockwise, because the envelope is to the right of it on screen.
+    && at((FOLD_UNTIL + SEAL_UNTIL) / 2).tilt > 0;
+})());
+check('Molly stands clear of the table rather than on it', (() => {
+  const scene = sealingScene(chamber(3), {});
+  const her = sealingFrame(ARRIVE_UNTIL, scene).host;
+  const table = getLocation('secret-chamber').objects.find((o) => o.id === 'chamber-table');
+  return Math.hypot(her.x - table.x, her.y - table.y) > table.r + 0.5;
+})());
+check('the last frame of the day is an empty chamber', (() => {
+  const scene = sealingScene(chamber(3), {});
+  const end = sealingFrame(1, scene);
+  return end.host.opacity === 0 && end.envelope.opacity === 0
+    && end.figures.every((one) => one.opacity === 0)
+    && sealingEnd() === 1 && SEALING_MS >= 15000;
+})());
+check('paintSealing brings its own props and its own robed Molly', (() => {
+  const built = chamber(3);
+  const node = renderScene(built);
+  const scene = sealingScene(built, {});
+  paintSealing(node, sealingFrame(0.05, scene));
+  const writing = Boolean(node.querySelector('.iso-sheet')) && Boolean(node.querySelector('.iso-candle'));
+  paintSealing(node, sealingFrame(ARRIVE_UNTIL, scene));
+  const hers = node.querySelector('.iso-robe[data-robe="molly"]');
+  // She is not an occupant of this room — `toads-meeting` is `host: false` —
+  // so there is no host frog for her to be, and she brings a robe instead.
+  const noHostFrog = node.querySelectorAll('.iso-frog.is-host').length === 0;
+  paintSealing(node, sealingFrame(0.05, scene));
+  return writing && Boolean(hers) && noHostFrog
+    && node.querySelector('.iso-robe[data-robe="molly"]') === null
+    // The sheet is gone once it is in the envelope.
+    && (paintSealing(node, sealingFrame(FOLD_UNTIL, scene)),
+      node.querySelector('.iso-sheet') === null
+      && Boolean(node.querySelector('.iso-envelope')));
+})());
+check('the sealing props are wireframe, and the wax and the candle are red', (() => {
+  const wax = envelope();
+  wax.pose({ seal: 1 });
+  return [sheet(), wax, candle()]
+    .every((node) => [...node.querySelectorAll('*')].every((one) => !one.textContent.trim()))
+    && wax.querySelector('.iso-prop-wax').getAttribute('fill') === WAX_RED
+    && candle().querySelector('.iso-prop-wax-body').getAttribute('fill') === WAX_RED;
+})());
+check('an envelope and a candle are props, not items a model could name', (() => {
+  // `ITEM_KINDS` is the closed catalogue a competition may put on the field.
+  // These belong to one ceremony and have no business being picked up.
+  const names = ITEM_KINDS.map((kind) => kind.id ?? kind);
+  return !names.includes('envelope') && !names.includes('candle') && !names.includes('sheet');
+})());
+
+// --- the registry (2.37) ------------------------------------------------
+check('every ceremony on the registry has the whole contract', CEREMONIES.every((one) =>
+  typeof one.id === 'string'
+  && typeof one.for === 'function' && typeof one.animates === 'function'
+  && typeof one.sceneOptions === 'function' && typeof one.scene === 'function'
+  && typeof one.end === 'function' && typeof one.frame === 'function'
+  && typeof one.paint === 'function'
+  && Number.isFinite(one.durationMs) && one.maxEnd >= 1));
+check('the registry is the three animations, in a fixed order',
+  CEREMONIES.map((one) => one.id).join() === 'choosing,robes,sealing');
+check('all three windows in one log, and each beat is claimed exactly once', (() => {
+  // A whole day 1, compressed: the choosing at the Pond, then the night in the
+  // chamber. Written out rather than trusted, because "they never overlap" is
+  // a property of the *log* and not of the registry — and the thing that makes
+  // it true is that the choosing closes its own window with `eyes: 'open'`.
+  const entries = [
+    { id: 'x1', roomId: 'the-pond', text: 'shut', detail: { eyes: 'closed' } },
+    { id: 'x2', roomId: 'the-pond', text: 'walk', detail: { walk: 'round-table' } },
+    { id: 'x3', roomId: 'the-pond', text: 'open', detail: { eyes: 'open' } },
+    { id: 'x4', roomId: 'secret-chamber', text: 'door', detail: { robes: 'arrival' } },
+    { id: 'x5', roomId: 'secret-chamber', text: 'a pick' },
+    { id: 'x6', roomId: 'secret-chamber', text: 'seal', detail: { sealed: 'p1', sealing: true } },
+  ];
+  const idOf = (id) => ceremonyFor(entries, id)?.ceremony.id ?? null;
+  const claims = (id) => CEREMONIES.filter((one) => one.for(entries, id)).length;
+  return idOf('x2') === 'choosing' && idOf('x4') === 'robes' && idOf('x6') === 'sealing'
+    && idOf('x3') === null && idOf('x5') === null
+    && ['x1', 'x2', 'x3', 'x4', 'x5', 'x6'].every((id) => claims(id) <= 1);
+})());
+check('and if two ever did claim one, the first on the registry wins', (() => {
+  // The overlap the log above rules out, forced: an eyes-shut window left open
+  // (which no ceremony writes) with an arrival inside it. The answer has to be
+  // deterministic rather than whichever module was asked first.
+  const entries = [
+    { id: 'z1', roomId: 'the-pond', text: 'shut', detail: { eyes: 'closed' } },
+    { id: 'z2', roomId: 'secret-chamber', text: 'door', detail: { robes: 'arrival' } },
+  ];
+  return CEREMONIES.filter((one) => one.for(entries, 'z2')).length === 2
+    && ceremonyFor(entries, 'z2').ceremony.id === CEREMONIES[0].id;
+})());
+check('only the choosing answers across a window it is not animating', (() => {
+  const entries = [
+    { id: 'y1', roomId: 'the-pond', text: 'shut', detail: { eyes: 'closed' } },
+    { id: 'y2', roomId: 'the-pond', text: 'quiet' },
+  ];
+  const found = ceremonyFor(entries, 'y2');
+  return found.ceremony.id === 'choosing'
+    && found.ceremony.animates(found.data) === false
+    && found.ceremony.sceneOptions(found.data).eyesClosed === true;
+})());
+check('a ceremony beat is held for its own length, plus a tail', (() => {
+  const choosing = CEREMONIES[0];
+  return ceremonyMs(choosing, 700) === Math.round(WALK_MS * (1 + TOUCH_SPAN / 2) + 700)
+    && ceremonyMs(CEREMONIES[1], 700) === ROBES_MS + 700
+    && ceremonyMs(CEREMONIES[2], 700) === SEALING_MS + 700;
+})());
+check('maxEnd is never short of the end the ticker actually stops on', (() => {
+  const built = buildScene({ phase: choosingPhase, players: cast(8), eyesClosed: true });
+  const seats = built.occupants.filter((o) => o.kind === 'player');
+  const scene = CEREMONIES[0].scene(built, { touched: [seats[1].id, seats[6].id] });
+  return CEREMONIES[0].maxEnd >= CEREMONIES[0].end(scene)
+    && CEREMONIES[1].maxEnd >= robesEnd()
+    && CEREMONIES[2].maxEnd >= sealingEnd();
+})());
+
+// --- a Toad's first night (2.38) ----------------------------------------
+check('the first night in the chamber is day 1, and only day 1', (() => {
+  const season = {
+    players: [
+      { id: 't1', role: 'Toad' }, { id: 't2', role: 'Toad' },
+      { id: 'f1', role: 'Frog' }, { id: 'f2', role: 'Frog' },
+    ],
+  };
+  const first = newToads(season, { number: 1 }).map((p) => p.id);
+  return first.join() === 't1,t2'
+    && newToads(season, { number: 2 }).length === 0
+    && newToads(season, { number: 7 }).length === 0
+    // Nobody is asked for a reaction before the roles exist, either.
+    && newToads({ players: [{ id: 'a' }, { id: 'b' }] }, { number: 1 }).length === 0;
+})());
+check('a Toad removed before the night does not react', (() => {
+  const season = {
+    players: [
+      { id: 't1', role: 'Toad' },
+      { id: 't2', role: 'Toad', removed: { day: 1, reason: 'round-table' } },
+    ],
+  };
+  return newToads(season, { number: 1 }).map((p) => p.id).join() === 't1';
+})());
 check('nothing shares a spot at the Round Table', (() => {
   const all = [...roundTable.occupants];
   return all.every((a, i) => all.every((b, j) => i === j || Math.hypot(a.x - b.x, a.y - b.y) > 1.2));

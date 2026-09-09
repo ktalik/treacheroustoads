@@ -39,6 +39,22 @@ export function livingFrogs(season) {
 }
 
 /**
+ * The Toads for whom tonight is the **first** night (2.38).
+ *
+ * Roles are only ever dealt once, on the evening of day 1 (1.23), so today that
+ * is "every living Toad, on day 1, and nobody after that". It is a function
+ * rather than a `day.number === 1` test at the call site because the day log is
+ * day-scoped: "has this Toad sat in the chamber before?" cannot be read off it,
+ * and answering it from `season` would need something written on the player.
+ * If a Toad is ever recruited mid-season — the "(or all Toads)" the point leaves
+ * room for — this is the one place that has to change, and a marker on the
+ * player is what it would read.
+ */
+export function newToads(season, day) {
+  return day?.number === 1 ? livingToads(season) : [];
+}
+
+/**
  * Counts a set of votes.
  *
  * @param {Array<{voterId: string, targetId: string}>} votes

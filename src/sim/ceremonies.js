@@ -5,7 +5,9 @@
 // engine can hand control over and keep streaming entries to the player.
 
 import { append } from './logs.js';
-import { toadCountFor, tallyVotes, remove, livingPlayers, livingToads, livingFrogs, TOAD, FROG } from './rules.js';
+import { normalizeEmotion } from '../emotions.js';
+import { toadCountFor, tallyVotes, remove, livingPlayers, livingToads, livingFrogs, newToads, TOAD, FROG }
+  from './rules.js';
 
 function pickRandom(items) {
   return items[Math.floor(Math.random() * items.length)];
@@ -199,6 +201,68 @@ export async function* runRoundTable({ season, day, log, agents, phase, rooms, a
   yield { type: 'removal', playerId: loser.id, reason: 'round-table', role: trueRole };
 }
 
+/**
+ * How the Toads Meeting **opens**, before a word of the discussion (2.37, 2.38).
+ *
+ * This is the phase's *opening*, not its epilogue, and that is the whole reason
+ * it is a separate generator from `runToadsMeeting`. A ceremony runs after the
+ * floor loop — which is right for the vote, the exit door and the sealed
+ * envelope, all of which conclude something — and completely wrong here: point
+ * 37 says "before the Toads Meeting begins", and a robed arrival appended in
+ * the epilogue would have the figures file in *after* they had spent a whole
+ * floor loop talking to each other.
+ *
+ * It therefore runs from `runDay`'s opening region, under the same
+ * `resumingMidPhase` guard as Molly's plan and the competition equipment: a
+ * mid-phase resume already has these lines on the record.
+ */
+export async function* runToadsArrival({ season, day, log, agents, phase, room, abortIfNeeded, drainEntries }) {
+  const toads = livingToads(season);
+  if (!toads.length) return;
+
+  // The robed arrival. One line, and it is the whole content of the beat the
+  // animation plays across: a `system` entry has no actor, so `bubbleKind`
+  // gives it no speech bubble.
+  //
+  // It names nobody and it gives no count — a door and footsteps is exactly
+  // what this room sounds like from outside it — and `detail.robes` is a flag,
+  // never a list. `src/world/robes.js` reads it back and draws the rest; nothing
+  // about the figures, the hoods or the reveal is written down anywhere.
+  append(log, {
+    roomId: room.id, kind: 'system', phaseId: phase.id, time: phase.time,
+    text: 'The chamber door swings in. Hooded figures cross the stone, take their places at '
+      + 'the table, and stand there a moment before the hoods go back.',
+    detail: { robes: 'arrival' },
+  });
+  yield* drainEntries();
+
+  // The first night in this room is not like the others (2.38). Asked before
+  // anybody names anybody — the decision prompt asks for strategy, and a first
+  // reaction is the thing that comes before one.
+  const chamberLog = log.entries.filter((entry) => entry.roomId === room.id);
+  for (const toad of newToads(season, day)) {
+    abortIfNeeded();
+    let reaction = null;
+    try {
+      reaction = await agents.toadReaction({
+        player: toad,
+        phase,
+        fellowToads: toads.filter((other) => other.id !== toad.id),
+        chamberLog,
+      });
+    } catch { /* a Toad with nothing to say still gets to vote */ }
+    if (!reaction?.reaction) continue;
+
+    append(log, {
+      roomId: room.id, kind: 'say', actorId: toad.id, actorName: agents.names[toad.id],
+      phaseId: phase.id, time: phase.time,
+      text: reaction.reaction,
+      emotion: normalizeEmotion(reaction.emotion),
+    });
+    yield* drainEntries();
+  }
+}
+
 /** The Toads seal one Frog's name; Molly opens it at breakfast. */
 export async function* runToadsMeeting({ season, day, log, agents, phase, room, abortIfNeeded, drainEntries }) {
   const toads = livingToads(season);
@@ -238,10 +302,17 @@ export async function* runToadsMeeting({ season, day, log, agents, phase, room, 
   const targetId = decided ?? pickRandom(leaders);
   day.overnight = { targetId, decidedBy: picks.map((pick) => pick.voterId) };
 
+  // The sealing (2.39). The marker rides on the entry this ceremony already
+  // wrote rather than on a new one: `sealed` was always here — the chamber is
+  // Toads-only, so the name in it is no new leak — and `sealing` is the flag
+  // that says the beat is on camera. The text is longer than it was because it
+  // now has to describe what the viewer is watching happen.
   append(log, {
     roomId: room.id, kind: 'system', phaseId: phase.id, time: phase.time,
-    text: `The name ${agents.names[targetId]} goes into the envelope, sealed for Molly.`,
-    detail: { sealed: targetId },
+    text: `The name ${agents.names[targetId]} is written on a sheet and folded into the `
+      + 'envelope. Red wax, the candle, the seal. The Toads leave by the door and the '
+      + 'envelope stays on the table, until Molly comes in for it.',
+    detail: { sealed: targetId, sealing: true },
   });
   yield* drainEntries();
   yield { type: 'sealed', targetId };

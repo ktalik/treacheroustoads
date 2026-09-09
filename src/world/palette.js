@@ -29,6 +29,20 @@ export const PLAYER_COLORS = [
 export const HOST_COLOR = '#f2f6f4';
 
 /**
+ * The one colour every hooded figure is drawn in (2.37).
+ *
+ * A robe exists so that nobody can be told apart while they are wearing one, so
+ * it must be **outside** the player palette and the same for everybody —
+ * including Molly, who wears one to collect the envelope (2.39). Tinting a robe
+ * with its wearer's seat colour would undo the whole thing; giving Molly her own
+ * would say which figure is her before she has shown her face.
+ *
+ * A cold slate, so it reads as cloth against the greens and golds of the cast
+ * and does not get mistaken for one of them.
+ */
+export const ROBE_COLOR = '#98a3b0';
+
+/**
  * Colour for the player in `seat` (1-based). Wraps if a season somehow has more
  * players than colours, so a large cast still renders.
  */

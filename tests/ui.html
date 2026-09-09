@@ -1286,6 +1286,173 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
   deleteSeason(pond.id);
 }
 
+// 6g. The Toads Meeting, on a real stage (2.37, 2.39).
+//
+// Built by hand for the same reason 6f is: this is about what the player does
+// with `detail.robes` and `detail.sealing`, not about which Frog a stand-in
+// model happened to name tonight. That the ceremony writes those markers, and
+// that nothing in the chamber leaks out of it, is `tests/sim.html`'s job.
+{
+  const night = createSeason({
+    name: 'Chamber', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
+    editor: { enabled: false, modelId: '', modelName: '' },
+    players: Array.from({ length: 5 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
+  });
+  const nightCast = getSeason(night.id).players;
+  // The chamber holds the Toads only, so the scene's cast is whoever the
+  // entries put in the room.
+  const toads = nightCast.slice(0, 3);
+  const chamber = (id, kind, text, detail, extra = {}) => ({
+    id, kind, text, roomId: 'secret-chamber', phaseId: 'toads-meeting', time: '19:00',
+    actorId: null, actorName: null, toId: null, emotion: null, objectIds: [],
+    audience: toads.map((p) => p.id), detail, ...extra,
+  });
+  const nightEntries = [
+    chamber('n1', 'system', 'The chamber door swings in. Hooded figures cross the stone.', { robes: 'arrival' }),
+    chamber('n2', 'say', 'So that is what the hand on my shoulder was.', null,
+      { actorId: toads[0].id, actorName: 'T1', emotion: 'nervous' }),
+    chamber('n3', 'system', 'The name is written, folded, sealed. The envelope stays on the table.',
+      { sealed: nightCast[4].id, sealing: true }),
+  ];
+  const nightIds = nightEntries.map((one) => one.id);
+  saveDayProgress(night.id, 1, {
+    status: 'generated',
+    log: { entries: nightEntries, notes: {}, occupancy: {}, items: {}, nextId: 4, step: 1 },
+    scenes: [{
+      id: 'toads-meeting-r1', phaseId: 'toads-meeting', roomId: 'secret-chamber',
+      camera: 'wide', focusIds: [], caption: 'The chamber', uncut: true, logIds: nightIds,
+      beats: nightEntries.map((one) => ({
+        id: one.id, kind: one.kind, text: one.text, actorId: one.actorId, actorName: one.actorName,
+        toId: null, emotion: one.emotion, objectIds: [], audience: one.audience,
+      })),
+    }],
+  });
+
+  const nightHost = document.createElement('div');
+  document.body.append(nightHost);
+  nightHost.append(dayView({ params: { seasonId: night.id, dayNumber: '1' }, rerender() {} }));
+  await sleep(40);
+  const pauseNight = nightHost.querySelector('.btn-play');
+  if (/Pause/.test(pauseNight.textContent)) pauseNight.click();
+  const toNight = async (id) => {
+    nightHost.querySelector(`.log-row[data-entry="${id}"]`).click();
+    await sleep(40);
+  };
+
+  const wasNightSpeed = getPref('karaokeSpeed', 1);
+
+  // --- 2.37, the arrival ------------------------------------------------
+  await toNight('n1');
+  {
+    const robes = [...nightHost.querySelectorAll('.iso-robe')];
+    const named = () => [...nightHost.querySelectorAll('.iso-label')]
+      .filter((label) => toads.some((p) => p.id === label.dataset.occupant))
+      .map((label) => label.textContent)
+      .filter(Boolean);
+    check('the Toads arrive hooded, one robe each',
+      robes.length === toads.length);
+    check('a robe is a wireframe, like everything else on this stage',
+      robes.every((one) => [...one.querySelectorAll('*')].every((node) => !node.textContent.trim())));
+    check('every hooded figure is drawn in the same colour, and it is nobody’s seat colour',
+      new Set(robes.map((one) => one.getAttribute('stroke'))).size === 1
+      && !nightCast.some((p) => p.color === robes[0].getAttribute('stroke')));
+    check('the cloth is opaque, so the frog’s own colour cannot show through it', (() => {
+      const cloth = robes[0].querySelector('.iso-robe-cloth');
+      const fill = getComputedStyle(cloth).fill;
+      const alpha = Number((fill.match(/[\d.]+\)$/) ?? ['1)'])[0].slice(0, -1));
+      return fill !== 'none' && alpha > 0.9;
+    })());
+    check('no name is on the stage while they are hooded', named().length === 0);
+  }
+
+  // Hurried along with the playback slider, as the walk is.
+  setPref('karaokeSpeed', 4);
+  await toNight('n2');
+  await toNight('n1');
+  {
+    let revealed = 0;
+    let hoods = 0;
+    for (let i = 0; i < 140; i += 1) {
+      await sleep(50);
+      const names = [...nightHost.querySelectorAll('.iso-label')]
+        .filter((label) => toads.some((p) => p.id === label.dataset.occupant) && label.textContent);
+      hoods = Math.max(hoods, nightHost.querySelectorAll('.iso-robe').length);
+      revealed = Math.max(revealed, names.length);
+      if (revealed >= toads.length) break;
+    }
+    check(`the hoods go back and the names appear (${revealed} of ${toads.length})`,
+      hoods === toads.length && revealed === toads.length);
+    check('and the frogs underneath are still on the stage, in their own colours',
+      [...nightHost.querySelectorAll('.iso-frog:not(.is-host)')].length === toads.length
+      && [...nightHost.querySelectorAll('.iso-frog:not(.is-host)')]
+        .every((one) => Number(one.getAttribute('opacity') ?? 1) > 0.9));
+  }
+
+  // The same `freshBeat` rule as the walk: a render that did not move the
+  // playhead must not start the arrival again.
+  {
+    setPref('karaokeSpeed', 1);
+    await toNight('n2');
+    await toNight('n1');
+    // **By id, not `querySelector('.iso-robe')`.** The robes are re-slotted
+    // into the painter's stack every frame, so "the first one in the document"
+    // is a different figure from one moment to the next.
+    const lead = toads[0].id;
+    const spotOf = () => (nightHost.querySelector(`.iso-robe[data-robe="${lead}"]`)
+      ?.getAttribute('transform') ?? '').match(/-?\d+(\.\d+)?/g)?.map(Number) ?? [0, 0];
+    const hoodOf = () => nightHost.querySelector(`.iso-robe[data-robe="${lead}"] .iso-robe-cowl`)
+      ?.getAttribute('transform') ?? '';
+    const from = spotOf();
+    const gone = () => Math.hypot(spotOf()[0] - from[0], spotOf()[1] - from[1]);
+    await sleep(700);
+    const midway = gone();
+    // Clicking the line already on screen expands its payload and rebuilds the
+    // whole stage — the same thing the wait ticker does once a second.
+    nightHost.querySelector('.log-row[data-entry="n1"]').click();
+    await sleep(40);
+    check(`an arrival under way is not restarted by a re-render (${midway.toFixed(0)}px out, then ${gone().toFixed(0)}px)`,
+      midway > 10 && gone() >= midway * 0.9);
+    check('the hood is still up this early in the shot',
+      /scale\(1, 1(\.0+)?\)/.test(hoodOf()));
+  }
+
+  // --- 2.39, the sealing ------------------------------------------------
+  setPref('karaokeSpeed', 4);
+  await toNight('n3');
+  {
+    let sealed = false;
+    let hers = null;
+    let candleLit = false;
+    for (let i = 0; i < 200; i += 1) {
+      await sleep(50);
+      const wax = nightHost.querySelector('.iso-envelope .iso-prop-wax');
+      if (wax && Number(wax.getAttribute('r')) > 4) sealed = true;
+      candleLit = candleLit || Boolean(nightHost.querySelector('.iso-candle .iso-prop-flame'));
+      hers = hers ?? nightHost.querySelector('.iso-robe[data-robe="molly"]');
+      if (sealed && hers) break;
+    }
+    check('the envelope is sealed with red wax', sealed);
+    check('the candle is lit for it', candleLit);
+    check('Molly comes in for it, in a robe like theirs', (() => {
+      if (!hers) return false;
+      const theirs = nightHost.querySelector('.iso-robe:not([data-robe="molly"])');
+      return hers.getAttribute('stroke') === (theirs?.getAttribute('stroke')
+        ?? hers.getAttribute('stroke'));
+    })());
+    check('she is a robe rather than a frog: she does not attend this phase',
+      nightHost.querySelectorAll('.iso-frog.is-host').length === 0);
+    check('the wax is red, and it is not a player’s colour', (() => {
+      const wax = nightHost.querySelector('.iso-envelope .iso-prop-wax');
+      const fill = wax?.getAttribute('fill') ?? '';
+      return /^#c2413a$/i.test(fill) && !nightCast.some((p) => p.color.toLowerCase() === fill);
+    })());
+  }
+  setPref('karaokeSpeed', wasNightSpeed);
+
+  nightHost.remove();
+  deleteSeason(night.id);
+}
+
 // 7. Emotions on the stage (1.16). Driven by clicking the log rather than
 //    waiting on playback, so the check lands on a known beat.
 const faceBeat = (day.scenes ?? []).flatMap((s) => s.beats).find((b) => b.emotion);

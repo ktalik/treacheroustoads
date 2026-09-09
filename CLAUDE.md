@@ -4,15 +4,18 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project state
 
-**Milestones 1 and 2 are both complete as written** — 23 points and 24 points, all
-`[DONE]`. `PROJECT.md` is the source of truth, **its numbering has shifted before** (points
-have been inserted mid-list) and **it keeps growing** — points have been added
-mid-iteration three times now — so re-read it rather than trusting remembered numbers or
-assuming there is nothing left.
+**Milestone 1 is complete (23 points), and milestone 2 is done up to point 39** — with more
+than a dozen points past that already written down and unbuilt. `PROJECT.md` is the source
+of truth, **its numbering has shifted before** (points have been inserted mid-list), **it
+keeps growing** (points have been added mid-iteration four times now) and **it now has two
+points numbered 40** — so re-read it rather than trusting remembered numbers or assuming
+there is nothing left. See "Still to build" for the collision.
 
 The game plays end to end: Molly picks Toads on day 1, the Round Table votes from day 2,
 the Toads take someone each night, competitions put real equipment on the field and Molly
 comes back at 11:30 with the result and the prize, and a season ends when one side wins.
+The three ceremonies that change who is playing are on camera now — the choosing's circuit
+(2.36), the Toads' robed arrival (2.37) and the sealing of the envelope (2.39).
 
 A new day carries `status: 'pending'` and no scenes until it is generated. A day that
 stopped part-way carries a `checkpoint` and can be carried on rather than re-run.
@@ -52,6 +55,11 @@ prints one line each, listing the failing checks and any console errors:
 sh run-tests.sh          # all six
 sh run-tests.sh sim ui   # just those
 ```
+
+`run-tests.sh` reports PASS/FAIL and nothing else. `sh count-checks.sh` is its companion and
+prints how many checks each page ran, plus the total — which is the number every iteration
+record quotes. It counts PASS/FAIL lines in the dumped DOM rather than trusting the pages'
+own summaries, because they do not all print one.
 
 To look at anything else without a browser window, render it headlessly and read the DOM:
 
@@ -179,7 +187,10 @@ Views are **functions returning a DOM node**, not components. `src/app.js` mount
 | `src/storage/vault.js` | The on-disk layout, and reading a whole vault back |
 | `src/world/palette.js` | The fixed per-seat player colours |
 | `src/world/chart.js` | The two vote charts: derived from the log, drawn over the stage |
+| `src/world/ceremony.js` | The registry of stage animations: one contract, one ticker |
 | `src/world/choosing.js` | Day 1's choosing on camera: the shut-eye window, Molly's circuit, the touch |
+| `src/world/robes.js` | The Toads' robed arrival: the file-in, the hold, the unhooding |
+| `src/world/sealing.js` | The envelope written, sealed, left, and collected |
 | `src/world/locations.js` | Rooms as structures: walls, objects, and where occupants stand |
 | `src/world/items.js` | The twelve portable item kinds, and where equipment is laid out |
 | `src/world/iso.js` | Isometric projection and the wireframe primitives |
@@ -333,7 +344,7 @@ ever put a model id into a prompt — `agents.call()` takes `who` (a name) separ
 a season of sentinel model ids, captures every `{messages, schema, who}` the simulation would
 send, and asserts the sentinel appears in none of them, in no personal log, in no private
 note, and nowhere in the day's entries except the debug `call-log`. It also asserts every one
-of the eleven call purposes was exercised, so the block cannot pass vacuously.
+of the twelve call purposes was exercised, so the block cannot pass vacuously.
 
 ### Who acts next, and the vote, are drawn as charts (2.33)
 
@@ -563,18 +574,94 @@ without adding a face is a test failure, not a blank bubble. Three things to kee
   away and back pops again. Same class of bug as the karaoke's `bubble.update(word)`,
   fixed the other way round.
 
-**Three things now animate once per beat, and they all key off `freshBeat`.** The emotion
-pop (2.21), the floor/ballot chart via `chartedKey` (2.33), and the choosing's walk via the
-same `poppedBeatKey` (2.36). A fourth will want the same treatment: an animation that starts
-on a *render* replays every second while generation runs, which reads as a loop.
+**Everything that animates does so once per beat, and it all keys off `freshBeat`.** The
+emotion pop (2.21), the floor/ballot chart via `chartedKey` (2.33), and every ceremony
+animation via `poppedBeatKey` (2.36–2.39). Anything added next wants the same treatment: an
+animation that starts on a *render* replays every second while generation runs, which reads
+as a loop.
 
-The walk is the one that also has a *position*, so it follows the karaoke's other half as
-well: `state.walkT` lives in view state beside `state.word`, and a render that lands
-mid-circuit redraws Molly where she had got to. Its ticker is `setTimeout` at
-`WALK_FRAME_MS`, not `requestAnimationFrame` — rAF does not run at a useful rate in the
-headless browser the tests are driven from, so the circuit finished a fifth of a lap in and
-every touch fell between two frames. The position is read off `Date.now()` rather than
-counted in frames, so a stuttering circuit still ends when the beat does.
+The ceremony animations are the ones that also have a *position*, so they follow the
+karaoke's other half as well: `state.animT` lives in view state beside `state.word`, and a
+render that lands mid-animation redraws it where it had got to. The ticker is `setTimeout` at
+`ANIM_FRAME_MS`, not `requestAnimationFrame` — rAF does not run at a useful rate in the
+headless browser the tests are driven from, so the choosing's circuit finished a fifth of a
+lap in and every touch fell between two frames. The position is read off `Date.now()` rather
+than counted in frames, so a stuttering animation still ends when the beat does.
+
+### One ticker, several animations (2.37)
+
+`src/world/ceremony.js` is the list of stage animations and nothing else. There were three
+by the time 2.37 and 2.39 landed and a fourth is specified, so `day.js` holds **one** ticker
+(`startAnim` / `tickAnim` / `stopAnim`, `animCeremony`, `animScene`, `state.animT`) and the
+registry says which animation owns a beat. Three hand-wired copies of iteration 22's six
+moving parts was the whole cost of the iteration.
+
+Every entry has the same members and all of them are pure except `paint`: `for(entries,
+entryId)`, `animates(data)`, `sceneOptions(data)`, `scene(built, data)`, `end(scene)`,
+`maxEnd`, `durationMs`, `frame(t, scene)`, `paint(svg, frame, opts)`. The arithmetic stays in
+the module that owns each animation; this file is an adapter and a list.
+
+- **`animates` is separate from `for`** because `choosingFor` answers across its whole
+  eyes-shut window but only *walks* on one line of it. Without it the registry cannot say
+  "inside the ceremony, but not the animation".
+- **`sceneOptions` is how scene state reaches `buildScene`** — `eyesClosed` for the
+  choosing. The alternative was `day.js` testing the ceremony's `id`, which is the
+  hand-wiring the registry exists to remove.
+- **`maxEnd` exists because `beatDuration` runs before the render.** The beat is scheduled
+  before a scene is built, so `end(scene)` is not available there; `maxEnd` is an upper bound
+  that needs no scene, and `tests/index.html` asserts `maxEnd >= end(scene)`.
+- **At most one animation owns a beat**, and the windows do not overlap because the choosing
+  closes its own with `detail.eyes === 'open'`. If two ever did claim one, the first in the
+  list wins — deterministically, and asserted.
+- **`paint` moves nodes; it never re-renders.** A render per frame restarts the karaoke, the
+  emotion pop and the chart. `slotByDepth()` in `stage.js` is how an animation's *own* nodes
+  (a robe, a robed Molly, an envelope) get into the painter's stack.
+
+### A robe is a function of nothing (2.37)
+
+`robe()` in `iso.js` takes no seat, no appearance and no build. Every hooded figure in the
+castle is the same shape, the same size and the same colour (`ROBE_COLOR`, outside the
+player palette), none of them carries `data-seat`, and Molly wears the same one to collect
+the envelope (2.39) — a robe of her own colour would say which figure she is before she is in
+the room. `tests/index.html` renders a chamber twice with the cast permuted and roles dealt
+and asserts every robe's drawing is byte-identical.
+
+**Anonymity does not come from the robe covering the frog, and that is the lesson of 2.37.**
+Covering was the first design and it failed twice. A frog is 57px wide, 42px tall and widest
+at the belly, so a shape containing it at every build in the catalogue is about 64 by 64 —
+which rendered as a lampshade, then a rocket, then a hooded lamp — and worse, containment is
+a geometry argument that has to hold at five builds, five eye sizes and four leg types. It
+very nearly did: the frog's own outline came through the seam where the hood met the
+shoulders, in the seat's own colour. So **`paintRobes` draws the frog at `opacity: 0` for as
+long as it is hooded**, and the robe is shaped for legibility instead. Nothing to leak is a
+stronger guarantee than something covered up, and it is one assertion rather than a
+containment proof.
+
+Freed from containment, the shape can read: broad shoulders against a much narrower cowl
+(the step is the whole difference between a hooded figure and a chess pawn, and it is a
+check), a hem below the anchor, sleeves meeting in front, and a wide low void with a heavy
+brim across it — unstroked, the void is invisible on this dark stage and the cowl goes back
+to being a solid dome.
+
+Two numbers in the reveal are floors rather than taste:
+
+- **`hoodBack` is cubic ease-out.** The cowl collapses by scaling about its collar, so at
+  half collapse it is still across the eyes of the largest build and the face only clears at
+  about `hood = 0.79`. Linear spent three quarters of its window showing nothing; quadratic
+  reaches 0.75 by the middle, still short; cubic reaches 0.875.
+- **`SHED_FROM` overlaps the unhood.** With the cloth fading only after the hood was fully
+  back, the reveal was three frogs' eyes and brows over a collar — the grin still behind the
+  robe, and "we see their faces" wants the mouth. Lowering the collar far enough to clear it
+  turns the robe into a skirt.
+
+**Names are blanked, not hidden.** `paintRobes` empties the label's `textContent` and parks
+the real name on the node until the reveal. Hiding it with CSS or an attribute leaves the
+name in the markup and in the accessibility tree, which is a name behind a curtain rather
+than "we cannot know who they are".
+
+**Two opacities per figure, not one.** `robe` fades at the reveal; `body` is the frog, and it
+is 0 until the figure sets off and 0 again for as long as it is hooded. One number for both
+put three *bare* Toads stacked in the doorway for the first fifth of the shot.
 
 ### LLM access
 
@@ -809,7 +896,9 @@ measured **355 calls for one day** (313 before the result phase was added in 2.3
 under the old step loop), and `estimateCalls` brackets it at 211..605. `estimateCalls`
 returns a **range** — `min` assumes every round fills the budget, `calls` assumes one
 action per round — and the generate dialog shows both before anything is spent. **A new
-phase costs a whole floor loop**, which is where nearly all of that 42 went.
+phase costs a whole floor loop**, which is where nearly all of that 42 went. 2.38 added the
+only per-*day* cost since: one first-night reaction per Toad, so two or three calls on day 1
+and none afterwards.
 
 ### The title-bar popups
 
@@ -1023,7 +1112,50 @@ conditions) and `src/sim/ceremonies.js` the three moments that change who is pla
   them out in order as room speech, and removes the plurality. The departing player may
   lie about their role at the exit door; Molly's correction is final.
 - **The Toads Meeting** is Toads-only and seals a name that Molly opens at the next
-  greeting.
+  greeting. It is **two** generators, not one, and the split is the point of 2.37:
+  `runToadsArrival` is the phase's *opening* and `runToadsMeeting` its epilogue.
+
+  **A ceremony runs after the floor loop, which is wrong for an arrival.** That ordering is
+  right for the vote, the exit door and the sealed envelope — all of which conclude
+  something — and completely wrong for point 37's "before the Toads Meeting begins": the
+  hooded figures would file in *after* an evening of talking to each other. So the arrival
+  line and the first-night reactions are dispatched from `runDay`'s opening region, under the
+  same `!resumingMidPhase` guard as Molly's competition plan and the equipment.
+  `tests/sim.html` asserts the arrival lands before a word is said in the chamber, which is
+  what proves it is in the opening rather than the epilogue.
+
+  The two markers are flags, and each rides on as little as possible. `detail.robes` is the
+  string `'arrival'` on **one** visible `system` line that names nobody and gives no count —
+  a door and footsteps is what the room sounds like from outside it, and how many Toads there
+  are is the game. `detail.sealing` is added beside the `sealed` target id that was already on
+  the closing entry rather than on a new one; the chamber is Toads-only, so the name in it is
+  no new leak. A day saved before 2.39 has `sealed` and no `sealing`, so it does not animate.
+
+  **A first night is not like the others** (2.38). `newToads(season, day)` in `rules.js` is
+  the rule — a function rather than a `day.number === 1` test at the call site, because the
+  day log is day-scoped and "has this Toad sat in this room before?" cannot be read off it.
+  Roles are only ever dealt on the evening of day 1, so it returns every living Toad on day 1
+  and none afterwards; recruiting a Toad mid-season is the one change that would need a
+  marker on the player, and this is the one place it would go. The reaction is asked
+  **before** any decision call, because the decision prompt asks for strategy and a first
+  unguarded reaction is what comes before one, and it **carries an emotion** — the first
+  ceremony line in the game that does. A failed call skips that Toad and the night carries on.
+  `estimateCalls` counts it: the Toads Meeting costs `toads + (day 1 ? toads : 0)`.
+
+  The sealing's props — a sheet, an envelope, a red candle — are drawn by `sealing.js` from
+  primitives in `iso.js` and are deliberately **not** in `ITEM_KINDS`: that catalogue is what
+  a model may name for a competition, and an envelope has no business on the field. Molly is
+  not an occupant of this room (`host: false`), so `paint` brings her own `robe()` node and
+  takes it away again.
+
+  Three placements in the sealing came out of screenshots, and all three are the isometric
+  rules biting: the candle had to move round to the **near** side of the table, because back
+  and to the left it was nearer the camera than the frog behind the table and a lit candle
+  grew out of that frog's chest; the props are separated along **`x - y`**, the
+  screen-horizontal axis, because the table is 70px across on screen and the envelope alone
+  is 36 of them; and Molly stops **beside** the table rather than at it (inside its 1.35
+  radius she was drawn standing on it) or in front of it (her opaque robe put the candle out
+  for the last quarter of the shot).
 
 **A competition result is judged, not computed** (2.31). Nothing decides who won — see
 "Still to build" — so `agents.competitionResult()` asks Molly, in the same shape as her
@@ -1097,19 +1229,38 @@ The generate dialog shows the estimated call count before the user agrees.
 
 ### Still to build
 
-Milestone 1 is finished, and so are milestone 2 points **1–36**. **`PROJECT.md` keeps
+Milestone 1 is finished, and so are milestone 2 points **1–39**. **`PROJECT.md` keeps
 growing** — points have been added mid-iteration four times now, and 30+ arrived while
 iteration 17 was running — so re-read it before assuming there is nothing left. A point
 covered by a documented iteration is marked `[ITERATION n]` immediately and that marker is
 **replaced** by `[DONE]` when the work lands.
-- **An editor can cut the choosing's walk line** (2.36). With no editor — the default for a
-  new season — `uncutCut` keeps every visible beat and the circuit always plays; a season
-  with one hands the phase to a model that may drop that `system` line like any other, and
-  the choosing then reads as it did before. Protecting particular lines from the cut would
-  be a new rule about what an editor is for.
-- **The walk's position is view state, not day state** (2.36). Reloading on the walk beat
-  starts the circuit again from the gap rather than from where it had got to. Putting
-  `state.walkT` on the day would be storing presentation in the episode.
+
+**Point 40 is two things, and the file numbers them both 40.** Point 39's line runs on into a
+second sentence numbered 40 — the **ending screen**: an endless spiral staircase, rotating,
+with a stationary robed Molly carrying the sealed envelope, and some closing text inviting
+the next episode. The *next* line of the file is also numbered 40 ("Introduce display of
+'reasoning'"). The staircase is unbuilt and was deliberately out of scope for iteration 23:
+it is a whole new screen rather than an animation over a beat. Do not read "point 40" as
+only the reasoning popup.
+- **An editor can cut any ceremony animation's line** (2.36, 2.37, 2.39). With no editor —
+  the default for a new season — `uncutCut` keeps every visible beat and all three always
+  play; a season with one hands the phase to a model that may drop the walk, the arrival or
+  the sealing line like any other, and each moment then reads as it did before. Protecting
+  particular lines from the cut would be a new rule about what an editor is for.
+- **An animation's position is view state, not day state** (2.36–2.39). Reloading mid-beat
+  starts it again from frame one. Putting `state.animT` on the day would be storing
+  presentation in the episode.
+- **The robed reveal is a cross-fade, not a hood coming off a visible frog** (2.37). The frog
+  is at opacity 0 while hooded, so the face arrives *with* the hood going back rather than
+  being uncovered by it. That is the price of the anonymity guarantee living on opacity
+  rather than on geometry, and it is the right price — a literal uncovering needs a robe that
+  contains a frog at every build, which is the thing that failed twice.
+- **A hooded figure has no shadow of its own** (2.37). The frog's shadow ellipse is inside
+  the node whose opacity goes to 0, so a robe floats very slightly. It does not read at the
+  scale a figure is drawn.
+- **The sealing does not name who writes** (2.39). The point does not say, and choosing a
+  scribe by anything about a player would be reading a seat, so the sheet simply appears on
+  the table with the writing going onto it.
 - **`TOUCH_RISE` tracks the build, not the brow.** A `bare`-browed frog is touched with
   about five pixels to spare where a `ridge`-browed one of the same size is touched exactly.
   Closing that means a height per brow id, for five pixels.
@@ -1160,9 +1311,11 @@ covered by a documented iteration is marked `[ITERATION n]` immediately and that
 - **Item state during replay is reconstructed from the log**, beat by beat, from the
   `placed`, `itemMove` and `itemMoves` payloads on entries. Exact, but an episode whose log
   was pruned would lose the field.
-- **Ceremonies have no faces.** The vote, the exit statement and the Toads' decision are
-  the most charged moments of the day and none of them carries an emotion — each would
-  need its own schema field (see `.claude/iterations/05-faces-and-shorter-logs.md`).
+- **Most ceremonies still have no faces.** The vote, the exit statement and the Toads'
+  decision are among the most charged moments of the day and none of them carries an emotion
+  — each needs its own schema field (see
+  `.claude/iterations/05-faces-and-shorter-logs.md`). 2.38's first-night reaction is the
+  first one that does have a face, and it cost one enum, so the rest are cheap too.
 - **Nothing measures whether Molly kept the morning short.** `shortTease()` clamps the
   *hint*; the greeting itself is prose and could still ramble. A word cap on her turn was
   rejected — cutting a host mid-sentence is worse than a long greeting.
@@ -1183,7 +1336,9 @@ covered by a documented iteration is marked `[ITERATION n]` immediately and that
 `toBeat()` in `engine.js` copies a fixed set of fields onto an episode beat and deliberately
 **not** `detail`: an episode would otherwise carry every prompt and response in the day.
 So anything in the player that decides *how a beat behaves* has to look the entry up in
-`state.entries`, the way `itemsUpTo()` and `choosingFor()` already do.
+`state.entries`, the way `itemsUpTo()` and every ceremony's `for()` — `choosingFor`,
+`robesFor`, `sealingFor` — already do. That is why the registry's contract takes
+`(entries, entryId)` and not a beat.
 
 This is written down because it cost the choosing's walk. `beatDuration` tested
 `beat?.detail?.walk` to decide whether to hold the beat open for Molly's two circuits —

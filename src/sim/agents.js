@@ -282,6 +282,31 @@ const EXIT_SCHEMA = {
   },
 };
 
+/**
+ * What a brand-new Toad says on their first night in the chamber (2.38).
+ *
+ * **It carries a face.** "Ceremonies have no faces" is a standing complaint in
+ * CLAUDE.md's *Still to build* — the vote, the exit statement and the Toads'
+ * pick are the most charged moments of the day and none of them says what the
+ * speaker looked like. This line is a player speaking in a room, the field costs
+ * one enum, and it goes through `emotions.js` like every other model answer.
+ */
+const TOAD_REACTION_SCHEMA = {
+  name: 'toad_reaction',
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['reaction', 'emotion'],
+    properties: {
+      reaction: {
+        type: 'string',
+        description: 'What you say out loud to the other Toads, the moment you are all in the room.',
+      },
+      emotion: EMOTION_FIELD,
+    },
+  },
+};
+
 const TOADS_DECISION_SCHEMA = {
   name: 'toads_decision',
   schema: {
@@ -370,6 +395,7 @@ export const SCHEMA_FOR_PURPOSE = {
   vote: VOTE_SCHEMA,
   'choose toads': CHOOSE_TOADS_SCHEMA,
   'exit statement': EXIT_SCHEMA,
+  'toad reaction': TOAD_REACTION_SCHEMA,
   'toads decision': TOADS_DECISION_SCHEMA,
 };
 
@@ -635,6 +661,30 @@ export function createAgents({ season, log, callModel, retryDelayMs }) {
       const { data } = await call({
         who: names[player.id], model: player.modelId, prompt,
         schema: EXIT_SCHEMA, phase, purpose: 'exit statement',
+      });
+      return data;
+    },
+
+    /**
+     * A brand-new Toad's first, unguarded word in the chamber (2.38).
+     *
+     * Deliberately *not* the decision prompt with an extra paragraph: that one
+     * asks for strategy, and asking for both in one answer gets a plan with a
+     * feeling bolted onto the front of it. This is asked before any of them has
+     * named anybody, and the candidate list is not in it.
+     */
+    async toadReaction({ player, phase, fellowToads, chamberLog }) {
+      const prompt = await renderPrompt('toad-reaction', {
+        playerName: names[player.id],
+        fellowToads: fellowToads.length
+          ? fellowToads.map((p) => `- ${names[p.id]} (id: ${p.id})`).join('\n')
+          : '_Nobody. You are the only Toad._',
+        chamberLog: formatForPrompt(chamberLog, { names }),
+        notes: getNotes(log, player.id) || '_Nothing written down._',
+      });
+      const { data } = await call({
+        who: names[player.id], model: player.modelId, prompt,
+        schema: TOAD_REACTION_SCHEMA, phase, purpose: 'toad reaction',
       });
       return data;
     },

@@ -16,6 +16,7 @@ import { estimateCalls } from '../src/sim/session.js';
 import { fakeModel, resetFakeModel } from '../src/sim/fakeModel.js';
 import { colorForSeat } from '../src/world/palette.js';
 import { livingToads } from '../src/sim/rules.js';
+import { phasesForDay } from '../src/schedule.js';
 
 const out = [];
 const check = (label, ok) => out.push((ok ? 'PASS ' : 'FAIL ') + label);
@@ -80,6 +81,23 @@ check('more actions cost proportionally more',
 check('the floor of the range rises with the budget too',
   estimateCalls({ season: s, day: d, actionsPerPhase: 12 }).min
   > estimateCalls({ season: s, day: d, actionsPerPhase: 4 }).min);
+// 2.38: the first night costs a reaction as well as a pick, and only the first.
+// Counted on the Toads Meeting alone, with the floor loop switched off, so the
+// difference between the two days is nothing but the reactions.
+{
+  const cast = makeSeason(6);
+  cast.players[0].role = 'Toad';
+  cast.players[1].role = 'Toad';
+  const night = (number) => estimateCalls({
+    season: cast,
+    day: { number, status: 'pending', scenes: [] },
+    actionsPerPhase: 0,
+    fromPhase: phasesForDay(number).length - 1,
+  }).calls;
+  check(`the first night costs one extra call per Toad (${night(1)} vs ${night(2)})`,
+    night(1) - night(2) === 2);
+}
+
 check('the metaprompt is most of the ceiling', (() => {
   const wide = estimateCalls({ season: s, day: d, actionsPerPhase: 10 });
   return wide.calls > wide.min * 2;

@@ -999,7 +999,7 @@ for (const [label, payload] of badAnswers) {
     models.length > 40 && models.every((id) => id.includes(SENTINEL)));
   check('every kind of call was exercised',
     ['intent', 'turn', 'introduction', 'host', 'competition plan', 'competition result',
-      'cut', 'vote', 'choose toads', 'exit statement', 'toads decision']
+      'cut', 'vote', 'choose toads', 'exit statement', 'toad reaction', 'toads decision']
       .every((purpose) => purposes.has(purpose)));
 
   check('no model name ever reaches a prompt, a schema or a caller label',
@@ -1074,6 +1074,76 @@ for (const [label, payload] of badAnswers) {
         .every((thing) => !mentions(thing)));
     check('and the audience of a touch is nobody at all',
       ceremony.filter((e) => e.detail?.touched).every((e) => (e.audience ?? []).length === 0));
+  }
+
+  // --- the night, and what it does not say either (2.37, 2.38, 2.39) ----
+  //
+  // The chamber is Toads-only, so a name *inside* it is not a leak — the point
+  // of these checks is the boundary: the markers the two new animations hang
+  // on, and the first-night reactions, must all stay in that room and out of
+  // every Frog's log.
+  {
+    const chamber = leakLog1.entries.filter((e) => e.roomId === 'secret-chamber');
+    const toads = leakSeason.players.filter((p) => p.role === TOAD);
+    const frogs = leakSeason.players.filter((p) => p.role !== TOAD);
+    const toadIds = new Set(toads.map((p) => p.id));
+    // Where each kind of call landed in the day, so the *order* can be checked
+    // and not just the count.
+    const callsIn = (log, purpose) => log.entries
+      .map((entry, at) => ({ entry, at }))
+      .filter(({ entry }) => entry.roomId === 'call-log'
+        && entry.detail?.purpose === purpose && !entry.detail?.error)
+      .map(({ at }) => at);
+    const log1Calls = (purpose) => callsIn(leakLog1, purpose);
+    const log2Calls = (purpose) => callsIn(leakLog2, purpose);
+    const arrival = chamber.filter((e) => e.detail?.robes === 'arrival');
+    const sealing = chamber.filter((e) => e.detail?.sealing);
+
+    check('the night opens with exactly one robed arrival, and it names nobody',
+      arrival.length === 1
+      && arrival[0].kind === 'system'
+      // A `system` line has no actor, so it gets no speech bubble and the
+      // animation is the whole content of the beat.
+      && !arrival[0].actorId
+      && !toads.some((toad) => arrival[0].text.includes(toad.id)
+        || (toad.name && arrival[0].text.includes(toad.name)))
+      // …and it gives no count: how many of them there are is the game.
+      && !/\b(two|three|2|3)\b/i.test(arrival[0].text));
+    check('it comes before a word is said in the chamber', (() => {
+      // The phase header is written first and always will be; what matters is
+      // that the arrival is not in the phase's *epilogue*, where a ceremony
+      // runs. There it would have the figures file in after a whole evening of
+      // talking, which is the opposite of "before the meeting begins".
+      const at = chamber.indexOf(arrival[0]);
+      const said = chamber.findIndex((entry) => entry.kind === 'say');
+      return at >= 0 && said > at && chamber.slice(0, at).every((entry) => entry.kind === 'system');
+    })());
+    check('the sealing marker rides on the entry that was already there',
+      sealing.length === 1 && Boolean(sealing[0].detail.sealed)
+      && sealing[0].id === chamber.at(-1).id);
+    check('every new Toad reacted, on day 1, before anybody named anybody', (() => {
+      const reactions = log1Calls('toad reaction');
+      const decisions = log1Calls('toads decision');
+      return reactions.length === toads.length
+        && decisions.length === toads.length
+        && reactions.at(-1) < decisions[0];
+    })());
+    check('a reaction is spoken in the chamber, by a Toad, with a face on', (() => {
+      const spoken = chamber.filter((e) => e.kind === 'say'
+        && chamber.indexOf(e) < chamber.indexOf(sealing[0]));
+      const first = spoken.slice(0, toads.length);
+      return first.length === toads.length
+        && first.every((e) => toadIds.has(e.actorId))
+        && first.some((e) => Boolean(e.emotion));
+    })());
+    check('nothing from the chamber reaches a Frog’s own log',
+      frogs.every((frog) => personalLog(leakLog1, frog.id)
+        .every((entry) => entry.roomId !== 'secret-chamber')));
+    check('and the whole night is addressed to the Toads and to nobody else',
+      chamber.every((entry) => (entry.audience ?? []).every((id) => toadIds.has(id))));
+    check('no second night on day 2: the reaction is the first night only',
+      log2Calls('toad reaction').length === 0
+      && log2Calls('toads decision').length > 0);
   }
 }
 

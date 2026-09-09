@@ -15,8 +15,7 @@ import { buildScene, renderScene } from '../world/stage.js';
 import { findObject } from '../world/locations.js';
 import { speechBubble, emotionBubble, speechWords } from '../world/iso.js';
 import { chartFor, chartPanel } from '../world/chart.js';
-import { choosingFor, walkCircle, walkFrame, walkEnd, paintWalk, WALK_MS, TOUCH_SPAN }
-  from '../world/choosing.js';
+import { ceremonyFor, ceremonyMs } from '../world/ceremony.js';
 import { HOST_COLOR } from '../world/palette.js';
 import { shortModelName } from '../openrouter.js';
 import { createSession, estimateCalls } from '../sim/session.js';
@@ -69,14 +68,14 @@ const KARAOKE_MAX_SPEED = 4;
 const KARAOKE_SLIDER_STEP = 0.01;
 const KARAOKE_SPEED_PREF = 'karaokeSpeed';
 /**
- * How often the choosing's walk repaints (2.36) — about thirty frames a second.
+ * How often a ceremony animation repaints (2.36) — about thirty frames a second.
  *
- * Only Molly's own node and the hands are touched, so this is nothing like a
- * re-render; it is the same order of work as the karaoke's five-a-second
+ * Only the nodes that moved are touched, so this is nothing like a re-render;
+ * it is the same order of work as the karaoke's five-a-second
  * `bubble.update()`, and for the same reason: going through `render()` would
  * rebuild the whole stage and restart every other animation on it.
  */
-const WALK_FRAME_MS = 33;
+const ANIM_FRAME_MS = 33;
 
 /**
  * How long each word of a line stays lit, in order (2.8).
@@ -354,12 +353,13 @@ export function dayView({ params }) {
     // generation event does not snap the highlight back to the start.
     word: 0,
     /**
-     * …and how far round the table Molly has walked (2.36), for exactly the
-     * same reason: the walk is a clock, the stage is rebuilt on every render,
-     * and a render that lands mid-circuit has to put her back where she was
-     * rather than at the start.
+     * …and how far through a ceremony animation the stage has got (2.36, and
+     * every animation on the registry since), for exactly the same reason: an
+     * animation is a clock, the stage is rebuilt on every render, and a render
+     * that lands mid-circuit has to put it back where it was rather than at
+     * the start.
      */
-    walkT: 0,
+    animT: 0,
     // The log list is rebuilt every render, so its scroll offset lives here.
     logScroll: 0,
     /**
@@ -397,23 +397,29 @@ export function dayView({ params }) {
   /** Steps the speech bubble's highlight from word to word (2.8). */
   let wordTimer = null;
   /**
-   * The choosing's walk (2.36): the frame handle, when it started, how long it
-   * runs for, and the scene it is walking through.
+   * The one ceremony ticker (2.36, 2.37, 2.39): which animation is running, the
+   * frame handle, when it started, how long it runs for, and the stage data it
+   * is running over.
+   *
+   * There is exactly one of these however many animations the registry holds —
+   * at most one owns a beat, so a second ticker would be a second copy of the
+   * same six variables and a second way to get the `freshBeat` rule wrong.
    *
    * A wall clock rather than a frame count, so a dropped frame shortens nothing
-   * and the circuit ends where it is meant to. It is started **once per beat**,
-   * from the same `freshBeat` test the emotion pop uses — the wait ticker
-   * re-renders once a second while generating, and a walk that restarted on
-   * every one of those would be worse than no walk at all.
+   * and the animation ends where it is meant to. It is started **once per
+   * beat**, from the same `freshBeat` test the emotion pop uses — the wait
+   * ticker re-renders once a second while generating, and an animation that
+   * restarted on every one of those would be worse than no animation at all.
    */
-  let walkTimer = null;
-  let walkStartedAt = 0;
-  let walkDuration = WALK_MS;
-  /** How far past the two laps the last hand still needs; see `walkEnd`. */
-  let walkEndT = 1;
-  /** A moment on the last frame, so the circuit does not end on the instant it finishes. */
-  const WALK_TAIL_MS = 700;
-  let walkScene = null;
+  let animCeremony = null;
+  let animTimer = null;
+  let animStartedAt = 0;
+  let animDuration = 1;
+  /** How far past `t = 1` this one still needs; see each module's `end`. */
+  let animEndT = 1;
+  /** A moment on the last frame, so an animation does not end the instant it finishes. */
+  const ANIM_TAIL_MS = 700;
+  let animScene = null;
   /** Ticks once a second while a model call is outstanding. */
   let waitTimer = null;
   /** Puts the "Copied" label on the debug button back (2.27). */
@@ -484,94 +490,97 @@ export function dayView({ params }) {
     });
   }
 
+  /** The animation that owns this beat, if any (2.36 and the registry since). */
+  function activeCeremony(beat) {
+    // **The marker comes from the log, not from the beat.** `toBeat()` copies a
+    // fixed set of fields and deliberately not `detail` — an episode would
+    // otherwise carry every prompt payload in the day — so `beat.detail` is
+    // *always* undefined, and the original `beat?.detail?.walk` test never once
+    // fired: the walk fell back to `MIN_BEAT_MS` and was cut at three seconds,
+    // a sixth of the way round the table.
+    //
+    // Going through the registry is also the right coupling rather than just a
+    // working one: it is the same lookup the stage uses to decide whether to
+    // animate, so the hold and the animation cannot disagree again.
+    return beat ? ceremonyFor(state.entries, beat.id) : null;
+  }
+
   /**
    * How long a beat is held.
    *
-   * Normally that is exactly as long as its words take to light (2.8). The one
-   * exception in the whole day is the choosing's walk (2.36): a `system` line
-   * has no bubble and no words, so it would fall back to `MIN_BEAT_MS` and cut
-   * Molly off a sixth of the way round the table. That beat *is* the animation,
-   * so it is stretched to hold it — a deliberate choice, and the only place
-   * playback waits for something other than a line being read out.
+   * Normally that is exactly as long as its words take to light (2.8). The
+   * exceptions are the ceremony animations (2.36, 2.37, 2.39): each hangs on a
+   * `system` line with no bubble and no words, which would fall back to
+   * `MIN_BEAT_MS` and cut the animation off part-way through. Those beats *are*
+   * the animation, so they are stretched to hold it — the only place playback
+   * waits for something other than a line being read out.
    */
   function beatDuration(beat) {
     const natural = beatMs(beatWordDurations(beat), karaokeSpeed());
-    // **The flag comes from the log, not from the beat.** `toBeat()` copies a
-    // fixed set of fields and deliberately not `detail` — an episode would
-    // otherwise carry every prompt payload in the day — so `beat.detail` is
-    // *always* undefined and the original `beat?.detail?.walk` test never once
-    // fired. The walk fell back to `MIN_BEAT_MS` and was cut at three seconds,
-    // a sixth of the way round, which is the very thing the comment below
-    // claimed it was preventing.
-    //
-    // Going through `choosingFor` is also the right coupling rather than just
-    // a working one: it is the same predicate the stage uses to decide whether
-    // to animate, so the hold and the animation cannot disagree again.
-    if (!beat || !choosingFor(state.entries, beat.id)?.walking) return natural;
-    // Held until the walk is *finished*, which is not the same as `WALK_MS`
-    // having elapsed: a chosen seat near the gap she sets off from is touched
-    // at `when` approaching 1, and half that arc falls past the second lap, so
-    // the old fixed hold cut the last hand off mid-air.
-    //
-    // The bound is taken from the arithmetic rather than from `walkScene`,
-    // deliberately: this is called to schedule the beat and the scene is not
-    // built until the render, so reading it here would depend on which ran
-    // first. `touchAt` cannot return more than 1, so no touch can end later
-    // than `1 + TOUCH_SPAN / 2` — the ticker still stops on the exact
-    // `walkEnd`, and the few hundred ms between them are a pause on her at the
-    // gap, which is the right way round to be wrong.
-    const end = 1 + TOUCH_SPAN / 2;
-    return Math.max(natural, Math.round((WALK_MS * end + WALK_TAIL_MS) / karaokeSpeed()));
+    const active = activeCeremony(beat);
+    if (!active || !active.ceremony.animates(active.data)) return natural;
+    // The bound is `maxEnd`, taken from the arithmetic rather than from a built
+    // scene: this is called to *schedule* the beat and the scene is not built
+    // until the render, so reading `end(scene)` here would depend on which ran
+    // first. The ticker still stops on the exact `end`, and the few hundred ms
+    // between them are a pause on the last frame, which is the right way round
+    // to be wrong.
+    return Math.max(
+      natural,
+      Math.round(ceremonyMs(active.ceremony, ANIM_TAIL_MS) / karaokeSpeed()),
+    );
   }
 
   /**
-   * Starts the circuit, and keeps painting it without going through `render()`.
+   * Starts one animation, and keeps painting it without going through
+   * `render()`.
    *
    * The same discipline as the karaoke: a re-render per frame would rebuild the
-   * whole stage twenty times a second and restart every other animation on it.
-   * `paintWalk` moves the one node that moved.
+   * whole stage thirty times a second and restart every other animation on it.
+   * `paint` moves only the nodes that moved.
    */
-  function startWalk(scene) {
-    stopWalk();
-    walkScene = scene;
-    state.walkT = 0;
-    // `walkDuration` stays the time for one *lap-pair*, so she keeps the same
-    // pace whatever the touches do; `walkEndT` is how far past that the last
-    // hand needs. Speeding her up to fit a fixed window would have been the
-    // other way to fix this, and it would make her hurry for a big cast.
-    walkEndT = walkEnd(scene);
-    walkDuration = Math.max(1, WALK_MS / karaokeSpeed());
-    walkStartedAt = Date.now();
-    walkTimer = setTimeout(tickWalk, WALK_FRAME_MS);
+  function startAnim(ceremony, scene) {
+    stopAnim();
+    animCeremony = ceremony;
+    animScene = scene;
+    state.animT = 0;
+    // `animDuration` stays the time for `t = 1`, so the pace never changes with
+    // the cast; `animEndT` is how far past that this particular scene needs.
+    // Speeding it up to fit a fixed window would have been the other way to fix
+    // that, and it would make the walk hurry for a big cast.
+    animEndT = ceremony.end(scene);
+    animDuration = Math.max(1, ceremony.durationMs / karaokeSpeed());
+    animStartedAt = Date.now();
+    animTimer = setTimeout(tickAnim, ANIM_FRAME_MS);
   }
 
   /**
-   * One frame of the circuit.
+   * One frame.
    *
    * A `setTimeout` chain rather than `requestAnimationFrame`, and the position
    * read off the clock rather than counted in frames: the first because rAF
    * does not run at a useful rate in the headless browser the tests are driven
-   * from — a walk nobody can check is a walk that will quietly break — and the
-   * second because a dropped frame must not make the circuit take longer than
-   * the beat that is being held open for it.
+   * from — an animation nobody can check is an animation that will quietly
+   * break — and the second because a dropped frame must not make it take longer
+   * than the beat that is being held open for it.
    */
-  function tickWalk() {
-    walkTimer = null;
-    if (!walkScene) return;
-    state.walkT = Math.min(walkEndT, (Date.now() - walkStartedAt) / walkDuration);
+  function tickAnim() {
+    animTimer = null;
+    if (!animScene || !animCeremony) return;
+    state.animT = Math.min(animEndT, (Date.now() - animStartedAt) / animDuration);
     const svg = root.querySelector('.iso-stage');
-    if (svg) paintWalk(svg, walkFrame(state.walkT, walkScene));
-    // She stops where she started, and stays there: `walkPose` clamps at one
-    // lap-pair, so the frames past it hold her at the gap in the ring while
-    // the last hand finishes coming off a frog she has already reached.
-    if (state.walkT >= walkEndT) return;
-    walkTimer = setTimeout(tickWalk, WALK_FRAME_MS);
+    if (svg) animCeremony.paint(svg, animCeremony.frame(state.animT, animScene));
+    // Each animation's own `frame` clamps at its end, so the frames past `t = 1`
+    // hold the last pose rather than running on.
+    if (state.animT >= animEndT) return;
+    animTimer = setTimeout(tickAnim, ANIM_FRAME_MS);
   }
 
-  function stopWalk() {
-    clearTimeout(walkTimer);
-    walkTimer = null;
-    walkScene = null;
+  function stopAnim() {
+    clearTimeout(animTimer);
+    animTimer = null;
+    animScene = null;
+    animCeremony = null;
   }
 
   function advance() {
@@ -834,7 +843,7 @@ export function dayView({ params }) {
   root.addEventListener('view:teardown', () => {
     stopPlayback();
     stopWaitTicker();
-    stopWalk();
+    stopAnim();
     clearTimeout(copyTimer);
     state.session?.stop();
     endDrag();
@@ -1272,7 +1281,7 @@ export function dayView({ params }) {
     return [...items.values()];
   }
 
-  function stageFor(scene, beat, choosing) {
+  function stageFor(scene, beat, active) {
     const phase = phaseById.get(scene?.phaseId) ?? phases[0];
     if (!scene) return { built: buildScene({ phase, players: season.players }), phase };
 
@@ -1292,9 +1301,11 @@ export function dayView({ params }) {
         items,
         // Whatever this beat is about gets picked out on the stage (1.15).
         focusObjectIds: beat?.objectIds ?? [],
-        // Everybody's eyes are shut for the length of the choosing (2.36). A
-        // fact about the moment, handed to the scene — never to a player.
-        eyesClosed: Boolean(choosing?.eyesClosed),
+        // Whatever the ceremony animation on this beat needs the scene itself
+        // to know — everybody's eyes being shut for the length of the choosing
+        // (2.36), for instance. Facts about the *moment*, handed to the scene;
+        // never anything dealt to a player (2.34).
+        ...(active ? active.ceremony.sceneOptions(active.data) : {}),
       }),
       phase,
     };
@@ -1303,10 +1314,10 @@ export function dayView({ params }) {
   function renderStage() {
     const scene = currentScene();
     const beat = scene?.beats[state.beat];
-    // Day 1's choosing, read back off the log (2.36) — the eyes-shut window and,
-    // from the room no player can read, whose head the hand comes down on.
-    const choosing = beat ? choosingFor(state.entries, beat.id) : null;
-    const { built, phase } = stageFor(scene, beat, choosing);
+    // Whichever ceremony owns this beat, read back off the log — the choosing's
+    // eyes-shut window (2.36), the robed arrival (2.37), the sealing (2.39).
+    const active = activeCeremony(beat);
+    const { built, phase } = stageFor(scene, beat, active);
     if (!built) return el('div', { class: 'stage-frame' });
 
     const svg = renderScene(built);
@@ -1327,22 +1338,19 @@ export function dayView({ params }) {
     const freshChart = Boolean(chart) && chart.key !== chartedKey;
     chartedKey = chart?.key ?? null;
 
-    // The circuit of the table, on the one beat that is the circuit (2.36).
+    // The ceremony animation, on the one beat that *is* the animation.
     // Started once per beat, off the same `freshBeat` test as the pop — and
     // repainted (never restarted) on every other render, so the wait ticker
-    // cannot send her back to the gap once a second.
-    const circle = choosing?.walking ? walkCircle(built.location.id) : null;
-    if (circle) {
-      const walking = {
-        circle,
-        seats: built.occupants.filter((occupant) => occupant.kind === 'player'),
-        touched: choosing.touched,
-      };
-      if (freshBeat) startWalk(walking);
-      else walkScene = walking;
-      paintWalk(svg, walkFrame(state.walkT, walking));
+    // cannot send it back to frame one once a second.
+    const staged = active && active.ceremony.animates(active.data)
+      ? active.ceremony.scene(built, active.data)
+      : null;
+    if (staged) {
+      if (freshBeat) startAnim(active.ceremony, staged);
+      else { animCeremony = active.ceremony; animScene = staged; }
+      active.ceremony.paint(svg, active.ceremony.frame(state.animT, staged));
     } else {
-      stopWalk();
+      stopAnim();
     }
 
     // Speech bubble over whoever is speaking (1.12), and the face they are

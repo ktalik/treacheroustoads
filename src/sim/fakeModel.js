@@ -178,6 +178,19 @@ export async function fakeModel({ model, messages, schema }) {
     return { text: '', data: { toads: ids.slice(0, want), reason: 'A stand-in pick.' }, model };
   }
 
+  if (schema?.name === 'toad_reaction') {
+    // Half of them wear a face, so both the caption and the badge paths get
+    // walked by a dry run.
+    return {
+      text: '',
+      data: {
+        reaction: `Stand-in first night ${n}. So that is what the hand on my shoulder was.`,
+        emotion: n % 2 ? EMOTIONS[n % EMOTIONS.length] : null,
+      },
+      model,
+    };
+  }
+
   if (schema?.name === 'round_table_vote' || schema?.name === 'toads_decision') {
     const ids = [...prompt.matchAll(/^- .*\(id: ([^)]+)\)/gm)].map((m) => m[1]);
     const target = ids.length ? ids[n % ids.length] : null;

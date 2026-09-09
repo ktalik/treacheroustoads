@@ -32,7 +32,7 @@ import {
   shieldHolder, awardShield, TOAD,
 } from './rules.js';
 import { snapshotDay } from './checkpoint.js';
-import { runToadSelection, runRoundTable, runToadsMeeting } from './ceremonies.js';
+import { runToadSelection, runRoundTable, runToadsArrival, runToadsMeeting } from './ceremonies.js';
 import { chooseFloor } from './intent.js';
 
 /**
@@ -293,6 +293,16 @@ export async function* runDay({
     // The equipment goes out on the field, and the Shield goes into one of it.
     if (!resumingMidPhase && phase.id === ITEM_PHASE) {
       yield* layOutEquipment({ season, day, log, agents, phase, room: rooms[0], drainEntries });
+    }
+
+    // The Toads come in hooded, and — on the first night — say what they make
+    // of being Toads (2.37, 2.38). An **opening**, not a ceremony: point 37
+    // says "before the Toads Meeting begins", and the ceremonies run after the
+    // floor loop, which would have them file in after an evening of talking.
+    if (!resumingMidPhase && phase.id === 'toads-meeting') {
+      yield* runToadsArrival({
+        season, day, log, agents, phase, room: rooms[0], abortIfNeeded, drainEntries,
+      });
     }
 
     // Day 1 in the boats: everyone chooses a name and a profession (1.13).

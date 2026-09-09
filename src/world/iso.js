@@ -3,6 +3,7 @@
 
 import { normalizeEmotion } from '../emotions.js';
 import { appearanceForSeat, HOST_APPEARANCE, HOST_BROW, HOST_EYES } from './appearance.js';
+import { ROBE_COLOR } from './palette.js';
 
 export const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -1355,5 +1356,296 @@ export function touchHand(x, y, { color, seat = null } = {}) {
     arm.setAttribute('transform', `translate(0, ${(-pose.lift).toFixed(1)}) scale(${(1 + pose.press).toFixed(3)})`);
     node.setAttribute('opacity', pose.opacity.toFixed(2));
   };
+  return node;
+}
+
+// ------------------------------------------- the robe (2.37) and the seal (2.39)
+
+/**
+ * A hooded figure's hem, shoulders, collar and peak, in screen units. Every one
+ * of them is a floor rather than a taste, and every one was moved by looking at
+ * a screenshot of the real stage.
+ *
+ * **The robe does not hide the frog by covering it.** That was the first design
+ * and it failed twice, in the same way both times: a frog is 57px wide, 42px
+ * tall and widest at the belly, so a shape that contains it at every build in
+ * the catalogue is a shape 64 wide by 64 tall — and a garment with those
+ * proportions reads as a lampshade, then as a rocket, then as a hooded lamp.
+ * Worse, "contains it" is a geometry argument that has to hold at every build,
+ * and each time it very nearly did: the frog's own outline came through the
+ * seam where the hood met the shoulders, in the seat's own colour, which is
+ * exactly the tell the robe exists to hide.
+ *
+ * So `paintRobes` draws the frog at **opacity 0** for as long as it is hooded,
+ * and the robe is free to be shaped for legibility instead. Nothing to leak is
+ * a stronger guarantee than something covered up, and it is a one-line
+ * assertion rather than a containment proof. What is left here is proportion:
+ *
+ * - **The shoulders are much wider than the collar.** That step is the whole
+ *   difference between a hooded figure and a chess pawn, and freeing the
+ *   geometry is what finally allowed a real one: 24 out at the shoulder against
+ *   15 at the collar.
+ * - **The collar sits low**, well below the eyes of the largest build, because
+ *   the reveal is the hood going back and the face coming out from under it —
+ *   and the cowl bunches on the collar rather than vanishing, so there has to be
+ *   room for the bunch under the eyes as well.
+ * - **The hem reaches below the anchor**, not exactly to it: a hem that met the
+ *   floor at `y = 0` cut a flat line across the bottom of the cloth.
+ */
+export const ROBE_HEM_HALF = 28;
+export const ROBE_HEM_Y = 1.5;
+export const ROBE_SHOULDER_HALF = 24;
+export const ROBE_SHOULDER_Y = -22;
+export const ROBE_COLLAR_Y = -14;
+export const ROBE_COLLAR_HALF = 16;
+export const ROBE_TOP = -58;
+
+/**
+ * How much of the cowl is left standing when the hood is all the way back.
+ *
+ * A bunched collar, not nothing: it is still a robe. The floor is the eyes of
+ * the largest build — a bunch any taller than 31 units is still across them and
+ * the reveal shows a frog with no eyes — and `tests/index.html` checks the
+ * arithmetic rather than the number.
+ */
+export const ROBE_HOOD_COLLAPSE = 0.92;
+
+/**
+ * A hooded figure (2.37), and the one drawing in this file that is deliberately
+ * a function of **nothing**.
+ *
+ * `frog()` is a pure function of a seat — five eye types, five brows, four leg
+ * types, six bellies and three size multipliers, all dealt by
+ * `appearanceForSeat`. That is what makes 1.4 hold, and it is exactly what
+ * makes a *robed* frog dangerous: point 37 asks for figures we cannot identify,
+ * and a hood over a body whose build still varies by seat says which seat it is
+ * at a glance. A robe sized to the frog underneath would say it just as loudly.
+ *
+ * So this takes no seat, no appearance and no build. Every hooded figure in the
+ * castle is the same shape, the same size and the same colour, and none of them
+ * carries `data-seat`. `tests/index.html` renders a chamber of them twice with
+ * the cast permuted and asserts every `.iso-robe` is byte-identical.
+ *
+ * @returns {SVGElement} with `.place(x, y)` in tile coordinates and
+ *   `.pose({hood, opacity})`, where `hood` is 0 for up over the head and 1 for
+ *   fallen back on the shoulders.
+ */
+export function robe(x, y, { color = ROBE_COLOR } = {}) {
+  const cowl = s(
+    'g',
+    { class: 'iso-robe-cowl' },
+    s('path', {
+      class: 'iso-robe-hood',
+      // Drawn *up* from the collar rather than down from the peak, because the
+      // collar is the join that has to read — and the collar sits *below* the
+      // body's own shoulder line, so the cloth overlaps it rather than meeting
+      // it, the way a cowl is draped over shoulders rather than bolted to them.
+      //
+      // It is as low as it is because of the reveal: at a collar 20 up the hood
+      // came back and the frogs read as peering over a wall, with the grin
+      // still under the cloth. "We see their faces" wants the mouth too.
+      d: `M ${-ROBE_COLLAR_HALF},${ROBE_COLLAR_Y} C -20,-26 -19,-44 -7,-53`
+        + ` C -3,${ROBE_TOP} 3,${ROBE_TOP} 7,-53`
+        + ` C 19,-44 20,-26 ${ROBE_COLLAR_HALF},${ROBE_COLLAR_Y} Z`,
+    }),
+    // The opening, and the dark inside it. **Wide and low**, not a circle: a
+    // small round void in a tall shape is a porthole, which is exactly how the
+    // first version read. The rim is what makes it a hole rather than a smudge
+    // — unstroked, on this dark stage it is invisible and the whole cowl goes
+    // back to being a solid dome.
+    s('ellipse', { class: 'iso-robe-void', cx: 0, cy: -34, rx: 9.5, ry: 7 }),
+    // The brim, across the front of the opening, and heavier than the rest of
+    // the cloth: it is the line that says the face is *inside* the hood.
+    s('path', { class: 'iso-robe-brim', fill: 'none', d: 'M -18,-26 Q 0,-19 18,-26' }),
+  );
+  const body = s(
+    'g',
+    { class: 'iso-robe-body' },
+    s('path', {
+      class: 'iso-robe-cloth',
+      d: `M ${-ROBE_HEM_HALF},${ROBE_HEM_Y} C -28,-9 -26,-17 ${-ROBE_SHOULDER_HALF},${ROBE_SHOULDER_Y}`
+        + ` Q 0,-15 ${ROBE_SHOULDER_HALF},${ROBE_SHOULDER_Y}`
+        + ` C 26,-17 28,-9 ${ROBE_HEM_HALF},${ROBE_HEM_Y}`
+        + ` Q 0,10 ${-ROBE_HEM_HALF},${ROBE_HEM_Y} Z`,
+    }),
+    // **Sleeves, meeting in front.** After the hood this is the strongest cue
+    // that the shape is a person in a garment rather than an object: two arms
+    // coming down and hands folded at the waist. Without them a straight-sided
+    // cloak is a bell. They sit below the collar, where the hood's own fill
+    // cannot cover them.
+    s('path', {
+      class: 'iso-robe-sleeve',
+      fill: 'none',
+      d: 'M -21,-19 Q -16,-8 -4,-7 M 21,-19 Q 16,-8 4,-7',
+    }),
+    s('path', {
+      class: 'iso-robe-fold',
+      fill: 'none',
+      // Folds falling to the hem, and the hem itself: without them the cloth is
+      // one flat shape and the figure has no front.
+      d: 'M -12,-6 L -14,2 M 12,-6 L 14,2 M -25,0 Q 0,7 25,0',
+    }),
+  );
+  // Two groups for the same reason the emotion pop needs two: whatever writes a
+  // transform owns that element's transform completely, so the group that is
+  // *placed* can never be the group that is *posed*.
+  const node = s('g', { class: 'iso-robe', stroke: color, fill: 'none' }, body, cowl);
+  const voidNode = cowl.querySelector('.iso-robe-void');
+  node.place = (tx, ty) => {
+    const spot = project(tx, ty);
+    node.setAttribute('transform', `translate(${spot.sx.toFixed(1)}, ${spot.sy.toFixed(1)})`);
+    return node;
+  };
+  node.pose = ({ hood = 0, opacity = 1 } = {}) => {
+    const k = Math.min(1, Math.max(0, Number(hood) || 0));
+    // The hood falls *back*, which in an isometric view is up and away from the
+    // camera: it collapses onto the collar and bunches there. Scaling about that
+    // line rather than sliding the whole cowl down is what keeps the collar in
+    // place while the face comes out from under it.
+    //
+    // `ROBE_HOOD_COLLAPSE` is a floor rather than a taste; see the note on it.
+    cowl.setAttribute(
+      'transform',
+      `translate(${(-6 * k).toFixed(1)}, ${(-3 * k).toFixed(1)})`
+      + ` translate(0, ${ROBE_COLLAR_Y}) scale(1, ${(1 - ROBE_HOOD_COLLAPSE * k).toFixed(3)})`
+      + ` translate(0, ${-ROBE_COLLAR_Y})`,
+    );
+    // The void goes first and fastest: a dark hole still sitting over a face
+    // that has come into view reads as a smudge rather than as a hood going back.
+    voidNode.setAttribute('opacity', Math.max(0, 1 - k * 2).toFixed(2));
+    node.setAttribute('opacity', Math.min(1, Math.max(0, Number(opacity))).toFixed(2));
+    return node;
+  };
+  node.place(x, y);
+  node.pose({ hood: 0, opacity: 1 });
+  return node;
+}
+
+/** The red of a sealing candle, and of the wax it drips (2.39). */
+export const WAX_RED = '#c2413a';
+
+/**
+ * A sheet of paper lying flat on a table (2.39).
+ *
+ * A rhombus rather than a rectangle: everything else on this floor is projected,
+ * and a screen-aligned rectangle reads as a sticker stuck over the scene rather
+ * than as an object lying on the table.
+ *
+ * @returns {SVGElement} with `.place(x, y, z)` in tile coordinates and
+ *   `.pose({written, lift, opacity})`, where `written` is how much of the name
+ *   has been put down, 0 to 1.
+ */
+export function sheet() {
+  const lines = [-3.2, -1, 1.2].map((dy, index) => s('path', {
+    class: 'iso-prop-ink',
+    fill: 'none',
+    d: `M ${-8 + index},${dy} L ${6 - index},${dy - 1.6}`,
+  }));
+  const node = s(
+    'g',
+    { class: 'iso-sheet', fill: 'none' },
+    s('path', { class: 'iso-prop-paper', d: 'M 0,-7 L 15,0 L 0,7 L -15,0 Z' }),
+    s('g', { class: 'iso-prop-writing' }, ...lines),
+  );
+  let base = project(0, 0, 0);
+  let raised = 0;
+  const settle = () => {
+    node.setAttribute('transform', `translate(${base.sx.toFixed(1)}, ${(base.sy - raised).toFixed(1)})`);
+  };
+  node.place = (x, y, z = 0) => { base = project(x, y, z); settle(); return node; };
+  node.pose = ({ written = 1, lift = 0, opacity = 1 } = {}) => {
+    raised = Number(lift) || 0;
+    settle();
+    node.setAttribute('opacity', Math.min(1, Math.max(0, Number(opacity))).toFixed(2));
+    // The strokes appear one at a time, so the writing *happens* rather than
+    // simply being there when the frame arrives.
+    lines.forEach((line, index) => {
+      const share = Math.min(1, Math.max(0, Number(written) * lines.length - index));
+      line.setAttribute('opacity', share.toFixed(2));
+    });
+    return node;
+  };
+  node.pose({});
+  return node;
+}
+
+/**
+ * The envelope the name goes into: a flap that shuts, and a wax seal that grows
+ * on it (2.39).
+ *
+ * @returns {SVGElement} with `.place(x, y, z)` and
+ *   `.pose({flap, seal, lift, opacity})` — `flap` 1 is open, 0 is shut;
+ *   `seal` 0 to 1 grows the wax.
+ */
+export function envelope() {
+  const flapNode = s('path', { class: 'iso-prop-flap', fill: 'none', d: 'M -18,0 L 0,-8.5 L 18,0' });
+  const wax = s('circle', { class: 'iso-prop-wax', cx: 0, cy: 0, r: 4.4, fill: WAX_RED, stroke: WAX_RED });
+  const node = s(
+    'g',
+    { class: 'iso-envelope', fill: 'none' },
+    s('path', { class: 'iso-prop-paper', d: 'M 0,-8.5 L 18,0 L 0,8.5 L -18,0 Z' }),
+    flapNode,
+    wax,
+  );
+  let base = project(0, 0, 0);
+  let raised = 0;
+  const settle = () => {
+    node.setAttribute('transform', `translate(${base.sx.toFixed(1)}, ${(base.sy - raised).toFixed(1)})`);
+  };
+  node.place = (x, y, z = 0) => { base = project(x, y, z); settle(); return node; };
+  node.pose = ({ flap = 0, seal = 0, lift = 0, opacity = 1 } = {}) => {
+    const open = Math.min(1, Math.max(0, Number(flap)));
+    raised = Number(lift) || 0;
+    settle();
+    node.setAttribute('opacity', Math.min(1, Math.max(0, Number(opacity))).toFixed(2));
+    // The flap stands up as it opens, scaled about the fold, so the two lower
+    // corners stay pinned to the envelope's own edge.
+    flapNode.setAttribute('transform', `scale(1, ${(1 + open * 1.1).toFixed(3)})`);
+    const grown = Math.min(1, Math.max(0, Number(seal)));
+    wax.setAttribute('r', (4.4 * grown).toFixed(2));
+    wax.setAttribute('opacity', grown > 0 ? '1' : '0');
+    return node;
+  };
+  node.pose({});
+  return node;
+}
+
+/**
+ * A red candle, upright, with a flame (2.39). It tips over to drip on the seal.
+ *
+ * @returns {SVGElement} with `.place(x, y, z)` and `.pose({tilt, flame, opacity})`.
+ */
+export function candle() {
+  const flameNode = s('path', {
+    class: 'iso-prop-flame',
+    d: 'M 0,-26 C 3.4,-21.5 3.2,-17.5 0,-16 C -3.2,-17.5 -3.4,-21.5 0,-26 Z',
+    fill: '#f2c14e',
+    stroke: '#f2c14e',
+  });
+  const inner = s(
+    'g',
+    { class: 'iso-candle-stick' },
+    s('path', {
+      class: 'iso-prop-wax-body',
+      d: 'M -3.4,0 L -3.4,-16 L 3.4,-16 L 3.4,0 Z',
+      fill: WAX_RED,
+      stroke: WAX_RED,
+    }),
+    s('path', { class: 'iso-prop-wick', fill: 'none', d: 'M 0,-16 L 0,-19' }),
+    flameNode,
+  );
+  const node = s('g', { class: 'iso-candle', fill: 'none' }, inner);
+  node.place = (x, y, z = 0) => {
+    const spot = project(x, y, z);
+    node.setAttribute('transform', `translate(${spot.sx.toFixed(1)}, ${spot.sy.toFixed(1)})`);
+    return node;
+  };
+  node.pose = ({ tilt = 0, flame = 1, opacity = 1 } = {}) => {
+    node.setAttribute('opacity', Math.min(1, Math.max(0, Number(opacity))).toFixed(2));
+    inner.setAttribute('transform', `rotate(${Number(tilt).toFixed(1)})`);
+    flameNode.setAttribute('opacity', Math.min(1, Math.max(0, Number(flame))).toFixed(2));
+    return node;
+  };
+  node.pose({});
   return node;
 }

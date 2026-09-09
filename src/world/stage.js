@@ -272,14 +272,7 @@ export function moveOccupant(svg, id, x, y) {
   if (!node) return;
   const { sx, sy } = iso.project(x, y);
   node.setAttribute('transform', `translate(${sx.toFixed(1)}, ${sy.toFixed(1)})`);
-
-  const at = iso.depth(x, y, 0.5);
-  node.dataset.depth = String(at);
-  const parent = node.parentNode;
-  const ahead = [...parent.children].find(
-    (other) => other !== node && other.dataset?.depth !== undefined && Number(other.dataset.depth) > at,
-  );
-  parent.insertBefore(node, ahead ?? parent.querySelector('.iso-labels'));
+  slotByDepth(svg, node, iso.depth(x, y, 0.5));
 
   const label = svg.querySelector(`.iso-label[data-occupant="${id}"]`);
   if (label) {
@@ -290,6 +283,31 @@ export function moveOccupant(svg, id, x, y) {
     label.setAttribute('x', spot.x.toFixed(1));
     label.setAttribute('y', spot.y.toFixed(1));
   }
+}
+
+/**
+ * Puts a node into the painter's stack at `depth`, adding it to the stage if it
+ * is not there yet.
+ *
+ * Split out of `moveOccupant` because the ceremony animations (2.37, 2.39)
+ * bring their own nodes — a robe over a Toad, a robed Molly who is not an
+ * occupant of a room she does not attend, an envelope on the table. Depth sorts
+ * *whole objects*, so a node appended to the end of the SVG is drawn over
+ * everything including the name layer, and one appended at the front is drawn
+ * behind the floor. Both look like a bug in the drawing rather than in the
+ * ordering.
+ *
+ * The stack is `renderScene`'s `data-depth` stamps, so anything without one —
+ * the floor, the label layer, a robe still being positioned — is skipped rather
+ * than treated as depth zero.
+ */
+export function slotByDepth(svg, node, depth) {
+  node.dataset.depth = String(depth);
+  const ahead = [...svg.children].find(
+    (other) => other !== node && other.dataset?.depth !== undefined && Number(other.dataset.depth) > depth,
+  );
+  svg.insertBefore(node, ahead ?? svg.querySelector('.iso-labels'));
+  return node;
 }
 
 /**

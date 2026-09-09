@@ -98,7 +98,10 @@ export function estimateCalls({ season, day, actionsPerPhase = DEFAULT_ACTIONS_P
       // Whether that was a Toad is not knowable until the votes are read.
       exact = false;
     }
-    if (phase.id === 'toads-meeting') both(toads);
+    // One pick each — plus, on day 1 only, one first-night reaction each (2.38).
+    // `newToads` is the rule; this is the same rule counted, and if roles ever
+    // start being dealt after day 1 both have to move together.
+    if (phase.id === 'toads-meeting') both(toads + (day.number === 1 ? toads : 0));
 
     // One editor cut per phase — none at all when the editor is off.
     if (editor) both(1);
