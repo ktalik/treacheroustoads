@@ -3229,6 +3229,66 @@ check('the copy screen creates rather than edits',
   deleteSeason(removal.id);
 }
 
+// 16. The total-players field, and the estimate it drives (6.2). Opened as a
+// copy so every seat starts with a model in it — which is the state the
+// shrink rule is about.
+{
+  const sized = createSeason({
+    name: 'Sized', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
+    editor: { enabled: false },
+    players: Array.from({ length: 8 }, (_, i) => ({ modelId: 'fake/s' + i, modelName: 'Fake S' + i })),
+  });
+  const host7 = document.createElement('div');
+  document.body.append(host7);
+  host7.append(seasonFormView({ params: { seasonId: sized.id } }));
+  await sleep(30);
+
+  const field = () => host7.querySelector('.cast-size-input');
+  const estimate = () => host7.querySelector('.cast-estimate').textContent;
+  const rows = () => host7.querySelectorAll('.player-row').length;
+  const setCount = (n) => {
+    const input = field();
+    input.value = String(n);
+    input.dispatchEvent(new Event('change'));
+  };
+
+  check('the cast card carries a total-players field', !!field());
+  check('the field reads the cast the form opened with', field().value === '8');
+  check('the field takes its floor from MIN_PLAYERS, not a rule of its own',
+    field().getAttribute('min') === '5');
+  check('eight players is estimated at two episodes', /about 2 episodes/.test(estimate()));
+  check('the estimate says what Toad count it assumed',
+    /3 Toads dealt on day 1 for a cast of 8/.test(estimate()));
+  check('the estimate says two Frogs leave a day, and from when',
+    /2 Frogs leaving every day from day 2/.test(estimate()));
+  check('the estimate says the Toads are the ones winning', /outnumbered/.test(estimate()));
+
+  setCount(12);
+  await sleep(10);
+  check('raising the number seats that many players', rows() === 12);
+  check('twelve players is estimated at four episodes', /about 4 episodes/.test(estimate()));
+
+  setCount(8);
+  await sleep(10);
+  check('lowering it again drops the seats that were empty', rows() === 8);
+  check('dropping empty seats needs no explanation', !host7.querySelector('.cast-size-note'));
+
+  setCount(6);
+  await sleep(10);
+  check('a number can never destroy a model the user assigned', rows() === 8);
+  check('and it says where it stopped, and why',
+    /player 8 has a model assigned/.test(host7.querySelector('.cast-size-note').textContent));
+  check('the field shows the count it really kept', field().value === '8');
+  check('the estimate follows the seats it kept, not the number typed',
+    /about 2 episodes/.test(estimate()));
+
+  check('nothing on this screen asks for a player name',
+    !/\bname\b/i.test([...host7.querySelectorAll('.player-row')].map((r) => r.textContent).join(' ')));
+
+  host7.remove();
+  deleteSeason(sized.id);
+}
+
 const failures = out.filter((l) => l.startsWith('FAIL')).length;
 out.push('', failures ? `${failures} FAILED` : `all ${out.length - 1} UI checks passed`);
 document.title = failures ? `FAIL (${failures})` : 'PASS';

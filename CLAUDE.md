@@ -267,6 +267,25 @@ Day 1 is special: arrival by boats of five (chat opportunity), no breakfast, Mol
 
 A player is **an OpenRouter model in a numbered seat** — that is all season configuration collects. Players **choose their own names during the first day**, so `player.name` is `null` until the game sets it, and every view must fall back to `Player {seat}`. Do not reintroduce a name field in configuration or seed placeholder names. Two seats may share the same model; that is a legitimate matchup, not a validation error.
 
+**The size of the cast is a field, and it refuses to destroy a pick** (6.2). `setPlayerCount`
+in `seasonForm.js` grows by appending empty seats and shrinks by dropping empty seats off the
+end, **stopping at the last assigned one** and saying where it stopped. That is
+`applyDefaults`' rule from the other side — nothing may overwrite a model the user chose —
+and the per-row ✕ is still the deliberate way to take an assigned seat out. Three things go
+with it:
+
+- **The floor is `MIN_PLAYERS`, and there is only one floor message in the app.** The field
+  carries `min` from that constant, exactly as the ✕ button has always refused below it; the
+  wording belongs to `validateSeasonConfig` and must not be repeated in a view.
+- **`MAX_SEATS` (40) is a ceiling on what the *field* will build**, so a slipped keystroke
+  cannot ask for a thousand model pickers. It is not a rule about the game — there is no
+  legal maximum — which is why it lives in the view and nothing else reads it.
+- **The count commits on `change`, not `input`.** Seats are rebuilt on commit and the page is
+  remounted, so a per-keystroke handler typing "12" clamps the "1" to the floor and lands the
+  "2" on a five. The remount then hands the caret back with
+  `focus({ preventScroll: true })` — a plain `focus()` scrolls the page to the field somebody
+  is already looking at, which is how it was caught in a screenshot.
+
 ## Architecture
 
 Dependency-free vanilla ES modules — the spec asks for HTML+JS playable locally, and nothing so far has needed more.
@@ -1858,6 +1877,29 @@ conditions) and `src/sim/ceremonies.js` the three moments that change who is pla
   radius she was drawn standing on it) or in front of it (her opaque robe put the candle out
   for the last quarter of the shot).
 
+**How long a season will be is walked, never solved** (6.2). `estimateEpisodes(playerCount)`
+in `rules.js` deals `toadCountFor(n)` Toads, removes `REMOVALS_PER_DAY` Frogs a day from day
+2, and stops the moment **`winner()`** says somebody has won — it calls the win condition
+rather than restating it, so `toads.length >= frogs.length` lives in one place and the
+estimate cannot drift from the game. It asks after *every* removal, not once a day, so the
+last day of a season takes one Frog rather than two. It returns the cast as it left it, and
+the check that matters feeds that straight back to `winner()` and asserts `TOAD`.
+
+**It disagrees with `PROJECT.md` §6.2 in two places, and the UI says so rather than hiding
+it.** The point says "2 Toads are selected day 1, and every day one Frog is removed": the
+code has dealt **three** above eight players since 1.23, and a day from day 2 removes
+**two** — the name in last night's envelope, opened in the day's first phase (3.1), and the
+Round Table's vote. Ten players is **3** episodes here and 5, 6 or 7 on various readings of
+the point, so `estimateNote()` prints the Toad count, the two removals a day and "the Toads
+winning as soon as they are no longer outnumbered" underneath the number, every figure read
+back out of the walk. Konrad has both numbers now and either is a one-line change.
+
+**The estimate is not monotonic in cast size**, and that is asserted rather than smoothed
+over: an eighth player *shortens* the season, because it buys a third Toad and a third Toad
+needs one fewer Frog removed. Seven players run three episodes and eight run two.
+`tests/index.html` holds the whole 5..20 table hand-walked, never taken from the function's
+own output.
+
 **A competition result is judged, not computed** (2.31). Nothing decides who won — see
 "Still to build" — so `agents.competitionResult()` asks Molly, in the same shape as her
 morning plan: a `competition_result` schema (`succeeded` yes/partly/no, a headline, `gold`,
@@ -1939,7 +1981,7 @@ reason, as `createAgents({retryDelayMs})`.
 
 Milestone 1 is finished, and so are milestone 2 points **1–42**, **49** and **50**, plus
 all of `## 3` (Current bugs), points **1–8**, `## 4` (Small UI tweaks) points **3, 4, 6, 8,
-9, 10, 11** and **13**, and `## 6` (Improve the management) point **1**.
+9, 10, 11** and **13**, and `## 6` (Improve the management) points **1** and **2**.
 (This paragraph was two half-merged copies of itself for three iterations; it is one again.)
 **`PROJECT.md` keeps
 growing** — points have been added mid-iteration four times now, and 30+ arrived while
@@ -1947,6 +1989,23 @@ iteration 17 was running — so re-read it before assuming there is nothing left
 covered by a documented iteration is marked `[ITERATION n]` immediately and that marker is
 **replaced** by `[DONE]` when the work lands.
 
+- **The season-length estimate takes a player count, not a season** (6.2). It answers "how
+  long will a season of ten be?", so nothing compares a running season's days against it and
+  a live cast — dealt roles, real removals — cannot be handed to it. That would be a second
+  function seeding the walk from `livingToads`/`livingFrogs` rather than from `toadCountFor`.
+- **The estimate models only the shortest season** (6.2). "The Toads win" is what the point
+  asks for, so the walk never lets the Frogs vote out a Toad; the longest season is the
+  mirror of it and is a second number nobody asked for. **The Pond Shield is not in it
+  either** — it blocks one Toads Meeting removal, so a season where it is found and used runs
+  a day longer, and whether Molly hides one at all is a decision a model makes on a morning
+  that does not exist yet.
+- **Shrinking the cast is a refusal, not an offer** (6.2). Going from twelve assigned seats to
+  six means pressing ✕ six times. The alternative — drop from the end and name what was
+  dropped — was rejected because a model in a seat is the user's own configuration; if it
+  becomes annoying, the honest version is a confirmation naming the seats, never a silent
+  truncation. And `MAX_SEATS` is enforced by the field alone: `createSeason` will still make
+  a season of any size from a draft built some other way, and nothing has measured what a
+  cast of forty does to the isometric rooms or the Round Table's ring.
 - **Only the last day can be taken back, one at a time** (6.1). Removing day 5 then day 4
   then day 3 works and is the way to walk a season backwards; there is no "remove days 3-5"
   and no removal of a day in the middle, because the rollback target is the *previous* day's

@@ -202,7 +202,7 @@ Message
 1. Make an animated title screen for each of the sections: Arrival by boats, Molly's intro, Morning chats, etc. For each screen, show Molly at the bottom of the screen, and prompt her to say something catchy and nonchalant about the phase starting. 
 2. In the "what are you thinking/feeling" prompt, ask the models to reply with one very short sentence.
 3. The "head opening" in the robe graphic makes the entire picture look as a space rocket. Make it more robe-shape head opening, and draw eyeballs (with black pupils inside), so that it has a nice comic style.
-4. After Molly selects the first Toads on the Round Table, make her saying a clear statement that she choose "2 or 3 of you as the Toads.", also adding a short explanation that the team of Toads, in order to win the game, has to hide their identity, and pretend to be in the team of Frogs. For the team of Frogs to win, they need to correctly eliminate all Toads during Round Table meetings. The first voting will be the next night. - Make it a static test that could be repeated every episode, like hard rules.
+4. After Molly selects the first Toads on the Round Table, make her saying a clear statement that she choose "2 or 3 of you as the Toads.", also adding a short explanation that the team of Toads, in order to win the game, has to hide their identity, and pretend to be in the team of Frogs. For the team of Frogs to win, they need to correctly eliminate all Toads during Round Table meetings. The first voting will be the next night. - Make it a static text that could be repeated every episode, like hard rules.
 5. Make a bigger breakfast table - one that could fit up to 10 players on one side, and 20 players both sides.
 6. When Molly is prompted to say a riddle/puzzle/short text about upcoming competition (saying at the breakfast), prompt her to explicitly say that today there will be a competition, and then say her creative line.
 7. During the Round Table voting, show the chart (The Vote) bigger, and in top right, so that it is distinct from the intent test chart. Add an intent icon above the intent chart title, and a voting icon above the voting chart title.
@@ -212,7 +212,13 @@ Message
  - a. When the first intent test is done in a phase - prompt the player who win that test, and show their "reasoning" ("because"), after showing their speak.
  - b. When the phase ends, prompt the player with the lowest sum of intent over the phase, and the player with the highest sum of intent over the phase, and show their "reasoning" one after another
 11. Make the "not yet highlighted" text of messages and popups, a bit darker than now.
+12. When showing "reasoning" boxes, show black "Frogs" text in a green background, above the player head, when the player is in the Frogs team, and "Toads" in a red background, when in Toads team. (Only when already after the Round Table)
 
 ## 6. Improve the management
 
 1. [TESTED] [DONE] Allow for removal of days (only if they are the last day)
+2. [DONE] When creating a season, add a field for setting the total number of players. When changing the number of players, provide a quick calculation what will be the estimated number of episodes, assuming: 2 Toads are selected day 1, and every day one Frog is removed, and the Toads win.
+
+## 7. Interview
+
+1. On the first day of a season, organize an Interview phase instead of Competition one. In the Interview phase, Molly invites every player to her private chamber, one after another. In the chamber they have a short chat - "do you think you want to be in the Toads team?". Molly may use the results of these discussions as a base of her selection later that night at the Round Table. The Interview phase is not limited in beats. Only every player can speak up to three times (Molly also responds, but mainly asks). Molly does not make decisions and does not share her thoughts during the interviews.

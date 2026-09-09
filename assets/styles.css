@@ -185,6 +185,25 @@ input[type="text"]:focus { outline: none; border-color: var(--accent-dim); box-s
 
 /* ---------- season form ---------- */
 
+/* The total-players field and the season-length estimate it drives (6.2). The
+   field takes its own width, the estimate takes what is left and wraps — a
+   number and the sentence explaining what it assumed. Sizes are px, not rem,
+   for the reason under "Layout and type scale". */
+.cast-size {
+  display: flex; align-items: flex-start; gap: 1rem; flex-wrap: wrap;
+  margin: .1rem 0 .95rem;
+  padding: .7rem .8rem;
+  border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: var(--bg-sunken);
+}
+.cast-size-field { flex: none; width: 120px; }
+/* Two class selectors on purpose: the generic `input[type="number"]` rule
+   further down is 6rem wide and would otherwise outrank a single class. */
+.cast-size .cast-size-input { width: 100%; }
+.cast-estimate { display: grid; gap: .15rem; flex: 1 1 320px; min-width: 0; }
+.cast-estimate strong { font-weight: 600; }
+.cast-size-note { color: var(--gold); }
+
 .player-list { display: grid; gap: .55rem; }
 .player-row { display: grid; grid-template-columns: 120px 1fr auto; gap: .65rem; align-items: center; }
 .player-seat { display: flex; align-items: center; gap: .45rem; color: var(--text-muted); font-size: .85rem; }

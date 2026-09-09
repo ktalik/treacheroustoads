@@ -8,7 +8,37 @@ import { loadModels } from '../openrouter.js';
 import { createSeason, validateSeasonConfig, MIN_PLAYERS, getSeason, configDraftFrom } from '../store.js';
 import { colorForSeat } from '../world/palette.js';
 import { applyDefaults } from '../defaults.js';
+import { estimateEpisodes } from '../sim/rules.js';
 import { navigate } from '../router.js';
+
+/**
+ * A ceiling on what the total-players field will build, so a slipped keystroke
+ * cannot ask for a thousand model pickers. It is not a rule about the game —
+ * `validateSeasonConfig` owns the floor and there is no legal maximum — which
+ * is why it lives here and nothing else reads it.
+ */
+export const MAX_SEATS = 40;
+
+/**
+ * The estimate, and what it assumed (6.2). Pure and exported so the wording is
+ * checked, the way `removalWarning()` is.
+ *
+ * The assumptions are on screen because they are not the ones `PROJECT.md`
+ * §6.2 writes down: it says two Toads and one Frog a day, and the game as built
+ * deals three Toads above eight players and takes two Frogs a day from day 2.
+ * A planning number nobody can check is worse than no number.
+ */
+export function estimateNote(playerCount) {
+  const { episodes, toadCount, removalsPerDay } = estimateEpisodes(playerCount);
+  return {
+    headline: `about ${episodes} episode${episodes === 1 ? '' : 's'}`,
+    assumed:
+      `${toadCount} Toads dealt on day 1 for a cast of ${playerCount}, `
+      + `${removalsPerDay} Frogs leaving every day from day 2 — the name in last night’s `
+      + 'envelope, then the Round Table’s vote — and the Toads winning as soon as they are '
+      + 'no longer outnumbered.',
+  };
+}
 
 /**
  * Configure a season, either from scratch or from an existing one (1.5).
@@ -31,8 +61,43 @@ export function seasonFormView({ params = {} } = {}) {
   let models = [];
   let modelsNote = 'Loading the OpenRouter model catalogue\u2026';
   let errors = {};
+  // Why the seat count is not the number that was just typed, when it is not.
+  let castNote = '';
+  // The whole page is remounted on every render, so a field being driven from
+  // the keyboard has to be handed its focus back.
+  let focusCount = false;
 
   const root = el('section', { class: 'page' });
+
+  /**
+   * Sets the size of the cast (6.2).
+   *
+   * Growing appends empty seats. Shrinking **refuses to destroy a model the
+   * user has already chosen**: it drops empty seats off the end and stops at
+   * the last assigned one, saying so. That is `applyDefaults`' rule from the
+   * other side \u2014 nothing here may overwrite a pick \u2014 and the per-row \u2715
+   * button is still the explicit way to take an assigned seat out.
+   *
+   * The floor is `MIN_PLAYERS`, exactly as the \u2715 button already refuses
+   * below it. The view says nothing about it: the one floor message in the app
+   * is `validateSeasonConfig`'s.
+   */
+  function setPlayerCount(wanted) {
+    const target = Math.max(MIN_PLAYERS, Math.min(MAX_SEATS, Math.round(wanted) || 0));
+
+    if (target > draft.players.length) {
+      while (draft.players.length < target) draft.players.push({ modelId: '', modelName: '' });
+      castNote = '';
+    } else if (target < draft.players.length) {
+      let kept = draft.players.length;
+      while (kept > target && !draft.players[kept - 1].modelId) kept -= 1;
+      draft.players.length = kept;
+      castNote = kept > target
+        ? `Stopped at ${kept}: player ${kept} has a model assigned. `
+          + 'Take assigned players out with \u2715 to go lower.'
+        : '';
+    }
+  }
 
   function submit() {
     errors = validateSeasonConfig(draft);
@@ -118,10 +183,52 @@ export function seasonFormView({ params = {} } = {}) {
           disabled: draft.players.length <= MIN_PLAYERS,
           onclick: () => {
             draft.players.splice(index, 1);
+            castNote = '';
             render();
           },
         },
         '\u2715',
+      ),
+    );
+  }
+
+  /**
+   * The total-players field, and the season-length estimate it drives (6.2).
+   *
+   * The count is committed on `change` — blur, Enter or a spinner click — not
+   * on every keystroke: seats are rebuilt on commit, and typing "12" one
+   * character at a time would clamp "1" to the floor and leave the "2" landing
+   * on a five.
+   */
+  function castSizeRow() {
+    const { headline, assumed } = estimateNote(draft.players.length);
+    return el(
+      'div',
+      { class: 'cast-size' },
+      el(
+        'label',
+        { class: 'field cast-size-field' },
+        el('span', { class: 'field-label' }, 'Players'),
+        el('input', {
+          type: 'number',
+          class: 'cast-size-input',
+          min: String(MIN_PLAYERS),
+          max: String(MAX_SEATS),
+          step: '1',
+          value: String(draft.players.length),
+          onchange: (event) => {
+            setPlayerCount(Number(event.target.value));
+            focusCount = true;
+            render();
+          },
+        }),
+      ),
+      el(
+        'div',
+        { class: 'cast-estimate' },
+        el('strong', {}, `That is ${headline}.`),
+        el('span', { class: 'muted small' }, `Assuming ${assumed}`),
+        castNote ? el('span', { class: 'cast-size-note small' }, castNote) : null,
       ),
     );
   }
@@ -214,6 +321,7 @@ export function seasonFormView({ params = {} } = {}) {
             { class: 'muted small' },
             'Players choose their own names on the first day — here you only pick who is playing.',
           ),
+          castSizeRow(),
           el('div', { class: 'player-list' }, draft.players.map(playerRow)),
           errors.players && el('p', { class: 'error' }, errors.players),
           el(
@@ -223,6 +331,7 @@ export function seasonFormView({ params = {} } = {}) {
               type: 'button',
               onclick: () => {
                 draft.players.push({ modelId: '', modelName: '' });
+                castNote = '';
                 render();
               },
             },
@@ -238,6 +347,19 @@ export function seasonFormView({ params = {} } = {}) {
         ),
       ),
     );
+
+    // The node the change came from was thrown away by that mount, so a user
+    // driving the count from the keyboard gets the caret back.
+    if (focusCount) {
+      focusCount = false;
+      const input = root.querySelector('.cast-size-input');
+      if (input) {
+        // `preventScroll`, because the field is already in front of whoever
+        // just typed in it and `focus()` otherwise scrolls the page to it.
+        input.focus({ preventScroll: true });
+        input.select?.();
+      }
+    }
   }
 
   render();

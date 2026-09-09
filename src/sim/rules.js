@@ -126,3 +126,83 @@ export function winner(season) {
   if (toads.length >= frogs.length) return TOAD;
   return null;
 }
+
+/**
+ * Two Frogs leave on every day after the first, and the day's schedule is why:
+ * the name the Toads sealed last night is opened in the day's **first** phase
+ * (3.1), and the Round Table votes somebody out that afternoon. Day 1 is the
+ * exception — it has no vote at all (1.23) and no night behind it.
+ */
+export const REMOVALS_PER_DAY = 2;
+
+/** In the order the day takes them, which is what the walk below reports. */
+const DAY_REMOVALS = ['toads-meeting', 'round-table'];
+
+/**
+ * How many episodes a season of this size is likely to run (6.2), assuming the
+ * Toads win and never lose one of their own.
+ *
+ * **Stepped day by day against the rules in this file, never a closed form.**
+ * It deals `toadCountFor(n)` Toads, removes `REMOVALS_PER_DAY` Frogs a day from
+ * day 2, and stops the moment `winner()` says somebody has won — so the two can
+ * only agree. A formula would be shorter and would drift the first time the win
+ * condition or the Toad count moved.
+ *
+ * This is deliberately **not** the arithmetic `PROJECT.md` §6.2 spells out
+ * ("2 Toads are selected day 1, and every day one Frog is removed"). Both of
+ * those were true of an earlier build: the code has dealt three Toads above
+ * eight players since 1.23 landed, and the day has removed two since the
+ * envelope moved into breakfast. Ten players is 3 episodes here and 5 on the
+ * point's numbers, so the caller is expected to show its assumptions — see
+ * `estimateNote()` in `views/seasonForm.js`.
+ *
+ * @returns {{episodes: number, toadCount: number, frogCount: number,
+ *   removalsPerDay: number, removalsByDay: number[], frogsLeft: number,
+ *   outcome: ?string, season: {players: Array}}}
+ *   `season` is the cast as the walk leaves it, shaped so `winner()` can be
+ *   asked whether the estimate really did end the game.
+ */
+export function estimateEpisodes(playerCount) {
+  const count = Math.max(0, Math.floor(playerCount) || 0);
+  // A cast smaller than the Toad count cannot be dealt from; nothing legal
+  // reaches this, but the walk must not deal more Toads than there are seats.
+  const toadCount = Math.min(count, toadCountFor(count));
+  const season = {
+    players: Array.from({ length: count }, (_, index) => ({
+      id: `seat-${index + 1}`,
+      seat: index + 1,
+      role: index < toadCount ? TOAD : FROG,
+      removed: null,
+    })),
+  };
+
+  let episodes = 1;
+  const removalsByDay = [];
+
+  // Day 1 deals the roles and removes nobody.
+  while (!winner(season)) {
+    episodes += 1;
+    let removed = 0;
+    for (const reason of DAY_REMOVALS) {
+      if (winner(season)) break;
+      const frog = livingFrogs(season)[0];
+      if (!frog) break;
+      remove(season, frog.id, { day: episodes, reason });
+      removed += 1;
+    }
+    removalsByDay.push(removed);
+    // Cannot happen while Frogs outnumber Toads, and is the loop's only floor.
+    if (!removed) break;
+  }
+
+  return {
+    episodes,
+    toadCount,
+    frogCount: count - toadCount,
+    removalsPerDay: REMOVALS_PER_DAY,
+    removalsByDay,
+    frogsLeft: livingFrogs(season).length,
+    outcome: winner(season),
+    season,
+  };
+}
