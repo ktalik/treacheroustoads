@@ -70,6 +70,20 @@ export async function fakeModel({ model, messages, schema }) {
     return { text: '', data: { act: true, urgency, intent, because: `Stand-in intent ${n}.` }, model };
   }
 
+  if (schema?.name === 'player_reflection') {
+    // Long enough to scroll the card's text (2.49) and to be worth pacing the
+    // karaoke through, and every third one wears a face.
+    return {
+      text: '',
+      data: {
+        thoughts: `Stand-in reflection ${n}. Somebody in this room is not telling the truth, `
+          + 'and I have spent the last hour deciding whether it matters yet.',
+        emotion: n % 3 === 0 ? EMOTIONS[n % EMOTIONS.length] : null,
+      },
+      model,
+    };
+  }
+
   if (schema?.name === 'player_action') {
     // When the competition is on, spend the first beats handling the equipment
     // so pick_up / use / put_down all get exercised by a dry run.

@@ -1042,6 +1042,179 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
   deleteSeason(shown.id);
 }
 
+// 6d-2. Inner thoughts play as interludes on the beat they belong to
+//       (2.41, 2.42, 2.49).
+//
+// Built by hand for the same reason 6d and 6e are: this is about what the
+// player does with a round, a quiet round and a pair of reflections, not about
+// whether a stand-in model happened to go quiet today — it never does.
+{
+  const mind = createSeason({
+    name: 'Mind', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
+    editor: { enabled: false, modelId: '', modelName: '' },
+    players: Array.from({ length: 6 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
+  });
+  const cast = getSeason(mind.id).players;
+  const heard = cast.map((p) => p.id);
+  const base = {
+    roomId: 'the-grounds', phaseId: 'competition', time: '10:00', toId: null,
+    emotion: null, objectIds: [], audience: heard, detail: null, actorName: null, actorId: null,
+  };
+  const claim = (playerId, urgency, won) => ({
+    playerId, roomId: 'the-grounds', urgency, intent: urgency > 0 ? 'speak' : 'none',
+    act: urgency > 0, because: `Private note from seat ${cast.findIndex((p) => p.id === playerId) + 1}.`,
+    won, canTalk: won, interjecting: false,
+  });
+  const round = (id, rows) => ({
+    ...base, id, roomId: 'the-floor', kind: 'plan', actorName: 'The floor', audience: [],
+    text: 'Round', step: 1, detail: { asked: [], acting: [], floor: rows },
+  });
+  const entries = [
+    round('t1', [claim(cast[0].id, 84, true), claim(cast[1].id, 31, false), claim(cast[2].id, 0, false)]),
+    { ...base, id: 't2', kind: 'say', actorId: cast[0].id, actorName: 'Bramble', text: 'Hold the far end.' },
+    { ...base, id: 't3', kind: 'say', actorId: cast[1].id, actorName: 'Reed', text: 'Both hands, then.' },
+    round('t4', [claim(cast[0].id, 0, false), claim(cast[1].id, 0, false), claim(cast[2].id, 0, false)]),
+    {
+      ...base, id: 't5', roomId: 'the-thoughts', kind: 'plan', actorId: cast[0].id,
+      actorName: 'Bramble', audience: [], emotion: 'thoughtful',
+      text: 'I have been talking too much and it is starting to show.',
+      detail: { thought: { playerId: cast[0].id, band: 'highest', total: 84 } },
+    },
+    {
+      ...base, id: 't6', roomId: 'the-thoughts', kind: 'plan', actorId: cast[2].id,
+      actorName: 'Pip', audience: [], emotion: 'nervous',
+      text: 'Nobody has asked me anything all morning and I would rather keep it that way.',
+      detail: { thought: { playerId: cast[2].id, band: 'lowest', total: 0 } },
+    },
+    {
+      ...base, id: 't7', kind: 'system',
+      text: 'Nobody has anything they want to say, and the moment passes.',
+      detail: { floorEnd: true, quiet: true },
+    },
+  ];
+  const onCamera = entries.filter((e) => e.roomId === 'the-grounds');
+  saveDayProgress(mind.id, 1, {
+    status: 'generated',
+    log: { entries, notes: {}, occupancy: {}, items: {}, nextId: 20, step: 1 },
+    scenes: [{
+      id: 'competition-r1', phaseId: 'competition', roomId: 'the-grounds', camera: 'wide',
+      focusIds: [], caption: 'Competition', uncut: true,
+      logIds: onCamera.map((e) => e.id),
+      beats: onCamera.map((e) => ({
+        id: e.id, actorId: e.actorId, actorName: e.actorName, toId: null, emotion: null,
+        objectIds: [], kind: e.kind, text: e.text, audience: e.audience,
+      })),
+    }],
+  });
+
+  const mindHost = document.createElement('div');
+  document.body.append(mindHost);
+  mindHost.append(dayView({ params: { seasonId: mind.id, dayNumber: '1' }, rerender() {} }));
+  await sleep(40);
+  const mindPause = mindHost.querySelector('.btn-play');
+  if (/Pause/.test(mindPause.textContent)) mindPause.click();
+  const step = async (delta) => {
+    [...mindHost.querySelectorAll('.transport > button')][delta > 0 ? 3 : 1].click();
+    await sleep(40);
+  };
+  const goTo = async (id) => {
+    mindHost.querySelector(`.log-row[data-entry="${id}"]`).click();
+    await sleep(40);
+  };
+  const card = () => mindHost.querySelector('.thought-layer');
+
+  // --- 2.42, the opening of a phase -------------------------------------
+  await goTo('t2');
+  const stageHeight = mindHost.querySelector('.stage-frame').clientHeight;
+  check('the winner’s line plays as a line, with no card over it',
+    !card() && !!mindHost.querySelector('.iso-bubble'));
+
+  await step(1);
+  check('the card comes *after* their line, not instead of it', !!card());
+  check('it says whose head it is, and on what model',
+    /^Showing the internal thoughts of Player 1 \(p0\)\.$/
+      .test(card().querySelector('.thought-title').textContent));
+  check('it is that player’s own note to themselves',
+    card().querySelector('.thought-text').textContent.trim() === 'Private note from seat 1.');
+  check('the player is drawn inside the card',
+    card().querySelectorAll('.thought-frog-svg .iso-frog').length === 1);
+  check('while a card is up it is the frame: nothing left on the scene under it',
+    !mindHost.querySelector('.iso-bubble')
+    && !mindHost.querySelector('.iso-stage .iso-emotion')
+    && !mindHost.querySelector('.stage-chart'));
+  check('the card floats over the scene rather than pushing it',
+    getComputedStyle(card()).position === 'absolute'
+    && mindHost.querySelector('.stage-frame').clientHeight === stageHeight);
+  check('the log stays on the line the card belongs to, and does not jump',
+    mindHost.querySelector('.log-row.is-current')?.dataset.entry === 't2');
+
+  // The trap that has now caught four animations (2.21, 2.33, 2.36, and this
+  // one): the stage is rebuilt on every render and the wait ticker renders once
+  // a second while generating. Clicking an invisible row expands its payload
+  // and rebuilds everything without moving the playhead.
+  {
+    const before = card().querySelectorAll('.thought-word.is-now')[0]?.textContent ?? null;
+    mindHost.querySelector('.log-row[data-entry="t1"]').click();
+    await sleep(40);
+    check('a render that did not move the playhead leaves the card where it was',
+      !!card() && card().querySelector('.thought-title').textContent
+        .includes('Showing the internal thoughts of Player 1')
+      && (card().querySelectorAll('.thought-word.is-now')[0]?.textContent ?? null) === before);
+    check('…and does not replay its entrance', card().classList.contains('is-settled'));
+  }
+
+  await step(-1);
+  check('stepping back off a card puts the line back',
+    !card() && !!mindHost.querySelector('.iso-bubble')
+    && mindHost.querySelector('.log-row.is-current')?.dataset.entry === 't2');
+  await step(1);
+  await step(1);
+  check('and stepping past the last card of a beat moves to the next line',
+    !card() && mindHost.querySelector('.log-row.is-current')?.dataset.entry === 't3');
+  check('a line nobody was asked about carries no card', !card());
+
+  // --- 2.41 and 2.49, the end of the floor loop -------------------------
+  await goTo('t7');
+  check('the line that closes the loop plays as itself first', !card());
+  const played = [];
+  for (let i = 0; i < 4; i += 1) {
+    await step(1);
+    played.push(card()?.querySelector('.thought-title')?.textContent ?? null);
+  }
+  check('a quiet round plays half the room, then the two who were asked',
+    played.length === 4 && played.every(Boolean)
+    && played.slice(0, 2).every((title) => title.startsWith('Showing the internal thoughts of'))
+    && played[2] === 'Asked the player with the highest intent what they are thinking.'
+    && played[3] === 'Asked the player with the lowest intent what they are thinking.');
+  check('the last card is the reflection that was generated for it',
+    /rather keep it that way/.test(card().querySelector('.thought-text').textContent));
+  // The one place a private moment in this game wears a face (2.49) — see
+  // "Ceremonies have no faces" in CLAUDE.md.
+  check('a reflection brings its face onto the card',
+    card().querySelector('.thought-face .iso-emotion')?.dataset.emotion === 'nervous');
+  check('a card made out of a metaprompt note has no face', (() => {
+    mindHost.querySelector('.log-row[data-entry="t2"]').click();
+    [...mindHost.querySelectorAll('.transport > button')][3].click();
+    return !!card() && !card().querySelector('.thought-face');
+  })());
+  await goTo('t7');
+  for (let i = 0; i < 4; i += 1) await step(1);
+  check('the transport runs out only once the last card has played',
+    [...mindHost.querySelectorAll('.transport > button')][3].disabled === true);
+  check('the cards never scrolled the log off the line they belong to',
+    mindHost.querySelector('.log-row.is-current')?.dataset.entry === 't7');
+
+  // Playback, not just the step buttons: a card is a beat of the timeline.
+  await goTo('t2');
+  mindHost.querySelector('.btn-play').click();
+  for (let i = 0; i < 60 && !card(); i += 1) await sleep(50);
+  check('playback runs into the card on its own', !!card());
+  mindHost.querySelector('.btn-play').click();
+
+  mindHost.remove();
+  deleteSeason(mind.id);
+}
+
 // 6e. The field is replayed from the log, and the props go home (2.30).
 //
 // Built by hand for the same reason 6c is: this is about what the stage does

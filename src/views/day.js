@@ -16,6 +16,7 @@ import { findObject } from '../world/locations.js';
 import { speechBubble, emotionBubble, speechWords } from '../world/iso.js';
 import { chartFor, chartPanel } from '../world/chart.js';
 import { ceremonyFor, ceremonyMs } from '../world/ceremony.js';
+import { thoughtsFor, thoughtCard } from '../world/thoughts.js';
 import { HOST_COLOR } from '../world/palette.js';
 import { shortModelName } from '../openrouter.js';
 import { createSession, estimateCalls } from '../sim/session.js';
@@ -353,6 +354,20 @@ export function dayView({ params }) {
     // generation event does not snap the highlight back to the start.
     word: 0,
     /**
+     * Which inner-thought card is up (2.41, 2.42, 2.49), or null for none.
+     *
+     * A card is an **interlude**: it belongs to the beat on screen and plays
+     * after that beat's own line, so the playhead is `(cursor, beat, thought)`
+     * rather than `(cursor, beat)`. It lives in view state for the same reason
+     * `word` and `animT` do — the stage is rebuilt on every render, and the wait
+     * ticker renders once a second while generating, so a render that did not
+     * move the playhead has to put the card back exactly where it was.
+     *
+     * Nothing about it is stored on the day: the cards are derived from the log
+     * every time, like the charts and the choosing's walk.
+     */
+    thought: null,
+    /**
      * …and how far through a ceremony animation the stage has got (2.36, and
      * every animation on the registry since), for exactly the same reason: an
      * animation is a clock, the stage is rebuilt on every render, and a render
@@ -394,6 +409,12 @@ export function dayView({ params }) {
    * continuous, so this is keyed on what it *shows*, not on the playhead.
    */
   let chartedKey = null;
+  /**
+   * …and which inner-thought card last animated in (2.41). Keyed on the card,
+   * not on the playhead, for the same reason the chart is: a card that animated
+   * on every render would replay once a second while generating.
+   */
+  let thoughtedKey = null;
   /** Steps the speech bubble's highlight from word to word (2.8). */
   let wordTimer = null;
   /**
@@ -462,7 +483,12 @@ export function dayView({ params }) {
     const step = () => {
       if (state.word >= durations.length - 1) return stopKaraoke();
       state.word += 1;
-      root.querySelector('.iso-bubble')?.update?.(state.word);
+      // An inner-thought card is up *instead* of the bubble, never beside it
+      // (2.41), so one of these two is on screen and never both. Both own their
+      // own repaint for the same reason: going through `render()` would rebuild
+      // the whole stage five times a second.
+      (root.querySelector('.thought-layer') ?? root.querySelector('.iso-bubble'))
+        ?.update?.(state.word);
       wordTimer = setTimeout(step, durations[state.word]);
     };
     // The wait before leaving a word is that word's own duration, so a restart
@@ -481,6 +507,10 @@ export function dayView({ params }) {
 
   /** This beat's per-word timings, at the speed the user picked. */
   function beatWordDurations(beat) {
+    // While a card is up it is the thing being read out, and the beat's own
+    // line has already been read (2.41). One playhead, so one set of timings.
+    const card = currentThought();
+    if (card) return wordDurations(card.text, { speed: karaokeSpeed() });
     // A beat with no bubble — a move, a face, a silence — has nothing to read
     // out, so it keeps the floor it always had.
     if (!bubbleKind(beat)) return [];
@@ -506,6 +536,27 @@ export function dayView({ params }) {
   }
 
   /**
+   * The inner-thought cards attached to a beat (2.41, 2.42, 2.49), in order.
+   *
+   * Read out of `state.entries` by id, never off the beat: `toBeat()` copies a
+   * fixed set of fields and deliberately **not** `detail`, so `beat.detail` is
+   * always undefined — the trap that cost the choosing's walk a whole
+   * iteration. `itemsUpTo`, `choosingFor` and `chartFor` all do the same.
+   */
+  function beatThoughts(beat) {
+    if (!beat) return [];
+    return thoughtsFor(state.entries, beat.id, {
+      nameOf, modelOf, colorOf: seatColorOf, seatOf,
+    });
+  }
+
+  /** The card on screen right now, or null when the beat's own line is. */
+  function currentThought() {
+    if (state.thought === null) return null;
+    return beatThoughts(currentBeat())[state.thought] ?? null;
+  }
+
+  /**
    * How long a beat is held.
    *
    * Normally that is exactly as long as its words take to light (2.8). The
@@ -517,6 +568,12 @@ export function dayView({ params }) {
    */
   function beatDuration(beat) {
     const natural = beatMs(beatWordDurations(beat), karaokeSpeed());
+    // A card is held for exactly as long as its own words take, by the same
+    // arithmetic — so the playback-speed slider drives it and no second pacing
+    // constant was invented for it (2.41). It is checked before the ceremony
+    // hold: a card plays *after* its beat's own line, so a card riding a beat
+    // that also carries an animation must not inherit that animation's stretch.
+    if (currentThought()) return natural;
     const active = activeCeremony(beat);
     if (!active || !active.ceremony.animates(active.data)) return natural;
     // The bound is `maxEnd`, taken from the arithmetic rather than from a built
@@ -584,6 +641,24 @@ export function dayView({ params }) {
   }
 
   function advance() {
+    // Interludes first (2.41): a beat's cards play *after* its own line and
+    // before the next beat, which is what "show these one by one, and then
+    // continue the episode" asks for. `followLog` is deliberately not set — the
+    // log panel follows the playhead, and a card belongs to the row already
+    // highlighted, so scrolling for one would move the list under the reader
+    // for no reason.
+    const cards = beatThoughts(currentBeat());
+    const nextCard = state.thought === null ? 0 : state.thought + 1;
+    if (nextCard < cards.length) {
+      state.thought = nextCard;
+      state.word = 0;
+      render();
+      startKaraoke();
+      playTimer = setTimeout(advance, beatDuration(currentBeat()));
+      return;
+    }
+    state.thought = null;
+
     const scene = currentScene();
     if (!scene) {
       // Caught up with generation — wait for more scenes rather than stopping.
@@ -622,6 +697,10 @@ export function dayView({ params }) {
     if (!state.scenes.length) return;
     state.playing = true;
     state.word = 0;
+    // Play resumes on the *line*, never in the middle of an interlude: a card
+    // is something that happened after a line, and coming back to a paused day
+    // on card two of three would be a stranger place to start than the line.
+    state.thought = null;
     render();
     startKaraoke();
     playTimer = setTimeout(advance, beatDuration(currentBeat()));
@@ -635,6 +714,7 @@ export function dayView({ params }) {
     // Paused on a line, the whole line is readable — the highlight is for
     // playback, not a way to hide half a sentence from someone who stopped.
     state.word = 0;
+    state.thought = null;
     render();
   }
 
@@ -652,6 +732,18 @@ export function dayView({ params }) {
    */
   function stepLine(delta) {
     stopPlayback();
+
+    // **A card is a position of the playhead** (2.41), so the transport steps
+    // onto and off one exactly as playback does — otherwise the step buttons
+    // and `advance()` would disagree about what comes next. Paused on a card,
+    // the whole thought is readable: `state.word` goes back to 0 and the
+    // highlight is for playback (the same rule as `goToScene`).
+    const here = beatThoughts(currentBeat());
+    const at = state.thought;
+    if (delta > 0 && at === null && here.length) return toThought(0);
+    if (delta > 0 && at !== null && at < here.length - 1) return toThought(at + 1);
+    if (delta < 0 && at !== null) return toThought(at === 0 ? null : at - 1);
+
     let cursor = state.cursor;
     let beat = state.beat + delta;
     while (beat < 0) {
@@ -667,15 +759,31 @@ export function dayView({ params }) {
     state.cursor = cursor;
     state.beat = Math.max(0, beat);
     state.word = 0;
+    // Stepping *back* lands on that beat's last card rather than on its line,
+    // so a step forward and a step back are inverses of each other.
+    const landing = beatThoughts(currentBeat());
+    state.thought = delta < 0 && landing.length ? landing.length - 1 : null;
     followLog = true;
     render();
   }
 
-  /** True when there is a line before / after the one on screen. */
+  /** Moves the playhead within the beat, onto a card or back off it. */
+  function toThought(index) {
+    state.thought = index;
+    state.word = 0;
+    followLog = true;
+    render();
+  }
+
+  /** True when there is a line — or a card (2.41) — before / after the one on screen. */
   function hasLine(delta) {
     if (!state.scenes.length) return false;
-    if (delta < 0) return state.cursor > 0 || state.beat > 0;
-    return state.cursor < state.scenes.length - 1
+    const cards = beatThoughts(currentBeat()).length;
+    if (delta < 0) {
+      return state.thought !== null || state.cursor > 0 || state.beat > 0;
+    }
+    return (state.thought === null ? cards > 0 : state.thought < cards - 1)
+      || state.cursor < state.scenes.length - 1
       || state.beat < (currentScene()?.beats.length ?? 1) - 1;
   }
 
@@ -766,6 +874,7 @@ export function dayView({ params }) {
     state.cursor = Math.max(0, Math.min(state.cursor, state.scenes.length - 1));
     state.beat = 0;
     state.word = 0;
+    state.thought = null;
     state.generating = true;
     render();
     await runMode(mode);
@@ -1326,7 +1435,13 @@ export function dayView({ params }) {
     // rebuilt on every render and the wait ticker renders once a second while
     // generating, so without this the face springs back into place every
     // second for as long as the line is on screen — which read as a loop.
-    const beatKey = beat ? `${state.cursor}:${state.beat}:${beat.id}` : null;
+    // The playhead is `(cursor, beat, card)` since 2.41, so the key an
+    // animation is "fresh" against has to carry the card too — otherwise
+    // stepping onto a card and back would not replay the emotion pop, and,
+    // worse, a card arriving would not count as having moved the playhead.
+    const beatKey = beat
+      ? `${state.cursor}:${state.beat}:${beat.id}:${state.thought ?? ''}`
+      : null;
     const freshBeat = beatKey !== poppedBeatKey;
     poppedBeatKey = beatKey;
 
@@ -1353,9 +1468,17 @@ export function dayView({ params }) {
       stopAnim();
     }
 
+    // An inner-thought card, when the playhead is on one (2.41, 2.42, 2.49).
+    // While it is up **it is the frame**: no speech bubble and no emotion badge
+    // is drawn under it, because the beat's own line has already been read out
+    // and a second box behind the card would read as two people talking.
+    const card = currentThought();
+    const freshCard = Boolean(card) && card.key !== thoughtedKey;
+    thoughtedKey = card?.key ?? null;
+
     // Speech bubble over whoever is speaking (1.12), and the face they are
     // wearing (1.16) — which rides on the bubble when they are also talking.
-    const actor = beat && built.occupants.find(
+    const actor = !card && beat && built.occupants.find(
       (occupant) => occupant.id === beat.actorId || (beat.kind === 'host' && occupant.kind === 'host'),
     );
     const variant = actor ? bubbleKind(beat) : null;
@@ -1397,7 +1520,16 @@ export function dayView({ params }) {
       // Derived from the log at the playhead — nothing about it is stored in
       // the episode, so no chart can reach a player's log or a prompt, and a
       // day reloaded from disk draws both charts again.
-      chartPanel(chart, { animate: freshChart }),
+      // **The chart gives way to a card**, rather than sitting behind it. Left
+      // in, it showed through the veil at full strength and the card cut across
+      // its rows — which is only visible in a screenshot, and looks like a
+      // rendering fault rather than two overlays. The round is still on screen
+      // for every line the round produced; a card is an interlude between them.
+      card ? null : chartPanel(chart, { animate: freshChart }),
+      // The card is the whole frame while it is up (2.41). It carries its own
+      // `update(word)`, so the karaoke drives it in place exactly as it drives
+      // a bubble.
+      thoughtCard(card, { word: state.word, animate: freshCard }),
       el(
         'div',
         { class: 'stage-caption' },
@@ -2200,6 +2332,17 @@ export function dayView({ params }) {
   function seatColorOf(id) {
     if (id === 'molly') return HOST_COLOR;
     return season.players.find((candidate) => candidate.id === id)?.color ?? '#9fb5ac';
+  }
+
+  /**
+   * A player's seat number, which is the only thing `frog()` is ever told about
+   * them (2.34) — and what draws the frog inside an inner-thought card (2.41).
+   * A seat is not a role: a look is decided when the season is created, before
+   * the roles exist, so drawing somebody's own frog on their own card can say
+   * nothing about which team they are on.
+   */
+  function seatOf(id) {
+    return season.players.find((candidate) => candidate.id === id)?.seat ?? null;
   }
 
   function colorFor(actorId) {

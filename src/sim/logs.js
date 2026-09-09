@@ -7,7 +7,22 @@
 //
 // Some rooms are invisible to players and exist only for the user watching:
 // Molly's planning (1.18), the Video Editor's decisions (1.19), the raw LLM
-// calls (1.21), and the floor — who wanted to act this round (2.5).
+// calls (1.21), the floor — who wanted to act this round (2.5) — and what a
+// player says when they are asked how they feel (2.49).
+
+/**
+ * Where a player's own answer to "how do you feel, what do you think?" goes
+ * (2.49).
+ *
+ * A room of its own rather than `mollys-mind` or `the-floor`: those are Molly's
+ * planning and the floor's arithmetic, and an unguarded private answer is
+ * neither. Being *invisible* is the whole safety argument for generating this
+ * content at all — entries here have an empty audience by construction, so a
+ * reflection can never reach another player's personal log or another player's
+ * prompt. Two players' unedited thoughts about each other are the most
+ * poisonous thing that could leak into a prompt in this codebase.
+ */
+export const THOUGHTS_ROOM = 'the-thoughts';
 
 export const INVISIBLE_ROOMS = {
   'mollys-mind': "Molly's notebook",
@@ -17,6 +32,7 @@ export const INVISIBLE_ROOMS = {
   // one thing that explains why a phase went the way it did, and no player may
   // ever see what anyone else claimed.
   'the-floor': 'Who acts next',
+  [THOUGHTS_ROOM]: 'Inner thoughts',
 };
 
 export function isInvisible(roomId) {

@@ -54,12 +54,17 @@ prints one line each, listing the failing checks and any console errors:
 ```sh
 sh run-tests.sh          # all six
 sh run-tests.sh sim ui   # just those
+TT_PORT=8791 sh run-tests.sh   # against a second checkout served on another port
 ```
 
 `run-tests.sh` reports PASS/FAIL and nothing else. `sh count-checks.sh` is its companion and
 prints how many checks each page ran, plus the total — which is the number every iteration
 record quotes. It counts PASS/FAIL lines in the dumped DOM rather than trusting the pages'
 own summaries, because they do not all print one.
+
+`TT_PORT` exists for one reason: `py -m http.server` serves **one** directory, so a worktree
+can only be tested on a port of its own while the main checkout is the thing on 8777.
+Running the suite against the wrong checkout is a silent way to test somebody else's code.
 
 To look at anything else without a browser window, render it headlessly and read the DOM:
 
@@ -188,6 +193,7 @@ Views are **functions returning a DOM node**, not components. `src/app.js` mount
 | `src/world/palette.js` | The fixed per-seat player colours |
 | `src/world/chart.js` | The two vote charts: derived from the log, drawn over the stage |
 | `src/world/ceremony.js` | The registry of stage animations: one contract, one ticker |
+| `src/world/thoughts.js` | The inner-thought cards: which beat gets one, and the card itself |
 | `src/world/choosing.js` | Day 1's choosing on camera: the shut-eye window, Molly's circuit, the touch |
 | `src/world/robes.js` | The Toads' robed arrival: the file-in, the hold, the unhooding |
 | `src/world/sealing.js` | The envelope written, sealed, left, and collected |
@@ -344,7 +350,9 @@ ever put a model id into a prompt — `agents.call()` takes `who` (a name) separ
 a season of sentinel model ids, captures every `{messages, schema, who}` the simulation would
 send, and asserts the sentinel appears in none of them, in no personal log, in no private
 note, and nowhere in the day's entries except the debug `call-log`. It also asserts every one
-of the twelve call purposes was exercised, so the block cannot pass vacuously.
+of the call purposes was exercised, so the block cannot pass vacuously — and since
+2.41 the same harness carries a second canary, in every private thought (see "A frog thinks
+out loud, on a card").
 
 ### Who acts next, and the vote, are drawn as charts (2.33)
 
@@ -385,6 +393,99 @@ Five rules:
   bottom-right corner is empty in every room for the same reason the caption owns the
   bottom-left one. Rows use `line-height: 1.3`, not the body's 1.6: nine frogs in one room is
   a legal cast and at the inherited leading the panel climbed back into the bubbles.
+
+### A frog thinks out loud, on a card (2.41, 2.42, 2.49)
+
+`src/world/thoughts.js` is the third module in the `chart.js` / `choosing.js` shape — pure,
+derived, and reading a room no player can see. `thoughtsFor(entries, entryId, ctx)` returns
+an **ordered list** of cards for a beat (`[]` for almost every beat in the day) and
+`thoughtCard(card, {word, animate})` returns a node with its own `update(word)`. Three
+sources feed the same object, and nothing downstream knows which:
+
+- **2.42** — the first round of a phase that anybody won: one card after the winner's line,
+  holding their `because`. Only their *first* appearance since that round, or it would fire
+  on every later line of a frog who happened to win the opening.
+- **2.41** — a round where nobody wanted the floor: **half the room** (`Math.max(1,
+  round(n/2))`, rounded up), each with their `because`, narrowed to the room the closing line
+  is in exactly as the chart is.
+- **2.49** — the loudest and the quietest of the whole phase, asked "how do you feel, what do
+  you think?" and answered into `the-thoughts`.
+
+**It is HTML over the stage, not SVG inside it** — the same decision `chart.js` made and for
+the same reason: the viewBox would make a card of prose tiny in a wide room. Only the frog is
+SVG, in a viewBox of its own taken from `FROG_REACH`, `FROG_RISE` and
+`frogScale({build: MAX_BUILD})`, so it is the same size in every room. It costs no headroom,
+so `BUBBLE_HEADROOM` — the number that sets every scene's zoom — was not touched, and the
+card shows the **whole** thought rather than a two-line window.
+
+The karaoke is genuinely re-used: `speechWords()` still splits the line, `wordDurations` and
+`beatMs` pace and hold it, and no new pacing constant exists. **The card owns its own
+repaint**, like the bubble, and the ticker looks for `.thought-layer` first — a card is up
+*instead* of the bubble, never beside it.
+
+**A reflection wears a face.** `REFLECTION_SCHEMA` asks for an emotion and the card draws it
+with the stage's own `emotionFace()`, bottom-right. It is the one private moment in this game
+that has one (see "Ceremonies have no faces"); a `because` has no emotion field, so those
+cards have no badge.
+
+**The floor chart gives way while a card is up.** Behind the veil it showed through at full
+strength and the card cut across its rows — visible only in a screenshot. The round is on
+screen for every *line* it produced; a card is an interlude between them.
+
+### A card is a position of the playhead (2.41)
+
+The playhead is `(cursor, beat, card)`. `state.thought` sits beside `state.word` and
+`state.walkT` in view state — a card is derived from the log every time and nothing about it
+reaches the episode, a scene, a beat or a caption, so it cannot be a beat. Five things this
+rests on:
+
+- **`advance()` steps into the beat's next card before moving to the next beat**, which is
+  what "show these one by one, and then continue the episode" means.
+- **`stepLine(±1)` walks cards too**, and stepping back lands on the previous beat's *last*
+  card so the two directions are inverses; `hasLine()` counts them, or the transport greys
+  out its own next step.
+- **`beatWordDurations` and `beatDuration` ask `currentThought()` first.** Same rule as
+  `bubbleKind` (2.29): the bubble, the karaoke and the hold have to agree, or a line goes out
+  fully lit and vanishes in `MIN_BEAT_MS`.
+- **`poppedBeatKey` carries the card index.** A card arriving *is* the playhead moving.
+- **The log panel is not scrolled for a card.** The row it belongs to is already highlighted.
+  `play()` and `goToScene()` reset it to null.
+
+### The floor loop ends with a line, and that line has a price
+
+`closeFloor()` in `engine.js` closes every floor loop: the two reflections into
+`the-thoughts` first, then **one visible `system` line** carrying
+`detail: {floorEnd, quiet}`. Half of it already existed — the loop has always written
+"Nobody has anything they want to say, and the moment passes." for an empty round — and it
+is now written for both ways a loop can end, because 2.49 needs a beat at the end of *every*
+phase.
+
+- **The order is load-bearing.** `thoughts.js` looks backwards only: while a day is
+  generating the player is handed each line as it arrives, so a card that had to look ahead
+  would sometimes simply not appear (the rule 2.36 wrote down). The marker must therefore be
+  appended *after* the reflections it shows.
+- **The cost, stated plainly: one extra nameless line per phase enters every player's log**
+  and therefore every later prompt — nine short lines a day. That is the price of never
+  looking forward. It names nobody, it is true, and `tests/sim.html` asserts both.
+- **`urgencyTotals` is read back off the `the-floor` entries**, never accumulated in a
+  variable, so a phase resumed from a mid-phase checkpoint totals everything it has ever
+  asked. `floorRounds`, `urgencyTotals` and `reflectionBands` are exported and checked as
+  arithmetic.
+- **Reproducibility uses the PRNG that is already here.** `seededShuffle`/`hashSeed` in
+  `intent.js`: `pickHalf` seeds from the round's **entry id** and `reflectionBands`' tie-break
+  from the phase id and day number, both stable across a reload, a rewind and a reopened day.
+  Do not add a second generator.
+- **A failed reflection is skipped, not fatal** — the day has never stopped for a decoration
+  — but an `AbortError` is rethrown, because that is the user pressing Stop.
+- **One player alone is asked once**, and the band that survives is `highest`.
+
+**A private thought is a new kind of secret, and there is a test that proves it stays one.**
+`the-thoughts` is the fifth invisible room, so its entries have an empty audience by
+construction. `tests/sim.html` stamps a canary into the `because` of every metaprompt answer
+and the `thoughts` of every reflection as they come back from the model, then searches two
+whole generated days: no prompt, no personal log, no entry a room can see, no kept scene and
+nobody's notes contain it — and the canary is asserted to have really been produced, so the
+block cannot pass vacuously.
 
 ### An act gets a bubble too (2.29)
 
@@ -575,10 +676,10 @@ without adding a face is a test failure, not a blank bubble. Three things to kee
   fixed the other way round.
 
 **Everything that animates does so once per beat, and it all keys off `freshBeat`.** The
-emotion pop (2.21), the floor/ballot chart via `chartedKey` (2.33), and every ceremony
-animation via `poppedBeatKey` (2.36–2.39). Anything added next wants the same treatment: an
-animation that starts on a *render* replays every second while generation runs, which reads
-as a loop.
+emotion pop (2.21), the floor/ballot chart via `chartedKey` (2.33), every ceremony
+animation via `poppedBeatKey` (2.36-2.39), and the inner-thought card via `thoughtedKey`
+(2.41). Anything added next wants the same treatment: an animation that starts on a
+*render* replays every second while generation runs, which reads as a loop.
 
 The ceremony animations are the ones that also have a *position*, so they follow the
 karaoke's other half as well: `state.animT` lives in view state beside `state.word`, and a
@@ -844,9 +945,10 @@ start on the first cut scenes while generation continues.
 - **Every log entry stores its own `audience`, captured when appended.** A player's
   personal log is the entries they were present for. People move, so presence cannot be
   recomputed later — never try to derive it from current occupancy.
-- **Invisible rooms** (`mollys-mind`, `editing-room`, `call-log`, `the-floor`) are ordinary
-  entries with an empty audience, filtered at the edges. Molly's planning, the editor's
-  decisions, every LLM call and every round of the floor live there.
+- **Invisible rooms** (`mollys-mind`, `editing-room`, `call-log`, `the-floor`,
+  `the-thoughts`) are ordinary entries with an empty audience, filtered at the edges. Molly's
+  planning, the editor's decisions, every LLM call, every round of the floor and every private
+  reflection (2.49) live there.
 - **A phase is a floor loop, not a fixed number of turns** — see below.
 - Prompts are Markdown in `prompts/`, filled with `{{placeholder}}`. `fill()` throws on a
   missing key — a silently empty prompt section is worse than a crash.
@@ -892,13 +994,17 @@ can reach; see "Who acts next, and the vote, are drawn as charts" above. Anythin
 nothing starts feeding `entry.detail` into a prompt.
 
 **Cost.** Metaprompting everybody every round is expensive: 6 players at 10 actions/phase
-measured **355 calls for one day** (313 before the result phase was added in 2.31; ~96
-under the old step loop), and `estimateCalls` brackets it at 211..605. `estimateCalls`
-returns a **range** — `min` assumes every round fills the budget, `calls` assumes one
-action per round — and the generate dialog shows both before anything is spent. **A new
-phase costs a whole floor loop**, which is where nearly all of that 42 went. 2.38 added the
-only per-*day* cost since: one first-night reaction per Toad, so two or three calls on day 1
-and none afterwards.
+measured **384 calls for one day** (355 before 2.38's first-night reactions and 2.49's two
+reflections a phase; 313 before the result phase was added in 2.31; ~96 under the old step
+loop), and `estimateCalls` brackets it at 240..634. The jump is larger than the calls those
+two points add on their own, and the reason is worth knowing: `fakeModel`'s urgency cycle is
+consumed by every intent call, so inserting calls anywhere **shifts the cycle** and changes
+how many rounds each phase takes. A measured count is only ever true for one tree. `estimateCalls` returns a **range** - `min` assumes every round fills the
+budget, `calls` assumes one action per round - and the generate dialog shows both before
+anything is spent. **A new phase costs a whole floor loop**, which is where nearly all of
+that 42 went; 2.49's cost is exactly two calls per phase that runs one, +18 at both ends of
+the bracket. 2.38 is the only per-*day* cost: one first-night reaction per Toad, so two or
+three calls on day 1 and none afterwards.
 
 ### The title-bar popups
 
@@ -1229,19 +1335,18 @@ The generate dialog shows the estimated call count before the user agrees.
 
 ### Still to build
 
-Milestone 1 is finished, and so are milestone 2 points **1–39**. **`PROJECT.md` keeps
+Milestone 1 is finished, and so are milestone 2 points **1–39**, **41**, **42** and **49**. **`PROJECT.md` keeps
 growing** — points have been added mid-iteration four times now, and 30+ arrived while
 iteration 17 was running — so re-read it before assuming there is nothing left. A point
 covered by a documented iteration is marked `[ITERATION n]` immediately and that marker is
 **replaced** by `[DONE]` when the work lands.
 
-**Point 40 is two things, and the file numbers them both 40.** Point 39's line runs on into a
-second sentence numbered 40 — the **ending screen**: an endless spiral staircase, rotating,
-with a stationary robed Molly carrying the sealed envelope, and some closing text inviting
-the next episode. The *next* line of the file is also numbered 40 ("Introduce display of
-'reasoning'"). The staircase is unbuilt and was deliberately out of scope for iteration 23:
-it is a whole new screen rather than an animation over a beat. Do not read "point 40" as
-only the reasoning popup.
+**Point 40 is the ending screen, and it is unbuilt.** An endless spiral staircase, rotating,
+with a stationary robed Molly carrying the sealed envelope, and closing text inviting the next
+episode. It used to run on from point 39's line while the *next* line was numbered 40 as well,
+so the file had two point 40s and the staircase was easy to miss; `PROJECT.md` now gives it
+its own line and the reasoning popup is 41. It was deliberately out of scope for iteration
+23 — a whole new screen rather than an animation over a beat.
 - **An editor can cut any ceremony animation's line** (2.36, 2.37, 2.39). With no editor —
   the default for a new season — `uncutCut` keeps every visible beat and all three always
   play; a season with one hands the phase to a model that may drop the walk, the arrival or
@@ -1261,7 +1366,25 @@ only the reasoning popup.
 - **The sealing does not name who writes** (2.39). The point does not say, and choosing a
   scribe by anything about a player would be reading a seat, so the sheet simply appears on
   the table with the writing going onto it.
-- **`TOUCH_RISE` tracks the build, not the brow.** A `bare`-browed frog is touched with
+- **A scripted day never goes quiet, so 2.41's own trigger has no end-to-end test.**
+  `INTENT_URGENCIES` is a cycle with one zero in eight, so a whole round of stand-in answers
+  cannot come back empty — true before 2.41 as well. The engine only asserts that every
+  closing line *says* how the loop ended; the quiet branch itself is exercised against
+  hand-built logs in `tests/index.html` and through the real day view in `tests/ui.html`.
+  Adding a second zero to the cycle would move every call count in the suite.
+- **Nine phases of cards is a lot of screen time** (2.41). A quiet phase with a cast of six
+  plays three `because` cards and two reflections, each read out word by word. There is no
+  "skip thoughts" preference — that is the owner's decision, not an implementation one — and
+  the karaoke speed slider already scales all of it.
+- **2.49's totals are per phase, not per room.** One closing line is written per phase, in
+  `rooms[0]`, and the pair asked are the loudest and quietest of the whole phase — so in the
+  boats, the one multi-room phase, a frog from boat three can appear on a card shown over
+  boat one. 2.41's cards *are* narrowed to the room, the way the chart is.
+- **A card can cover the caption.** It is centred in the frame and a four-line reflection
+  reaches over the bottom-left corner. Nothing is lost — the caption says where and when,
+  and neither changes while a card is up — but they overlap.
+- **An editor can cut the line the cards hang on** (2.41), exactly as it can cut the
+  choosing's walk line. With no editor — the default — `uncutCut` keeps every visible beat.- **`TOUCH_RISE` tracks the build, not the brow.** A `bare`-browed frog is touched with
   about five pixels to spare where a `ridge`-browed one of the same size is touched exactly.
   Closing that means a height per brow id, for five pixels.
 - **The floor chart shares the frame with the speech bubble.** That is what 2.33 asks for

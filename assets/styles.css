@@ -970,6 +970,82 @@ body:has(.player-page) { height: 100dvh; overflow: hidden; }
    moves — same contract as `.iso-emotion-pop.is-settled`. */
 .stage-chart.is-settled, .stage-chart.is-settled * { animation: none; }
 
+/* ---------- thinking out loud (2.41, 2.42, 2.49) ---------- */
+
+/* One layer over the whole frame, so the card can be centred in it and the
+   scene behind it dimmed rather than replaced: the room a thought belongs to is
+   still legible under it, and the floor chart keeps its own corner and its own
+   lower z-index. */
+.thought-layer {
+  position: absolute; inset: 0; z-index: 3;
+  pointer-events: none;
+  background: radial-gradient(120% 100% at 50% 40%, rgba(4, 11, 9, .58), rgba(4, 11, 9, .86));
+  animation: thought-veil .3s ease-out both;
+}
+
+/* Widths and max-heights in px, never rem: the type scale is 156% and a
+   rem-sized card would swallow the stage (see CLAUDE.md, "Fitting the window").
+   Only the type inside it is in rem. */
+.thought-card {
+  position: absolute;
+  left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: min(660px, 80%); max-height: calc(100% - 32px);
+  display: grid; gap: 10px; align-content: start;
+  padding: 12px 20px 16px;
+  border-radius: 22px;
+  /* Double-struck and rounded, so it never reads as the square-cornered box a
+     line somebody actually *said* is drawn in. */
+  border: 2px solid var(--seat, var(--accent));
+  box-shadow: 0 0 0 5px rgba(6, 16, 14, .95), 0 0 0 7px var(--seat, var(--accent)),
+    0 18px 40px rgba(2, 8, 7, .6);
+  background: rgba(7, 19, 16, .97);
+  animation: thought-in .32s cubic-bezier(.2, .9, .3, 1) both;
+}
+.thought-title {
+  font-size: .66rem; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--text-muted); text-align: center;
+}
+.thought-body {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px; align-items: center;
+}
+.thought-frog { position: relative; display: grid; place-items: end center; }
+/* Big enough to be recognisably *this* frog — the whole point of the card is
+   that the player is inside it. At the 104px it started at the face read as a
+   decoration beside the text rather than as the person thinking. */
+.thought-frog-svg { display: block; width: 148px; height: auto; overflow: visible; }
+/* The trail of a thought bubble, drawn once beside the frog's head — the point
+   is explicit that this is *not* a bubble coming out of the player, so it never
+   grows into a tail and never touches the card's own edge. */
+.thought-dot {
+  position: absolute; display: block; border-radius: 50%;
+  border: 2px solid var(--seat, var(--accent)); background: rgba(7, 19, 16, .9);
+}
+.thought-dot.is-big { width: 16px; height: 16px; right: -6px; top: 0; }
+.thought-dot.is-small { width: 9px; height: 9px; right: 12px; top: 26px; }
+.thought-text {
+  margin: 0; font-size: 1.05rem; line-height: 1.5; font-style: italic;
+  color: #a9c2b9; overflow-y: auto; max-height: 190px;
+}
+/* The face a reflection came with (2.49), under the thought it belongs to.
+   Right-aligned so it never collides with the frog, and it is the one place on
+   the card the seat's colour is used for something other than the frame. */
+.thought-face { display: flex; justify-content: flex-end; margin-top: -2px; }
+.thought-face-svg { display: block; overflow: visible; }
+.thought-word.is-said { color: #dcebe4; }
+/* White and bold, never tinted (2.17): a seat colour is darker than the text
+   around it, so a tinted "highlight" reads as the word being dimmed. */
+.thought-word.is-now { color: #fff; font-weight: 700; font-style: normal; }
+
+/* Same contract as the chart's and the emotion pop's: a render that did not
+   move the playhead draws the finished card and nothing moves. */
+.thought-layer.is-settled, .thought-layer.is-settled * { animation: none; }
+
+@keyframes thought-veil { from { opacity: 0; } to { opacity: 1; } }
+@keyframes thought-in {
+  from { opacity: 0; transform: translate(-50%, calc(-50% + 14px)) scale(.94); }
+  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+
 @keyframes chart-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
 @keyframes chart-bar { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @keyframes chart-win {
