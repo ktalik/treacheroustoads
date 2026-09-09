@@ -864,12 +864,22 @@ export const EMOTION_BADGE_R = 19;
 function faceShapes(emotion) {
   const dot = (cx, cy, r = 1.8) => s('circle', { class: 'iso-emotion-pupil', cx, cy, r });
   const line = (d) => s('path', { d });
+  // Anger and sadness are the one pair separated by which end of the brow is
+  // the lower one — the mouth is turned down in both, so the mouth cannot
+  // carry it (4.13). The brows are marked so a test can read that direction
+  // off the endpoints rather than comparing markup, which two faces a unit
+  // apart satisfy. A brow drawn as one straight `M x,y l dx,dy`.
+  const brow = (d) => s('path', { class: 'iso-emotion-brow', d });
 
   switch (emotion) {
     case 'happy':
       return [line('M -9,-6 q 3,-4 6,0'), line('M 3,-6 q 3,-4 6,0'), line('M -8,2 q 8,9 16,0')];
     case 'sad':
-      return [dot(-5, -5), dot(5, -5), line('M -10,-11 l 6,3'), line('M 10,-11 l -6,3'),
+      // Inner ends *up*, which is the whole of what separates this from
+      // `angry` (4.13). It used to be `M -10,-11 l 6,3` — inner end down, the
+      // same lean as anger, one unit shallower — so the two were the same
+      // picture and the badge said the wrong word.
+      return [dot(-5, -5), dot(5, -5), brow('M -11,-6 l 7,-5'), brow('M 11,-6 l -7,-5'),
         line('M -7,9 q 7,-7 14,0')];
     case 'surprised':
       return [s('circle', { cx: -5, cy: -5, r: 3.2 }), s('circle', { cx: 5, cy: -5, r: 3.2 }),
@@ -877,7 +887,7 @@ function faceShapes(emotion) {
     case 'smiling':
       return [dot(-5, -5), dot(5, -5), line('M -6,3 q 6,5 12,0')];
     case 'angry':
-      return [dot(-5, -4), dot(5, -4), line('M -11,-11 l 7,4'), line('M 11,-11 l -7,4'),
+      return [dot(-5, -4), dot(5, -4), brow('M -11,-11 l 7,4'), brow('M 11,-11 l -7,4'),
         line('M -8,9 q 8,-8 16,0')];
     case 'confused':
       return [dot(-5, -5), line('M 2,-5 l 7,0'), line('M -7,5 q 3.5,-4 7,0 q 3.5,4 7,0'),

@@ -195,7 +195,7 @@ Message
 10. [TESTED] [DONE] Also make sure that the karaoke-highlighted font in the "reasoning" box is italic, as the rest of the font in the box.
 11. [TESTED] [DONE] Bigger player name in the message box.
 12. [ITERATION 36] Make the player name in the message box title even bigger.
-13. [ITERATION 37] "Sad" emotion looks like angry - fix it!
+13. [DONE] "Sad" emotion looks like angry - fix it!
 
 ## 5. Improving the experience
 
