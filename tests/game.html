@@ -152,6 +152,24 @@ const openedIn = phasesForDay(2)[0].id;
 check('a shielded target is announced as staying',
   !shielded || log2.entries.some((e) =>
     e.phaseId === openedIn && /produced The Pond Shield and stays/.test(e.text)));
+// 3.7: one morning meeting, not two. Molly greeted the room at breakfast and
+// then greeted it again an hour later at "Molly greeting"; the two are the same
+// meeting, and this is the check that would have caught it on a generated day.
+check('Molly says good morning exactly once on day 2', (() => {
+  const ids = [...new Set(log2.entries.map((e) => e.phaseId).filter(Boolean))];
+  const before = ids.slice(0, ids.indexOf('morning-chats'));
+  const greetings = log2.entries.filter((e) => e.kind === 'host' && before.includes(e.phaseId));
+  return before.length === 1 && greetings.length === 1;
+})());
+// And it is still the meeting the envelope is opened in — 3.1 must survive the
+// merge, so the night is announced in the same phase Molly greets them in.
+check('the envelope is opened in the meeting she greets them in', (() => {
+  const opened = log2.entries
+    .find((e) => /taken by the Toads|produced The Pond Shield and stays/.test(e.text));
+  const greeting = log2.entries.find((e) => e.kind === 'host');
+  return !!opened && !!greeting && opened.phaseId === greeting.phaseId
+    && opened.phaseId === openedIn;
+})());
 check('the Shield absorbed exactly one night', (() => {
   const saves = log2.entries.filter((e) => /produced The Pond Shield and stays/.test(e.text));
   return saves.length === (shielded ? 1 : 0);

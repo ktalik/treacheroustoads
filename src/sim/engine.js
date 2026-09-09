@@ -59,9 +59,12 @@ export const ENDING_PHASE = 'ending';
  * room: metaprompted every round, drawn on the stage, and greeted by Molly at
  * a table she was about to be told was one chair short.
  *
- * Read off the schedule rather than hardcoded to `'breakfast'`, because day 1
- * has no breakfast — and day 1 has no night behind it either, so it opens no
- * envelope at all and is left completely alone.
+ * Read off the schedule rather than hardcoded, because day 1 has no breakfast —
+ * and day 1 has no night behind it either, so it opens no envelope at all and is
+ * left completely alone. A literal would have been wrong twice over by now:
+ * there is no phase whose id is `'breakfast'` any more (3.7 merged it into the
+ * greeting, which is titled Breakfast and runs at eight), and the id of the
+ * day's first phase is not something this function should have an opinion on.
  */
 export function overnightPhaseId(dayNumber) {
   return dayNumber > 1 ? phasesForDay(dayNumber)[0].id : null;
@@ -969,16 +972,22 @@ export const HOST_TASKS = {
     + 'This is the opening of the whole season, so send them into it: tell them what is at stake '
     + 'and make them want to play. Then, at the very end, drop today’s competition tease — the '
     + 'teasing words alone, and nothing more about it.',
+  // **One morning task, because there is one morning meeting** (3.7). This used
+  // to be the second of two: `HOST_TASKS.breakfast` had her say good morning as
+  // people came down to eat, and then an hour later this one had her greet the
+  // group all over again. The phases are merged, so the tasks are merged — not
+  // concatenated. She comes to a table that is already eating.
+  //
+  // It stays neutral about the night, exactly as breakfast's did. The envelope
+  // is opened in this phase now (3.1), but what was in it is folded in by
+  // `hostTaskFor` as a fact she has just performed; a standing "open last
+  // night's envelope" is a request to *remember*, and a lie on a day that has
+  // no envelope to open.
   'molly-greeting':
-    'Greet the group and ask how they are feeling. Last night’s envelope was opened at '
-    + 'breakfast and the room already knows what was in it, so do not go back over it. This '
-    + 'is small talk, not a briefing. End by dropping today’s competition tease — the teasing '
-    + 'words alone, and nothing more about it.',
-  // The envelope is opened here now (3.1) — this is the day's first phase, and
-  // "the decision is revealed the next day at breakfast" (PROJECT.md). What was
-  // in it is folded into the task by `hostTaskFor`, as a fact rather than as a
-  // question: see there.
-  breakfast: 'Say good morning as people come down to eat.',
+    'Come to the breakfast table. They are eating, so let them: say good morning, greet the '
+    + 'group and ask how they are feeling. This is small talk, not a briefing. End by '
+    + 'dropping today’s competition tease — the teasing words alone, and nothing more '
+    + 'about it.',
   competition: 'Announce the competition and explain the rules you planned this morning.',
   'competition-result':
     'The competition is over and they are all still out on the grounds. Walk back onto the '

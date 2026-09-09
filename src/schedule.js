@@ -4,21 +4,29 @@
 /** Phases of every day after the first. */
 export const STANDARD_PHASES = [
   {
-    id: 'breakfast',
+    // **The id says `molly-greeting` and the title says Breakfast, and that is
+    // deliberate** (`PROJECT.md` 3.7). There used to be two phases here —
+    // breakfast at 08:00 and Molly's greeting at 09:00 — and Molly said good
+    // morning in both. Konrad's reading settles it: "the breakfast **is** the
+    // same as molly greeting. Just the name is different, because the players
+    // also eat the breakfast." So: one phase, at breakfast time, named for the
+    // meal.
+    //
+    // The *greeting* is the phase that survived, and the id is not sentiment.
+    // It is what the engine means by this phase: `phase.id === 'molly-greeting'`
+    // is where Molly plans the competition out of earshot, where `hostTaskFor`
+    // folds the tease into her turn, and where `estimateCalls` charges that
+    // plan. Renaming it would have moved three silent behaviours for a label.
+    // The title is what a viewer reads and the id is what the code means, and
+    // here they are two true things about one meeting.
+    id: 'molly-greeting',
     location: 'castle-hall',
     time: '08:00',
     title: 'Breakfast',
     // The day's first phase, so this is where the Toads' sealed envelope is
     // opened (3.1): "the decision is revealed the next day at breakfast".
-    summary: 'Molly opens last night’s envelope, then casual group chat and individual conversations.',
-  },
-  {
-    id: 'molly-greeting',
-    location: 'castle-hall',
-    time: '09:00',
-    title: 'Molly greeting',
-    summary:
-      'Molly asks after everyone and teases the day\u2019s competition without naming it.',
+    summary: 'Molly opens last night’s envelope over breakfast, asks after everyone, and teases '
+      + 'the day\u2019s competition without naming it, while the table eats and talks.',
   },
   {
     id: 'morning-chats',

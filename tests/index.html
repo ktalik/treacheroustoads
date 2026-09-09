@@ -145,7 +145,23 @@ deleteSeason(played.id);
 check('delete works', deleteSeason(created.id) && getSeasons().length === before);
 
 check('day 1 has 10 phases starting with arrival', phasesForDay(1).length === 10 && phasesForDay(1)[0].id === 'arrival');
-check('day 2 has 10 phases starting with breakfast', phasesForDay(2).length === 10 && phasesForDay(2)[0].id === 'breakfast');
+// 3.7: on days after the first, breakfast and Molly's greeting are one meeting.
+// "The breakfast **is** the same as molly greeting. Just the name is different,
+// because the players also eat the breakfast." The phase that survived is the
+// greeting — the id names what the engine does in it (she plans the
+// competition, she teases it) — retimed to eight and retitled for the meal.
+check('day 2 has 9 phases and opens with the one morning meeting',
+  phasesForDay(2).length === 9 && phasesForDay(2)[0].id === 'molly-greeting');
+check('the morning meeting is called Breakfast and happens at breakfast time',
+  phasesForDay(2)[0].title === 'Breakfast' && phasesForDay(2)[0].time === '08:00');
+check('there is no separate breakfast phase left to greet the room twice',
+  !phasesForDay(2).some((p) => p.id === 'breakfast'));
+// The bug itself, as a property of the schedule: Molly said good morning at
+// breakfast and then said it again an hour later at "Molly greeting".
+check('Molly says good morning once before the chats, not twice', (() => {
+  const ids = phasesForDay(2).map((p) => p.id);
+  return ids.slice(0, ids.indexOf('morning-chats')).filter((id) => HOST_TASKS[id]).length === 1;
+})());
 // PROJECT.md 1.23: day 1 has no vote — the Round Table slot is the choosing.
 check('day 1 seals the envelope in the last phase before the ending',
   phasesForDay(1).at(-2).id === 'toads-meeting');
@@ -176,7 +192,7 @@ check('day 1 runs its phases in order', phasesForDay(1).map((p) => p.id).join(' 
   === 'arrival → molly-introduction → morning-chats → competition → competition-result → '
   + 'afternoon → toad-selection → evening → toads-meeting → ending');
 check('day 2 runs its phases in order', phasesForDay(2).map((p) => p.id).join(' → ')
-  === 'breakfast → molly-greeting → morning-chats → competition → competition-result → '
+  === 'molly-greeting → morning-chats → competition → competition-result → '
   + 'afternoon → round-table → evening → toads-meeting → ending');
 check('no day lists the same phase twice',
   [1, 2].every((n) => new Set(phasesForDay(n).map((p) => p.id)).size === phasesForDay(n).length));
@@ -218,6 +234,13 @@ const hostMismatch = [1, 2].flatMap((dayNumber) => phasesForDay(dayNumber)
   .map((phase) => `day ${dayNumber} ${phase.id}`));
 check(`Molly attends exactly the phases she has a host task for (${hostMismatch.join(', ') || 'all match'})`,
   hostMismatch.length === 0);
+// The other direction, and it is the one 3.7 could have left behind: a task
+// keyed to a phase that no longer exists is dead text nobody will ever notice
+// is dead, and the next person to add a phase with that id inherits it.
+const orphanTasks = Object.keys(HOST_TASKS)
+  .filter((id) => ![...phasesForDay(1), ...phasesForDay(2)].some((phase) => phase.id === id));
+check(`no host task names a phase that is not on any day (${orphanTasks.join(', ') || 'none'})`,
+  orphanTasks.length === 0);
 // She waits at the castle; the boats are the players' own (2.6).
 check('Molly is not on the boats',
   phasesForDay(1).find((p) => p.id === 'arrival').host === false);
@@ -289,8 +312,11 @@ check('the ending phase is the one the engine knows by name',
 // "The decision is revealed the next day at breakfast" (PROJECT.md). It used to
 // be revealed at the greeting, an hour later, so the whole of breakfast ran
 // with the person the Toads had taken still at the table.
+// The property, not the literal: 3.7 merged breakfast into the greeting, so the
+// day's first phase is no longer called `breakfast` and never will be again if
+// the schedule grows another one in front of it.
 check('the envelope is opened in the day’s first phase',
-  overnightPhaseId(2) === phasesForDay(2)[0].id && overnightPhaseId(2) === 'breakfast');
+  overnightPhaseId(2) === phasesForDay(2)[0].id);
 check('day 1 opens no envelope — there is no night behind it',
   overnightPhaseId(1) === null);
 check('the phase that opens it is one Molly hosts',
