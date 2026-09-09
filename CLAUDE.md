@@ -1386,6 +1386,30 @@ start on the first cut scenes while generation continues.
   somebody is there but must not be seen yet** (bug 4: `detail.robes: 'before'`, and the
   stage draws frame zero of the arrival). Reaching for the second where the first is right
   would leave a removed player in every prompt.
+
+  **A marker written at generation time does not reach a day already on disk**, and bug 4
+  came back for exactly that reason: Konrad's Season 3 night was generated before the
+  `'before'` marker existed, so its header carried none and drew the Toads seated and named
+  all over again. The rule that fixes it, and the one qualification 2.36's "look backwards
+  only" has ever taken:
+
+  > **Looking forward is safe when, and only when, it is a fallback for something already
+  > recorded.** A marker written at generation time answers the live case; a search of the
+  > log answers the replay case. Neither can be wrong about the other, because the search
+  > only fires when the entry it needs is already there — while a day generates, the header
+  > reaches the player before the arrival exists, the search finds nothing, and the marker
+  > is what answers.
+
+  Three conditions come with it, and none is an optimisation. **Bound it** — `arrivalAhead`
+  in `robes.js` takes the same `phaseId` and the same `roomId`, forwards only, and stops at
+  the arrival; an entry with no `phaseId` cannot satisfy a phase bound and so is not
+  searched forward from at all. **Fall back, never replace** — the marker is read first and
+  the search is only reached when there is none, or the live case has been traded away for
+  the replay one. And **only for something the log already means**: the fallback makes the
+  stage agree with the arrival line the log holds. It is not a licence to draw a stage that
+  contradicts what the log *says* — 3.1's taken player is in the header's own audience, was
+  greeted and spoke, so hiding her would put the stage back into exactly the disagreement
+  3.1 was reported as.
 - **Invisible rooms** (`mollys-mind`, `editing-room`, `call-log`, `the-floor`,
   `the-thoughts`) are ordinary entries with an empty audience, filtered at the edges. Molly's
   planning, the editor's decisions, every LLM call, every round of the floor and every private
@@ -1915,12 +1939,12 @@ covered by a documented iteration is marked `[ITERATION n]` immediately and that
 - **A hooded figure has no shadow of its own** (2.37). The frog's shadow ellipse is inside
   the node whose opacity goes to 0, so a robe floats very slightly. It does not read at the
   scale a figure is drawn.
-- **A day already on disk still spoils its own reveal** (section 3 bug 4). The fix is a
-  marker the engine writes on the Toads Meeting's phase header, so a night generated before
-  it has no marker, `robesFor` answers null, and that beat draws the Toads seated and named
-  exactly as it did. Regenerating the day is the only fix — the same standing position as a
-  day 2 generated before 3.1, and nothing in the file could say otherwise. It is tested as a
-  case rather than left to chance.
+- **A day already on disk keeps its hood** (section 3 bug 4, reopened and closed). It did
+  spoil its own reveal for five iterations — the marker is written at generation time, so a
+  night generated before it had none — and `robesFor` now falls back to a bounded forward
+  look for the arrival, which every day has carried since 2.37. See the rule under
+  **Simulation**. What is left is the case with nothing recorded to look for at all: a night
+  generated before **2.37**, which has no arrival line either, still plays as it did.
 - **Only the Toads Meeting's header is marked.** It is a `phase.id === 'toads-meeting'`
   conditional on the one header the engine writes, so any future phase that opens on
   something the room must not see yet needs its own clause. A general "hide the cast until

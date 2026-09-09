@@ -1243,14 +1243,86 @@ check('robesFor answers on the arrival beat and on the header before it', (() =>
     && robesFor(entries, 'a0').animating === false
     && robesFor(entries, 'a2')?.hooded === true
     && robesFor(entries, 'a2').animating === true
-    // An unmarked line in the same room is not in the window either way. A day
-    // saved before the marker existed therefore replays exactly as it did.
+    // An unmarked line in the same room is not in the window either way — these
+    // entries name no phase, and the fallback added when point 4 was reopened
+    // is bounded to one, so there is nothing here for it to fire on. What a day
+    // saved before the marker does now is the three checks below.
     && !robesFor(entries, 'a1')
     && !robesFor(entries, 'a3')
     // A line from an invisible room is never on camera in the first place.
     && robesFor(entries, 'a4') === null
     && robesFor(entries, 'nope') === null
     && robesFor(entries, 'a2').key !== robesFor([{ ...entries[2], id: 'a9' }], 'a9').key;
+})());
+check('a header saved before the marker existed is hooded by the arrival ahead of it', (() => {
+  // Section 3 point 4, reopened. Konrad's Season 3 day 2 was generated before
+  // the `'before'` marker existed, so its phase header carries no `detail` at
+  // all and `robesFor` used to answer null on it — the Toads seated, named and
+  // in their seat colours, one beat before the door opened. This is that log,
+  // built by hand: a header with no marker, and the arrival after it.
+  const old = [
+    { id: 'o0', roomId: 'secret-chamber', phaseId: 'toads-meeting', text: '19:00 — The Toads Meeting' },
+    { id: 'o1', roomId: 'secret-chamber', phaseId: 'toads-meeting', text: 'the door', detail: { robes: 'arrival' } },
+    { id: 'o2', roomId: 'secret-chamber', phaseId: 'toads-meeting', text: 'after' },
+  ];
+  return robesFor(old, 'o0')?.hooded === true
+    // Hooded, and **not** animating: only the arrival line animates, so the
+    // header holds frame zero exactly as a marked one does.
+    && robesFor(old, 'o0').animating === false
+    && robesFor(old, 'o1')?.animating === true
+    // Forwards only, and it stops at the arrival: a line *after* it has no
+    // arrival ahead of it and is an ordinary beat.
+    && robesFor(old, 'o2') === null;
+})());
+check('…but only as a fallback: an arrival that has not happened yet hoods nothing', (() => {
+  // The live-generation case, and the half iteration 30 got right. While a day
+  // generates the header reaches the player before the arrival exists, so the
+  // forward look must not fire — the stored marker is what answers there, and
+  // trading that away would be a regression dressed as a fix.
+  const header = { id: 'g0', roomId: 'secret-chamber', phaseId: 'toads-meeting', text: 'header' };
+  const marked = { ...header, detail: { robes: 'before' } };
+  const arrival = {
+    id: 'g1', roomId: 'secret-chamber', phaseId: 'toads-meeting', text: 'door',
+    detail: { robes: 'arrival' },
+  };
+  return robesFor([header], 'g0') === null
+    // …and the marker still answers on its own, with nothing after it at all.
+    && robesFor([marked], 'g0')?.hooded === true
+    && robesFor([marked], 'g0').animating === false
+    // A day saved before the marker: the same header, once the arrival is in
+    // the list. Nothing else about the log changed.
+    && robesFor([header, arrival], 'g0')?.hooded === true;
+})());
+check('the fallback is bounded to the arrival’s own phase and own room', (() => {
+  // A search of the whole day would hood the afternoon in the castle hall
+  // because something happens in the chamber at seven. Same phase, same room,
+  // and it stops at the first arrival either way.
+  const arrival = (id, phaseId, roomId) => ({
+    id, phaseId, roomId, text: 'door', detail: { robes: 'arrival' },
+  });
+  const other = [
+    { id: 'p0', roomId: 'castle-hall', phaseId: 'afternoon', text: 'chatting' },
+    arrival('p1', 'toads-meeting', 'secret-chamber'),
+  ];
+  const room = [
+    { id: 'q0', roomId: 'quiet-corner', phaseId: 'toads-meeting', text: 'elsewhere' },
+    arrival('q1', 'toads-meeting', 'secret-chamber'),
+  ];
+  const phase = [
+    { id: 'r0', roomId: 'secret-chamber', phaseId: 'evening', text: 'earlier' },
+    arrival('r1', 'toads-meeting', 'secret-chamber'),
+  ];
+  // And an entry that cannot say which phase it is in cannot be bounded, so it
+  // is not searched forward from at all. Every entry the engine has ever
+  // written carries `phaseId`; a hand-built one need not.
+  const unphased = [
+    { id: 's0', roomId: 'secret-chamber', text: 'no phase' },
+    { id: 's1', roomId: 'secret-chamber', text: 'door', detail: { robes: 'arrival' } },
+  ];
+  return robesFor(other, 'p0') === null
+    && robesFor(room, 'q0') === null
+    && robesFor(phase, 'r0') === null
+    && robesFor(unphased, 's0') === null;
 })());
 check('the header is a still frame, and that frame is an empty chamber', (() => {
   // What the registry does with the two answers, and why the header needed one:

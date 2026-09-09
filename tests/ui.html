@@ -2487,6 +2487,76 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
   deleteSeason(night.id);
 }
 
+// 6g-bis. The same night, on a day generated before the marker existed
+// (section 3 point 4, reopened).
+//
+// This is Konrad's Season 3 day 2 in miniature: the phase header carries no
+// `detail` at all, because the engine did not write one when that night was
+// generated. Everything else is 6g. The assertion is the same one 6g makes for
+// a newly generated day — no lit frog, no name — and it is the whole of the
+// reopened bug, so it is made against the real player rather than against
+// `robesFor`.
+{
+  const older = createSeason({
+    name: 'Old chamber', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
+    editor: { enabled: false, modelId: '', modelName: '' },
+    players: Array.from({ length: 5 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
+  });
+  const olderCast = getSeason(older.id).players;
+  const olderToads = olderCast.slice(0, 3);
+  const olderLine = (id, kind, text, detail, extra = {}) => ({
+    id, kind, text, roomId: 'secret-chamber', phaseId: 'toads-meeting', time: '19:00',
+    actorId: null, actorName: null, toId: null, emotion: null, objectIds: [],
+    audience: olderToads.map((p) => p.id), detail, ...extra,
+  });
+  const olderEntries = [
+    // No `{ robes: 'before' }`. That is the only difference from 6g, and it is
+    // what every night on disk from before iteration 30 looks like.
+    olderLine('m0', 'system', '19:00 — The Toads Meeting, The Secret Chamber', null),
+    olderLine('m1', 'system', 'The chamber door swings in. Hooded figures cross the stone.',
+      { robes: 'arrival' }),
+    olderLine('m2', 'say', 'So that is what the hand on my shoulder was.', null,
+      { actorId: olderToads[0].id, actorName: 'T1', emotion: 'nervous' }),
+  ];
+  saveDayProgress(older.id, 1, {
+    status: 'generated',
+    log: { entries: olderEntries, notes: {}, occupancy: {}, items: {}, nextId: 4, step: 1 },
+    scenes: [{
+      id: 'toads-meeting-r1', phaseId: 'toads-meeting', roomId: 'secret-chamber',
+      camera: 'wide', focusIds: [], caption: 'The chamber', uncut: true,
+      logIds: olderEntries.map((one) => one.id),
+      beats: olderEntries.map((one) => ({
+        id: one.id, kind: one.kind, text: one.text, actorId: one.actorId, actorName: one.actorName,
+        toId: null, emotion: one.emotion, objectIds: [], audience: one.audience,
+      })),
+    }],
+  });
+
+  const olderHost = document.createElement('div');
+  document.body.append(olderHost);
+  olderHost.append(dayView({ params: { seasonId: older.id, dayNumber: '1' }, rerender() {} }));
+  await sleep(40);
+  const pauseOlder = olderHost.querySelector('.btn-play');
+  if (/Pause/.test(pauseOlder.textContent)) pauseOlder.click();
+  olderHost.querySelector('.log-row[data-entry="m0"]').click();
+  await sleep(40);
+  {
+    const seated = [...olderHost.querySelectorAll('.iso-frog[data-occupant]')];
+    const lit = seated.filter((one) => Number(one.getAttribute('opacity') ?? 1) > 0);
+    const named = [...olderHost.querySelectorAll('.iso-label[data-occupant]')]
+      .map((one) => one.textContent).filter(Boolean);
+    check('a night generated before the marker keeps its hood too: no Toad on the header',
+      seated.length === olderToads.length && lit.length === 0);
+    check('…and no name of theirs is in the markup on it either', named.length === 0);
+    check('…and the header still documents the room it is the header for',
+      olderHost.querySelectorAll('.iso-wall').length > 0
+      && /Secret Chamber/.test(olderHost.querySelector('.stage-caption')?.textContent ?? ''));
+  }
+
+  olderHost.remove();
+  deleteSeason(older.id);
+}
+
 // 6h. The ending screen, on a real stage (2.40).
 //
 // Hand-built like 6f and 6g: this is about what the player does with

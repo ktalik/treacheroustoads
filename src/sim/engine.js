@@ -288,9 +288,12 @@ export async function* runDay({
           // seated, unhooded and **named**, one beat before the arrival that is
           // supposed to introduce them — the reveal spoiled by the frame in
           // front of it. It brackets the arrival the way `detail.eyes` brackets
-          // the choosing, and it goes on *this* entry rather than being worked
-          // out by looking for the arrival, which does not exist yet while a
-          // day is generating (2.36's rule: look backwards only).
+          // the choosing, and it goes on *this* entry because the arrival does
+          // not exist yet while a day is generating: this marker is the only
+          // thing that can answer on the run the bug was reported on. A night
+          // already on disk has no marker, which is how the bug came back, and
+          // `robesFor` falls back to a bounded forward look for the arrival —
+          // *underneath* this, never instead of it.
           //
           // It names nobody and gives no count, exactly like the arrival's own
           // marker, and `detail` reaches no prompt, no beat and no personal log.

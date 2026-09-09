@@ -89,6 +89,33 @@ export function hoodBack(progress) {
 }
 
 /**
+ * Is the arrival still ahead of `index`, in this entry's own phase and room?
+ *
+ * The fallback half of `robesFor`, and it is bounded three ways on purpose:
+ * **forwards only**, **the same phase**, **the same room** — and it stops at
+ * the first arrival it finds rather than reading the rest of the day. Without
+ * the phase bound a chamber door at seven would hood the afternoon in the
+ * castle hall; without the room bound it would hood whatever else that phase
+ * touched.
+ *
+ * An entry with no `phaseId` is not searched forward from at all. The bound is
+ * part of the rule rather than an optimisation, so an entry that cannot say
+ * which phase it belongs to cannot satisfy it. Every entry the engine has ever
+ * written carries one — it is on the phase header in the very first commit —
+ * so this costs a real day nothing.
+ */
+function arrivalAhead(list, index, target) {
+  if (!target.phaseId) return false;
+  for (let i = index + 1; i < list.length; i += 1) {
+    const entry = list[i];
+    if (entry.phaseId !== target.phaseId) return false;
+    if (entry.roomId !== target.roomId) continue;
+    if (entry.detail?.robes === 'arrival') return true;
+  }
+  return false;
+}
+
+/**
  * What the robed arrival is doing at the beat `entryId`, or null.
  *
  * Two beats answer, and the difference between them is the whole of
@@ -104,11 +131,29 @@ export function hoodBack(progress) {
  *     split is exactly this distinction, and `CHOOSING` is the older example:
  *     it answers across its whole eyes-shut window but walks on one line of it.
  *
- * The window is bounded by markers the engine wrote on each entry, never by
- * counting beats and never by looking forward for the arrival — while a day is
- * generating the player is handed the header before the arrival exists, so a
- * lookahead would simply fail to fire on the run that matters. A line from an
- * invisible room is never on camera in the first place.
+ * **And a third answers underneath them, which is section 3 point 4 reopened.**
+ * `'before'` is written at generation time, so a night generated before it
+ * existed has no marker on its header and drew the Toads seated and named
+ * exactly as the bug reported — which is what Konrad watched happen on his
+ * Season 3. So a beat with no marker of its own is hooded, and not animating,
+ * if an entry **later in the list** carries `'arrival'` in the same phase and
+ * the same room.
+ *
+ * The two cases are complementary rather than competing, and the ordering is
+ * the whole of it:
+ *
+ *   - while a day generates, the header reaches the player **before** the
+ *     arrival exists, the search finds nothing, and the stored marker answers —
+ *     which is exactly what iteration 30 built and refused to trade away;
+ *   - on a day loaded from disk, on a rewind, on any replay, the arrival is
+ *     already in the list and the search answers for a header that has no
+ *     marker to read.
+ *
+ * Neither can be wrong about the other, because the search only ever fires when
+ * the entry it needs is already there. **Looking forward is safe when, and only
+ * when, it is a fallback for something already recorded.**
+ *
+ * A line from an invisible room is never on camera in the first place.
  *
  * @param {Array}  entries the day log so far, in order
  * @param {string} entryId the beat on screen
@@ -116,11 +161,18 @@ export function hoodBack(progress) {
  */
 export function robesFor(entries, entryId) {
   const list = entries ?? [];
-  const target = list.find((entry) => entry.id === entryId);
+  const index = list.findIndex((entry) => entry.id === entryId);
+  const target = index < 0 ? null : list[index];
   if (!target || isInvisible(target.roomId)) return null;
   const marker = target.detail?.robes;
-  if (marker !== 'arrival' && marker !== 'before') return null;
-  return { key: `robes:${target.id}`, hooded: true, animating: marker === 'arrival' };
+  if (marker === 'arrival' || marker === 'before') {
+    return { key: `robes:${target.id}`, hooded: true, animating: marker === 'arrival' };
+  }
+  if (!arrivalAhead(list, index, target)) return null;
+  // No `animating`: only the arrival line itself ever plays the file-in, which
+  // is already how `animates(data)` reads this, so the beat holds frame zero —
+  // the empty chamber — exactly as a marked header does.
+  return { key: `robes:${target.id}`, hooded: true, animating: false };
 }
 
 /**
