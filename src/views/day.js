@@ -603,10 +603,12 @@ export function dayView({ params }) {
     // until the render, so reading `end(scene)` here would depend on which ran
     // first. The ticker still stops on the exact `end`, and the few hundred ms
     // between them are a pause on the last frame, which is the right way round
-    // to be wrong.
+    // to be wrong. `active.data` goes with it because one bound is a function
+    // of it (4.6: the field holds a label per prop, and the prop count is on
+    // the log rather than in a constant).
     return Math.max(
       natural,
-      Math.round(ceremonyMs(active.ceremony, ANIM_TAIL_MS) / karaokeSpeed()),
+      Math.round(ceremonyMs(active.ceremony, active.data, ANIM_TAIL_MS) / karaokeSpeed()),
     );
   }
 

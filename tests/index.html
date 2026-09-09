@@ -38,7 +38,9 @@ import { robesFor, robesScene, robesFrame, robesEnd, paintRobes, hoodBack, fileI
 import { sealingFor, sealingScene, sealingFrame, sealingEnd, paintSealing, SEALING_MS,
   WRITE_UNTIL, FOLD_UNTIL, SEAL_UNTIL, LEAVE_UNTIL, ALONE_UNTIL, ARRIVE_UNTIL }
   from '../src/world/sealing.js';
-import { CEREMONIES, ROBES, ceremonyFor, ceremonyMs } from '../src/world/ceremony.js';
+import { CEREMONIES, ROBES, FIELD, ceremonyFor, ceremonyMs, ceremonyBound } from '../src/world/ceremony.js';
+import { fieldFor, fieldScene, fieldFrame, fieldEnd, paintField, LABEL_MS }
+  from '../src/world/field.js';
 import { endingFor, stairScene, stairFrame, stairEnd, paintEnding, endingCard, stepPhase,
   stairDepth, Z_DEPTH, STAIR_STEPS, STAIR_RISE, STAIR_R1, STAIR_REACH, STAIR_FADE,
   STAIR_TURNS, STAIR_MS } from '../src/world/staircase.js';
@@ -1495,9 +1497,16 @@ check('every ceremony on the registry has the whole contract', CEREMONIES.every(
   && typeof one.sceneOptions === 'function' && typeof one.scene === 'function'
   && typeof one.end === 'function' && typeof one.frame === 'function'
   && typeof one.paint === 'function'
-  && Number.isFinite(one.durationMs) && one.maxEnd >= 1));
-check('the registry is the four animations, in a fixed order',
-  CEREMONIES.map((one) => one.id).join() === 'choosing,robes,sealing,ending');
+  // `maxEnd` is a number or a function of the `for` data (4.6). Both forms are
+  // resolved in exactly one place, and it is `ceremonyBound`.
+  && Number.isFinite(one.durationMs)
+  && (Number.isFinite(one.maxEnd) ? one.maxEnd >= 1 : typeof one.maxEnd === 'function')));
+check('the registry is the five animations, in a fixed order',
+  CEREMONIES.map((one) => one.id).join() === 'choosing,robes,sealing,ending,field');
+check('exactly one bound is data-dependent, and the rest are constants',
+  CEREMONIES.filter((one) => typeof one.maxEnd === 'function').map((one) => one.id).join() === 'field'
+  && ceremonyBound(CEREMONIES[0], {}) === CEREMONIES[0].maxEnd
+  && ceremonyBound(FIELD, { count: 4 }) === 4);
 // `overlay` is the one optional member (2.40), and exactly one entry has it.
 check('only the ending brings an HTML layer of its own',
   CEREMONIES.filter((one) => typeof one.overlay === 'function').map((one) => one.id).join() === 'ending');
@@ -1514,13 +1523,20 @@ check('all three windows in one log, and each beat is claimed exactly once', (()
     { id: 'x5', roomId: 'secret-chamber', text: 'a pick' },
     { id: 'x6', roomId: 'secret-chamber', text: 'seal', detail: { sealed: 'p1', sealing: true } },
     { id: 'x7', roomId: 'the-spiral-stair', text: 'up she goes', detail: { ending: { day: 2, title: 'End of day 2' } } },
+    // …and the competition's own line, hours earlier (4.6).
+    {
+      id: 'x8',
+      roomId: 'the-grounds',
+      text: 'Waiting on the field: the long rope.',
+      detail: { placed: [{ id: 'item-1', name: 'the long rope' }] },
+    },
   ];
   const idOf = (id) => ceremonyFor(entries, id)?.ceremony.id ?? null;
   const claims = (id) => CEREMONIES.filter((one) => one.for(entries, id)).length;
   return idOf('x2') === 'choosing' && idOf('x4') === 'robes' && idOf('x6') === 'sealing'
-    && idOf('x7') === 'ending'
+    && idOf('x7') === 'ending' && idOf('x8') === 'field'
     && idOf('x3') === null && idOf('x5') === null
-    && ['x1', 'x2', 'x3', 'x4', 'x5', 'x6', 'x7'].every((id) => claims(id) <= 1);
+    && ['x1', 'x2', 'x3', 'x4', 'x5', 'x6', 'x7', 'x8'].every((id) => claims(id) <= 1);
 })());
 check('and if two ever did claim one, the first on the registry wins', (() => {
   // The overlap the log above rules out, forced: an eyes-shut window left open
@@ -1559,12 +1575,15 @@ check('two answer across a window they are not animating, and differ in how', ((
 })());
 check('a ceremony beat is held for its own length, plus a tail', (() => {
   const choosing = CEREMONIES[0];
-  return ceremonyMs(choosing, 700) === Math.round(WALK_MS * (1 + TOUCH_SPAN / 2) + 700)
-    && ceremonyMs(CEREMONIES[1], 700) === ROBES_MS + 700
-    && ceremonyMs(CEREMONIES[2], 700) === SEALING_MS + 700
+  return ceremonyMs(choosing, {}, 700) === Math.round(WALK_MS * (1 + TOUCH_SPAN / 2) + 700)
+    && ceremonyMs(CEREMONIES[1], {}, 700) === ROBES_MS + 700
+    && ceremonyMs(CEREMONIES[2], {}, 700) === SEALING_MS + 700
     // The ending runs for three revolutions, so `durationMs` stays "one
     // revolution" and the pace never changes with `STAIR_STEPS`.
-    && ceremonyMs(CEREMONIES[3], 700) === STAIR_MS * STAIR_TURNS + 700;
+    && ceremonyMs(CEREMONIES[3], {}, 700) === STAIR_MS * STAIR_TURNS + 700
+    // …and the field for three seconds per prop, which is the whole of 4.6.
+    && ceremonyMs(FIELD, { count: 3 }, 700) === LABEL_MS * 3 + 700
+    && ceremonyMs(FIELD, { count: 2 }, 700) === LABEL_MS * 2 + 700;
 })());
 check('maxEnd is never short of the end the ticker actually stops on', (() => {
   const built = buildScene({ phase: choosingPhase, players: cast(8), eyesClosed: true });
@@ -1900,6 +1919,117 @@ check('items reach the stage, and a carried one rides with its holder', (() => {
   return built.items.length === 2                       // the ghost's bell is dropped
     && Math.abs(carried.x - holder.x) < 1 && Math.abs(carried.y - holder.y) < 1
     && renderScene(built).querySelectorAll('.iso-item').length === 2;
+})());
+
+// --- the field names itself, one prop at a time (4.6) --------------------
+//
+// The arithmetic and the markup. What it looks like in the real player — one
+// label up at a time, and a render that does not move the playhead not
+// restarting the sequence — is `tests/ui.html`, which is the only page with the
+// stylesheet and the day view.
+const laidOut = [
+  { id: 'item-1', kind: 'rope', name: 'the long rope', roomId: 'the-grounds', x: 5, y: 2, holderId: null },
+  { id: 'item-2', kind: 'barrel', name: 'the barrel', roomId: 'the-grounds', x: 7, y: 2, holderId: null },
+  { id: 'item-3', kind: 'bell', name: 'the brass bell', roomId: 'the-grounds', x: 9, y: 2, holderId: null },
+];
+const fieldEntries = [
+  { id: 'g1', roomId: 'the-grounds', text: 'earlier' },
+  {
+    id: 'g2',
+    roomId: 'the-grounds',
+    text: 'Waiting on the field: the long rope, the barrel, the brass bell.',
+    objectIds: laidOut.map((item) => item.id),
+    detail: { placed: laidOut },
+  },
+  // Molly's notebook says where the Shield is, and it is not on camera.
+  { id: 'g3', roomId: 'mollys-mind', text: 'hidden', detail: { placed: laidOut } },
+];
+check('the field answers for its own beat and no other',
+  fieldFor(fieldEntries, 'g2')?.key === 'field:g2'
+  && fieldFor(fieldEntries, 'g1') === null
+  && fieldFor(fieldEntries, 'g3') === null
+  && fieldFor(fieldEntries, 'nope') === null
+  && fieldFor([], 'g2') === null);
+check('it reads the props off detail.placed, in the order they were laid out',
+  fieldFor(fieldEntries, 'g2').items.map((item) => item.name).join('|')
+    === 'the long rope|the barrel|the brass bell');
+// `detail.placed` has been written since milestone 1, so this needs no
+// regeneration to reach a day already on disk — which is the difference between
+// this and section 3 bug 4, whose marker was added by the fix itself.
+check('a beat with nothing placed gets nothing at all',
+  fieldFor([{ id: 'h1', roomId: 'the-grounds', text: 'talk' }], 'h1') === null
+  && fieldFor([{ id: 'h2', roomId: 'the-grounds', text: 't', detail: { placed: [] } }], 'h2') === null
+  && fieldFor([{ id: 'h3', roomId: 'the-grounds', text: 't', detail: { placed: [{}] } }], 'h3') === null);
+const fieldStage = buildScene({
+  phase: phasesForDay(2).find((p) => p.id === 'competition'),
+  players,
+  items: laidOut,
+  focusObjectIds: laidOut.map((item) => item.id),
+});
+check('every labelled prop carries its own id, so paint can address one', (() => {
+  const svg = renderScene(fieldStage);
+  const labels = [...svg.querySelectorAll('.iso-item-label')];
+  return labels.length === 3
+    && labels.map((node) => node.dataset.item).join() === 'item-1,item-2,item-3';
+})());
+check('a prop somebody is holding gets no label and is not in the sequence', (() => {
+  const held = buildScene({
+    phase: phasesForDay(2).find((p) => p.id === 'competition'),
+    players,
+    items: [{ ...laidOut[0] }, { ...laidOut[1], holderId: players[0].id }, { ...laidOut[2] }],
+    focusObjectIds: laidOut.map((item) => item.id),
+  });
+  const scene = fieldScene(held, fieldFor(fieldEntries, 'g2'));
+  return renderScene(held).querySelectorAll('.iso-item-label').length === 2
+    && scene.labels.map((label) => label.id).join() === 'item-1,item-3';
+})());
+check('a field with nothing drawn on it stages nothing', (() => {
+  const elsewhere = buildScene({
+    phase: phasesForDay(2).find((p) => p.id === 'competition'), players, items: [],
+  });
+  return fieldScene(elsewhere, fieldFor(fieldEntries, 'g2')) === null;
+})());
+const fieldStaged = fieldScene(fieldStage, fieldFor(fieldEntries, 'g2'));
+check('t is measured in labels, so the sequence is three seconds each',
+  fieldEnd(fieldStaged) === 3 && LABEL_MS === 3000);
+check('one label at a time, in order, the previous going as the next arrives',
+  [0, 0.9, 1, 1.9, 2, 2.9, 3].map((t) => fieldFrame(t, fieldStaged).shown).join()
+    === 'item-1,item-1,item-2,item-2,item-3,item-3,item-3');
+check('and the last one is held rather than dropped on the final frame',
+  fieldFrame(3, fieldStaged).index === 2 && fieldFrame(99, fieldStaged).index === 2
+  && fieldFrame(-1, fieldStaged).index === 0);
+check('painting a frame shows exactly one label and hides the rest', (() => {
+  const svg = renderScene(fieldStage);
+  const shown = () => [...svg.querySelectorAll('.iso-item-label')]
+    .filter((node) => node.getAttribute('display') !== 'none')
+    .map((node) => node.dataset.item);
+  // Before anything paints, the field is what it always was: every label up.
+  const before = shown().length;
+  paintField(svg, fieldFrame(0, fieldStaged));
+  const first = shown().join();
+  paintField(svg, fieldFrame(1.5, fieldStaged));
+  const second = shown().join();
+  paintField(svg, fieldFrame(2.5, fieldStaged));
+  return before === 3 && first === 'item-1' && second === 'item-2' && shown().join() === 'item-3';
+})());
+check('painting the same frame twice is the same picture', (() => {
+  const svg = renderScene(fieldStage);
+  paintField(svg, fieldFrame(1, fieldStaged));
+  const once = svg.innerHTML;
+  paintField(svg, fieldFrame(1, fieldStaged));
+  return svg.innerHTML === once;
+})());
+// The Shield's `conceals` is stripped from `detail.placed` on purpose — the log
+// is something the user reads — and a prop that hides it must not be labelled
+// any differently from one that does not.
+check('nothing about the sequence knows which prop hides the Pond Shield', (() => {
+  const withShield = fieldFor([{
+    id: 'g4',
+    roomId: 'the-grounds',
+    text: 'Waiting on the field: the barrel.',
+    detail: { placed: [{ id: 'item-2', name: 'the barrel', conceals: 'pond-shield' }] },
+  }], 'g4');
+  return JSON.stringify(withShield.items) === JSON.stringify([{ id: 'item-2', name: 'the barrel' }]);
 })());
 
 // --- emotions (1.16) ---------------------------------------------------

@@ -13,7 +13,8 @@ has since been **restructured into sections** — the bug list and the small UI 
 remembered numbers, and quote a point's text rather than its number.
 
 The game plays end to end: Molly picks Toads on day 1, the Round Table votes from day 2,
-the Toads take someone each night, competitions put real equipment on the field and Molly
+the Toads take someone each night, competitions put real equipment on the field — which
+names itself one prop at a time as it goes out (4.6) — and Molly
 comes back at 11:30 with the result and the prize, and a season ends when one side wins.
 The three ceremonies that change who is playing are on camera now — the choosing's circuit
 (2.36, with a face on every frog as she passes it on the first lap since 2.50), the Toads'
@@ -293,6 +294,7 @@ Views are **functions returning a DOM node**, not components. `src/app.js` mount
 | `src/world/robes.js` | The Toads' robed arrival: the file-in, the hold, the unhooding |
 | `src/world/sealing.js` | The envelope written, sealed, left, and collected |
 | `src/world/staircase.js` | The ending screen: the endless stair, and the card over it |
+| `src/world/field.js` | The competition's props naming themselves, one label at a time |
 | `src/world/locations.js` | Rooms as structures: walls, objects, and where occupants stand |
 | `src/world/items.js` | The twelve portable item kinds, and where equipment is laid out |
 | `src/world/iso.js` | Isometric projection and the wireframe primitives |
@@ -914,7 +916,8 @@ without adding a face is a test failure, not a blank bubble. Three things to kee
 
 **Everything that animates does so once per beat, and it all keys off `freshBeat`.** The
 emotion pop (2.21), the floor/ballot chart via `chartedKey` (2.33), every ceremony
-animation via `poppedBeatKey` (2.36-2.40), and the inner-thought card via `thoughtedKey`
+animation via `poppedBeatKey` (2.36-2.40, and the field's labels since 4.6), and the
+inner-thought card via `thoughtedKey`
 (2.41). Anything added next wants the same treatment: an animation that starts on a
 *render* replays every second while generation runs, which reads as a loop.
 
@@ -962,16 +965,17 @@ than counted in frames, so a stuttering animation still ends when the beat does.
 ### One ticker, several animations (2.37)
 
 `src/world/ceremony.js` is the list of stage animations and nothing else. There were three
-by the time 2.37 and 2.39 landed and the ending screen (2.40) made four, so `day.js` holds
+by the time 2.37 and 2.39 landed, the ending screen (2.40) made four and the competition's
+labels (4.6) made five, so `day.js` holds
 **one** ticker (`startAnim` / `tickAnim` / `stopAnim`, `animCeremony`, `animScene`,
 `state.animT`) and the registry says which animation owns a beat. Three hand-wired copies of
 iteration 22's six moving parts was the whole cost of the iteration.
 
 Every entry has the same members and all of them are pure except `paint`: `for(entries,
 entryId)`, `animates(data)`, `sceneOptions(data)`, `scene(built, data)`, `end(scene)`,
-`maxEnd`, `durationMs`, `frame(t, scene)`, `paint(svg, frame, opts)`, and the one optional
-member, `overlay(data, opts)`. The arithmetic stays in the module that owns each animation;
-this file is an adapter and a list.
+`maxEnd`, `durationMs`, `frame(t, scene)`, `paint(svg, frame, opts)`, and two optional
+members, `stillT(data)` and `overlay(data, opts)`. The arithmetic stays in the module that
+owns each animation; this file is an adapter and a list.
 
 - **`animates` is separate from `for`** because `choosingFor` answers across its whole
   eyes-shut window but only *walks* on one line of it. Without it the registry cannot say
@@ -990,6 +994,14 @@ this file is an adapter and a list.
 - **`maxEnd` exists because `beatDuration` runs before the render.** The beat is scheduled
   before a scene is built, so `end(scene)` is not available there; `maxEnd` is an upper bound
   that needs no scene, and `tests/index.html` asserts `maxEnd >= end(scene)`.
+  **It is a number *or* a function of the `for` data** (4.6). Four of the five bounds are
+  fixed by their own arithmetic — a lap and a half, one pass, three revolutions — but the
+  field's sequence is one label per prop and the prop count is on the log, so a constant
+  would have to be `MAX_COMPETITION_ITEMS` and would hold every competition's beat for
+  fifteen seconds however few props went out. The data is available at scheduling time for
+  the same reason the beat is: `for` is what produced it. `ceremonyBound(ceremony, data)` is
+  the one place the two forms meet, `ceremonyMs` takes `(ceremony, data, tailMs)`, and the
+  test asserts exactly one bound on the registry is a function.
 - **At most one animation owns a beat**, and the windows do not overlap because the choosing
   closes its own with `detail.eyes === 'open'`. If two ever did claim one, the first in the
   list wins — deterministically, and asserted.
@@ -1625,6 +1637,31 @@ wasted beat, never an error.
 Molly's morning plan is structured (`competition_plan`): a title, the plan, the hint she
 teases at the greeting, two to five props, and `hide_shield`.
 
+**The field names itself one prop at a time** (4.6). `layOutEquipment` writes one visible
+line — "Waiting on the field: …" — with every prop's id in `objectIds` and every prop's
+record in `detail.placed`, and the stage focuses all of them, so `renderScene` used to draw
+a label per prop and hold the lot up for the beat. At five props at the owner's viewport
+they overlap into one unreadable string, which only ever showed in a screenshot.
+`src/world/field.js` is the fifth entry on the ceremony registry: `LABEL_MS` (3000) is
+`durationMs` and `end(scene)` is the **item count**, so `t` runs `0..n` at one unit per
+label, `startAnim`'s `durationMs / karaokeSpeed()` puts Konrad's three seconds on the
+playback slider, and `beatDuration` stretches the beat to hold exactly the labels it has.
+Four things to keep:
+
+- **`paint` shows and hides nodes that are already drawn.** `renderScene` stamps
+  `data-item` on each label for that — the same reason it stamps `data-occupant` on a frog
+  — and `paintField` sets `display` on all but one. Never a re-render, which would restart
+  the karaoke, the emotion pop and the chart. There is no frame with all of them up:
+  `renderStage` paints the ceremony into the detached `svg` before wrapping it in
+  `.stage-frame`.
+- **It needs no regeneration.** `detail.placed` has been written since milestone 1 and
+  nothing new goes on the log, so every competition already on disk animates on the next
+  reload — the opposite standing position from section 3 bug 4.
+- **`maxEnd` is the reason the contract widened** (see the registry section above).
+- **The Shield stays out of it.** `conceals` is stripped from `detail.placed` deliberately,
+  and `fieldFor` copies only `id` and `name`, so a prop that hides the Shield is labelled
+  exactly like one that does not. Asserted.
+
 **The morning is starved of detail on purpose** (2.24). Breakfast is small talk; the hint
 is one mysterious note struck at the end of it — a one-line riddle, two mysterious words,
 or one fun word — and `hostTaskFor` hands Molly the tease together with an explicit
@@ -1854,8 +1891,8 @@ reason, as `createAgents({retryDelayMs})`.
 ### Still to build
 
 Milestone 1 is finished, and so are milestone 2 points **1–42**, **49** and **50**, plus
-all of `## 3` (Current bugs), points **1–8**, `## 4` (Small UI tweaks) points **3, 4, 8, 9,
-10, 11**, and `## 6` (Improve the management) point **1**.
+all of `## 3` (Current bugs), points **1–8**, `## 4` (Small UI tweaks) points **3, 4, 6, 8,
+9, 10, 11**, and `## 6` (Improve the management) point **1**.
 (This paragraph was two half-merged copies of itself for three iterations; it is one again.)
 **`PROJECT.md` keeps
 growing** — points have been added mid-iteration four times now, and 30+ arrived while
@@ -1897,15 +1934,28 @@ covered by a documented iteration is marked `[ITERATION n]` immediately and that
   winner and the card prints them, but the drawing is the same every night: no lamp lit per
   removal, nothing that counts the season down. Anything of that kind would be state on the
   ending rather than a template.
-- **An editor can cut any ceremony animation's line** (2.36, 2.37, 2.39, 2.40). With no
+- **Fifteen seconds is a long hold at five props** (4.6), and it does read as one: nothing
+  else on the stage moves while the field names itself, so the only thing changing is one
+  short name sliding along the row. It is the point's own number and it stands; three or
+  four props is the common case, and the speed slider covers the rest (4× puts the whole
+  five-prop sequence at 3.75s). If it ever wants shortening the lever is `LABEL_MS`.
+- **A prop with nothing drawn for it still stretches the beat** (4.6). `maxEnd` is
+  `detail.placed.length`, but `fieldScene` walks only the labels the stage actually drew —
+  a focused item nobody is carrying — so a rewind onto the lay-out line with props already
+  in hands holds longer than it names anything. A bound that depended on the built scene is
+  the thing `maxEnd` exists to avoid, and `robesScene`/`sealingScene` have the same shape.
+- **Nothing labels a prop when it is picked up** (4.6). The point is about the field at the
+  beginning of the competition; a `pick_up` beat focuses its own item and draws that one
+  label exactly as it always did.
+- **An editor can cut any ceremony animation's line** (2.36, 2.37, 2.39, 2.40, 4.6). With no
   editor — the default for a new season — `uncutCut` keeps every visible beat and all four
   always play; a season with one hands the phase to a model that may drop the walk, the
   arrival, the sealing or the ending line like any other, and each moment then reads as it did
   before. The ending is the worst case, because its phase writes *only* that line: cut, the
   whole screen is missing rather than a moment of it. Protecting
   particular lines from the cut would be a new rule about what an editor is for.
-- **An animation's position is view state, not day state** (2.36–2.40). Reloading mid-beat
-  starts it again from frame one. Putting `state.animT` on the day would be storing
+- **An animation's position is view state, not day state** (2.36–2.40, 4.6). Reloading
+  mid-beat starts it again from frame one. Putting `state.animT` on the day would be storing
   presentation in the episode.
 - **The robed reveal is a cross-fade, not a hood coming off a visible frog** (2.37). The frog
   is at opacity 0 while hooded, so the face arrives *with* the hood going back rather than

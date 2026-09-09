@@ -1,4 +1,4 @@
-// The registry of stage animations, and nothing else (2.37–2.40).
+// The registry of stage animations, and nothing else (2.37–2.40, 4.6).
 //
 // Iteration 22 wired one of these into `day.js` by hand — a `startWalk`, a
 // `tickWalk`, a `stopWalk`, a `walkScene`, a `state.walkT` and a `beatDuration`
@@ -7,7 +7,8 @@
 // three copies of the same six moving parts, and a fourth is already specified.
 //
 // So the view owns **one** ticker and this file owns the list. Every entry has
-// the same seven members and every one of them is pure except `paint`:
+// the same ten members — plus two optional ones — and every one of them is
+// pure except `paint`:
 //
 //   id            what it is called, for keys and for tests.
 //   for(entries, entryId)
@@ -27,6 +28,12 @@
 //   maxEnd        an upper bound on that which does **not** need the scene:
 //                 `beatDuration` schedules the beat before the render builds
 //                 one, so reading `end` there would depend on which ran first.
+//                 A number, **or a function of the `for` data** (4.6): the
+//                 field's sequence is one label per item and the item count is
+//                 on the log, so a constant would have to be
+//                 `MAX_COMPETITION_ITEMS` and would leave the stage idle for
+//                 nine seconds after a two-prop competition had named itself.
+//                 `ceremonyBound` is the one place the two forms meet.
 //   durationMs    how long `t = 1` takes at 1× playback.
 //   frame(t, scene)
 //                 plain data for one frame.
@@ -64,6 +71,7 @@ import {
   endingFor, stairScene, stairFrame, stairEnd, paintEnding, endingCard,
   STAIR_MS, STAIR_TURNS,
 } from './staircase.js';
+import { fieldFor, fieldScene, fieldFrame, fieldEnd, paintField, LABEL_MS } from './field.js';
 
 /** Day 1's choosing: eyes shut, two laps of the table, a hand on each Toad (2.36). */
 export const CHOOSING = {
@@ -141,16 +149,35 @@ export const ENDING = {
   overlay: endingCard,
 };
 
+/** The competition's props name themselves, one label at a time (4.6). */
+export const FIELD = {
+  id: 'field',
+  for: fieldFor,
+  animates: () => true,
+  sceneOptions: () => ({}),
+  scene: fieldScene,
+  end: fieldEnd,
+  // The one bound on the registry that is not a constant. The sequence is one
+  // label per prop and a competition puts out two to five of them, so the
+  // number is `detail.placed.length` — knowable without a scene, because `for`
+  // read it off the log.
+  maxEnd: (data) => data.count,
+  durationMs: LABEL_MS,
+  frame: fieldFrame,
+  paint: paintField,
+};
+
 /**
  * Every animation the stage knows, in the order they are asked.
  *
  * At most one owns a beat. Their windows do not overlap today — the choosing is
- * day 1's Round Table, the next two are the Toads Meeting and the ending is a
- * phase of its own — and `tests/index.html` asserts that across a whole
- * generated day rather than trusting it. If two ever did claim the same beat,
- * the first in this list wins, deterministically.
+ * day 1's Round Table, the next two are the Toads Meeting, the ending is a
+ * phase of its own and the field is one line of the competition — and
+ * `tests/index.html` asserts that across a whole generated day rather than
+ * trusting it. If two ever did claim the same beat, the first in this list
+ * wins, deterministically.
  */
-export const CEREMONIES = [CHOOSING, ROBES, SEALING, ENDING];
+export const CEREMONIES = [CHOOSING, ROBES, SEALING, ENDING, FIELD];
 
 /**
  * Which animation, if any, owns the beat `entryId` — and what it is doing.
@@ -166,12 +193,24 @@ export function ceremonyFor(entries, entryId) {
 }
 
 /**
+ * How far in `t` this animation might have to run, without a scene.
+ *
+ * The two forms of `maxEnd` meet here and nowhere else: a number for the four
+ * whose length is fixed by their own arithmetic, and a function of the `for`
+ * data for the one whose length is on the log (4.6).
+ */
+export function ceremonyBound(ceremony, data) {
+  return typeof ceremony.maxEnd === 'function' ? ceremony.maxEnd(data) : ceremony.maxEnd;
+}
+
+/**
  * How long a beat has to be held open for the animation on it, at 1×.
  *
  * Pure, and it deliberately does **not** take a built scene: the beat is
  * scheduled before the render that builds one. `maxEnd` is the bound that makes
- * that possible.
+ * that possible — and `data` is what `for` already returned, which is available
+ * at scheduling time for the same reason.
  */
-export function ceremonyMs(ceremony, tailMs) {
-  return Math.round(ceremony.durationMs * ceremony.maxEnd + tailMs);
+export function ceremonyMs(ceremony, data, tailMs) {
+  return Math.round(ceremony.durationMs * ceremonyBound(ceremony, data) + tailMs);
 }

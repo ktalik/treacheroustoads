@@ -2609,6 +2609,130 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
   deleteSeason(last.id);
 }
 
+// 6i. The field names itself, one prop at a time (4.6).
+//
+// Built by hand for the same reason 6e is: this is about what the player does
+// with `detail.placed`, not about which props a stand-in Molly invented today.
+// The arithmetic — which label at which `t` — is `tests/index.html`; this is the
+// real stage, the real ticker, and the speed slider driving both.
+{
+  const meet = createSeason({
+    name: 'Field labels', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
+    editor: { enabled: false, modelId: '', modelName: '' },
+    players: Array.from({ length: 4 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
+  });
+  const meetCast = getSeason(meet.id).players;
+  const props = [
+    { id: 'item-1', kind: 'rope', name: 'the long rope', roomId: 'the-grounds', x: 5, y: 2, holderId: null },
+    { id: 'item-2', kind: 'barrel', name: 'the barrel', roomId: 'the-grounds', x: 7, y: 2, holderId: null },
+    { id: 'item-3', kind: 'bell', name: 'the brass bell', roomId: 'the-grounds', x: 9, y: 2, holderId: null },
+  ];
+  const fieldLine = (id, kind, text, detail, objectIds = []) => ({
+    id, kind, text, roomId: 'the-grounds', phaseId: 'competition', time: '10:00',
+    actorId: kind === 'say' ? meetCast[0].id : null,
+    actorName: kind === 'say' ? 'Bramble' : null,
+    toId: null, emotion: null, objectIds,
+    audience: meetCast.map((p) => p.id), detail,
+  });
+  const fieldEntries = [
+    fieldLine('w1', 'system', 'The competition begins.', null),
+    fieldLine(
+      'w2', 'system',
+      'Waiting on the field: the long rope, the barrel, the brass bell.',
+      { placed: props }, props.map((prop) => prop.id),
+    ),
+    fieldLine('w3', 'say', 'Right. Who is taking the rope?', null),
+  ];
+  const fieldIds = fieldEntries.map((entry) => entry.id);
+  saveDayProgress(meet.id, 1, {
+    status: 'generated',
+    log: { entries: fieldEntries, notes: {}, occupancy: {}, items: {}, nextId: 4, step: 1 },
+    scenes: [{
+      id: 'competition-r1', phaseId: 'competition', roomId: 'the-grounds',
+      camera: 'wide', focusIds: [], caption: 'Competition', uncut: true, logIds: fieldIds,
+      beats: fieldEntries.map((one) => ({
+        id: one.id, kind: one.kind, text: one.text, actorId: one.actorId,
+        actorName: one.actorName, toId: null, emotion: null,
+        objectIds: one.objectIds, audience: one.audience,
+      })),
+    }],
+  });
+
+  const fieldHost2 = document.createElement('div');
+  document.body.append(fieldHost2);
+  fieldHost2.append(dayView({ params: { seasonId: meet.id, dayNumber: '1' }, rerender() {} }));
+  await sleep(40);
+  const pauseField2 = fieldHost2.querySelector('.btn-play');
+  if (/Pause/.test(pauseField2.textContent)) pauseField2.click();
+  const toLine = async (id) => {
+    fieldHost2.querySelector(`.log-row[data-entry="${id}"]`).click();
+    await sleep(40);
+  };
+  // Which labels are actually readable, in the order they are drawn.
+  const upNow = () => [...fieldHost2.querySelectorAll('.iso-item-label')]
+    .filter((node) => node.getAttribute('display') !== 'none')
+    .map((node) => node.dataset.item);
+
+  const wasFieldSpeed = getPref('karaokeSpeed', 1);
+  // Four times, the way the walk and the arrival are hurried along — which is
+  // also the check that three seconds is on the slider's clock and not a wait
+  // of its own.
+  setPref('karaokeSpeed', 4);
+  await toLine('w2');
+  {
+    check(`all three props are on the field (${fieldHost2.querySelectorAll('.iso-item').length})`,
+      fieldHost2.querySelectorAll('.iso-item').length === 3);
+    // The bug: every label up at once for the whole beat.
+    check(`only one label is up on the first frame (${upNow().join() || 'none'})`,
+      upNow().join() === 'item-1');
+
+    const order = [];
+    let atOnce = 0;
+    for (let i = 0; i < 80; i += 1) {
+      await sleep(40);
+      const up = upNow();
+      atOnce = Math.max(atOnce, up.length);
+      if (up.length && up[0] !== order.at(-1)) order.push(up[0]);
+      if (order.length >= 3) break;
+    }
+    check(`each prop is named in turn, and the one before it goes (${order.join() || 'none'})`,
+      order.join() === 'item-1,item-2,item-3');
+    check('never two names on the field at once', atOnce === 1);
+    check('and the name on the label is the prop’s own',
+      fieldHost2.querySelector('.iso-item-label[data-item="item-3"]').textContent === 'the brass bell');
+  }
+
+  // The same `freshBeat` rule as the walk, the arrival and the stair: a render
+  // that did not move the playhead must not send the sequence back to label one.
+  {
+    setPref('karaokeSpeed', 1);
+    await toLine('w1');
+    await toLine('w2');
+    // Three seconds and a bit at 1×, so the sequence is on its second label and
+    // a restart would be visible as a jump back to the first.
+    await sleep(3400);
+    const midway = upNow().join();
+    // A render that does not move the playhead: clicking the row already on
+    // screen expands its payload and rebuilds the whole stage, which is exactly
+    // what the wait ticker does once a second while generating.
+    fieldHost2.querySelector('.log-row[data-entry="w2"]').click();
+    await sleep(60);
+    check(`a sequence under way is not restarted by a re-render (${midway} → ${upNow().join()})`,
+      midway === 'item-2' && upNow().join() === 'item-2');
+    // …and it is still running, rather than pinned where the re-render found it.
+    await sleep(2900);
+    check('and it reaches the last prop afterwards', upNow().join() === 'item-3');
+  }
+
+  // Off the beat, the field is a field again: nothing hidden, nothing named.
+  await toLine('w3');
+  check('the labels are gone once the line moves on', upNow().length === 0);
+
+  setPref('karaokeSpeed', wasFieldSpeed);
+  fieldHost2.remove();
+  deleteSeason(meet.id);
+}
+
 // 7. Emotions on the stage (1.16). Driven by clicking the log rather than
 //    waiting on playback, so the check lands on a known beat.
 const faceBeat = (day.scenes ?? []).flatMap((s) => s.beats).find((b) => b.emotion);
