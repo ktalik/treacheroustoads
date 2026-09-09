@@ -6,6 +6,7 @@ import { createSeason, getSeason, getDay, saveDayProgress, getPref, setPref, del
 import { dayView, fitFontSize, MIN_TRANSPORT_FONT_PX, sliderToSpeed, speedToSlider, describeSpeed,
   bubbleKind, wordDurations, beatMs, debugReport } from '../src/views/day.js';
 import { seasonFormView } from '../src/views/seasonForm.js';
+import { thoughtCard } from '../src/world/thoughts.js';
 import { setFakePace, resetFakeModel } from '../src/sim/fakeModel.js';
 
 const out = [];
@@ -1354,6 +1355,181 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
   liveHost.remove();
   deleteSeason(live.id);
   setPref('karaokeSpeed', wasSpeed);
+}
+
+// 6d-4. A long thought scrolls itself as it is read
+//        (`PROJECT.md` section 3, bug 2).
+//
+// `.thought-text` has always been a 190px scroll box and nothing ever scrolled
+// it, so a thought longer than about five lines was lit word by word past the
+// bottom edge where nobody could see it. This is the check that would have
+// caught it, and it belongs here rather than in `index.html`: it is entirely
+// about computed style and real line boxes, which that page deliberately has
+// none of.
+{
+  const wide = createSeason({
+    name: 'Long', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
+    editor: { enabled: false, modelId: '', modelName: '' },
+    players: Array.from({ length: 3 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
+  });
+  const cast = getSeason(wide.id).players;
+  const heard = cast.map((p) => p.id);
+  // Eleven lines of it in a five-line window, which is the case the bug hid in.
+  const longThought = 'They keep asking about the rope and I keep answering about the rope, '
+    + 'which is exactly what somebody with something to hide would do. I should have let Reed '
+    + 'talk first. If I am read as the loudest voice at the pond then the vote writes itself, '
+    + 'and nobody has to be clever about it at all. Tomorrow I say nothing until somebody says '
+    + 'my name, and then I say one thing, and then I stop.';
+  const base = {
+    roomId: 'the-grounds', phaseId: 'competition', time: '10:00', toId: null,
+    emotion: null, objectIds: [], audience: heard, detail: null, actorName: null, actorId: null,
+  };
+  const entries = [
+    {
+      ...base, id: 'w1', roomId: 'the-floor', kind: 'plan', actorName: 'The floor',
+      audience: [], text: 'Round', step: 1,
+      detail: {
+        asked: [], acting: [],
+        floor: [
+          { playerId: cast[0].id, roomId: 'the-grounds', urgency: 90, intent: 'speak',
+            act: true, because: longThought, won: true, canTalk: true, interjecting: false },
+          { playerId: cast[1].id, roomId: 'the-grounds', urgency: 4, intent: 'none',
+            act: false, because: 'Nothing.', won: false, canTalk: false, interjecting: false },
+        ],
+      },
+    },
+    { ...base, id: 'w2', kind: 'say', actorId: cast[0].id, actorName: 'Bramble', text: 'Hold the far end.' },
+  ];
+  const onCamera = entries.filter((e) => e.roomId === 'the-grounds');
+  saveDayProgress(wide.id, 1, {
+    status: 'generated',
+    log: { entries, notes: {}, occupancy: {}, items: {}, nextId: 20, step: 1 },
+    scenes: [{
+      id: 'competition-r1', phaseId: 'competition', roomId: 'the-grounds', camera: 'wide',
+      focusIds: [], caption: 'Competition', uncut: true,
+      logIds: onCamera.map((e) => e.id),
+      beats: onCamera.map((e) => ({
+        id: e.id, actorId: e.actorId, actorName: e.actorName, toId: null, emotion: null,
+        objectIds: [], kind: e.kind, text: e.text, audience: e.audience,
+      })),
+    }],
+  });
+
+  const wideHost = document.createElement('div');
+  document.body.append(wideHost);
+  wideHost.append(dayView({ params: { seasonId: wide.id, dayNumber: '1' }, rerender() {} }));
+  await sleep(40);
+  const widePlay = () => wideHost.querySelector('.btn-play');
+  if (/Pause/.test(widePlay().textContent)) widePlay().click();
+  const wideCard = () => wideHost.querySelector('.thought-layer');
+
+  wideHost.querySelector('.log-row[data-entry="w2"]').click();
+  await sleep(40);
+  [...wideHost.querySelectorAll('.transport > button')][3].click();
+  await sleep(40);
+  check('the long thought is on a card', !!wideCard());
+
+  const text = () => wideCard().querySelector('.thought-text');
+  const lineH = parseFloat(getComputedStyle(text()).lineHeight);
+  // Guards, so nothing below can pass vacuously: the box really is a window,
+  // and the thought really is longer than it.
+  check('the thought box is a scroll window with more text than fits',
+    getComputedStyle(text()).overflowY === 'auto'
+    && text().scrollHeight > text().clientHeight + lineH
+    && lineH > 0);
+  check('a thought starts at its first line', text().scrollTop === 0);
+
+  // Read it out word by word, exactly as the karaoke ticker does, and watch the
+  // window rather than the words.
+  const tops = [];
+  let unseen = 0;
+  for (let at = 0; at < wideCard().wordCount; at += 1) {
+    wideCard().update(at);
+    const line = text();
+    const lit = line.querySelector('.thought-word.is-now');
+    const top = lit.offsetTop - line.scrollTop;
+    if (top < -1 || top + lit.offsetHeight > line.clientHeight + 1) unseen += 1;
+    tops.push(line.scrollTop);
+  }
+  check('every word of it is lit inside the window, start to finish', unseen === 0);
+  check('and the window did have to move to do that', Math.max(...tops) > 0);
+  check('it scrolls by whole lines, never by pixels',
+    // The one answer that is not a multiple is the last: the end of the text
+    // cannot be brought any further up.
+    [...new Set(tops)].every((top) => Math.abs(top / lineH - Math.round(top / lineH)) < 0.05
+      || Math.abs(top - (text().scrollHeight - text().clientHeight)) < 1));
+  check('it never scrolls backwards while the thought is read forwards',
+    tops.every((top, i) => i === 0 || top >= tops[i - 1]));
+  // 4.8 is out of scope and shows here: the highlight is bold, bold is wider,
+  // so lighting a word reflows the paragraph. If that ever moved a line break
+  // under a scroll that was already correct, this is the check that says so.
+  check('one step of the karaoke never moves the window more than one line',
+    tops.every((top, i) => i === 0 || top - tops[i - 1] <= lineH + 1));
+  check('stepping back up the thought brings the window back with it', (() => {
+    wideCard().update(0);
+    return text().scrollTop === 0;
+  })());
+
+  // A card is a fresh node on every render, so the scroll has to be re-applied
+  // after the mount — the same trap and the same shape as `restoreDetailScroll`
+  // (2.26). Real playback, because `state.word` is the view's and only playback
+  // moves it.
+  {
+    const wasSpeed = getPref('karaokeSpeed', 1);
+    setPref('karaokeSpeed', 4);
+    wideHost.querySelector('.log-row[data-entry="w2"]').click();
+    await sleep(40);
+    widePlay().click();
+    let scrolled = false;
+    for (let i = 0; i < 200 && !scrolled; i += 1) {
+      await sleep(50);
+      scrolled = Boolean(wideCard()) && text().scrollTop > 0;
+    }
+    check('playback scrolls the card on its own, with nobody driving it', scrolled);
+    if (/Pause/.test(widePlay().textContent)) widePlay().click();
+    await sleep(20);
+    const before = text().scrollTop;
+    // An invisible row: it expands a payload and rebuilds the whole stage
+    // without moving the playhead.
+    wideHost.querySelector('.log-row[data-entry="w1"]').click();
+    await sleep(40);
+    check('a render that did not move the playhead leaves the thought where it was',
+      !!wideCard() && Math.abs(text().scrollTop - before) < 1);
+    check('…with the lit word still inside the window', (() => {
+      const line = text();
+      const lit = line.querySelector('.thought-word.is-now');
+      if (!lit) return false;
+      const top = lit.offsetTop - line.scrollTop;
+      return top >= -1 && top + lit.offsetHeight <= line.clientHeight + 1;
+    })());
+    setPref('karaokeSpeed', wasSpeed);
+  }
+
+  // The other half of the rule, and the more common case by far: most thoughts
+  // are two lines long, and a jump on one of those would be worse than the bug.
+  {
+    wideHost.querySelector('.log-row[data-entry="w1"]').click();
+    await sleep(40);
+    const short = thoughtCard({
+      key: 'k', playerId: cast[0].id, name: 'Bramble', model: 'p0', seat: 1,
+      color: '#8fd6b4', title: 'Showing the internal thoughts of Bramble (p0).',
+      text: 'I would rather keep it that way.', emotion: null,
+    }, { word: 0 });
+    wideHost.querySelector('.stage-frame').append(short);
+    short.follow();
+    const line = short.querySelector('.thought-text');
+    let moved = 0;
+    for (let at = 0; at < short.wordCount; at += 1) {
+      short.update(at);
+      if (line.scrollTop !== 0) moved += 1;
+    }
+    check('a thought that fits in the window is never scrolled at all',
+      line.scrollHeight <= line.clientHeight && moved === 0);
+    short.remove();
+  }
+
+  wideHost.remove();
+  deleteSeason(wide.id);
 }
 
 // 6e. The field is replayed from the log, and the props go home (2.30).

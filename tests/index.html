@@ -15,7 +15,7 @@ import { validateSeasonConfig, createSeason, getSeasons, deleteSeason, MIN_PLAYE
 import { phasesForDay } from '../src/schedule.js';
 import { loadModels, shortModelName, MAX_SHORT_MODEL } from '../src/openrouter.js';
 import { chartFor, chartPanel, barPct, MIN_BAR_PCT } from '../src/world/chart.js';
-import { thoughtsFor, thoughtCard, pickHalf, innerTitle, askedTitle,
+import { thoughtsFor, thoughtCard, pickHalf, innerTitle, askedTitle, lineScroll,
   CARD_FROG_W, CARD_FROG_H } from '../src/world/thoughts.js';
 import { colorForSeat, PLAYER_COLORS, HOST_COLOR } from '../src/world/palette.js';
 import { getLocation, boatRooms, placeOccupants, BOAT_CAPACITY, LOCATIONS, OBJECT_KINDS,
@@ -2579,6 +2579,64 @@ check('nothing to shorten reads as nothing',
     check('the frog’s frame is taken from the same budgets the stage uses',
       CARD_FROG_W > 2 * FROG_REACH * frogScale({ build: MAX_BUILD })
       && CARD_FROG_H > FROG_RISE * frogScale({ build: MAX_BUILD }));
+    check('the card can be asked to follow its own highlight after it is mounted',
+      typeof node.follow === 'function');
+  }
+
+  // --- a long thought scrolls itself (`PROJECT.md` 3.2) -----------------
+  //
+  // 2.8's rule for the speech bubble, in the second renderer that reads a line
+  // out word by word. Arithmetic only, which is why it lives here: this page
+  // carries no app stylesheet, so there is no layout to read and nothing about
+  // the answer depends on one.
+  {
+    // A 200px window over 480px of text: five lines showing out of twelve.
+    const box = { clientHeight: 200, scrollHeight: 480, lineHeight: 40 };
+    // A word sits inside its line box rather than filling it — the half-leading
+    // is above and below — so these are the numbers a real span reports.
+    const at = (lineIndex) => ({ wordTop: lineIndex * 40 + 2, wordHeight: 36 });
+
+    check('a thought that fits never moves',
+      lineScroll({ ...box, scrollHeight: 200, ...at(0) }) === 0
+      && lineScroll({ ...box, scrollHeight: 120, ...at(0) }) === 0);
+    check('nothing moves while the lit word is still in the window',
+      lineScroll({ ...box, ...at(0) }) === 0
+      && lineScroll({ ...box, ...at(3) }) === 0
+      && lineScroll({ ...box, ...at(4) }) === 0);
+    check('the word after the fold scrolls by exactly one line',
+      lineScroll({ ...box, ...at(5) }) === 40);
+    check('and then a line at a time, never a pixel at a time',
+      lineScroll({ ...box, ...at(6) }) === 80
+      && lineScroll({ ...box, ...at(7) }) === 120
+      && lineScroll({ ...box, ...at(8) }) === 160);
+    check('every answer is a whole number of lines, up to the last one',
+      [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        .map((i) => lineScroll({ ...box, ...at(i) }))
+        .every((top) => top % 40 === 0 || top === 480 - 200));
+    check('the lit line ends up at the bottom of the window, not the top',
+      // Line 5's box is [200, 240); scrolled by 40 the window is [40, 240).
+      lineScroll({ ...box, ...at(5) }) + box.clientHeight >= 5 * 40 + 40);
+    check('it can never scroll past the end of the text',
+      lineScroll({ ...box, ...at(11) }) === 280
+      && lineScroll({ ...box, scrollHeight: 470, ...at(11) }) === 270);
+    // Derived, not remembered: the card is a fresh node on every render, so the
+    // same word always gives the same answer and stepping backwards comes back
+    // up on its own.
+    check('the answer is a function of the lit word alone', (() => {
+      const forwards = [0, 5, 9].map((i) => lineScroll({ ...box, ...at(i) }));
+      const backwards = [9, 5, 0].map((i) => lineScroll({ ...box, ...at(i) }));
+      return String(forwards) === String([...backwards].reverse())
+        && forwards[0] < forwards[1] && forwards[1] < forwards[2];
+    })());
+    check('an unmeasured box is left at the top rather than guessed at',
+      lineScroll() === 0
+      && lineScroll({ ...box, lineHeight: 0, ...at(9) }) === 0
+      && lineScroll({ ...box, clientHeight: 0, ...at(9) }) === 0);
+    check('the answer is never negative and never past the scrollable room',
+      [-40, 0, 12, 200, 5000].every((wordTop) => {
+        const top = lineScroll({ ...box, wordTop, wordHeight: 36 });
+        return top >= 0 && top <= box.scrollHeight - box.clientHeight;
+      }));
   }
 }
 

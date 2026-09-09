@@ -2418,6 +2418,24 @@ export function dayView({ params }) {
     }
   }
 
+  /**
+   * Puts a long thought back under its own highlight (3.2).
+   *
+   * The card scrolls itself as the karaoke moves — `thoughtCard`'s `paint` ends
+   * by following the lit word — but the card is a *fresh node* on every render,
+   * built off-document and only then mounted, so its first paint has no layout
+   * to measure and it comes up at the top of the text. That is invisible while
+   * playing (the next word puts it right 200ms later) and very visible paused:
+   * a wait-ticker frame, an expanded log row, or the pause itself would throw
+   * the reader back to line one of a thought lit six lines down.
+   *
+   * The same shape and the same reason as `restoreDetailScroll` above it, and
+   * for the same reason it goes *after* `mount`.
+   */
+  function followThought() {
+    root.querySelector('.thought-layer')?.follow?.();
+  }
+
   function render() {
     mount(
       root,
@@ -2484,6 +2502,7 @@ export function dayView({ params }) {
     );
     // After mount, so the boxes have been laid out and have a scrollTop to set.
     restoreDetailScroll();
+    followThought();
   }
 
   function renderTimeline() {

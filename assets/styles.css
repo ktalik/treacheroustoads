@@ -1042,7 +1042,14 @@ body:has(.player-page) { height: 100dvh; overflow: hidden; }
 }
 .thought-dot.is-big { width: 16px; height: 16px; right: -6px; top: 0; }
 .thought-dot.is-small { width: 9px; height: 9px; right: 12px; top: 26px; }
+/* A window over the thought, and the karaoke scrolls it (3.2) — the speech
+   bubble's rule (2.8) in the second renderer that reads a line out word by
+   word. `position: relative` is load-bearing rather than decoration: it makes
+   this box the `offsetParent` of its own words, and `followWord` in
+   `thoughts.js` measures `offsetTop` against it. Unpositioned, the offsets are
+   taken from `.thought-card` and every one of them is wrong. */
 .thought-text {
+  position: relative;
   margin: 0; font-size: 1.05rem; line-height: 1.5; font-style: italic;
   color: #a9c2b9; overflow-y: auto; max-height: 190px;
 }

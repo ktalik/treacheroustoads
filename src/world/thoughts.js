@@ -261,6 +261,109 @@ const CARD_FROG_SCALE = frogScale({ build: MAX_BUILD });
 export const CARD_FROG_W = Math.round(2 * (FROG_REACH * CARD_FROG_SCALE + CARD_FROG_PAD));
 export const CARD_FROG_H = Math.round(FROG_RISE * CARD_FROG_SCALE + 2 * CARD_FROG_PAD);
 
+/**
+ * Where the thought's scroll box has to sit for the lit word to be inside it
+ * (`PROJECT.md` 3.2), in px from the top of the text.
+ *
+ * This is 2.8's rule for the speech bubble, applied to the second renderer that
+ * reads a line out word by word. The bubble is SVG and lays its own text out by
+ * measuring characters; the card is HTML with real line boxes, so the same
+ * behaviour comes out of `scrollTop` snapped to a multiple of the line height
+ * instead. The three parts of the rule are the bubble's, verbatim:
+ *
+ *   - **The window is fixed and the text scrolls**, so the card never changes
+ *     size while it is being read.
+ *   - **By whole lines, and only when the lit word has left the window.** A
+ *     paragraph creeping up a pixel at a time is much harder to read than one
+ *     that jumps a line when it has to.
+ *   - **The lit line is held at the *bottom* of the window**, exactly as the
+ *     bubble holds its current line, so the line before it stays readable.
+ *
+ * And two rules of its own:
+ *
+ *   - **A thought that fits never moves.** Most of them are two lines long, and
+ *     a jump on a card that had nothing to hide would be worse than the bug.
+ *     `scrollHeight <= clientHeight` is the whole test, and it returns 0.
+ *   - **Pure, and a function of the lit word alone.** Not of where the box
+ *     happens to be scrolled to: the card is a fresh node on every render — the
+ *     stage is rebuilt on every beat and the wait ticker renders once a second
+ *     while generating — so a remembered offset is lost every frame anyway.
+ *     Derived, it comes back right every time, which is the same reason
+ *     `state.word` lives in the view and the bubble redraws itself at whatever
+ *     word the highlight had reached.
+ */
+const SCROLL_EPSILON = 1;
+export function lineScroll({
+  wordTop = 0, wordHeight = 0, clientHeight = 0, scrollHeight = 0, lineHeight = 0,
+} = {}) {
+  const view = Math.max(0, Number(clientHeight) || 0);
+  const room = Math.max(0, (Number(scrollHeight) || 0) - view);
+  const step = Math.max(0, Number(lineHeight) || 0);
+  // Nothing to scroll, nothing measured, or no line to snap to: stay at the top
+  // rather than guessing.
+  if (!view || !room || !step) return 0;
+  const bottom = (Number(wordTop) || 0) + Math.max(0, Number(wordHeight) || 0);
+  // Still inside the first window. The epsilon is sub-pixel noise, not slack:
+  // a word one hundredth of a pixel past the fold is not worth a line jump.
+  if (bottom <= view + SCROLL_EPSILON) return 0;
+  const want = Math.ceil((bottom - view - SCROLL_EPSILON) / step) * step;
+  // The clamp is the one place the answer is not a multiple of the line height,
+  // and it has to be: the last line cannot be brought any further up.
+  return Math.min(room, want);
+}
+
+/** The line height of a laid-out box, in px. */
+function lineHeightOf(line) {
+  const style = getComputedStyle(line);
+  const px = parseFloat(style.lineHeight);
+  if (px > 0) return px;
+  // `line-height: normal` has no px value of its own. The stylesheet sets 1.5,
+  // so this only ever runs if that rule is missing — a page with no app
+  // stylesheet, which is `tests/index.html`.
+  const size = parseFloat(style.fontSize);
+  return size > 0 ? size * 1.5 : 0;
+}
+
+/**
+ * Put the box where `lineScroll` says, measuring the one word that is lit.
+ *
+ * **`offsetTop`, never `getBoundingClientRect`**, and that is not a preference.
+ * A rect is in *screen* pixels and `scrollTop`, `clientHeight` and
+ * `scrollHeight` are in *layout* pixels, so the moment anything above the box
+ * carries a transform the two stop meaning the same thing — and `.thought-card`
+ * carries one for the first 320ms of every card it draws (`thought-in` scales
+ * from .94). Measured with rects the card scrolled a line late for the whole
+ * entrance and then corrected itself, which reads as a stutter. `offsetTop` is
+ * a layout offset, is not affected by the scroll, and is not affected by an
+ * ancestor's transform.
+ *
+ * It *is* affected by which element the offsets are measured from, which is why
+ * `.thought-text` is `position: relative` in the stylesheet: unpositioned, a
+ * word's `offsetParent` is `.thought-card` and its `offsetTop` is measured from
+ * the wrong box entirely.
+ *
+ * **Deliberately not a smooth scroll**, for the reason written beside the log
+ * panel's: an animated one would still be moving when the next word lands, five
+ * times a second.
+ */
+export function followWord(line) {
+  if (!line) return;
+  const lit = line.querySelector('.thought-word.is-now');
+  const view = line.clientHeight;
+  // No word lit (a paused card lights the whole thought), or no layout to
+  // measure — every render builds the card *before* it is mounted, and an
+  // unmounted box has no height. `node.follow()` is what asks again after the
+  // mount; see `followThought()` in `day.js`.
+  if (!lit || !view) return;
+  line.scrollTop = lineScroll({
+    wordTop: lit.offsetTop,
+    wordHeight: lit.offsetHeight,
+    clientHeight: view,
+    scrollHeight: line.scrollHeight,
+    lineHeight: lineHeightOf(line),
+  });
+}
+
 /** The emotion badge under a card, drawn by the stage's own `emotionFace`. */
 function faceRow(card) {
   const face = emotionFace(card.emotion, { color: card.color, r: EMOTION_BADGE_R });
@@ -319,6 +422,11 @@ export function thoughtCard(card, { word = null, animate = true } = {}) {
         one.text,
       ));
     });
+    // …and then follow the word down the box (3.2). Recomputed after every
+    // rebuild rather than nudged, so the whole scroll position is a function of
+    // which word is lit and nothing else has to survive the rebuild. A no-op
+    // while the card is still off-document, which is where the first call lands.
+    followWord(line);
   }
   paint(word);
 
@@ -378,6 +486,13 @@ export function thoughtCard(card, { word = null, animate = true } = {}) {
     box,
   );
   node.update = paint;
+  // The one thing `paint` cannot do for itself: a card is built off-document on
+  // every render and only then mounted, so the very first paint has no layout
+  // to measure. The view asks again once the node is in the page (3.2) — the
+  // same shape as `restoreDetailScroll`, one level down. Without it, a render
+  // that lands mid-thought while playback is paused shows the top of a card
+  // whose highlight is six lines further down.
+  node.follow = () => followWord(line);
   node.wordCount = words.length;
   return node;
 }

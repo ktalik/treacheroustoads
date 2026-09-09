@@ -348,6 +348,17 @@ speech was simply lost. Instead the bubble is a **two-line window over the whole
 - **It scrolls by whole lines, and only when the highlight leaves the window.** The spec
   says "not continuously": there is no CSS transition on the words either, because a fade
   smears two words together.
+
+  **This rule now covers two renderers, and it is the rule rather than the code that is
+  shared.** The bubble is SVG and lays its own text out by measuring characters (`wrap()`,
+  `BUBBLE_MAX_LINES`); the inner-thought card is HTML with real line boxes, so the same
+  behaviour comes out of `lineScroll()` and `followWord()` in `thoughts.js` — `scrollTop`
+  snapped to a multiple of the line height. Fixed window, whole lines, lit line at the
+  bottom, no smooth scroll, and nothing at all if the text already fits. **Anything else
+  that ever reads a line out word by word gets the same four rules and a third
+  implementation**; see "A frog thinks out loud, on a card" for the traps the HTML one paid
+  for (screen pixels versus layout pixels, and a card built off-document having no layout to
+  measure).
 - **The bubble owns its own repaint.** `speechBubble()` returns a node with an
   `update(word)` method that redraws *only* the text group. Going through `render()`
   instead would rebuild the whole stage five times a second — and restart the emotion pop
@@ -480,13 +491,40 @@ is a reflection, which is all the room used to hold.
 the same reason: the viewBox would make a card of prose tiny in a wide room. Only the frog is
 SVG, in a viewBox of its own taken from `FROG_REACH`, `FROG_RISE` and
 `frogScale({build: MAX_BUILD})`, so it is the same size in every room. It costs no headroom,
-so `BUBBLE_HEADROOM` — the number that sets every scene's zoom — was not touched, and the
-card shows the **whole** thought rather than a two-line window.
+so `BUBBLE_HEADROOM` — the number that sets every scene's zoom — was not touched.
 
 The karaoke is genuinely re-used: `speechWords()` still splits the line, `wordDurations` and
 `beatMs` pace and hold it, and no new pacing constant exists. **The card owns its own
 repaint**, like the bubble, and the ticker looks for `.thought-layer` first — a card is up
 *instead* of the bubble, never beside it.
+
+**And it scrolls, by 2.8's rule** (section 3, bug 2). `.thought-text` is a 190px window over
+the thought — about five lines — and for three iterations nothing scrolled it, so a long
+thought was lit word by word past the bottom edge where nobody could see it. `lineScroll()`
+is the arithmetic (pure, five numbers in, a `scrollTop` out) and `followWord()` the one
+layout read that applies it; `paint` ends by calling it, so the window follows the highlight.
+Five things it rests on:
+
+- **Derived from the lit word, never remembered.** The card is a *fresh node* on every
+  render, so there was never anywhere to keep an offset. Same argument as `state.word` living
+  in the view.
+- **`offsetTop`, never `getBoundingClientRect`.** A rect is in *screen* pixels and
+  `scrollTop`/`clientHeight`/`scrollHeight` are in *layout* pixels, and `.thought-card`
+  animates `thought-in` from `scale(.94)` — so for the first 320ms of every card the mixed
+  arithmetic is wrong by exactly that factor and the window scrolled a line late. That is
+  also why `.thought-text` is `position: relative`: unpositioned, a word's `offsetParent` is
+  `.thought-card` and every offset is taken from the wrong box.
+- **`render()` has to ask again after mounting.** Every render builds the card off-document,
+  where `clientHeight` is 0 and there is nothing to measure, so `node.follow()` exists and
+  `followThought()` sits at the tail of `render()` beside `restoreDetailScroll()` — the same
+  shape and the same reason, one level down. Without it a *paused* card that a wait-ticker
+  frame rebuilt came up at line one of a thought lit six lines down.
+- **A thought that fits never moves.** `scrollHeight <= clientHeight` returns 0. Most
+  thoughts are two lines and a jump on one of those is worse than the bug.
+- **`paint` emptying the box does *not* reset `scrollTop`**, which is worth knowing because it
+  looks as though it must. It empties and refills in one synchronous block with no layout read
+  between, and Blink clamps lazily — force a layout mid-rebuild and the offset does collapse.
+  The hazard is real; the code never reaches it.
 
 **A reflection wears a face.** `REFLECTION_SCHEMA` asks for an emotion and the card draws it
 with the stage's own `emotionFace()`, bottom-right. It is the one private moment in this game
@@ -1685,7 +1723,9 @@ covered by a documented iteration is marked `[ITERATION n]` immediately and that
 - **A paused long speech shows only its first two lines.** The karaoke makes the whole line
   readable *while playing*; stopped on a line longer than the window, the rest is in the
   log panel rather than on the stage. Growing the bubble when paused would change the
-  stage's zoom mid-scene, so it was left alone. Same for the act variant (2.29).
+  stage's zoom mid-scene, so it was left alone. Same for the act variant (2.29), and the
+  same for a long thought on a card since it gained a window of its own (section 3, bug 2)
+  — paused, it shows the five lines the highlight is in rather than the whole thought.
 - **A wide speech bubble can hang about 36px past the viewBox.** The frame is fitted from
   occupant positions and `BUBBLE_HEADROOM`, not from the bubble node, so a wide line over a
   frog near an edge is clipped. Measured across a whole day; pre-existing, and the act
