@@ -31,12 +31,34 @@ const INTENT_URGENCIES = [80, 45, 80, 0, 60, 25, 90, 45];
  */
 const counters = new Map();
 
+/**
+ * How long a stand-in answer takes to come back, in ms. Zero everywhere but the
+ * one test that needs it — and zero means *no timer at all*, so nothing else in
+ * the suite changes pace or count.
+ *
+ * A dry run is otherwise instantaneous in the only sense that matters: every
+ * answer resolves on a microtask, so a whole day generates inside a single task
+ * and playback, which runs on timers, never once catches up with it. Generating
+ * and playing *in parallel* is therefore a state no dry run has ever been in —
+ * and it is where the player's sharpest bugs live (the card that kept popping
+ * up, section 3.6). One knob, of exactly the same kind and for exactly the same
+ * reason as `createAgents({retryDelayMs})`: a test should not have to wait on
+ * the real thing to be in the real thing's state.
+ */
+let paceMs = 0;
+
+export function setFakePace(ms) {
+  paceMs = Math.max(0, Number(ms) || 0);
+}
+
 export function resetFakeModel() {
   counters.clear();
+  setFakePace(0);
 }
 
 /** Drop-in replacement for llm.chat with the same `{model, messages, schema}` shape. */
 export async function fakeModel({ model, messages, schema }) {
+  if (paceMs) await new Promise((resolve) => setTimeout(resolve, paceMs));
   const prompt = messages.map((message) => message.content).join('\n');
   const key = schema?.name ?? 'text';
   const n = counters.get(key) ?? 0;

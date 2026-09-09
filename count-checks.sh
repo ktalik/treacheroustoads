@@ -16,7 +16,7 @@ TOTAL=0
 for page in $PAGES; do
   profile="/tmp/tt-count-$$-$page"
   out=$("$CHROME" --headless=new --disable-gpu --user-data-dir="$profile" \
-    --enable-logging=stderr --log-level=0 --virtual-time-budget=40000 \
+    --enable-logging=stderr --log-level=0 --virtual-time-budget="${TT_BUDGET:-90000}" \
     --dump-dom "http://127.0.0.1:$PORT/tests/$page.html?v=$$$page" 2>/dev/null)
   rm -rf "$profile"
   # index.html wraps each result in a <div>; sim.html and ui.html write the

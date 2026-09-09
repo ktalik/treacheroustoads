@@ -679,7 +679,20 @@ export function dayView({ params }) {
       playTimer = setTimeout(advance, beatDuration(currentBeat()));
       return;
     }
-    state.thought = null;
+    // Every card of this beat has now played.
+    //
+    // **`state.thought` is deliberately not cleared here** — that one line was
+    // the whole of the card that kept popping up (section 3, bug 6). Clearing
+    // it before knowing whether the playhead can actually move meant that both
+    // of the "caught up with generation" retries below — which reschedule
+    // `advance` every 500ms and move nothing — came back to a null `thought`,
+    // stepped straight into card 0 again, and replayed the entire interlude:
+    // the entrance animation, the karaoke from word one, all of it, for as long
+    // as the next line took to generate. The guard on the *animation*
+    // (`thoughtedKey`) was innocent and correct; the playhead was moving.
+    //
+    // So the reset belongs with the move it describes, and lives beside the
+    // `state.word = 0` at the bottom that says the same thing about the line.
 
     const scene = currentScene();
     if (!scene) {
@@ -688,6 +701,8 @@ export function dayView({ params }) {
         playTimer = setTimeout(advance, 500);
         return;
       }
+      // No beat at all, so there is no card either.
+      state.thought = null;
       stopPlayback();
       render();
       return;
@@ -702,12 +717,17 @@ export function dayView({ params }) {
       playTimer = setTimeout(advance, 500);
       return;
     } else {
+      // The end of what there is. Playback stops where it stopped — on the last
+      // card, if that is where it was — rather than throwing it off the screen
+      // and putting the line back under it.
       stopPlayback();
       render();
       return;
     }
 
-    // A new line starts unspoken, and its karaoke starts with it.
+    // A new line starts unspoken, with none of the previous beat's cards up,
+    // and its karaoke starts with it.
+    state.thought = null;
     state.word = 0;
     followLog = true;
     render();

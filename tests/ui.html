@@ -6,6 +6,7 @@ import { createSeason, getSeason, getDay, saveDayProgress, getPref, setPref, del
 import { dayView, fitFontSize, MIN_TRANSPORT_FONT_PX, sliderToSpeed, speedToSlider, describeSpeed,
   bubbleKind, wordDurations, beatMs, debugReport } from '../src/views/day.js';
 import { seasonFormView } from '../src/views/seasonForm.js';
+import { setFakePace, resetFakeModel } from '../src/sim/fakeModel.js';
 
 const out = [];
 const check = (label, ok) => out.push((ok ? 'PASS ' : 'FAIL ') + label);
@@ -1238,6 +1239,121 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
 
   mindHost.remove();
   deleteSeason(mind.id);
+}
+
+// 6d-3. A card plays once while the day is *still being generated*
+//        (`PROJECT.md` section 3, bug 6).
+//
+// The trap 6d-2 covers is a render that does not move the playhead. This one is
+// the opposite: the playhead moving when it should not have. When playback
+// catches up with generation, `advance()` reschedules itself every 500ms and
+// moves nothing — and it used to clear `state.thought` before finding that out,
+// so every one of those retries walked straight back into card 0 and replayed
+// the interlude, karaoke and all, for as long as the next line took to make.
+//
+// A dry run cannot get into that state on its own: every stand-in answer
+// resolves on a microtask, so a whole day generates inside one task and
+// playback, which runs on timers, never once catches up with it. `setFakePace`
+// is the knob that puts a call genuinely in flight — see fakeModel.js.
+{
+  const wasSpeed = getPref('karaokeSpeed', 1);
+  // Four times, so a beat and a card cost the 3s floor rather than their words.
+  setPref('karaokeSpeed', 4);
+  const live = createSeason({
+    name: 'Live', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
+    editor: { enabled: false, modelId: '', modelName: '' },
+    players: Array.from({ length: 3 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
+  });
+  const liveHost = document.createElement('div');
+  document.body.append(liveHost);
+  liveHost.append(dayView({ params: { seasonId: live.id, dayNumber: '1' }, rerender() {} }));
+  await sleep(30);
+
+  const playBtn = () => liveHost.querySelector('.btn-play');
+  const nextBtn = () => [...liveHost.querySelectorAll('.transport > button')][3];
+  const genBtn = (label) => [...liveHost.querySelectorAll('.gen-controls button')]
+    .find((b) => b.textContent === label);
+  const liveCard = () => liveHost.querySelector('.thought-layer');
+  const inFlight = () => Boolean(genBtn('Stop'));
+  const toEnd = () => { let n = 0; while (nextBtn() && !nextBtn().disabled && n < 500) { nextBtn().click(); n += 1; } };
+
+  // One phase, instantly, to get a session and something to play.
+  setFakePace(0);
+  playBtn().click();
+  await sleep(30);
+  const liveDialog = document.querySelector('.modal');
+  const liveDry = liveDialog.querySelector('input[type="checkbox"]');
+  liveDry.checked = true;
+  liveDry.dispatchEvent(new Event('change'));
+  [...liveDialog.querySelectorAll('button')].find((b) => b.textContent === 'One phase').click();
+  for (let i = 0; i < 400 && !/Part-generated/.test(liveHost.textContent); i += 1) await sleep(20);
+  if (/Pause/.test(playBtn().textContent)) playBtn().click();
+
+  // Walk the generation frontier forward one event at a time until the last
+  // beat of the episode is one that carries a card, and then leave one call
+  // outstanding for long enough to watch — with nothing able to land behind it,
+  // so what happens next is the player's doing and not generation's.
+  let ready = false;
+  // Bounded, because every step of it is a real (stand-in) model call and this
+  // page has a virtual-time budget: the frontier lands on a card within a dozen.
+  let hunted = 0;
+  for (let round = 0; round < 6 && !ready; round += 1) {
+    setFakePace(400);
+    for (let i = 0; i < 40 && hunted < 40; i += 1) {
+      toEnd();
+      if (liveCard() && round + i > 0) break;
+      genBtn('Step')?.click();
+      hunted += 1;
+      for (let j = 0; j < 40 && inFlight(); j += 1) await sleep(30);
+      await sleep(10);
+    }
+    setFakePace(9000);
+    genBtn('Step')?.click();
+    await sleep(60);
+    toEnd();
+    ready = inFlight() && Boolean(liveCard());
+  }
+  check('a card is on screen with a model call still outstanding', ready);
+
+  // Play the beat, its card, and then whatever the player does next.
+  playBtn().click();
+  const samples = [];
+  for (let i = 0; i < 180; i += 1) {
+    const node = liveCard();
+    if (node) {
+      const words = [...node.querySelectorAll('.thought-word')];
+      samples.push({
+        id: node.querySelector('.thought-title').textContent
+          + '||' + node.querySelector('.thought-text').textContent,
+        at: words.findIndex((w) => w.classList.contains('is-now')),
+      });
+    } else if (samples.length && samples[samples.length - 1].id !== null) {
+      samples.push({ id: null, at: -1 });
+    }
+    await sleep(50);
+  }
+  // One run per continuous spell of one card being on screen.
+  const runs = [];
+  samples.forEach((one) => {
+    const last = runs[runs.length - 1];
+    if (last && last.id === one.id) last.ats.push(one.at);
+    else runs.push({ id: one.id, ats: [one.at] });
+  });
+  const shown = runs.filter((run) => run.id !== null);
+  check('the card really played while the day was still generating', shown.length > 0);
+  // Two ways the same re-entry shows: the karaoke starts over on a card that
+  // never left the screen, and — with more than one card on the beat — the
+  // whole interlude runs again from the first of them.
+  check('its karaoke is not started over while it is up',
+    shown.every((run) => run.ats.every((at, i) => i === 0 || at >= run.ats[i - 1])));
+  check('and no card is played a second time',
+    new Set(shown.map((run) => run.id)).size === shown.length);
+
+  resetFakeModel();
+  genBtn('Stop')?.click();
+  liveHost.remove();
+  deleteSeason(live.id);
+  setPref('karaokeSpeed', wasSpeed);
 }
 
 // 6e. The field is replayed from the log, and the props go home (2.30).

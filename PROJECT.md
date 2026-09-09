@@ -177,7 +177,7 @@ Message
 3. When I pause on the "internal thoughts" popup and hit "Play", it plays from the previous line instead - fix it. Note that it is for the episodes generated before the "reasoning" popup existed. Maybe it works only for newly generated episodes? Then it is fine, and doesn't require fixing.
 4. The Toads are visible around the table, before the robe animation begins. Fix that!
 5. The robed Molly (at the end of the Toads Meeting) has to have its head visible.
-6. [ITERATION 28] When currently generating and playing in parallel, and a "reasoning" popup is played in the video player, the exact same popup keeps animating poping up when generation of the next item is is still in progress - make it not popup repeatedly, which is distracting.
+6. [DONE] When currently generating and playing in parallel, and a "reasoning" popup is played in the video player, the exact same popup keeps animating poping up when generation of the next item is is still in progress - make it not popup repeatedly, which is distracting.
 7. On the day 2, Molly says good morning two times: first at breakfast, and then at "molly greeting". It's reasonable to not make "breakfast" meeting on the dat 1, but on later days, the "breakfast" is the same as "molly greeting". Just the name is different, because the players also eat the breakfast.
 8. Sometimes when I select a line in the day log, and click "Regenerate", then "regenerate from here", the player jumps back to the previous phase. Don't do that - fix it.
 

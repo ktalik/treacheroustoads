@@ -66,6 +66,12 @@ prints how many checks each page ran, plus the total — which is the number eve
 record quotes. It counts PASS/FAIL lines in the dumped DOM rather than trusting the pages'
 own summaries, because they do not all print one.
 
+`TT_BUDGET` is the other override, and it is Chrome's `--virtual-time-budget` (90s by
+default, up from 40s). It is *virtual* time — timers are fast-forwarded while the page is
+idle — so a bigger budget costs a quick page nothing, and `ui.html` needs the room since it
+started playing a beat and a card against a call that is genuinely in flight. **A page cut
+off by the budget reports `NO TITLE`**, not a failure, which is what to look for.
+
 `TT_PORT` exists for one reason: `py -m http.server` serves **one** directory, so a worktree
 can only be tested on a port of its own while the main checkout is the thing on 8777.
 Running the suite against the wrong checkout is a silent way to test somebody else's code.
@@ -509,6 +515,14 @@ rests on:
 - **`poppedBeatKey` carries the card index.** A card arriving *is* the playhead moving.
 - **The log panel is not scrolled for a card.** The row it belongs to is already highlighted.
   `play()` and `goToScene()` reset it to null.
+- **`advance()` clears it only where it really moves on**, which is the fix for the card
+  that kept popping up (section 3, bug 6). It used to clear it the moment the last card had
+  played, before finding out whether there *was* a next beat — so both of the "caught up
+  with generation" retries came back to a null `thought` and stepped into card 0 again. It
+  is now reset beside `state.word = 0`, on the one path that lands on another beat; the
+  two retries and the end-of-episode stop leave the playhead exactly where it was. One
+  visible consequence beyond the bug: playback that runs out of episode now stops **on** the
+  card it was showing rather than dropping it and putting the line back underneath.
 
 ### The floor loop ends with a line, and that line has a price
 
@@ -739,6 +753,32 @@ emotion pop (2.21), the floor/ballot chart via `chartedKey` (2.33), every ceremo
 animation via `poppedBeatKey` (2.36-2.40), and the inner-thought card via `thoughtedKey`
 (2.41). Anything added next wants the same treatment: an animation that starts on a
 *render* replays every second while generation runs, which reads as a loop.
+
+**But "it keeps replaying" is not always the animation's fault, and once it was not.**
+The card kept popping up while a day generated (section 3, bug 6) with `thoughtedKey`
+present, correct, and completely innocent: `advance()` was clearing `state.thought` before
+it knew whether it could move on, so each of its two "caught up with generation" retries —
+which fire every 500ms and move nothing — walked back into card 0 and replayed the
+interlude for real. The playhead was moving; the guard did exactly what it was told.
+
+So before adding a second key on top of a first one, **ask which of the two things
+changed**: the animation's freshness key, or the position it is keyed to. They fail
+differently and the fix is in a different file. The rule that came out of it is worth
+generalising: **state that says "where the playhead is" may only be written where the
+playhead actually moves.** `state.word`, `state.thought` and `state.animT` are all that
+kind of state, and a reset on a path that turns out to be a no-op is a replay.
+
+`tests/ui.html` can now get into the state this all lives in. A dry run cannot on its own —
+every stand-in answer resolves on a microtask, so a whole day generates inside one task and
+playback, which runs on timers, never once catches up with it. `setFakePace(ms)` in
+`fakeModel.js` puts a call genuinely in flight (zero by default, and zero means no timer at
+all, so nothing else in the suite changes); the test walks the generation frontier forward
+one `Step` at a time until the last beat of the episode carries a card, leaves one long call
+outstanding behind it, and then watches. **The observable is the karaoke, not the entrance**:
+a re-entry sends `state.word` back to zero whether or not the entrance animation replays,
+so "the lit word never goes backwards while one card is up" catches it deterministically
+where "the card popped twice" only catches it when the wait ticker happens to land in the
+500ms gap.
 
 **The sixth one does it without a key, and that is the better shape where it applies**
 (2.50). A badge on the choosing's first lap is a node built when its window opens, which is
@@ -1513,6 +1553,13 @@ Two rules that bite if forgotten:
 **Never run a non-dry-run generation to check something works.** `src/sim/fakeModel.js`
 answers every schema; the UI exposes it as "dry run", and every test page uses it.
 The generate dialog shows the estimated call count before the user agrees.
+
+`setFakePace(ms)` is the one thing a dry run cannot do without: every stand-in answer
+otherwise resolves on a microtask, so a whole day generates inside a single task and
+**playback never once catches up with generation** — the state the player's sharpest bugs
+live in. It is zero by default and zero means no timer at all, so nothing else changes
+pace or count; `resetFakeModel()` puts it back. Same kind of knob, and there for the same
+reason, as `createAgents({retryDelayMs})`.
 
 ### Still to build
 
