@@ -11,7 +11,7 @@
 <script type="module">
 import { createLog, isInvisible } from '../src/sim/logs.js';
 import { createAgents } from '../src/sim/agents.js';
-import { runDay, passthroughScenes } from '../src/sim/engine.js';
+import { runDay, passthroughScenes, HOST_TASKS } from '../src/sim/engine.js';
 import { fakeModel, resetFakeModel } from '../src/sim/fakeModel.js';
 import { tallyVotes, toadCountFor, applyToadsChoice, winner, livingPlayers, livingToads, livingFrogs, remove, hasEditor,
   shieldHolder, awardShield } from '../src/sim/rules.js';
@@ -20,6 +20,9 @@ import { isInvisible as invisible } from '../src/sim/logs.js';
 import { colorForSeat } from '../src/world/palette.js';
 import { phasesForDay } from '../src/schedule.js';
 import { chartFor } from '../src/world/chart.js';
+// The stage's own answer to "who is in this shot", so the consistency test
+// below asks the player exactly what the player asks itself (iteration 27).
+import { stageCast } from '../src/views/day.js';
 
 const out = [];
 const check = (label, ok) => out.push((ok ? 'PASS ' : 'FAIL ') + label);
@@ -143,17 +146,20 @@ check('the sealed player was taken in the night, unless they had the Shield',
   shielded
     ? overnightVictim.removed?.reason !== 'toads'
     : overnightVictim.removed?.reason === 'toads');
+// At breakfast, not at the greeting an hour later (3.1): the envelope is opened
+// in the day's first phase, before anyone has been staged around the table.
+const openedIn = phasesForDay(2)[0].id;
 check('a shielded target is announced as staying',
   !shielded || log2.entries.some((e) =>
-    e.phaseId === 'molly-greeting' && /produced The Pond Shield and stays/.test(e.text)));
+    e.phaseId === openedIn && /produced The Pond Shield and stays/.test(e.text)));
 check('the Shield absorbed exactly one night', (() => {
   const saves = log2.entries.filter((e) => /produced The Pond Shield and stays/.test(e.text));
   return saves.length === (shielded ? 1 : 0);
 })());
 check('a spent Shield can be replaced, but never doubled up',
   season.players.filter((p) => p.pondShield).length <= 1);
-check('Molly announced it at the greeting', shielded || log2.entries.some((e) =>
-  e.phaseId === 'molly-greeting' && /taken by the Toads/.test(e.text)));
+check('Molly announced it at breakfast', shielded || log2.entries.some((e) =>
+  e.phaseId === openedIn && /taken by the Toads/.test(e.text)));
 
 check('day 2 held a vote', events2.some((e) => e.type === 'removal'));
 const votedOut = events2.find((e) => e.type === 'removal');
@@ -196,6 +202,116 @@ check('day 2 sealed an envelope of its own', (() => {
   return target.role === 'Frog' && !target.removed && day2.overnight !== day1.overnight;
 })());
 check('day 2 used the standard schedule', phasesForDay(2).some((p) => p.id === 'round-table'));
+
+// --- the stage and the prompts agree about who is in the game (3.1) -----
+//
+// The bug this was written for: on day 2 Molly announced that nobody had been
+// removed, Lily was drawn standing in the hall, and Sedge — reading a prompt
+// that correctly said she was gone — wondered aloud how both could be true.
+// Three things disagreed at once, so what is asserted here is *consistency*
+// rather than three separate facts: at every line of day 2, the players the
+// stage would draw are the players the simulation still counts as playing.
+//
+// It runs on a season of its own with no editor, so every visible beat reaches
+// the episode and a shot is exactly what the log wrote (2.3). With an editor a
+// dropped beat could make this pass or fail for reasons of its own.
+{
+  resetFakeModel();
+  const twoDaySeason = {
+    id: 'c', name: 'Consistency', molly: { modelId: 'fake/molly' }, editor: { enabled: false },
+    players: Array.from({ length: 5 }, (_, i) => ({
+      id: 'c' + i, seat: i + 1, name: null, color: colorForSeat(i + 1), modelId: 'fake/p' + i,
+    })),
+  };
+
+  const cLog1 = createLog();
+  const cDay1 = { number: 1, status: 'pending', scenes: [] };
+  const cScenes1 = [];
+  for await (const e of runDay({
+    season: twoDaySeason, day: cDay1, log: cLog1, actionsPerPhase: 6,
+    agents: createAgents({ season: twoDaySeason, log: cLog1, callModel: fakeModel }),
+  })) if (e.type === 'scenes') cScenes1.push(...e.scenes);
+
+  const sealedId = cDay1.overnight?.targetId ?? null;
+  const sealedPlayer = twoDaySeason.players.find((p) => p.id === sealedId) ?? null;
+  const sealedName = sealedPlayer?.name ?? null;
+  // Sampled before the night is applied: a shielded target survives it, and
+  // then every assertion below is about somebody who is still playing.
+  const sealedHadShield = Boolean(sealedPlayer?.pondShield);
+
+  check('day 1 sealed a name to open the next morning', Boolean(sealedName));
+  check('day 1 opened no envelope of its own', !cLog1.entries
+    .some((e) => /taken by the Toads|produced The Pond Shield and stays/.test(e.text)));
+  check('day 1 removed nobody before its own Round Table',
+    twoDaySeason.players.every((p) => !p.removed));
+
+  const cLog2 = createLog();
+  const cDay2 = { number: 2, status: 'pending', scenes: [], overnight: cDay1.overnight };
+  const cScenes2 = [];
+  /** Who the simulation still counted as playing, sampled as each line arrived. */
+  const aliveAt = new Map();
+  for await (const e of runDay({
+    season: twoDaySeason, day: cDay2, log: cLog2, actionsPerPhase: 6,
+    agents: createAgents({ season: twoDaySeason, log: cLog2, callModel: fakeModel }),
+  })) {
+    if (e.type === 'scenes') cScenes2.push(...e.scenes);
+    if (e.type === 'entry') aliveAt.set(e.entry.id, new Set(livingPlayers(twoDaySeason).map((p) => p.id)));
+  }
+
+  // The whole point of the iteration, in one assertion.
+  //
+  // A player may be drawn in a shot after the game has removed them in exactly
+  // one case: they are in that very line's own audience, which is to say they
+  // are still in the room for it — the Round Table's loser hearing Molly read
+  // their role out at the exit door. Anything else is the stage showing
+  // somebody the prompts have already written out of the game.
+  check('at every line of day 2 the stage draws only players still in the game', (() => {
+    const wrong = [];
+    for (const scene of cScenes2) {
+      const cast = [...stageCast(scene)].filter((id) => id !== 'molly');
+      for (const beat of scene.beats) {
+        const alive = aliveAt.get(beat.id);
+        if (!alive) continue;
+        for (const id of cast) {
+          if (alive.has(id) || (beat.audience ?? []).includes(id)) continue;
+          wrong.push(`${id} drawn at ${beat.id} (${scene.phaseId})`);
+        }
+      }
+    }
+    if (wrong.length) out.push('     ' + wrong.slice(0, 4).join('; '));
+    return wrong.length === 0;
+  })());
+
+  // And the other half: somebody carried off in the night is not in the room
+  // to be drawn, to be spoken to, or to be asked what they would like to do.
+  check('a player taken in the night is nowhere on day 2', sealedHadShield || (
+    !cScenes2.some((scene) => stageCast(scene).has(sealedId))
+    && cLog2.entries.every((e) => !(e.audience ?? []).includes(sealedId) && e.actorId !== sealedId)
+    && !cLog2.entries.some((e) => e.roomId === 'call-log' && e.actorName === sealedName)
+  ));
+  check('a shielded target is still in the game the next morning',
+    !sealedHadShield || (
+      !sealedPlayer.removed
+      && cScenes2.some((scene) => stageCast(scene).has(sealedId))
+    ));
+
+  const firstPhaseId = phasesForDay(2)[0].id;
+  check(`the night is opened in the day's first phase (${firstPhaseId}), not an hour later`, (() => {
+    const line = cLog2.entries
+      .find((e) => /taken by the Toads|produced The Pond Shield and stays/.test(e.text));
+    return !!line && line.phaseId === firstPhaseId;
+  })());
+  check('Molly is handed the name rather than asked to remember whether anyone died', (() => {
+    const said = cLog2.entries.find((e) => e.roomId === 'call-log'
+      && e.detail?.purpose === 'host' && e.phaseId === firstPhaseId);
+    // Not merely somewhere in her prompt — she is handed it as a fact she has
+    // just performed, in the words `hostTaskFor` folds in.
+    return !!said && said.detail.prompt.includes(sealedName)
+      && /You have just (read the name out|said so)/.test(said.detail.prompt);
+  })());
+  check('the greeting no longer claims to reveal anything',
+    !/reveal/i.test(HOST_TASKS['molly-greeting']));
+}
 
 // --- the props go back, and Molly gives the result (2.30, 2.31) ---------
 for (const [label, dayLog, theDay] of [['day 1', log, day1], ['day 2', log2, day2]]) {

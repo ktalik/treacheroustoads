@@ -285,6 +285,28 @@ const MAX_LOG_WIDTH = 900;
 const MIN_STAGE_WIDTH = 360;
 
 /**
+ * Who the stage puts in a shot: the ids of everyone any of its beats was
+ * witnessed by, plus whoever spoke.
+ *
+ * Pure and exported so a test can ask the stage the same question the prompts
+ * are asked (iteration 27). An entry's `audience` is captured when it is
+ * appended and never recomputed — which is the right rule, because people move
+ * — so a shot's cast is a **union** over its beats: anybody who was in the room
+ * for one line of it is drawn for the whole of it. That is exactly how a player
+ * taken in the night stayed on screen while every prompt from that line onward
+ * said they were gone.
+ *
+ * @param {?object} scene
+ * @returns {Set<string>} player ids (and `molly`, when she was there)
+ */
+export function stageCast(scene) {
+  const beats = scene?.beats ?? [];
+  const present = new Set(beats.flatMap((beat) => beat.audience ?? []));
+  for (const beat of beats) if (beat.actorId) present.add(beat.actorId);
+  return present;
+}
+
+/**
  * Which beats get a bubble, and therefore get read out word by word (2.29).
  *
  * One predicate, because three places have to agree about it: the stage draws
@@ -1395,8 +1417,7 @@ export function dayView({ params }) {
     if (!scene) return { built: buildScene({ phase, players: season.players }), phase };
 
     // Only the frogs who were in that room are on camera.
-    const present = new Set(scene.beats.flatMap((entry) => entry.audience ?? []));
-    for (const entry of scene.beats) if (entry.actorId) present.add(entry.actorId);
+    const present = stageCast(scene);
     const cast = season.players.filter((player) => present.has(player.id));
 
     const items = itemsUpTo(beat?.id ?? null)

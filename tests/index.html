@@ -54,7 +54,7 @@ import { readErrorBody, OpenRouterError, InvalidJsonError, isRetryable, withRetr
 import { chooseFloor, normalizeIntent, MAX_URGENCY } from '../src/sim/intent.js';
 // The schedule and the host tasks have to agree about who attends what (2.28).
 import { HOST_TASKS, toBeat, floorRounds, urgencyTotals, reflectionBands,
-  endingText, ENDING_PHASE } from '../src/sim/engine.js';
+  endingText, ENDING_PHASE, overnightPhaseId } from '../src/sim/engine.js';
 import { applyDefaults, resolveModel, DEFAULT_CREW_MODEL, DEFAULT_CAST_MODELS } from '../src/defaults.js';
 
 // These run against the real store, so park whatever the browser already holds
@@ -283,6 +283,22 @@ check('no ending text can be mistaken for a phase header',
   [null, TOAD, FROG].every((won) => !/ — /.test(endingText({ day: { number: 2 }, winner: won }).text)));
 check('the ending phase is the one the engine knows by name',
   ENDING_PHASE === 'ending' && phasesForDay(1).at(-1).id === ENDING_PHASE);
+
+// --- the night is opened before the day starts (3.1) ---------------------
+// "The decision is revealed the next day at breakfast" (PROJECT.md). It used to
+// be revealed at the greeting, an hour later, so the whole of breakfast ran
+// with the person the Toads had taken still at the table.
+check('the envelope is opened in the day’s first phase',
+  overnightPhaseId(2) === phasesForDay(2)[0].id && overnightPhaseId(2) === 'breakfast');
+check('day 1 opens no envelope — there is no night behind it',
+  overnightPhaseId(1) === null);
+check('the phase that opens it is one Molly hosts',
+  Boolean(HOST_TASKS[overnightPhaseId(2)])
+  && phasesForDay(2).find((p) => p.id === overnightPhaseId(2)).host !== false);
+// She is told what was in it (see `hostTaskFor`); the standing task must not
+// ask her to work it out, and the greeting must not claim it a second time.
+check('no host task asks Molly to remember whether anyone died',
+  Object.values(HOST_TASKS).every((task) => !/reveal who was removed/i.test(task)));
 
 // --- world -------------------------------------------------------------
 check('palette colours are unique', new Set(PLAYER_COLORS).size === PLAYER_COLORS.length);
