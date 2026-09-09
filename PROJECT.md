@@ -175,7 +175,7 @@ Message
 1. [TESTED] [DONE] There is a hilarious bug. After running the full day 1, I generated the day 2 breakfast and molly greeting. Molly said that nobody is removed today. Visually, yes, Lily is visible on screen. But, when Sedge took voice, he mentioned Lily is not here, and is wondering how those two can be true at the same time.
 2. [TESTED] [DONE] The "karaoked" text in the internal thoughts popup is not scrolling.
 3. [DONE] When I pause on the "internal thoughts" popup and hit "Play", it plays from the previous line instead - fix it. Note that it is for the episodes generated before the "reasoning" popup existed. Maybe it works only for newly generated episodes? Then it is fine, and doesn't require fixing.
-4. [DONE] The Toads are visible around the table, before the robe animation begins. Fix that!
+4. [TESTED] [DONE] The Toads are visible around the table, before the robe animation begins. Fix that!
 5. [TESTED] [DONE] The robed Molly (at the end of the Toads Meeting) has to have its head visible.
 6. [DONE] When currently generating and playing in parallel, and a "reasoning" popup is played in the video player, the exact same popup keeps animating poping up when generation of the next item is still in progress - make it not popup repeatedly, which is distracting.
 7. [TESTED] [DONE] On the day 2, Molly says good morning two times: first at breakfast, and then at "molly greeting". It's reasonable to not make "breakfast" meeting on the dat 1, but on later days, the "breakfast" is the same as "molly greeting". Just the name is different, because the players also eat the breakfast.
@@ -207,6 +207,7 @@ Message
 6. When Molly is prompted to say a riddle/puzzle/short text about upcoming competition (saying at the breakfast), prompt her to explicitly say that today there will be a competition, and then say her creative line.
 7. During the Round Table voting, show the chart (The Vote) bigger, and in top right, so that it is distinct from the intent test chart. Add an intent icon above the intent chart title, and a voting icon above the voting chart title.
 8. Make sure the prompts explain to the players that the "killing" of the Frogs team is not real, is just a removal that happens during the secret meeting of the Toads team, in the evening.
+9. Currently, the boats talk alternate order. The first boat introduces themselves, then the second boat introduces themselves, then we bo back to the first boat and have a small talk. Join it instead. Let the first boat introduce, and make the small talk, and then proceed to the second boat. This will be more manageable to watch, and less confusing to the viewer.
 
 ## 6. Improve the management
 
