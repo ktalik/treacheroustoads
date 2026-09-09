@@ -24,7 +24,8 @@ import { getLocation, boatRooms, placeOccupants, BOAT_CAPACITY, LOCATIONS, OBJEC
 import { buildScene, renderScene, moveOccupant } from '../src/world/stage.js';
 import { project, depth, emotionFace, emotionBubble, speechBubble, speechWordCount, speechWords, BUBBLE_HEADROOM, BUBBLE_MAX_LINES,
   hasItemGlyph, item as itemGlyph, wall, wallDepth, frog, frogLabel, hasAppearanceShapes, frogScale,
-  FROG_REACH, FROG_RISE, TILE_HALF_W, BUBBLE_HEADER_H, BUBBLE_PAD_Y,
+  FROG_REACH, FROG_RISE, TILE_HALF_W, BUBBLE_TAB_H, BUBBLE_TAB_BASELINE,
+  BUBBLE_PAD_TOP, BUBBLE_PAD_BOTTOM, EMOTION_BADGE_R,
   CLOSED_EYES, touchHand, touchReach, TOUCH_RISE, TOUCH_HAND_H,
   floor as isoFloor, robe, ROBE_HEM_HALF, ROBE_HEM_Y, ROBE_SHOULDER_HALF, ROBE_COLLAR_Y, ROBE_COLLAR_HALF,
   ROBE_TOP, ROBE_HOOD_COLLAPSE, ROBE_HEAD_LIFT, ROBE_HEAD_SCALE,
@@ -2267,8 +2268,9 @@ check('deep nesting falls back to JSON',
     const ys = [...narration.querySelectorAll('.iso-bubble-chevron')]
       .flatMap((c) => [...c.getAttribute('d').matchAll(/[ML] [-\d.]+,([-\d.]+)/g)].map((m) => Number(m[1])));
     const top = boxTop(narration);
-    // One line of text: 2 * padY + lineHeight.
-    return Math.min(...ys) >= top && Math.max(...ys) <= top + 50;
+    // One line of text: padTop + padBottom + lineHeight.
+    return Math.min(...ys) >= top
+      && Math.max(...ys) <= top + BUBBLE_PAD_TOP + BUBBLE_PAD_BOTTOM + 24;
   })());
 
   // The badge rides the bubble's bottom-left corner (2.18); a chevron sits just
@@ -2320,7 +2322,7 @@ check('every model in the owner’s line-up fits the header uncut',
 check('nothing to shorten reads as nothing',
   shortModelName('') === null && shortModelName(null) === null && shortModelName(undefined) === null);
 
-// --- the bubble header (2.32) -------------------------------------------
+// --- the bubble's name tab (2.32, moved out of the box in 4.4) ----------
 {
   const HEAD = { name: 'Hazel', model: 'claude-haiku-4.5' };
   const bare = speechBubble(2, 2, { text: 'Hm.', color: '#4fd1a5', word: 0 });
@@ -2352,36 +2354,104 @@ check('nothing to shorten reads as nothing',
     return node.querySelector('.iso-bubble-header') === before;
   })());
 
-  // Geometry: the header grows the box, so the headroom the stage reserves has
-  // to grow with it exactly — less and the bubble clips, more and every scene
+  // Geometry: the tab and the box together are what the headroom reserves, so
+  // they have to add up exactly — less and the tab clips, more and every scene
   // zooms out to pay for a caption.
   const headerBoxTop = (node) =>
     Number(node.querySelector('.iso-bubble-box').getAttribute('d').match(/M [-\d.]+,([-\d.]+)/)[1]);
   const headerBoxWidth = (node) =>
     Number(node.querySelector('.iso-bubble-box').getAttribute('d').match(/h ([-\d.]+)/)[1]);
-  check('a two-line bubble with a header fills BUBBLE_HEADROOM exactly', (() => {
-    // project(0, 0).sy is 0, so the box's top edge *is* the headroom.
-    const two = speechBubble(0, 0, { text: LONG_LINE, color: '#fff', word: 0, speaker: HEAD });
-    return headerBoxTop(two) === -BUBBLE_HEADROOM;
+  // The tab's own path: it starts on the box's top edge and climbs.
+  const tabOf = (node) => node.querySelector('.iso-bubble-tab');
+  const tabTop = (node) => {
+    const d = tabOf(node).getAttribute('d');
+    const start = Number(d.match(/M [-\d.]+,([-\d.]+)/)[1]);
+    return start - BUBBLE_TAB_H;
+  };
+  const tabLeft = (node) => Number(tabOf(node).getAttribute('d').match(/M ([-\d.]+)/)[1]);
+  // The straight run plus the two corner radii the path curves through.
+  const tabWidth = (node) => {
+    const d = tabOf(node).getAttribute('d');
+    return Number(d.match(/ h ([-\d.]+)/)[1]) + 2 * Number(d.match(/ a ([\d.]+),/)[1]);
+  };
+
+  check('the title is a tab of its own, not a row inside the box', Boolean(tabOf(titled)));
+  check('a bubble with no speaker has no tab', !tabOf(bare));
+  check('the tab is glued to the box: its bottom edge *is* the box top edge',
+    Number(tabOf(titled).getAttribute('d').match(/M [-\d.]+,([-\d.]+)/)[1])
+      === headerBoxTop(titled));
+  check('the tab has no bottom segment of its own — the box draws that line', (() => {
+    // Vertical up, arc, horizontal, arc, vertical down. Nothing runs back left.
+    const d = tabOf(titled).getAttribute('d');
+    return (d.match(/ h /g) ?? []).length === 1
+      && Number(d.match(/ h ([-\d.]+)/)[1]) > 0
+      && !/z$/i.test(d.trim());
   })());
-  check('the header cost less than a whole line of speech',
-    headerBoxTop(titled) > headerBoxTop(bare) - 24);
-  check('the speech sits below the header, inside the box', (() => {
+  check('the tab starts at the box’s own left edge',
+    tabLeft(titled) === -headerBoxWidth(titled) / 2);
+  check('the tab rises out of the box, never into it',
+    tabTop(titled) < headerBoxTop(titled));
+  check('the title text sits inside the tab, above the box', (() => {
+    const y = Number(header.getAttribute('y'));
+    return y > tabTop(titled) && y < headerBoxTop(titled)
+      && y === headerBoxTop(titled) - BUBBLE_TAB_H + BUBBLE_TAB_BASELINE;
+  })());
+  check('the speech is entirely below the tab, inside the box', (() => {
     const rows = [...titled.querySelectorAll('.iso-bubble-text')].map((t) => Number(t.getAttribute('y')));
     return rows.length > 0
-      && rows.every((y) => y > headerBoxTop(titled) + BUBBLE_PAD_Y + BUBBLE_HEADER_H);
+      && rows.every((y) => y > headerBoxTop(titled) + BUBBLE_PAD_TOP);
   })());
-  check('a long header widens the box rather than overflowing it', (() => {
+  check('a two-line bubble with a tab fills BUBBLE_HEADROOM exactly', (() => {
+    // project(0, 0).sy is 0, so the tab's top edge *is* the headroom.
+    const two = speechBubble(0, 0, { text: LONG_LINE, color: '#fff', word: 0, speaker: HEAD });
+    return tabTop(two) === -BUBBLE_HEADROOM;
+  })());
+  check('a bubble with no tab stays inside the same headroom', (() => {
+    const two = speechBubble(0, 0, { text: LONG_LINE, color: '#fff', word: 0 });
+    return headerBoxTop(two) === -BUBBLE_HEADROOM + BUBBLE_TAB_H;
+  })());
+  check('a long title widens the box rather than overflowing it', (() => {
     const wide = speechBubble(2, 2, {
       text: 'Hm.', color: '#fff', speaker: { name: 'Bartholomew', model: 'deepseek-v4-flash' },
     });
-    return headerBoxWidth(wide) > headerBoxWidth(titled);
+    return headerBoxWidth(wide) > headerBoxWidth(titled)
+      && tabWidth(wide) <= headerBoxWidth(wide);
   })());
-  check('the act variant carries a header too (2.29 + 2.32)',
-    Boolean(speechBubble(2, 2, { text: 'Hm.', color: '#fff', variant: 'act', speaker: HEAD })
-      .querySelector('.iso-bubble-header')));
-  check('the header does not disturb the emotion badge at the bottom', (() => {
-    const node = speechBubble(2, 2, { text: 'Hm.', color: '#fff', speaker: HEAD, emotion: 'smug' });
+  check('the tab never overhangs the box’s top edge', (() => {
+    const cases = [
+      { name: 'Hazel', model: 'claude-haiku-4.5' },
+      { name: 'Bartholomew', model: 'deepseek-v4-flash' },
+      { name: 'Pip', model: null },
+      { name: 'Player 12', model: 'gpt-5.6-luna' },
+    ];
+    return cases.every((speaker) => {
+      const node = speechBubble(2, 2, { text: LONG_LINE, color: '#fff', word: 0, speaker });
+      return tabWidth(node) <= headerBoxWidth(node) + 0.05;
+    });
+  })());
+  check('the act variant carries a tab too (2.29 + 4.4)',
+    Boolean(tabOf(speechBubble(2, 2, { text: 'Hm.', color: '#fff', variant: 'act', speaker: HEAD }))));
+
+  // 4.3 — the badge reaches 13 units up into the box, and the last line's
+  // descenders used to be inside that arc. This is the claim as arithmetic; the
+  // rendered version, with a real font, is in tests/ui.html.
+  check('the emotion badge clears the last line of speech (4.3)', (() => {
+    const node = speechBubble(0, 0, { text: LONG_LINE, color: '#fff', word: 0, speaker: HEAD, emotion: 'smug' });
+    const badge = [...node.querySelectorAll('g[transform]')].find((g) => g.querySelector('.iso-emotion'));
+    const badgeY = Number(badge.getAttribute('transform').match(/translate\([-\d.]+, *([-\d.]+)/)[1]);
+    const rows = [...node.querySelectorAll('.iso-bubble-text')].map((t) => Number(t.getAttribute('y')));
+    // An 18px bold face descends 5.0 units below the baseline — measured.
+    const inkBottom = Math.max(...rows) + 5;
+    return badgeY - EMOTION_BADGE_R >= inkBottom + 3;
+  })());
+  // Same claim solved for the constant. The badge is centred six units under
+  // the box and reaches R back up; the last baseline is 24 + 17 below the top
+  // padding and its ink 5 below that; so `48 + padBottom + 6 - R >= padTop +
+  // 46 + 3` reduces to `padBottom >= R - 5`, independently of padTop.
+  check('the bottom padding is the larger of the two, and that is why (4.3)',
+    BUBBLE_PAD_BOTTOM > BUBBLE_PAD_TOP && BUBBLE_PAD_BOTTOM >= EMOTION_BADGE_R - 5);
+  check('the badge still sits below the box, not inside it', (() => {
+    const node = speechBubble(0, 0, { text: 'Hm.', color: '#fff', speaker: HEAD, emotion: 'smug' });
     const badge = [...node.querySelectorAll('g[transform]')].find((g) => g.querySelector('.iso-emotion'));
     const y = Number(badge.getAttribute('transform').match(/translate\([-\d.]+, *([-\d.]+)/)[1]);
     return y > headerBoxTop(node);
@@ -2845,6 +2915,36 @@ check('nothing to shorten reads as nothing',
       && CARD_FROG_H > FROG_RISE * frogScale({ build: MAX_BUILD }));
     check('the card can be asked to follow its own highlight after it is mounted',
       typeof node.follow === 'function');
+
+    // 4.9 — the identity under the frog, which is where a viewer is looking.
+    // The same two parts as the bubble's tab, so the two boxes agree.
+    {
+      const who = node.querySelector('.thought-frog .thought-who');
+      check('the card names the player under their own frog (4.9)', Boolean(who));
+      check('the name and the short model are its two parts',
+        who.querySelector('.thought-who-name').textContent === card.name
+        && who.querySelector('.thought-who-model').textContent === card.model);
+      check('it sits after the frog in the box, not before it',
+        who.previousElementSibling?.classList.contains('thought-frog-art') === true);
+      // The dots belong to the drawing, not to the column the name widened.
+      check('the thought’s two dots stay pinned to the frog itself',
+        node.querySelectorAll('.thought-frog-art > .thought-dot').length === 2
+        && !node.querySelectorAll('.thought-frog > .thought-dot').length);
+      check('the karaoke never touches it', (() => {
+        const before = node.querySelector('.thought-who');
+        node.update(2);
+        return node.querySelector('.thought-who') === before;
+      })());
+      check('a card with no known model names the player alone', (() => {
+        const anon = thoughtCard({ ...card, model: null }, { word: 0 });
+        return anon.querySelector('.thought-who-name').textContent === card.name
+          && !anon.querySelector('.thought-who-model');
+      })());
+      check('the model is not shortened twice — the card is handed a short name', (() => {
+        const long = thoughtCard({ ...card, model: 'claude-haiku-4.5' }, { word: 0 });
+        return long.querySelector('.thought-who-model').textContent === 'claude-haiku-4.5';
+      })());
+    }
   }
 
   // --- a long thought scrolls itself (`PROJECT.md` 3.2) -----------------

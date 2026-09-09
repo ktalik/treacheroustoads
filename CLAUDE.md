@@ -368,11 +368,20 @@ grows with the window without swallowing the stage.
 `rem`, so changing that one value rescales the whole interface. **In-scene SVG text is the
 exception** — `.iso-label`, `.iso-room-label`, `.iso-bubble-text` and `.iso-bubble-header`
 are in SVG user units and are scaled by hand. If you change `.iso-bubble-text`, update the
-geometry constants in `speechBubble()` (`lineHeight`, `padX`, `BUBBLE_PAD_Y`, `CHAR_W`) in
-the same edit, or the text will overflow its box; the header has its own pair
-(`HEADER_CHAR_W`, `HEADER_BOLD_CHAR_W`) under the same rule — `.iso-bubble-model` is
+geometry constants in `speechBubble()` (`lineHeight`, `padX`, `BUBBLE_PAD_TOP`,
+`BUBBLE_PAD_BOTTOM`, `CHAR_W`) in the same edit, or the text will overflow its box; the
+header has its own pair (`HEADER_CHAR_W`, `HEADER_BOLD_CHAR_W`) under the same rule, plus
+`BUBBLE_TAB_H` and `BUBBLE_TAB_BASELINE` for the tab it sits in. `.iso-bubble-model` is
 `text-transform: uppercase`, and capitals are much wider than the face they were first
-measured against.
+measured against; the name is 17px against the model's 14px (4.11), and `HEADER_CHAR_W` was
+re-measured for that in the same edit.
+
+**Weight counts as a change of face here.** 4.8 made every word in both boxes
+`font-weight: 700`, and the answer to "does `CHAR_W` have to grow?" was reached by
+measuring, not by assuming: the worst realistic 34-character line goes 291.8 → 312.3
+user units bold, against 377.4 of inner width, so 11.1 stands and the comment in
+`iso.js` records the measurement. `tests/ui.html` puts the *rendered* bold line against the
+box, which is the check that actually holds this.
 
 ### Speech bubbles read themselves out (2.8)
 
@@ -424,36 +433,68 @@ speech was simply lost. Instead the bubble is a **two-line window over the whole
   are pure and exported, so the pacing is checkable without a running player.
   `speechWords()` is the one place the player and the bubble agree on how the line splits;
   re-splitting in the view would drift from the wrap.
-- **The current word is white and bold, never tinted** (2.17). It briefly took the
+- **The current word is white, and every word is bold** (2.17, 4.8). It briefly took the
   speaker's colour, which is darker than the text around it — so the "highlight" read as
-  the word being dimmed. `wordMs()` combines `WORD_MS` (520, the 1× pace) with the speed
+  the word being dimmed. It was then the *only* bold word, which was the other half of the
+  problem: bold is wider, so lighting a word grew it and shoved its neighbours along, five
+  times a second. `.iso-bubble-text` carries `font-weight: 700` for the whole box now and
+  `is-now` sets colour alone, so the advance is constant and nothing reflows. Same in the
+  card (`.thought-text`). `wordMs()` combines `WORD_MS` (520, the 1× pace) with the speed
   the user picked; it is the only place the two meet.
 
-### The bubble says who is talking, and on what (2.32)
+### The bubble says who is talking, on a tab (2.32, 4.4, 4.11)
 
-A header row along the top of the box: the speaker's name in their own seat colour, then
-`shortModelName(player.modelId)` in bold **capitals** in parentheses. Molly gets one too —
-she is a configured model like anybody. `speechBubble({speaker: {name, model}})`; omit it
-and the box is the size it always was.
+The speaker's name in their own seat colour, then `shortModelName(player.modelId)` in bold
+**capitals** in parentheses. Molly gets one too — she is a configured model like anybody.
+`speechBubble({speaker: {name, model}})`; omit it and the box is the size it always was.
 
-- **It is a row inside the box, not a caption above it.** Above costs the same headroom and
-  reads as a separate object; inside it takes the box's own dark fill and stays legible over
-  a lit scene.
-- **The headroom was paid down, not simply grown.** `BUBBLE_PAD_Y` went 13 → 9 to fund a
-  15-unit header and a 6-unit `BUBBLE_HEADER_GAP`, so `BUBBLE_HEADROOM` went 132 → **145** —
-  thirteen units, not the ~40 an extra line plus margin would have cost. It is now written
-  as arithmetic on those three constants rather than as a literal, so they cannot drift; the
-  test asserts a two-line bubble with a header lands exactly on it. Screenshots at 1536×760
-  before and after are indistinguishable — in most rooms the tallest wall binds `minY`, not
-  the headroom.
-- **The header is outside `lineGroup`.** `bubble.update(word)` rebuilds only that group, five
-  times a second; a header inside it would flicker on every word.
+- **It is a tab glued to the top of the box, not a row inside it.** 2.32 chose the opposite
+  — "above costs the same headroom and reads as a separate object" — and **4.4 reverses that
+  on purpose**: Konrad wants the title read as a separate object, divided from what was
+  said. The half of 2.32 that was engineering rather than taste is kept, and is a rule: the
+  tab carries **the box's own dark fill**, because a transparent label over a lit scene is
+  illegible; and it is **glued**, sharing the box's top edge with no gap. The tab's path has
+  no bottom segment at all — what closes it, and what fills it, is the line the box already
+  draws — so there can never be a second line between the two, or a gap to tune.
 - **It is measured into the box width.** On a short line the name plus the model is easily
-  the longest thing in the box, and `width` takes a maximum over both.
-- **The gap under it is its own constant.** Flush, only the four pixels between a descender
-  and a cap separated the header from the message and it read as the first line of speech.
-- The emotion badge is untouched: it rides the *bottom*-left corner. Composes with the act
-  variant (2.29) unchanged.
+  the widest thing there, and `width` takes a maximum over `tabW` too. A tab wider than the
+  box's top edge would hang off the corner; `tests/index.html` walks four name/model pairs
+  and asserts it never does.
+- **The headroom went 145 → 150, and that is a decision, not a slip.** The arithmetic:
+  the old header cost `15 + 6 = 21` *inside* the box, the tab costs `BUBBLE_TAB_H = 23`
+  *outside* it, `BUBBLE_PAD_TOP` came down 9 → 6 (the 9 was tuned to clear a header cap that
+  is no longer there), and `BUBBLE_PAD_BOTTOM` went 9 → 15 to get the emotion badge off the
+  last line (4.3). `BUBBLE_HEADROOM` is still written as arithmetic on those constants so
+  they cannot drift, and the test asserts a two-line bubble *with a tab* lands exactly on it.
+  **2.32's claim that "in most rooms the tallest wall binds `minY`" is optimistic** and was
+  measured properly this time: of the ten day-1/day-2 scenes, six are bound by the headroom
+  and rezoomed by 4.6–5 units — 1.1–1.5% of the frame, invisible in a screenshot but real.
+  Only the castle hall (greeting, chats, afternoon) and the ending card are wall-bound and
+  did not move — of the six rooms with a cast in them, exactly one has slack. See
+  `.claude/iterations/34-the-two-text-boxes.md` for the table.
+- **The header text is outside `lineGroup`.** `bubble.update(word)` rebuilds only that
+  group, five times a second; a header inside it would flicker on every word.
+- **The name is bigger than the model** (4.11): 17px against 14px. Both were 14px and the
+  name read as small print. Only the name grew, which is what makes it the bigger of the two
+  rather than both being louder — and `HEADER_CHAR_W` moved 8.8 → 10.7 in the same edit,
+  because that constant had barely 7% of slack.
+- The emotion badge still rides the box's *bottom*-left corner, and the act variant (2.29)
+  gets a tab too — dotted, like its box.
+
+### The badge stopped biting the last line (4.3)
+
+The badge is centred `6` under the box's bottom edge with `EMOTION_BADGE_R = 19`, so it
+reaches **thirteen units back up into the box**. With one `padY` of 9 the last line's
+descenders were inside that arc, and the badge is *filled* and drawn after the text, so it
+took a bite out of them.
+
+The lever chosen was **more bottom padding**, which is what the point asks for in words, and
+the vertical padding is therefore two constants rather than one doubled:
+`BUBBLE_PAD_BOTTOM = 15`. Solved rather than nudged — `48 + padBottom + 6 - R >= padTop + 46
++ 3` reduces to `padBottom >= R - 5`, so 15 leaves four units clear of a measured 5.0-unit
+descent, independently of the top padding. **It cost five units of headroom** (see the table
+above); the two levers not taken were moving the badge down, which spends its clearance
+against the frog's own head, and shrinking it, which 2.18 sized deliberately for the stage.
 
 **Model names are secret to the players, and there is a test that proves it.** Nothing has
 ever put a model id into a prompt — `agents.call()` takes `who` (a name) separately from
@@ -568,6 +609,24 @@ Five things it rests on:
   between, and Blink clamps lazily — force a layout mid-rebuild and the offset does collapse.
   The hazard is real; the code never reaches it.
 
+**The highlight is italic, because everything in the box is** (4.10). `.thought-word.is-now`
+carried `font-style: normal`, so the lit word stood upright in a paragraph of italics and
+read as a different voice rather than as the same sentence being read out. 2.17 survives it
+untouched — the word is still white, and still never tinted with the seat colour; only the
+slant changed. And since 4.8 the weight is set once on `.thought-text` rather than on the
+lit word, so **colour is now the whole of the highlight** in both boxes.
+
+**The card says whose head it is, under the frog** (4.9). The title line at the top already
+says it in a sentence, but the frog is where a viewer's eye is: `.thought-who` is the name in
+the seat's own colour with `card.model` in bold capitals under it — the same two parts as the
+bubble's tab, so the two boxes that hold text agree. `card.model` arrives **already
+shortened** (`modelOf` in `day.js` runs it through `shortModelName`), so this must not
+shorten it again. One thing it broke: the two thought-trail dots were absolutely positioned
+against `.thought-frog`, and a name row makes that column both taller and — a long model id
+is wider than 148px of frog — wider, so the dots drifted up and right off the head. They live
+in `.thought-frog-art` now, which is the drawing's own box. Seen in a screenshot, which is
+the only way it shows.
+
 **A reflection wears a face.** `REFLECTION_SCHEMA` asks for an emotion and the card draws it
 with the stage's own `emotionFace()`, bottom-right. It is the one private moment in this game
 that has one (see "Ceremonies have no faces"); a `because` has no emotion field, so those
@@ -674,7 +733,9 @@ somebody said.
   paces the karaoke through it, `beatMs` holds the beat for exactly that long. When the
   bubble said yes and the pacing said no, the line went out fully lit and was gone in
   `MIN_BEAT_MS`. `move`, `emote` and `idle` stay captions.
-- **The chevrons are horizontal because `BUBBLE_HEADROOM` is not allowed to grow.** The act
+- **The chevrons are horizontal because `BUBBLE_HEADROOM` is not for a decoration to grow.**
+  (4.3 and 4.4 did grow it, by five units, but that was a costed decision about the two
+  things a viewer *reads* — see the tab section.) The act
   variant's box top is identical to a spoken one's, and the test asserts it. The width does
   grow by ~40px; measured across a whole dry-run day, act bubbles overflow the viewBox by
   **0px** (the worst overflow in a day is 36px and it comes from an existing *speech*
@@ -715,7 +776,9 @@ Two things the label forced:
   width of the name. The badge rides the bubble's bottom-left corner, and the label reaches
   further left still — unshifted it hung off the left edge of the scene.
 - **The badge sits below the bubble now**, not half inside it. Once it moved in off the
-  corner it started clipping the last line of speech.
+  corner it started clipping the last line of speech — and it still reached thirteen units
+  back up into the box, which is what 4.3 finally paid for with `BUBBLE_PAD_BOTTOM`; see
+  "The badge stopped biting the last line".
 
 ### The isometric world
 
@@ -1791,7 +1854,8 @@ reason, as `createAgents({retryDelayMs})`.
 ### Still to build
 
 Milestone 1 is finished, and so are milestone 2 points **1–42**, **49** and **50**, plus
-all of `## 3` (Current bugs), points **1–8**, and `## 6` (Improve the management) point **1**.
+all of `## 3` (Current bugs), points **1–8**, `## 4` (Small UI tweaks) points **3, 4, 8, 9,
+10, 11**, and `## 6` (Improve the management) point **1**.
 (This paragraph was two half-merged copies of itself for three iterations; it is one again.)
 **`PROJECT.md` keeps
 growing** — points have been added mid-iteration four times now, and 30+ arrived while

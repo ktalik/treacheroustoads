@@ -965,6 +965,13 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
     /picks up the long coil/.test(narration?.textContent ?? ''));
   check('the act bubble is dotted rather than solid',
     getComputedStyle(narration.querySelector('.iso-bubble-box')).strokeDasharray !== 'none');
+  // The tab (4.4) is part of the box's outline, so it has to be dotted with it —
+  // narration must never be mistaken for a line somebody said, tab included.
+  check('the act bubble’s name tab is dotted with its box (4.4)', (() => {
+    const tab = narration.querySelector('.iso-bubble-tab');
+    return !!tab && getComputedStyle(tab).strokeDasharray
+      === getComputedStyle(narration.querySelector('.iso-bubble-box')).strokeDasharray;
+  })());
   check('the act bubble sets its words in italic',
     getComputedStyle(narration.querySelector('.iso-bubble-text')).fontStyle === 'italic');
   check('the act bubble is flanked by a chevron either side',
@@ -1027,7 +1034,9 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
           claim(seats[2].id, 0, 'none', false)],
       },
     },
-    { ...base, id: 'f2', kind: 'say', actorId: seats[0].id, actorName: 'Bramble', text: 'Hold the far end, would you? I have the knot.' },
+    // Two wrapped lines *and* a face, so the same beat carries the tab (4.4),
+    // the bold line (4.8) and the badge clearance under it (4.3).
+    { ...base, id: 'f2', kind: 'say', actorId: seats[0].id, actorName: 'Bramble', emotion: 'suspicious', text: 'Hold the far end, would you? I have the knot.' },
     { ...base, id: 'f3', kind: 'host', actorId: 'molly', actorName: 'Molly', text: 'Two minutes left, my dears.' },
     { ...base, id: 'v1', kind: 'say', actorId: seats[0].id, actorName: 'Bramble', text: 'Reed.', detail: { vote: true, targetId: seats[1].id } },
     { ...base, id: 'v2', kind: 'say', actorId: seats[1].id, actorName: 'Reed', text: 'Bramble.', detail: { vote: true, targetId: seats[0].id } },
@@ -1046,7 +1055,7 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
       focusIds: [], caption: 'Competition', uncut: true,
       logIds: onCamera.map((e) => e.id),
       beats: onCamera.map((e) => ({
-        id: e.id, actorId: e.actorId, actorName: e.actorName, toId: null, emotion: null,
+        id: e.id, actorId: e.actorId, actorName: e.actorName, toId: null, emotion: e.emotion,
         objectIds: [], kind: e.kind, text: e.text, audience: e.audience,
       })),
     }],
@@ -1063,7 +1072,7 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
     await sleep(40);
   };
 
-  // --- the header -------------------------------------------------------
+  // --- the header, and the tab it now lives in (2.32, 4.4) --------------
   await jumpTo('f2');
   const head = showHost.querySelector('.iso-bubble-header');
   check('a speech bubble carries a header', !!head);
@@ -1087,6 +1096,100 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
   check('the header sits above the speech, not on it', (() => {
     const first = showHost.querySelector('.iso-bubble-text');
     return Number(head.getAttribute('y')) + 6 <= Number(first.getAttribute('y'));
+  })());
+
+  // 4.4 — the title is a tab glued to the top of the box, not a row inside it.
+  // The half of 2.32 that was engineering rather than taste is what these check:
+  // the tab carries the box's *own* fill, so it stays legible over a lit scene,
+  // and it shares the box's top edge with no gap between the two.
+  {
+    const tab = showHost.querySelector('.iso-bubble-tab');
+    const box = showHost.querySelector('.iso-bubble-box');
+    check('the title lives in a tab of its own', !!tab);
+    check('the tab is filled with the box’s own dark fill, not left transparent',
+      getComputedStyle(tab).fill === getComputedStyle(box).fill
+      && getComputedStyle(tab).fill !== 'none');
+    check('the tab is stroked in the speaker’s colour, like the box',
+      tab.getAttribute('stroke') === box.getAttribute('stroke'));
+    check('the tab is glued to the box with no gap between them', (() => {
+      const tabBox = tab.getBBox();
+      const boxBox = box.getBBox();
+      return Math.abs((tabBox.y + tabBox.height) - boxBox.y) <= 1.5;
+    })());
+    // `getBBox` on an SVG `<text>` is the **em** box, not the ink box: this face
+    // has an ascent of 18 units at 17px against a cap height of 12.2, so the em
+    // box reaches about one unit above the tab with nothing drawn in it, and
+    // asserting the em box fits would be paying a unit of BUBBLE_HEADROOM for a
+    // measurement artefact. The two claims that matter are that nothing descends
+    // out of the tab into the message area, and that the caps really are inside.
+    check('the header text is inside the tab, entirely above the box', (() => {
+      const textBox = head.getBBox();
+      const tabBox = tab.getBBox();
+      const boxTop = box.getBBox().y;
+      const size = parseFloat(getComputedStyle(head.querySelector('.iso-bubble-speaker')).fontSize);
+      const capTop = Number(head.getAttribute('y')) - size * 0.72;
+      return textBox.height > 0
+        && textBox.y + textBox.height <= boxTop + 0.5
+        && capTop >= tabBox.y;
+    })());
+    check('the tab does not hang off either end of the box’s top edge', (() => {
+      const tabBox = tab.getBBox();
+      const boxBox = box.getBBox();
+      return tabBox.x >= boxBox.x - 0.5
+        && tabBox.x + tabBox.width <= boxBox.x + boxBox.width + 0.5;
+    })());
+    // 4.11 — a bigger player name. The size difference between the two halves is
+    // what makes the *name* the bigger of the two rather than both being louder.
+    const nameSize = parseFloat(getComputedStyle(head.querySelector('.iso-bubble-speaker')).fontSize);
+    const modelSize = parseFloat(getComputedStyle(head.querySelector('.iso-bubble-model')).fontSize);
+    check('the player’s name is bigger than the model beside it (4.11)',
+      nameSize > modelSize && nameSize >= 16);
+  }
+
+  // 4.8 — every word in the box is bold, not only the lit one, so lighting a
+  // word cannot change its width and shove the line about. This is the check the
+  // point actually asks for: constant weight, and the colours left alone.
+  {
+    const words = [...showHost.querySelectorAll('.iso-bubble-word')];
+    const weights = new Set(words.map((w) => getComputedStyle(w).fontWeight));
+    check('every word in a speech bubble is bold (4.8)',
+      words.length > 1 && weights.size === 1 && Number([...weights][0]) >= 700);
+    check('the lit word is the same weight as its neighbours', (() => {
+      const lit = showHost.querySelector('.iso-bubble-word.is-now');
+      const other = words.find((w) => w !== lit);
+      return !!lit && getComputedStyle(lit).fontWeight === getComputedStyle(other).fontWeight;
+    })());
+    check('and the colours are unchanged: white lit, plain said, dim unsaid', (() => {
+      const lit = showHost.querySelector('.iso-bubble-word.is-now');
+      const unsaid = words.find((w) => !w.classList.contains('is-now')
+        && !w.classList.contains('is-said'));
+      return getComputedStyle(lit).fill === 'rgb(255, 255, 255)'
+        && !!unsaid
+        && getComputedStyle(unsaid).fill !== getComputedStyle(lit).fill;
+    })());
+    // The one check that keeps CHAR_W honest now that the face is bold: the real
+    // rendered line, at the real weight, against the box the constant sized.
+    check('a bold line still fits the box CHAR_W sized for it', (() => {
+      const box = showHost.querySelector('.iso-bubble-box');
+      const width = Number(box.getAttribute('d').match(/h ([-\d.]+)/)[1]);
+      return [...showHost.querySelectorAll('.iso-bubble-text')]
+        .every((row) => row.getComputedTextLength() <= width - 8);
+    })());
+  }
+
+  // 4.3 — the badge reaches thirteen units back up into the box, and the last
+  // line's descenders used to be inside that arc. The rendered claim, with a
+  // real font, rather than the arithmetic version in tests/index.html.
+  check('the emotion badge does not overlap the last line of speech (4.3)', (() => {
+    const rows = [...showHost.querySelectorAll('.iso-bubble .iso-bubble-text')];
+    const face = showHost.querySelector('.iso-bubble .iso-emotion-box');
+    // No badge on this beat is not a pass: say so rather than passing vacuously.
+    if (!rows.length || !face) return false;
+    const last = rows[rows.length - 1].getBBox();
+    // The circle's own top, in the bubble group's coordinates.
+    const circle = face.getBoundingClientRect();
+    const lastRect = rows[rows.length - 1].getBoundingClientRect();
+    return lastRect.bottom <= circle.top + 0.5 && last.height > 0;
   })());
 
   await jumpTo('f3');
@@ -1540,9 +1643,12 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
       || Math.abs(top - (text().scrollHeight - text().clientHeight)) < 1));
   check('it never scrolls backwards while the thought is read forwards',
     tops.every((top, i) => i === 0 || top >= tops[i - 1]));
-  // 4.8 is out of scope and shows here: the highlight is bold, bold is wider,
-  // so lighting a word reflows the paragraph. If that ever moved a line break
-  // under a scroll that was already correct, this is the check that says so.
+  // This used to be the check that watched 4.8's reflow: the highlight was the
+  // only bold word, bold is wider, so lighting one moved the words after it and
+  // could in principle move a line break under a scroll that was already
+  // correct. 4.8 has since made the whole paragraph bold, so the reflow is gone
+  // — the check stays, because "one karaoke step is at most one line" is the
+  // property `lineScroll` promises whatever the type is doing.
   check('one step of the karaoke never moves the window more than one line',
     tops.every((top, i) => i === 0 || top - tops[i - 1] <= lineH + 1));
   check('stepping back up the thought brings the window back with it', (() => {
@@ -1606,6 +1712,103 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
     check('a thought that fits in the window is never scrolled at all',
       line.scrollHeight <= line.clientHeight && moved === 0);
     short.remove();
+  }
+
+  // 4.8, 4.9 and 4.10, on the real card in the real stylesheet. The two boxes
+  // that hold text have to agree with each other, so these are deliberately the
+  // same three claims made of the bubble above.
+  {
+    wideHost.querySelector('.log-row[data-entry="w2"]').click();
+    await sleep(40);
+    [...wideHost.querySelectorAll('.transport > button')][3].click();
+    await sleep(40);
+    // Guarded the way section 6b's bubble is: a missing card is the failing
+    // check below, and it must not take the whole page down with a TypeError —
+    // a page that throws here reports no title at all and every check after it
+    // is lost too.
+    const alive = () => wideCard() ?? document.createElement('div');
+    const pick = (sel) => alive().querySelector(sel) ?? document.createElement('div');
+    const line = () => alive().querySelector('.thought-text') ?? document.createElement('p');
+    const words = () => [...alive().querySelectorAll('.thought-word')];
+    check('the card is up, so nothing below passes vacuously',
+      !!wideCard() && words().length > 3);
+
+    // 4.10 — the lit word used to be `font-style: normal` in a paragraph of
+    // italics, so the highlight read as a different voice.
+    check('the karaoke highlight in a thought is italic, like the rest of it (4.10)', (() => {
+      const lit = pick('.thought-word.is-now');
+      return !!lit && getComputedStyle(lit).fontStyle === 'italic'
+        && getComputedStyle(line()).fontStyle === 'italic';
+    })());
+    // 2.17 survives it: white, and never tinted with the seat colour.
+    check('…and still white, never the seat’s colour (2.17)', (() => {
+      const lit = pick('.thought-word.is-now');
+      return getComputedStyle(lit).color === 'rgb(255, 255, 255)';
+    })());
+
+    // 4.8 — bold everywhere, so the highlight cannot reflow the paragraph.
+    check('every word of a thought is bold (4.8)', (() => {
+      const weights = new Set(words().map((w) => getComputedStyle(w).fontWeight));
+      return weights.size === 1 && Number([...weights][0]) >= 700;
+    })());
+    check('the lit word weighs the same as its neighbours', (() => {
+      const lit = pick('.thought-word.is-now');
+      const other = words().find((w) => w !== lit);
+      return getComputedStyle(lit).fontWeight === getComputedStyle(other).fontWeight;
+    })());
+    // The actual complaint 4.8 opens with, measured: lighting a word must not
+    // move the words around it. It used to, by exactly the width bold adds.
+    check('lighting a word no longer moves the words around it', (() => {
+      const at = 3;
+      alive().update?.(at);
+      const before = words().map((w) => Math.round(w.offsetLeft * 100) / 100);
+      alive().update?.(at + 1);
+      const after = words().map((w) => Math.round(w.offsetLeft * 100) / 100);
+      return before.length === after.length
+        && before.every((left, i) => Math.abs(left - after[i]) < 0.5);
+    })());
+    check('the unlit colours are unchanged', (() => {
+      const lit = pick('.thought-word.is-now');
+      const unsaid = words().find((w) => !w.classList.contains('is-now')
+        && !w.classList.contains('is-said'));
+      return !!unsaid && getComputedStyle(unsaid).color !== getComputedStyle(lit).color;
+    })());
+
+    // 4.9 — the identity under the frog, in the seat's own colour.
+    {
+      const who = pick('.thought-frog .thought-who');
+      check('the card names the player under their frog (4.9)',
+        Boolean(alive().querySelector('.thought-frog .thought-who')));
+      // The card's frame is `var(--seat)`, so it is the seat colour resolved to
+      // rgb — which is what the name has to match.
+      check('the name is drawn in that seat’s own colour', (() => {
+        const box = pick('.thought-card');
+        const seat = getComputedStyle(box).borderTopColor;
+        return getComputedStyle(pick('.thought-who-name')).color === seat
+          && seat !== getComputedStyle(line()).color;
+      })());
+      check('the model under it is bold and set in capitals, like the bubble’s',
+        Number(getComputedStyle(pick('.thought-who-model')).fontWeight) >= 700
+        && getComputedStyle(pick('.thought-who-model')).textTransform === 'uppercase');
+      check('it sits below the frog, not beside it', (() => {
+        const art = pick('.thought-frog-art').getBoundingClientRect();
+        const row = who.getBoundingClientRect();
+        return row.top >= art.bottom - 1;
+      })());
+      check('the thought’s two dots still sit beside the head, not the name', (() => {
+        const art = pick('.thought-frog-art').getBoundingClientRect();
+        const dots = [...alive().querySelectorAll('.thought-dot')]
+          .map((d) => d.getBoundingClientRect());
+        return dots.length === 2
+          && dots.every((d) => d.top >= art.top - 8 && d.bottom <= art.bottom + 1);
+      })());
+      check('the card still fits inside the frame with the extra row on it', (() => {
+        const box = pick('.thought-card').getBoundingClientRect();
+        const frame = wideHost.querySelector('.stage-frame').getBoundingClientRect();
+        return box.height <= frame.height && box.top >= frame.top - 1
+          && box.bottom <= frame.bottom + 1;
+      })());
+    }
   }
 
   wideHost.remove();

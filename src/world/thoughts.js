@@ -440,25 +440,53 @@ export function thoughtCard(card, { word = null, animate = true } = {}) {
       el(
         'div',
         { class: 'thought-frog' },
-        (() => {
-          const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-          svg.setAttribute('class', 'thought-frog-svg');
-          svg.setAttribute(
-            'viewBox',
-            `${-CARD_FROG_W / 2} ${-(CARD_FROG_H - CARD_FROG_PAD)} ${CARD_FROG_W} ${CARD_FROG_H}`,
-          );
-          // Their real seat, which is the whole point: this is their own head.
-          // A seat is not a role — 1.4's rule is that a *look* must never say
-          // which team somebody is on, and a look is a pure function of the
-          // seat, decided before the roles exist (2.34).
-          svg.append(frog(0, 0, { color: card.color, seat: card.seat }));
-          return svg;
-        })(),
-        // The trail of a thought bubble, so the card reads as somebody thinking
-        // rather than as somebody talking. The point is explicit that it is
-        // "not a bubble coming from the player".
-        el('span', { class: 'thought-dot is-big' }),
-        el('span', { class: 'thought-dot is-small' }),
+        // The frog and its two dots in a box of their own, so the dots are
+        // pinned to the *drawing* rather than to the column. Once 4.9 put a
+        // name row under the frog the column grew both taller and — a long
+        // model id is wider than 148px of frog — wider, and dots positioned
+        // against it drifted up and to the right, off the head they belong
+        // beside. Seen in a screenshot, which is the only way it shows.
+        el(
+          'div',
+          { class: 'thought-frog-art' },
+          (() => {
+            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            svg.setAttribute('class', 'thought-frog-svg');
+            svg.setAttribute(
+              'viewBox',
+              `${-CARD_FROG_W / 2} ${-(CARD_FROG_H - CARD_FROG_PAD)} ${CARD_FROG_W} ${CARD_FROG_H}`,
+            );
+            // Their real seat, which is the whole point: this is their own head.
+            // A seat is not a role — 1.4's rule is that a *look* must never say
+            // which team somebody is on, and a look is a pure function of the
+            // seat, decided before the roles exist (2.34).
+            svg.append(frog(0, 0, { color: card.color, seat: card.seat }));
+            return svg;
+          })(),
+          // The trail of a thought bubble, so the card reads as somebody
+          // thinking rather than as somebody talking. The point is explicit
+          // that it is "not a bubble coming from the player".
+          el('span', { class: 'thought-dot is-big' }),
+          el('span', { class: 'thought-dot is-small' }),
+        ),
+        // Whose head this is, under the frog (4.9). The title line at the top
+        // of the card already says it in a sentence, but the frog is where a
+        // viewer's eye is, and a name in the seat's own colour is read at a
+        // glance where prose in the muted caption grey is not.
+        //
+        // The same two parts as the speech bubble's tab (2.32, 4.4), so the two
+        // boxes that hold text agree with each other: the name in the seat
+        // colour, the *short* model name in bold capitals. `card.model` is
+        // already shortened — `modelOf` in `day.js` runs it through
+        // `shortModelName` — so this must not shorten it again.
+        card.name
+          ? el(
+            'div',
+            { class: 'thought-who' },
+            el('span', { class: 'thought-who-name' }, card.name),
+            card.model ? el('span', { class: 'thought-who-model' }, card.model) : null,
+          )
+          : null,
       ),
       line,
     ),

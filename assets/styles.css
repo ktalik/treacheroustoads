@@ -586,26 +586,38 @@ body.is-resizing .iso-stage, body.is-resizing .log-list { pointer-events: none; 
 /* ---------- speech bubbles ---------- */
 
 .iso-bubble-box { fill: rgba(6, 16, 14, .93); stroke-width: 1.4; }
+/* **Every word is bold, not just the lit one** (4.8). The highlight used to be
+   the only bold word in the box, and bold is wider — so lighting a word grew it
+   and shoved its neighbours sideways, five times a second, all the way along
+   the line. Konrad's instruction is exact: "just make entire text in the
+   message box in bold font, and keep the current colours." Constant weight is
+   constant advance, so the line breaks and the word positions never move; the
+   colours below are what says where the highlight is. Bold is wider than what
+   was measured for CHAR_W, so that constant was re-measured in the same edit —
+   see iso.js. */
 .iso-bubble-text {
-  fill: var(--text); font-size: 18px; stroke: none;
+  fill: var(--text); font-size: 18px; font-weight: 700; stroke: none;
   font-family: ui-sans-serif, system-ui, sans-serif;
 }
-/* Karaoke (2.8): a word is dim before it is spoken, the speaker's own colour
-   while it is, and plain afterwards. No CSS transition — the highlight steps
-   from word to word, and a fade would smear two words together. */
+/* Karaoke (2.8): a word is dim before it is spoken, white while it is, and
+   plain afterwards. No CSS transition — the highlight steps from word to word,
+   and a fade would smear two words together. */
 .iso-bubble-word { fill: var(--text-muted); }
 .iso-bubble-word.is-said { fill: var(--text); }
-/* The word being spoken is the brightest thing in the bubble (2.17) — white and
-   bold. It briefly took the speaker's colour, which is darker than the text
-   around it and so read as the word being *un*-highlighted. */
-.iso-bubble-word.is-now { fill: #fff; font-weight: 750; }
+/* The word being spoken is the brightest thing in the bubble (2.17) — white,
+   and it was bold when it was the only bold word here. It briefly took the
+   speaker's colour, which is darker than the text around it and so read as the
+   word being *un*-highlighted. Colour is now the whole of the highlight, by
+   4.8: the weight is set once on the box above and never changes. */
+.iso-bubble-word.is-now { fill: #fff; }
 
 /* An `act` beat gets a bubble too (2.29) — but it is narration, not speech, so
    it has to be unmistakable at a glance: a dotted box instead of a solid one,
    the words in italic, and a big chevron either side, the way a stage direction
    is written. The chevrons are horizontal on purpose: BUBBLE_HEADROOM sets
    every scene's zoom, and nothing here is allowed to grow it. */
-.iso-bubble.is-act .iso-bubble-box { stroke-dasharray: 6 5; }
+.iso-bubble.is-act .iso-bubble-box,
+.iso-bubble.is-act .iso-bubble-tab { stroke-dasharray: 6 5; }
 .iso-bubble.is-act .iso-bubble-text { font-style: italic; }
 .iso-bubble-chevron {
   fill: none; stroke-width: 3.4; stroke-linecap: round; stroke-linejoin: round; opacity: .85;
@@ -897,25 +909,40 @@ body:has(.player-page) { height: 100dvh; overflow: hidden; }
 
 /* ---------- the bubble header (2.32) ---------- */
 
-/* Who is talking, and which model is behind them, along the top of the box.
-   14px against the 18px of the speech below, so it reads as a caption rather
-   than as the first line of what was said. In SVG user units like the rest of
-   the in-scene text, so it is hand-scaled — if this size changes, so must
-   BUBBLE_HEADER_H and the header character widths in iso.js, in the same edit.
-   The name takes the speaker's own colour, set on the element in iso.js. */
+/* Who is talking, and which model is behind them — in a **tab glued to the top
+   of the box** (4.4), no longer a row inside it (2.32). The tab carries the
+   box's own dark fill, which is the half of 2.32's argument that was
+   engineering rather than taste: over a lit scene a transparent label is
+   illegible. Its bottom edge is the box's top edge, drawn once by the box, so
+   there is no gap and no second line between the two.
+
+   In SVG user units like the rest of the in-scene text, so it is hand-scaled —
+   if either size below changes, so must BUBBLE_TAB_H, BUBBLE_TAB_BASELINE and
+   the header character widths in iso.js, in the same edit. The name takes the
+   speaker's own colour, set on the element in iso.js. */
+.iso-bubble-tab { fill: rgba(6, 16, 14, .93); stroke-width: 1.4; stroke-linejoin: round; }
 .iso-bubble-header {
-  font: 400 14px ui-sans-serif, system-ui, sans-serif;
+  font: 400 17px ui-sans-serif, system-ui, sans-serif;
   stroke: none; letter-spacing: .01em;
 }
-.iso-bubble-speaker { font-weight: 650; }
+/* 17px against the 18px of the speech, up from 14px (4.11) — the name is the
+   thing a viewer is looking for on a stage of six frogs, and at 14 it read as
+   small print. HEADER_CHAR_W in iso.js was re-measured for it in the same edit. */
+.iso-bubble-speaker { font-weight: 700; }
 /* The model is bold and set in caps, as the spec asks ("capitalised font"), and
    cooler than the name so the two halves of the line separate without a second
    colour to remember. Caps rather than title case on purpose: `Claude-Haiku-4.5`
    would be a *different string* from the id, where CLAUDE-HAIKU-4.5 is plainly
    a typographic treatment of it. Capitals are much wider than lower case, so
    HEADER_BOLD_CHAR_W in iso.js was re-measured against this rule — change one
-   and you must change the other. */
-.iso-bubble-model { font-weight: 800; fill: #a9c3b8; text-transform: uppercase; }
+   and you must change the other.
+
+   **Left at 14px while the name grew to 17** (4.11): the point asks for a
+   bigger player *name*, and the size difference is what makes the name the
+   bigger of the two rather than both of them simply louder. */
+.iso-bubble-model {
+  font-weight: 800; font-size: 14px; fill: #a9c3b8; text-transform: uppercase;
+}
 
 /* ---------- the vote charts (2.33) ---------- */
 
@@ -1035,7 +1062,12 @@ body:has(.player-page) { height: 100dvh; overflow: hidden; }
 .thought-body {
   display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px; align-items: center;
 }
-.thought-frog { position: relative; display: grid; place-items: end center; }
+/* A column now, not one cell (4.9): the frog, then who it is. The dots are
+   pinned to `.thought-frog-art`, not to this column — the column is both taller
+   and, for a long model id, wider than the frog, and dots measured against it
+   drift off the head they belong beside. */
+.thought-frog { display: grid; justify-items: center; align-content: end; }
+.thought-frog-art { position: relative; }
 /* Big enough to be recognisably *this* frog — the whole point of the card is
    that the player is inside it. At the 104px it started at the face read as a
    decoration beside the text rather than as the person thinking. */
@@ -1054,11 +1086,40 @@ body:has(.player-page) { height: 100dvh; overflow: hidden; }
    word. `position: relative` is load-bearing rather than decoration: it makes
    this box the `offsetParent` of its own words, and `followWord` in
    `thoughts.js` measures `offsetTop` against it. Unpositioned, the offsets are
-   taken from `.thought-card` and every one of them is wrong. */
+   taken from `.thought-card` and every one of them is wrong.
+
+   `font-weight: 700` on the box rather than on the lit word (4.8), for the
+   reason written beside `.iso-bubble-text`: the highlight was the only bold
+   word in the paragraph, and bold is wider, so lighting a word reflowed the
+   line under it. `line-height` is deliberately unchanged — `lineScroll` snaps
+   to it, and a different leading would be a different scroll arithmetic. */
 .thought-text {
   position: relative;
   margin: 0; font-size: 1.05rem; line-height: 1.5; font-style: italic;
+  font-weight: 700;
   color: #a9c2b9; overflow-y: auto; max-height: 190px;
+}
+/* Whose head this is (4.9), under the frog rather than only in the title line
+   at the top — the frog is where a viewer is looking. Same treatment as the
+   speech bubble's tab (2.32, 4.4) so the two boxes agree: the name in the
+   seat's own colour, the shortened model in bold capitals under it.
+
+   176px wide, which is the 148px frog plus a little: `shortModelName` caps an
+   id at MAX_SHORT_MODEL (18) characters, and eighteen of them at the size below
+   come to about 150px, so a real model id fits on one line and the column stays
+   roughly as wide as the drawing above it. A wider column would push the
+   thought's own text across and cost it a scroll line. */
+.thought-who {
+  display: grid; justify-items: center; gap: 1px;
+  margin-top: 4px; text-align: center; max-width: 176px;
+}
+.thought-who-name {
+  font-size: .82rem; font-weight: 700; color: var(--seat, var(--accent));
+  overflow-wrap: anywhere;
+}
+.thought-who-model {
+  font-size: .58rem; font-weight: 800; letter-spacing: .04em;
+  text-transform: uppercase; color: #a9c3b8; overflow-wrap: anywhere;
 }
 /* The face a reflection came with (2.49), under the thought it belongs to.
    Right-aligned so it never collides with the frog, and it is the one place on
@@ -1066,9 +1127,15 @@ body:has(.player-page) { height: 100dvh; overflow: hidden; }
 .thought-face { display: flex; justify-content: flex-end; margin-top: -2px; }
 .thought-face-svg { display: block; overflow: visible; }
 .thought-word.is-said { color: #dcebe4; }
-/* White and bold, never tinted (2.17): a seat colour is darker than the text
-   around it, so a tinted "highlight" reads as the word being dimmed. */
-.thought-word.is-now { color: #fff; font-weight: 700; font-style: normal; }
+/* White, never tinted (2.17): a seat colour is darker than the text around it,
+   so a tinted "highlight" reads as the word being dimmed. It is still bold —
+   the whole paragraph is, by 4.8 — so weight is no longer set here.
+   `font-style: normal` used to be, and that was the bug 4.10 names: the lit
+   word stood upright in a paragraph of italics, so the highlight read as a
+   different voice rather than as the same sentence being read out. Colour is
+   the whole of the highlight now, and it inherits the slant like every other
+   word. */
+.thought-word.is-now { color: #fff; }
 
 /* Same contract as the chart's and the emotion pop's: a render that did not
    move the playhead draws the finished card and nothing moves. */

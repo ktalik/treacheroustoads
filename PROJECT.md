@@ -172,12 +172,12 @@ Message
 
 ## 3. Current bugs
 
-1. [DONE] There is a hilarious bug. After running the full day 1, I generated the day 2 breakfast and molly greeting. Molly said that nobody is removed today. Visually, yes, Lily is visible on screen. But, when Sedge took voice, he mentioned Lily is not here, and is wondering how those two can be true at the same time.
-2. [DONE] The "karaoked" text in the internal thoughts popup is not scrolling.
+1. [TESTED] [DONE] There is a hilarious bug. After running the full day 1, I generated the day 2 breakfast and molly greeting. Molly said that nobody is removed today. Visually, yes, Lily is visible on screen. But, when Sedge took voice, he mentioned Lily is not here, and is wondering how those two can be true at the same time.
+2. [TESTED] [DONE] The "karaoked" text in the internal thoughts popup is not scrolling.
 3. [DONE] When I pause on the "internal thoughts" popup and hit "Play", it plays from the previous line instead - fix it. Note that it is for the episodes generated before the "reasoning" popup existed. Maybe it works only for newly generated episodes? Then it is fine, and doesn't require fixing.
 4. [DONE] The Toads are visible around the table, before the robe animation begins. Fix that!
 5. [DONE] The robed Molly (at the end of the Toads Meeting) has to have its head visible.
-6. [DONE] When currently generating and playing in parallel, and a "reasoning" popup is played in the video player, the exact same popup keeps animating poping up when generation of the next item is is still in progress - make it not popup repeatedly, which is distracting.
+6. [DONE] When currently generating and playing in parallel, and a "reasoning" popup is played in the video player, the exact same popup keeps animating poping up when generation of the next item is still in progress - make it not popup repeatedly, which is distracting.
 7. [DONE] On the day 2, Molly says good morning two times: first at breakfast, and then at "molly greeting". It's reasonable to not make "breakfast" meeting on the dat 1, but on later days, the "breakfast" is the same as "molly greeting". Just the name is different, because the players also eat the breakfast.
 8. [DONE] Sometimes when I select a line in the day log, and click "Regenerate", then "regenerate from here", the player jumps back to the previous phase. Don't do that - fix it.
 
@@ -185,15 +185,15 @@ Message
 
 1. When clicked "<" to collapse the sidebar "Day log", the "> Log" button appears, and it partially visible. Make it a ">" button instead (without text) and make it smaller.
 2. Make the boat bigger on the Arrival By Boats, it does not fit the frogs visually.
-3. Make some little padding on the bottom of the message bubble, so that the text does not overlap with the emotion indicator.
-4. The title of the message bubble should be divided from the text. Make the title appear as a tab or label glued to the top of the bubble.
+3. [DONE] Make some little padding on the bottom of the message bubble, so that the text does not overlap with the emotion indicator.
+4. [DONE] The title of the message bubble should be divided from the text. Make the title appear as a tab or label glued to the top of the bubble.
 5. Do not autoscroll the scrollbar of the horizontal timeline, on each click of a timeline element.
 6. The competition starts nice with items labeled with text at the beginning. That was a good idea, but it will be much better to animate the text labels of those items instead. Show text label of each item for 3 seconds, one item after another, and then proceed to the next line in the episode.
 7. Add more pause after the "reasoning" popup. Also make the reasoning popup larger.
-8. In the message boxes and reasoning boxes, make the font constant width. Bold white styling of karaoke highlight is great, but makes the words jump between lines, when width is changing every highlight. Just make entire text in the message box in bold font, and keep the current colors of highlighted and non-highlighted.
-9. Label the player name and short model name under the player appearance inside the "reasoning" popup.
-10. Also make sure that the karaoke-highlighted font in the "reasoning" box is italic, as the rest of the font in the box.
-11. Bigger player name in the message box.
+8. [DONE] In the message boxes and reasoning boxes, make the font constant width. Bold white styling of karaoke highlight is great, but makes the words jump between lines, when width is changing every highlight. Just make entire text in the message box in bold font, and keep the current colors of highlighted and non-highlighted.
+9. [DONE] Label the player name and short model name under the player appearance inside the "reasoning" popup.
+10. [DONE] Also make sure that the karaoke-highlighted font in the "reasoning" box is italic, as the rest of the font in the box.
+11. [DONE] Bigger player name in the message box.
 12. "Sad" emotion looks like angry - fix it!
 
 ## 5. Improving the experience
@@ -204,6 +204,7 @@ Message
 4. After Molly selects the first Toads on the Round Table, make her saying a clear statement that he choose "2 or 3 of you as the Toads.", also adding a short explanation that the team of Toads, in order to win the game, has to hide their identity, and pretend to be in the team of Frogs. For the team of Frogs to win, they need to collect eliminate Toads on every Round Table. The first voting will be the next night. - Make it a static test that could be repeated every episode, like hard rules.
 5. Make a bigger breakfast table - one that could fit up to 10 players on one side, and 20 players both sides.
 6. When Molly is prompted to say a riddle/puzzle/short text about upcoming competition (saying at the breakfast), prompt her to explicitly say that today there will be a competition, and then say her creative line.
+7. During the Round Table voting, show the chart (The Vote) bigger, and in top right, so that it is distinct from the intent test chart. Add an intent icon above the intent chart title, and a voting icon above the voting chart title.
 
 ## 6. Improve the management
 

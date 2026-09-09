@@ -14,34 +14,67 @@ export const TILE_HALF_H = 13;
 export const UNIT_Z = 20;
 
 /**
- * The speech bubble's vertical padding, the height of the header row that names
- * the speaker and their model (2.32), and the air between that row and the
- * first line of speech.
+ * The speech bubble's vertical padding — and it is **two** numbers, not one
+ * doubled (4.3).
  *
- * The gap is its own constant rather than padding inside `BUBBLE_HEADER_H`,
- * because it is the thing that gets tuned: with the two rows flush, only the
- * four pixels between a descender and a cap separated the title from the
- * message and the header read as the first line of what was said.
+ * The emotion badge is centred six units under the box's bottom edge with
+ * `EMOTION_BADGE_R = 19`, so it reaches thirteen units back *up into* the box.
+ * With a single `padY` of 9 the last line's descenders sat two units inside
+ * that arc and the badge — which is filled, and drawn after the text — took a
+ * bite out of them. The bottom is therefore its own constant and is larger:
+ * 15 puts the badge's top arc four units clear of an 18px bold descender,
+ * measured rather than guessed (the bbox descent of this face is 5.0).
+ *
+ * The top is *smaller* than the old 9 and that is not a saving hunted for its
+ * own sake: 9 was tuned when the header row lived inside the box and had to
+ * clear its own cap. With the header gone to a tab (4.4) the only thing under
+ * the box's top edge is the first line of speech, whose cap sits `padTop + 4`
+ * below it — so 6 reproduces exactly the ten units of air the header used to
+ * have, and the arithmetic is honest rather than inherited.
  *
  * Declared up here, above `BUBBLE_HEADROOM`, because that constant is
- * arithmetic on all three and they must never be able to drift apart — the
+ * arithmetic on all of them and they must never be able to drift apart — the
  * headroom is what the stage reserves, and the bubble is what fills it.
  */
-export const BUBBLE_PAD_Y = 9;
-export const BUBBLE_HEADER_H = 15;
-export const BUBBLE_HEADER_GAP = 6;
+export const BUBBLE_PAD_TOP = 6;
+export const BUBBLE_PAD_BOTTOM = 15;
+
+/**
+ * Height of the tab glued to the top of the box that names the speaker (4.4).
+ *
+ * **2.32 put this row inside the box and 4.4 takes it out again**, on purpose:
+ * "the title of the message bubble should be divided from the text. Make the
+ * title appear as a tab or label glued to the top of the bubble." The half of
+ * 2.32's reasoning that was engineering rather than taste is kept — the tab
+ * carries the box's own dark fill, so it stays legible over a lit scene, and it
+ * shares the box's top edge with no gap, so it reads as attached rather than as
+ * a caption floating overhead.
+ *
+ * 23 units for a 17px name (4.11, up from 14px): a cap reaches 12.2 above the
+ * baseline and a descender 4 below it, so a baseline at `BUBBLE_TAB_BASELINE`
+ * leaves five units of air over the caps and six under the descenders.
+ */
+export const BUBBLE_TAB_H = 23;
+export const BUBBLE_TAB_BASELINE = 17;
+const BUBBLE_TAB_PAD_X = 11;
+const BUBBLE_TAB_R = 6;
 
 /**
  * Headroom a two-line speech bubble needs above a frog, in screen units:
- * clearance over the head, the header row (2.32), the gap under it, two lines
- * of speech, and the padding either side of them.
+ * clearance over the head, the name tab (4.4), two lines of speech, and the
+ * padding above and below them.
  *
  * This is what sets every scene's zoom, so it is the number a decoration is not
- * allowed to grow casually. The header and its gap cost thirteen units rather
- * than a whole line and a margin, because the vertical padding was cut from 13
- * to 9 in the same edit to pay for most of it — see `speechBubble`.
+ * allowed to grow casually. It went **145 → 150** in 4.3 + 4.4 + 4.11, and that
+ * five units was paid for rather than simply taken: the header row and its gap
+ * cost 21 inside the box, the tab costs 23 outside it, the top padding came
+ * down from 9 to 6, and only the badge clearance at the bottom (9 → 15) is new
+ * height. Four of the nine day-2 scenes are bound by this number rather than by
+ * their tallest wall, so the five units are real — see
+ * `.claude/iterations/34-the-two-text-boxes.md` for which rooms moved and by
+ * how much.
  */
-export const BUBBLE_HEADROOM = 58 + BUBBLE_HEADER_H + BUBBLE_HEADER_GAP + 2 * 24 + 2 * BUBBLE_PAD_Y;
+export const BUBBLE_HEADROOM = 58 + BUBBLE_TAB_H + 2 * 24 + BUBBLE_PAD_TOP + BUBBLE_PAD_BOTTOM;
 
 /** SVG element helper — createElement does not work in the SVG namespace. */
 export function s(tag, props = {}, ...children) {
@@ -983,11 +1016,20 @@ const CHEVRON_H = 15;
 /**
  * Screen width of one character of `.iso-bubble-text`, for sizing the box.
  *
- * Tuned against the 18px face in styles.css and deliberately generous — a full
- * 34-character line measures about 272 units against the 411 this reserves.
- * That slack is what let the act variant go italic without a second constant:
- * the same face obliqued lays out to the same advances, and the overhang on the
- * last glyph is a fraction of the margin already there. Measured, not assumed.
+ * Tuned against the 18px face in styles.css and deliberately generous. That
+ * slack is what let the act variant go italic without a second constant: the
+ * same face obliqued lays out to the same advances, and the overhang on the
+ * last glyph is a fraction of the margin already there.
+ *
+ * **Re-measured for the all-bold rule (4.8) and left where it was**, which is
+ * the answer the rule in CLAUDE.md is asking for rather than an exemption from
+ * it. Every word in the box is now `font-weight: 700`, so the box has to fit
+ * bold rather than regular; over the worst realistic 34-character line the
+ * advance goes 8.58 → 9.19 units a character, or 291.8 → 312.3 for the line,
+ * against the 377.4 of inner width this reserves. Bold eats 20 units of the 85
+ * that were spare and leaves 65. Measured, not assumed — and `tests/ui.html`
+ * puts the real rendered bold line against the real box, which is what actually
+ * keeps this honest.
  */
 const CHAR_W = 11.1;
 
@@ -995,20 +1037,25 @@ const CHAR_W = 11.1;
  * Screen width of one character of the header row (2.32) — the plain half, and
  * the bold half, which is the model and is wider.
  *
- * The same measurement as `CHAR_W`, taken against the 14px face the header is
- * drawn in, and generous for the same reason. It exists so a header can never
- * be the thing that overflows the box: it is one of the widths `width` takes a
- * maximum over.
+ * The same measurement as `CHAR_W`, and generous for the same reason. It exists
+ * so a header can never be the thing that overflows the box: `tabW` is one of
+ * the widths `width` takes a maximum over.
  *
- * **Re-measured for the uppercase model rule.** `.iso-bubble-model` is set in
- * caps, and capitals are much wider: `(claude-haiku-4.5)` goes from 6.83 to
- * 7.87 units a character, and the widest realistic id measured — a name that is
- * nearly all letters — comes to 9.08. Change `text-transform` on that class and
- * this number has to move in the same edit; `tests/ui.html` measures the real
- * rendered header against the real box, which is what actually keeps them
- * honest.
+ * **The name half was re-measured for 4.11** — the name is 17px/700 now, not
+ * 14px/650 — and that is the rule in CLAUDE.md, not an option: 8.8 covered a
+ * worst realistic 8.23 units a character with barely 7% to spare, and at 17px
+ * the same name measures 10.00, so 10.7 restores exactly that margin. The model
+ * half is untouched because the model is untouched: 4.11 asks for a bigger
+ * *player name*, and leaving the model at 14px is what makes the name read as
+ * the bigger of the two.
+ *
+ * `.iso-bubble-model` is set in caps, and capitals are much wider — that is
+ * where the 9.9 comes from against a measured worst realistic 8.23. Change
+ * `text-transform` or either font size on those classes and these numbers have
+ * to move in the same edit; `tests/ui.html` measures the real rendered header
+ * against the real box, which is what actually keeps them honest.
  */
-const HEADER_CHAR_W = 8.8;
+const HEADER_CHAR_W = 10.7;
 const HEADER_BOLD_CHAR_W = 9.9;
 
 /**
@@ -1019,10 +1066,10 @@ const HEADER_BOLD_CHAR_W = 9.9;
  *   beat where the frog *did* something rather than said it (2.29). Same box,
  *   same karaoke, but dotted, italic, and flanked by chevrons so a narrated
  *   line is never mistaken for a line somebody spoke.
- * @param {?{name: string, model: ?string}} [options.speaker] the header row
- *   (2.32): who is talking, in their own colour, and the shortened model behind
- *   them in bold parentheses. Omitted entirely when not given, which is what
- *   keeps a bare bubble the size it always was.
+ * @param {?{name: string, model: ?string}} [options.speaker] the name tab
+ *   (2.32, moved out of the box in 4.4): who is talking, in their own colour,
+ *   and the shortened model behind them in bold parentheses. Omitted entirely
+ *   when not given, which is what keeps a bare bubble the size it always was.
  */
 export function speechBubble(x, y, {
   text, color, to = null, maxChars = 34, emotion = null, word = null, animate = true,
@@ -1035,31 +1082,38 @@ export function speechBubble(x, y, {
   // Tuned to the 18px bubble text in styles.css — change both together.
   const lineHeight = 24;
   const padX = 17;
-  const padY = BUBBLE_PAD_Y;
+  const padTop = BUBBLE_PAD_TOP;
+  const padBottom = BUBBLE_PAD_BOTTOM;
   // The window is fixed at BUBBLE_MAX_LINES however long the speech is, so the
   // headroom the stage reserves never has to grow (2.8). Longer text scrolls.
   const visible = Math.min(Math.max(lines.length, 1), BUBBLE_MAX_LINES);
 
-  // The header is a row *inside* the box, not a caption riding above it. Above
-  // it would have cost the same headroom and read as a separate thing; inside
-  // it is what the spec asks for — "at the top of each message bubble" — and it
-  // takes the box's own background, so it stays legible over the scene.
+  // The title is a **tab glued to the top of the box** (4.4), not a row inside
+  // it. 2.32 chose the opposite and Konrad has overridden the aesthetic half of
+  // that on purpose — he wants it to read as a separate object, divided from
+  // what was said. The engineering half of 2.32 survives intact: the tab takes
+  // the box's own dark fill, so it stays legible over a lit scene, and its
+  // bottom edge *is* the box's top edge, so it is attached rather than floating.
   const header = speaker?.name
     ? { name: String(speaker.name), model: speaker.model ? String(speaker.model) : null }
     : null;
-  const headerH = header ? BUBBLE_HEADER_H + BUBBLE_HEADER_GAP : 0;
-  // The header can easily be the longest line in the box, so it is measured
-  // into the width like any other. Without this a name plus a model overflowed
-  // its own box on any short line.
-  const headerW = header
-    ? (header.name.length + 1) * HEADER_CHAR_W
+  const tabH = header ? BUBBLE_TAB_H : 0;
+  // A tab wider than the box's top edge would hang off the corner, so its width
+  // is measured and folded into the box's like any other line. The name is
+  // exactly its own characters; the model span carries the space and the
+  // brackets, which is what the `+ 3` pays for.
+  const tabW = header
+    ? header.name.length * HEADER_CHAR_W
       + (header.model ? (header.model.length + 3) * HEADER_BOLD_CHAR_W : 0)
-      + padX * 2
+      + BUBBLE_TAB_PAD_X * 2
     : 0;
 
-  const width = Math.max(140, Math.min(maxChars, longest(lines)) * CHAR_W + padX * 2, headerW);
-  const height = visible * lineHeight + headerH + padY * 2;
+  const width = Math.max(140, Math.min(maxChars, longest(lines)) * CHAR_W + padX * 2, tabW);
+  const height = visible * lineHeight + padTop + padBottom;
   // Sit clear of the frog's head, which reaches about 55px above the anchor.
+  // The box's *bottom* edge is what is pinned here and its top is derived, so
+  // every extra unit of height — the bottom padding included — is paid for out
+  // of BUBBLE_HEADROOM, and the tab above it on top of that.
   const top = sy - 58 - height;
 
   const lineGroup = s('g', { class: 'iso-bubble-lines' });
@@ -1084,7 +1138,7 @@ export function speechBubble(x, y, {
       const row = s('text', {
         class: 'iso-bubble-text',
         x: 0,
-        y: (top + padY + headerH + 17 + (index - topLine) * lineHeight).toFixed(1),
+        y: (top + padTop + 17 + (index - topLine) * lineHeight).toFixed(1),
         'text-anchor': 'middle',
       });
       for (const one of words.filter((candidate) => candidate.line === index)) {
@@ -1125,9 +1179,27 @@ export function speechBubble(x, y, {
     });
   };
 
+  // The tab (4.4), drawn *before* the box so the box's own top line lands on
+  // top of it: the tab's path has no bottom segment of its own, so what closes
+  // it — and what fills it — is the edge it shares with the box. That is the
+  // whole of "glued": one line between the two, drawn once, by the box.
+  const tab = header
+    ? s('path', {
+      class: 'iso-bubble-tab',
+      stroke: color,
+      d: `M ${(-width / 2).toFixed(1)},${top}`
+        + ` v ${-(tabH - BUBBLE_TAB_R)}`
+        + ` a ${BUBBLE_TAB_R},${BUBBLE_TAB_R} 0 0 1 ${BUBBLE_TAB_R},${-BUBBLE_TAB_R}`
+        + ` h ${(tabW - 2 * BUBBLE_TAB_R).toFixed(1)}`
+        + ` a ${BUBBLE_TAB_R},${BUBBLE_TAB_R} 0 0 1 ${BUBBLE_TAB_R},${BUBBLE_TAB_R}`
+        + ` v ${tabH - BUBBLE_TAB_R}`,
+    })
+    : null;
+
   const bubble = s(
     'g',
     { class: `iso-bubble${act ? ' is-act' : ''}`, transform: `translate(${sx.toFixed(1)}, 0)` },
+    tab,
     s('path', {
       class: 'iso-bubble-box',
       stroke: color,
@@ -1145,8 +1217,8 @@ export function speechBubble(x, y, {
         'text',
         {
           class: 'iso-bubble-header',
-          x: (-width / 2 + padX).toFixed(1),
-          y: (top + padY + 11).toFixed(1),
+          x: (-width / 2 + BUBBLE_TAB_PAD_X).toFixed(1),
+          y: (top - tabH + BUBBLE_TAB_BASELINE).toFixed(1),
           'text-anchor': 'start',
         },
         s('tspan', { class: 'iso-bubble-speaker', fill: color }, header.name),
