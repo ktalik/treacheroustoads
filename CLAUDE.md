@@ -367,7 +367,11 @@ speech was simply lost. Instead the bubble is a **two-line window over the whole
   box does not jitter as it scrolls.
 - **`state.word` lives in the view**, so a re-render caused by a generation event redraws
   the bubble where the highlight had got to instead of snapping back to word one. Every
-  place that changes the beat resets it.
+  place that changes the beat resets it — and **only** those places (section 3, bug 3).
+  `play()` used to reset it too, which restarted a paused line from its first words and
+  threw a paused *card* back to the top of a thought lit six lines down, since both windows
+  are derived from the lit word. It changes no beat, so it now resets nothing; `goToScene`
+  and `stepLine` still do, because landing somewhere fresh starts at word one.
 - **A word is held for as long as it is long.** `WORD_BASE_MS + chars * WORD_CHAR_MS`,
   tuned so a five-letter word lands on the ~520ms 1× pace. A flat rate gave "a" and
   "cartographer" the same moment, which stutters on the short ones and skims the long ones.
@@ -552,7 +556,7 @@ rests on:
   fully lit and vanishes in `MIN_BEAT_MS`.
 - **`poppedBeatKey` carries the card index.** A card arriving *is* the playhead moving.
 - **The log panel is not scrolled for a card.** The row it belongs to is already highlighted.
-  `play()` and `goToScene()` reset it to null.
+  `goToScene()` resets it to null.
 - **`advance()` clears it only where it really moves on**, which is the fix for the card
   that kept popping up (section 3, bug 6). It used to clear it the moment the last card had
   played, before finding out whether there *was* a next beat — so both of the "caught up
@@ -561,6 +565,27 @@ rests on:
   two retries and the end-of-episode stop leave the playhead exactly where it was. One
   visible consequence beyond the bug: playback that runs out of episode now stops **on** the
   card it was showing rather than dropping it and putting the line back underneath.
+- **`play()` clears neither the card nor the word** (section 3, bug 3). It used to clear both,
+  documented as "play resumes on the *line*, never in the middle of an interlude" — but that
+  is the rule for putting the playhead somewhere **fresh**, which is `goToScene()`'s job and
+  still exactly what it does. Pressing Play after deliberately pausing on a card is the
+  opposite request, and clearing the card answered it by dropping the playhead onto the line
+  the card hangs off: the line you had already heard was read out again, and the whole
+  interlude played again after it. So **the two now differ deliberately** — a log-row click
+  means "take me to that line" and a card is not the line; Play means "carry on from here" —
+  and `play()` writes no playhead state at all, which is iteration 28's rule from the other
+  side: *play does not move the playhead, it starts the clock.* `beatRemainingMs()` is the
+  other half: resuming holds the beat for the words that are **left**, or the playhead would
+  sit on a line that finished reading itself out seconds earlier. A beat with no words —
+  a ceremony, a move, a face — has nothing to be part-way through and keeps `beatDuration`'s
+  hold, animation stretch and all.
+- **This has nothing to do with when a day was generated**, which the bug report guessed it
+  might. Cards are derived from the log at render time and nothing about one is stored in an
+  episode, so an old day and a new day behave identically. A day logged before 2.41 has no
+  `floorEnd` marker and no `the-thoughts` room, so it has no quiet cards and no asked cards —
+  but `detail.floor` has been written since 2.33 and `because` since 2.5, which is all 2.42's
+  opening card reads, so old days do show cards and were reachable by exactly this bug.
+  `tests/index.html` builds such a day and asserts it.
 
 ### The floor loop ends with a line, and that line has a price
 
@@ -1726,6 +1751,12 @@ covered by a documented iteration is marked `[ITERATION n]` immediately and that
   stage's zoom mid-scene, so it was left alone. Same for the act variant (2.29), and the
   same for a long thought on a card since it gained a window of its own (section 3, bug 2)
   — paused, it shows the five lines the highlight is in rather than the whole thought.
+- **Play at the very end of a day waits before it stops.** Playback that runs out of episode
+  stops where it stopped (2.41's rule, and section 3 bug 6's fix); press Play again and,
+  since `play()` now resumes rather than restarts (section 3, bug 3), there is nothing left
+  to read out, so the transport holds `MIN_BEAT_MS` and then stops again. It used to re-read
+  the last line instead. Making it rewind to the start of the last beat would be `play()`
+  moving the playhead, which is the thing that caused the bug.
 - **A wide speech bubble can hang about 36px past the viewBox.** The frame is fitted from
   occupant positions and `BUBBLE_HEADROOM`, not from the bubble node, so a wide line over a
   frog near an edge is clipped. Measured across a whole day; pre-existing, and the act

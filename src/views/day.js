@@ -735,17 +735,46 @@ export function dayView({ params }) {
     playTimer = setTimeout(advance, beatDuration(currentBeat()));
   }
 
+  /**
+   * How much of the beat on screen is left, from the word the highlight has
+   * actually reached.
+   *
+   * `play()` resumes rather than restarts (section 3, bug 3), so holding the
+   * beat for its *whole* length would leave the playhead sitting on a line that
+   * finished reading itself out seconds earlier. A beat with nothing to read
+   * out — a ceremony, a move, a face — has no words to be part-way through, so
+   * it keeps the hold `beatDuration` gives it, animation stretch and all.
+   */
+  function beatRemainingMs(beat) {
+    const durations = beatWordDurations(beat);
+    if (!state.word || state.word >= durations.length) return beatDuration(beat);
+    return beatMs(durations.slice(state.word), karaokeSpeed());
+  }
+
   function play() {
     if (!state.scenes.length) return;
     state.playing = true;
-    state.word = 0;
-    // Play resumes on the *line*, never in the middle of an interlude: a card
-    // is something that happened after a line, and coming back to a paused day
-    // on card two of three would be a stranger place to start than the line.
-    state.thought = null;
+    // **Play does not move the playhead; it starts the clock.** Neither
+    // `state.thought` nor `state.word` is touched here (section 3, bug 3).
+    //
+    // It used to clear the card, on the grounds that "play resumes on the
+    // *line*, never in the middle of an interlude" — but that is the rule for
+    // putting the playhead somewhere *fresh*, which is `goToScene()`'s job and
+    // still what it does. Pressing Play after deliberately pausing on a card is
+    // the opposite request: resume from where you stopped. Clearing it dropped
+    // the playhead onto the line the card hangs off, so the line already heard
+    // was read out again and the whole interlude played again after it.
+    //
+    // `state.word` goes with it, and for the same reason rather than a
+    // different one: a card's scroll (2.41) and a bubble's two-line window
+    // (2.8) are both derived from the lit word, so resetting it to zero threw
+    // the reader back to the top of whichever of the two was on screen. The
+    // documented rule was already "every place that changes the beat resets
+    // it"; play changes no beat. Landing somewhere fresh still starts at word
+    // one — `goToScene` and `stepLine` both set it, and both say why.
     render();
     startKaraoke();
-    playTimer = setTimeout(advance, beatDuration(currentBeat()));
+    playTimer = setTimeout(advance, beatRemainingMs(currentBeat()));
   }
 
   function goToScene(index, beat = 0) {
@@ -755,6 +784,11 @@ export function dayView({ params }) {
     state.beat = beat;
     // Paused on a line, the whole line is readable — the highlight is for
     // playback, not a way to hide half a sentence from someone who stopped.
+    //
+    // **This is where the playhead is put somewhere fresh, so this is where it
+    // is reset**, and `play()` deliberately no longer does either of these
+    // (section 3, bug 3). Clicking a log row means "take me to that line", and
+    // a card is not the line; pressing Play means "carry on from here".
     state.word = 0;
     state.thought = null;
     render();

@@ -174,7 +174,7 @@ Message
 
 1. [DONE] There is a hilarious bug. After running the full day 1, I generated the day 2 breakfast and molly greeting. Molly said that nobody is removed today. Visually, yes, Lily is visible on screen. But, when Sedge took voice, he mentioned Lily is not here, and is wondering how those two can be true at the same time.
 2. [DONE] The "karaoked" text in the internal thoughts popup is not scrolling.
-3. When I pause on the "internal thoughts" popup and hit "Play", it plays from the previous line instead - fix it. Note that it is for the episodes generated before the "reasoning" popup existed. Maybe it works only for newly generated episodes? Then it is fine, and doesn't require fixing.
+3. [DONE] When I pause on the "internal thoughts" popup and hit "Play", it plays from the previous line instead - fix it. Note that it is for the episodes generated before the "reasoning" popup existed. Maybe it works only for newly generated episodes? Then it is fine, and doesn't require fixing.
 4. The Toads are visible around the table, before the robe animation begins. Fix that!
 5. The robed Molly (at the end of the Toads Meeting) has to have its head visible.
 6. [DONE] When currently generating and playing in parallel, and a "reasoning" popup is played in the video player, the exact same popup keeps animating poping up when generation of the next item is is still in progress - make it not popup repeatedly, which is distracting.

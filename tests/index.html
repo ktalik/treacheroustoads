@@ -2405,6 +2405,25 @@ check('nothing to shorten reads as nothing',
       return thoughtsFor(slow, 's3', ctx).length === 1
         && thoughtsFor(slow, 's3', ctx)[0].playerId === 'b';
     })());
+    // **A day generated before any of this existed still shows cards**, which
+    // is the answer to the guess in section 3, bug 3 ("maybe it only affects
+    // old episodes?"). Cards are *derived* from the log at render time, like
+    // the charts and the choosing, and nothing about one is stored in an
+    // episode — so the only question an old day raises is whether the log has
+    // the fields to derive from. A pre-2.41 day has no `floorEnd` marker (no
+    // quiet cards) and no `the-thoughts` room (no asked cards), but
+    // `detail.floor` has been written since 2.33 and `because` since 2.5, which
+    // is exactly and only what 2.42's opening card reads. The entries above are
+    // that day: nothing on them postdates the card.
+    check('a day logged before cards existed still opens a phase with one', (() => {
+      const old = [
+        round('o1', [claim('a', 84, true), claim('b', 40, false)]),
+        line('o2', 'a'),
+      ];
+      const legacy = old.every((entry) => !entry.detail?.floorEnd
+        && entry.roomId !== 'the-thoughts');
+      return legacy && thoughtsFor(old, 'o2', ctx).length === 1;
+    })());
   }
 
   // 2.41 — the round where nobody wanted the floor. A scripted day never

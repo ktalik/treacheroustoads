@@ -1532,6 +1532,190 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
   deleteSeason(wide.id);
 }
 
+// 6d-5. Play resumes where you paused (`PROJECT.md` section 3, bug 3).
+//
+// Paused on a card, `state.thought` is the card's index: `stopPlayback()`
+// deliberately leaves it alone, which is why the card stays on screen while you
+// read it. `play()` used to clear it — and `state.word` with it — so pressing
+// Play dropped the playhead back onto the line the card hangs off. The line you
+// had already heard was read out again, and then the whole interlude played
+// again after it. `goToScene()` still clears it, because clicking a log row
+// means "take me to that line" and the card is not the line; the two differ
+// deliberately now, and the checks below hold both halves.
+//
+// Built by hand rather than generated, for the same reason 6d-4 is: this is
+// about what the playhead does, and a stand-in model's choice of who speaks
+// must not decide whether the check runs at all.
+{
+  const kept = createSeason({
+    name: 'Kept', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
+    editor: { enabled: false, modelId: '', modelName: '' },
+    players: Array.from({ length: 3 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
+  });
+  const cast = getSeason(kept.id).players;
+  const heard = cast.map((p) => p.id);
+  // Long enough that the card's own window has to scroll (2.41 + 3.2), so both
+  // halves of the old reset — the card, and the word inside it — are visible.
+  const thought = 'They keep asking about the rope and I keep answering about the rope, '
+    + 'which is exactly what somebody with something to hide would do. I should have let Reed '
+    + 'talk first. If I am read as the loudest voice at the pond then the vote writes itself, '
+    + 'and nobody has to be clever about it at all. Tomorrow I say nothing until somebody says '
+    + 'my name, and then I say one thing, and then I stop.';
+  // …and a line long enough that its own two-line window has to scroll too.
+  const answer = 'Rope aside, I have the other end of it, and I will keep hold of it until '
+    + 'somebody tells me otherwise, which is the whole of my plan for this afternoon.';
+  const base = {
+    roomId: 'the-grounds', phaseId: 'competition', time: '10:00', toId: null,
+    emotion: null, objectIds: [], audience: heard, detail: null, actorName: null, actorId: null,
+  };
+  const entries = [
+    {
+      ...base, id: 't1', roomId: 'the-floor', kind: 'plan', actorName: 'The floor',
+      audience: [], text: 'Round', step: 1,
+      detail: {
+        asked: [], acting: [],
+        floor: [
+          { playerId: cast[0].id, roomId: 'the-grounds', urgency: 90, intent: 'speak',
+            act: true, because: thought, won: true, canTalk: true, interjecting: false },
+          { playerId: cast[1].id, roomId: 'the-grounds', urgency: 4, intent: 'none',
+            act: false, because: 'Nothing.', won: false, canTalk: false, interjecting: false },
+        ],
+      },
+    },
+    { ...base, id: 't2', kind: 'say', actorId: cast[0].id, actorName: 'Bramble', text: 'Hold the far end.' },
+    { ...base, id: 't3', kind: 'say', actorId: cast[1].id, actorName: 'Reed', text: answer },
+  ];
+  const onCamera = entries.filter((e) => e.roomId === 'the-grounds');
+  saveDayProgress(kept.id, 1, {
+    status: 'generated',
+    log: { entries, notes: {}, occupancy: {}, items: {}, nextId: 20, step: 1 },
+    scenes: [{
+      id: 'competition-r1', phaseId: 'competition', roomId: 'the-grounds', camera: 'wide',
+      focusIds: [], caption: 'Competition', uncut: true,
+      logIds: onCamera.map((e) => e.id),
+      beats: onCamera.map((e) => ({
+        id: e.id, actorId: e.actorId, actorName: e.actorName, toId: null, emotion: null,
+        objectIds: [], kind: e.kind, text: e.text, audience: e.audience,
+      })),
+    }],
+  });
+
+  const keptHost = document.createElement('div');
+  document.body.append(keptHost);
+  keptHost.append(dayView({ params: { seasonId: kept.id, dayNumber: '1' }, rerender() {} }));
+  await sleep(40);
+
+  const wasSpeed = getPref('karaokeSpeed', 1);
+  // Four times, so the whole block costs a few seconds of played time.
+  setPref('karaokeSpeed', 4);
+  const keptPlay = () => keptHost.querySelector('.btn-play');
+  const keptCard = () => keptHost.querySelector('.thought-layer');
+  const keptBubble = () => keptHost.querySelector('.iso-bubble');
+  const keptRow = () => keptHost.querySelector('.log-row.is-current')?.dataset.entry ?? null;
+  const keptStep = (i) => [...keptHost.querySelectorAll('.transport > button')][i];
+  const cardWord = () => [...keptCard().querySelectorAll('.thought-word')]
+    .findIndex((w) => w.classList.contains('is-now'));
+  const cardScroll = () => keptCard().querySelector('.thought-text').scrollTop;
+  // The bubble is a *window* over the line, so only the visible words are in the
+  // DOM at all — which makes the window itself the thing to watch.
+  const bubbleWindow = () => [...(keptBubble()?.querySelectorAll('.iso-bubble-word') ?? [])]
+    .map((n) => n.textContent).join(' ');
+  if (/Pause/.test(keptPlay().textContent)) keptPlay().click();
+
+  // Play into the card, exactly as the report describes, and far enough in that
+  // the thought has had to scroll.
+  keptHost.querySelector('.log-row[data-entry="t2"]').click();
+  await sleep(40);
+  let deep = false;
+  keptPlay().click();
+  for (let i = 0; i < 400 && !deep; i += 1) {
+    await sleep(50);
+    deep = Boolean(keptCard()) && cardScroll() > 0;
+  }
+  check('a card is up, read past its own window, with playback running',
+    deep && /Pause/.test(keptPlay().textContent));
+
+  // Pause on it. `stopPlayback` touches neither the card nor the word, which is
+  // what makes the card something you can stop and read.
+  keptPlay().click();
+  await sleep(30);
+  const heldAt = cardWord();
+  const heldScroll = Boolean(keptCard()) && cardScroll();
+  check('pausing leaves the card exactly where it was',
+    Boolean(keptCard()) && heldAt > 0 && heldScroll > 0);
+
+  // And press Play — the whole of the reported bug.
+  keptPlay().click();
+  await sleep(30);
+  check('Play resumes on the card rather than falling back to the line under it',
+    Boolean(keptCard()) && !keptBubble());
+  check('…its karaoke carries on from the word it stopped on, not from the first',
+    Boolean(keptCard()) && cardWord() >= heldAt);
+  check('…so the thought is still scrolled to where the reader had got to',
+    Boolean(keptCard()) && cardScroll() >= heldScroll);
+
+  // Resuming must still *end*: when the card's words run out, playback goes on
+  // to the next line rather than sitting on a finished thought.
+  let onward = false;
+  for (let i = 0; i < 400 && !onward; i += 1) {
+    await sleep(50);
+    onward = keptRow() === 't3';
+  }
+  check('and when the card’s words run out, playback goes on to the next line',
+    onward && !keptCard());
+  if (/Pause/.test(keptPlay().textContent)) keptPlay().click();
+
+  // The neighbours, so a future fix cannot trade one for the other.
+  keptHost.querySelector('.log-row[data-entry="t2"]').click();
+  await sleep(30);
+  keptStep(3).click();
+  await sleep(30);
+  check('stepping forward onto a card puts one up', Boolean(keptCard()));
+  keptHost.querySelector('.log-row[data-entry="t2"]').click();
+  await sleep(30);
+  check('a log-row click still means the *line*, and clears the card',
+    !keptCard() && Boolean(keptBubble()) && keptRow() === 't2');
+  keptStep(3).click();
+  await sleep(30);
+  keptStep(1).click();
+  await sleep(30);
+  check('stepping back off a card puts the line back', !keptCard() && Boolean(keptBubble()));
+  keptStep(3).click();
+  await sleep(30);
+  check('…and stepping forward plays it again — a *same card* rule, not once-ever',
+    Boolean(keptCard()));
+
+  // The same rule one level down, and a deliberate change of its own: a paused
+  // line resumes too. `state.word` says where the highlight got to, the bubble's
+  // window is derived from it exactly as the card's scroll is, and `play()` no
+  // more moves the playhead along a line than it does along an interlude.
+  keptHost.querySelector('.log-row[data-entry="t3"]').click();
+  await sleep(40);
+  const lineStart = bubbleWindow();
+  keptPlay().click();
+  let past = false;
+  for (let i = 0; i < 400 && !past; i += 1) {
+    await sleep(50);
+    past = Boolean(keptBubble()) && bubbleWindow() !== lineStart;
+  }
+  check('a line is read out word by word, and its window moves with it',
+    past && lineStart.length > 0 && /Pause/.test(keptPlay().textContent));
+  keptPlay().click();
+  await sleep(30);
+  const heldWindow = bubbleWindow();
+  keptPlay().click();
+  await sleep(30);
+  check('Play continues a paused line instead of reading it again from the top',
+    bubbleWindow() !== lineStart && bubbleWindow().length > 0);
+  check('…and picks up at the words the highlight had reached',
+    heldWindow.length > 0 && bubbleWindow() === heldWindow);
+  if (/Pause/.test(keptPlay().textContent)) keptPlay().click();
+
+  setPref('karaokeSpeed', wasSpeed);
+  keptHost.remove();
+  deleteSeason(kept.id);
+}
+
 // 6e. The field is replayed from the log, and the props go home (2.30).
 //
 // Built by hand for the same reason 6c is: this is about what the stage does
