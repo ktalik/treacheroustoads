@@ -1,7 +1,7 @@
 // A single season: its cast, and the days that make it up.
 
 import { el } from '../dom.js';
-import { getSeason, addNextDay } from '../store.js';
+import { getSeason, addNextDay, removeLastDay } from '../store.js';
 import { navigate } from '../router.js';
 import { livingPlayers, livingToads, hasEditor } from '../sim/rules.js';
 import { phasesForDay } from '../schedule.js';
@@ -10,6 +10,40 @@ import { phasesForDay } from '../schedule.js';
 // Kept outside the view: a re-render rebuilds the node, and a local flag would
 // silently reset the toggle every time.
 const rolesShown = new Set();
+
+/**
+ * Whether a day holds anything a removal would destroy (2.16's rule, applied
+ * one level up): entries and scenes, never the checkpoint — which stays null
+ * until the first phase completes however many lines are already written.
+ */
+function dayHasContent(day) {
+  return (day?.log?.entries?.length ?? 0) > 0 || (day?.scenes?.length ?? 0) > 0;
+}
+
+/**
+ * What removing this day costs, in the words of the confirmation.
+ *
+ * It has to say what happens to the **season**, not only to the day: removing
+ * a day undoes the roles it dealt, the people it took out, The Pond Shield and
+ * the competitions Molly has run. "Delete day 3" alone would not tell anybody
+ * that.
+ */
+export function removalWarning(season, day) {
+  const previous = season.days[season.days.length - 2] ?? null;
+  const held = [];
+  const lines = day?.log?.entries?.length ?? 0;
+  const scenes = day?.scenes?.length ?? 0;
+  if (lines) held.push(`${lines} log line(s)`);
+  if (scenes) held.push(`${scenes} scene(s)`);
+  return `Remove day ${day.number} from ${season.name}?\n\n`
+    + (held.length ? `${held.join(' and ')} are deleted for good.\n\n` : 'It has not been generated.\n\n')
+    + (previous
+      ? `The season goes back to the end of day ${previous.number}: roles, removals, `
+        + 'The Pond Shield, the competitions Molly has run and any winner are all put back '
+        + 'to how they stood then.'
+      : 'The season goes back to freshly configured: no roles, no removals, no competitions, '
+        + 'and the cast lose the names they chose on day 1. Day 1 reopens, ready to generate again.');
+}
 
 export function seasonView({ params, rerender }) {
   const showRoles = rolesShown.has(params.seasonId);
@@ -49,6 +83,29 @@ export function seasonView({ params, rerender }) {
     );
   };
 
+  const lastDay = season.days.at(-1) ?? null;
+  const removable = Boolean(lastDay) && (season.days.length > 1 || dayHasContent(lastDay));
+  const removeButton = removable
+    ? el(
+        'button',
+        {
+          // Destructive at rest, not only on hover (2.16): the button that
+          // wiped a day twice looked like every other button on the page.
+          class: 'btn btn-ghost btn-danger btn-sm',
+          title: `Undo day ${lastDay.number} and put the season back to how it stood before it`,
+          onclick: () => {
+            if (!confirm(removalWarning(season, lastDay))) return;
+            const result = removeLastDay(season.id, lastDay.number);
+            // A refusal has a reason, and it is the user's to read. Nothing is
+            // half-removed, so there is nothing to tidy up afterwards.
+            if (!result.ok) alert(result.reason);
+            rerender?.();
+          },
+        },
+        `Remove day ${lastDay.number}`,
+      )
+    : null;
+
   return el(
     'section',
     { class: 'page' },
@@ -85,27 +142,37 @@ export function seasonView({ params, rerender }) {
         { class: 'card' },
         el('header', { class: 'card-head' }, el('h2', {}, 'Days')),
         el('div', { class: 'day-list' }, season.days.map(dayRow)),
-        season.winner
-          ? el(
-              'p',
-              { class: `banner is-${season.winner.toLowerCase()}` },
-              season.winner === 'Toad'
-                ? 'The Toads have the castle. The Frogs can no longer outvote them.'
-                : 'Every Toad is gone. The Frogs hold the pond.',
-            )
-          : season.days.at(-1)?.status === 'generated'
+        el(
+          'div',
+          { class: 'day-actions' },
+          season.winner
             ? el(
-                'button',
-                {
-                  class: 'btn btn-primary',
-                  onclick: () => {
-                    const next = addNextDay(season.id);
-                    if (next) navigate(`/seasons/${season.id}/days/${next.number}`);
-                  },
-                },
-                `Start day ${(season.days.at(-1)?.number ?? 0) + 1}`,
+                'p',
+                { class: `banner is-${season.winner.toLowerCase()}` },
+                season.winner === 'Toad'
+                  ? 'The Toads have the castle. The Frogs can no longer outvote them.'
+                  : 'Every Toad is gone. The Frogs hold the pond.',
               )
-            : el('p', { class: 'muted small' }, 'Generate the current day before the next one opens.'),
+            : season.days.at(-1)?.status === 'generated'
+              ? el(
+                  'button',
+                  {
+                    class: 'btn btn-primary',
+                    onclick: () => {
+                      const next = addNextDay(season.id);
+                      if (next) navigate(`/seasons/${season.id}/days/${next.number}`);
+                    },
+                  },
+                  `Start day ${(season.days.at(-1)?.number ?? 0) + 1}`,
+                )
+              : el('p', { class: 'muted small' }, 'Generate the current day before the next one opens.'),
+          // Only ever the last day (6.1), and **absent** on every other one
+          // rather than present and disabled: an affordance that is there but
+          // will not work is an invitation to argue with it. A fresh season's
+          // empty day 1 is not worth removing either — there is nothing to
+          // take back and a pending day 1 is what it would leave behind.
+          removable ? removeButton : null,
+        ),
       ),
       el(
         'div',

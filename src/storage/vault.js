@@ -100,6 +100,18 @@ export async function removeSeason(store, seasonId) {
 }
 
 /**
+ * Removes one day: both of its files (6.1).
+ *
+ * A file that is not there is not an error, the same reading `readAll` takes
+ * of a missing one — the folder is the user's and they may have deleted it by
+ * hand — and a day that was never generated has no log file to begin with.
+ */
+export async function removeDay(store, seasonId, dayNumber) {
+  await store.remove(episodePath(seasonId, dayNumber));
+  await store.remove(logPath(seasonId, dayNumber));
+}
+
+/**
  * Reads every season back. The index is the list of what to look for; a season
  * whose files have gone missing is skipped rather than fatal, because the
  * folder is the user's and they may have deleted one by hand.

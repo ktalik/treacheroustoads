@@ -10,8 +10,9 @@
 <h1>TreacherousToads &mdash; behaviour checks</h1>
 <pre id="out">running&hellip;</pre>
 <script type="module">
-import { validateSeasonConfig, createSeason, getSeasons, deleteSeason, MIN_PLAYERS,
-  configDraftFrom, duplicateSeason, folderStatus } from '../src/store.js';
+import { validateSeasonConfig, createSeason, getSeasons, getSeason, deleteSeason, MIN_PLAYERS,
+  configDraftFrom, duplicateSeason, folderStatus, addNextDay, removeLastDay } from '../src/store.js';
+import { removalWarning } from '../src/views/season.js';
 import { phasesForDay } from '../src/schedule.js';
 import { loadModels, shortModelName, MAX_SHORT_MODEL } from '../src/openrouter.js';
 import { chartFor, chartPanel, barPct, MIN_BAR_PCT } from '../src/world/chart.js';
@@ -143,6 +144,114 @@ deleteSeason(copy.id);
 deleteSeason(played.id);
 
 check('delete works', deleteSeason(created.id) && getSeasons().length === before);
+
+// --- taking a day back (6.1) --------------------------------------------
+// The gate itself, as arithmetic. The whole property — that the season really
+// is put back to where it was — is played out over three generated days in
+// `tests/storage.html`.
+const takeback = createSeason(config({ name: 'Takeback' }));
+const takebackLive = getSeason(takeback.id);
+const snapshotOf = (season) => ({
+  phaseIndex: 10, phaseId: null, sceneCount: 0, entryCount: 0, nextId: 1, step: 0,
+  occupancy: {}, notes: {}, items: {},
+  players: season.players.map((p) => ({
+    id: p.id, name: p.name ?? null, profession: p.profession ?? null,
+    role: p.role ?? null, removed: p.removed ?? null, pondShield: p.pondShield ?? false,
+  })),
+  overnight: null, pastCompetitions: [...(season.pastCompetitions ?? [])], winner: season.winner ?? null,
+});
+
+check('a season with only an ungenerated day 1 still answers', removeLastDay(takeback.id).ok === true);
+check('and it is a pending day 1 afterwards, not an empty season',
+  takebackLive.days.length === 1 && takebackLive.days[0].number === 1
+  && takebackLive.days[0].status === 'pending');
+
+// Day 1 played: names, roles, a competition and a shield.
+takebackLive.players.forEach((player, index) => {
+  player.name = 'Name' + index;
+  player.profession = 'Job' + index;
+  player.role = index < 2 ? 'Toad' : 'Frog';
+});
+takebackLive.players[0].pondShield = true;
+takebackLive.pastCompetitions = ['The rope'];
+takebackLive.days[0].status = 'generated';
+takebackLive.days[0].scenes = [{ id: 'sc1', beats: [] }];
+takebackLive.days[0].log = { entries: [{ id: 'e1' }], notes: {}, occupancy: {}, items: {}, step: 0, nextId: 2 };
+takebackLive.days[0].checkpoint = snapshotOf(takebackLive);
+
+check('a second day opens as usual', addNextDay(takeback.id)?.number === 2);
+check('the day before the last one cannot be removed', (() => {
+  const refused = removeLastDay(takeback.id, 1);
+  return refused.ok === false && typeof refused.reason === 'string' && refused.reason.includes('day 2');
+})());
+check('a refusal is a reason, never a bare false',
+  typeof removeLastDay('season_nope').reason === 'string');
+check('a refusal leaves the season alone', takebackLive.days.length === 2);
+
+// Day 2 played: it took two people out and ended the season.
+takebackLive.players[2].removed = { day: 2, reason: 'round-table' };
+takebackLive.players[3].removed = { day: 2, reason: 'toads' };
+takebackLive.players[4].removed = { day: 2, reason: 'toads' };
+takebackLive.pastCompetitions = ['The rope', 'The bridge'];
+takebackLive.winner = 'Toad';
+takebackLive.days[1].status = 'generated';
+takebackLive.days[1].checkpoint = snapshotOf(takebackLive);
+
+const took = removeLastDay(takeback.id, 2);
+check('removing the last day says what it did',
+  took.ok === true && took.removed === 2 && took.restoredTo === 1 && took.reopened === false);
+check('the removals day 2 made are undone',
+  takebackLive.players.every((player) => !player.removed));
+check('the competition day 2 ran is off the list',
+  JSON.stringify(takebackLive.pastCompetitions) === '["The rope"]');
+check('a season that day 2 ended is in play again', !takebackLive.winner);
+check('day 1’s work is untouched',
+  takebackLive.players[0].name === 'Name0' && takebackLive.players[0].role === 'Toad'
+  && takebackLive.players[0].pondShield === true);
+
+check('a previous day with no checkpoint is refused, not guessed at', (() => {
+  addNextDay(takeback.id);
+  takebackLive.days[1].status = 'generated';
+  const kept = takebackLive.days[0].checkpoint;
+  takebackLive.days[0].checkpoint = null;
+  const refused = removeLastDay(takeback.id, 2);
+  takebackLive.days[0].checkpoint = kept;
+  return refused.ok === false && /checkpoint/.test(refused.reason) && takebackLive.days.length === 2;
+})());
+
+check('removing day 1 puts the cast back to unnamed and roleless', (() => {
+  removeLastDay(takeback.id, 2);
+  const result = removeLastDay(takeback.id, 1);
+  return result.ok === true && result.reopened === true
+    && takebackLive.players.every((p) => p.name === undefined && p.profession === undefined
+      && p.role === undefined && p.pondShield === undefined)
+    && takebackLive.pastCompetitions === undefined && takebackLive.winner === undefined;
+})());
+check('and day 1 is open again, pending and empty',
+  takebackLive.days.length === 1 && takebackLive.days[0].status === 'pending'
+  && takebackLive.days[0].log === null && takebackLive.days[0].scenes.length === 0
+  && takebackLive.days[0].checkpoint === null);
+
+// The confirmation has to name what happens to the *season*, not only to the
+// day — that is the whole difference between this and a delete button (2.16).
+check('the warning names the day, its lines and its scenes', (() => {
+  const text = removalWarning(
+    { name: 'S', days: [{ number: 1 }, { number: 2 }] },
+    { number: 2, log: { entries: [{}, {}, {}] }, scenes: [{}] },
+  );
+  return /day 2/.test(text) && /3 log line/.test(text) && /1 scene/.test(text);
+})());
+check('the warning says what the season goes back to', (() => {
+  const text = removalWarning(
+    { name: 'S', days: [{ number: 1 }, { number: 2 }] }, { number: 2, log: null, scenes: [] },
+  );
+  return /back to the end of day 1/.test(text) && /roles/.test(text) && /Pond Shield/.test(text);
+})());
+check('the warning for day 1 says the cast lose their names', (() => {
+  const text = removalWarning({ name: 'S', days: [{ number: 1 }] }, { number: 1, log: null, scenes: [] });
+  return /freshly configured/.test(text) && /names/.test(text);
+})());
+deleteSeason(takeback.id);
 
 check('day 1 has 10 phases starting with arrival', phasesForDay(1).length === 10 && phasesForDay(1)[0].id === 'arrival');
 // 3.7: on days after the first, breakfast and Molly's greeting are one meeting.

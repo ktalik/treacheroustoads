@@ -6,6 +6,7 @@ import { createSeason, getSeason, getDay, saveDayProgress, getPref, setPref, del
 import { dayView, fitFontSize, MIN_TRANSPORT_FONT_PX, sliderToSpeed, speedToSlider, describeSpeed,
   bubbleKind, wordDurations, beatMs, debugReport } from '../src/views/day.js';
 import { seasonFormView } from '../src/views/seasonForm.js';
+import { seasonView } from '../src/views/season.js';
 import { thoughtCard } from '../src/world/thoughts.js';
 import { setFakePace, resetFakeModel } from '../src/sim/fakeModel.js';
 
@@ -2758,6 +2759,78 @@ check('the copy screen seats the same number of players',
   copyForm.querySelectorAll('.player-row').length === 5);
 check('the copy screen creates rather than edits',
   [...copyForm.querySelectorAll('button')].some((b) => b.textContent === 'Create the copy'));
+
+// 15. Removing a day (6.1). The affordance is on the last day only, it looks
+// destructive at rest, and a refused confirmation must leave everything alone —
+// the shape 2.16 established after a day was wiped twice.
+{
+  const removal = createSeason({
+    name: 'Removal', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
+    editor: { enabled: false },
+    players: Array.from({ length: 5 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
+  });
+  const live = getSeason(removal.id);
+  const snapshot = () => ({
+    phaseIndex: 10, phaseId: null, sceneCount: 1, entryCount: 1, nextId: 2, step: 0,
+    occupancy: {}, notes: {}, items: {},
+    players: live.players.map((p) => ({
+      id: p.id, name: p.name ?? null, profession: null,
+      role: p.role ?? null, removed: p.removed ?? null, pondShield: false,
+    })),
+    overnight: null, pastCompetitions: [...(live.pastCompetitions ?? [])], winner: null,
+  });
+  const played = (number) => ({
+    number, status: 'generated', generatedAt: null, scenes: [{ id: 'sc' + number, beats: [] }],
+    log: { entries: [{ id: 'e' + number }], notes: {}, occupancy: {}, items: {}, step: 0, nextId: 2 },
+    checkpoint: snapshot(),
+  });
+
+  const host6 = document.createElement('div');
+  document.body.append(host6);
+  const draw = () => { host6.textContent = ''; host6.append(seasonView({ params: { seasonId: removal.id }, rerender: draw })); };
+
+  draw();
+  check('a fresh season’s empty day 1 offers nothing to remove',
+    !/Remove day/.test(host6.textContent));
+
+  live.players.forEach((player, index) => { player.name = 'N' + index; player.role = index < 2 ? 'Toad' : 'Frog'; });
+  live.pastCompetitions = ['The rope'];
+  live.days[0] = played(1);
+  live.days.push(played(2));
+  live.players[4].removed = { day: 2, reason: 'round-table' };
+  draw();
+
+  const removeButtons = [...host6.querySelectorAll('button')].filter((b) => /Remove day/.test(b.textContent));
+  check('exactly one day can be removed', removeButtons.length === 1);
+  check('and it is the last one, not any earlier day',
+    removeButtons[0].textContent === 'Remove day 2' && !/Remove day 1/.test(host6.textContent));
+  check('the remove button looks destructive at rest (2.16)',
+    removeButtons[0].classList.contains('btn-danger'));
+
+  const realConfirm = window.confirm;
+  let asked = '';
+  window.confirm = (text) => { asked = text; return false; };
+  removeButtons[0].click();
+  check('it asks before removing anything', /Remove day 2/.test(asked));
+  check('the confirmation names what the season goes back to',
+    /back to the end of day 1/.test(asked) && /Pond Shield/.test(asked));
+  check('refusing leaves the day exactly where it was',
+    getSeason(removal.id).days.length === 2
+    && getSeason(removal.id).days[1].log.entries.length === 1
+    && getSeason(removal.id).players[4].removed?.day === 2);
+
+  window.confirm = () => true;
+  draw();
+  [...host6.querySelectorAll('button')].find((b) => /Remove day/.test(b.textContent)).click();
+  window.confirm = realConfirm;
+  check('agreeing removes the day', getSeason(removal.id).days.length === 1);
+  check('and undoes what it did to the season',
+    !getSeason(removal.id).players[4].removed);
+  check('the view redraws with the earlier day now removable',
+    /Remove day 1/.test(host6.textContent));
+  host6.remove();
+  deleteSeason(removal.id);
+}
 
 const failures = out.filter((l) => l.startsWith('FAIL')).length;
 out.push('', failures ? `${failures} FAILED` : `all ${out.length - 1} UI checks passed`);
