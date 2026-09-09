@@ -891,7 +891,30 @@ as a hole punched through the frog.
 ### Emotions
 
 `src/emotions.js` holds the twelve ids; `iso.js` draws a stroke face for each. Adding an id
-without adding a face is a test failure, not a blank bubble. Three things to keep in mind:
+without adding a face is a test failure, not a blank bubble.
+
+**"No two draw the same face" is not "no two look alike"** (4.13). That check compares
+`innerHTML`, so a unit of coordinate satisfies it completely — and it stayed green for twelve
+iterations over a `sad` and an `angry` that were one picture: two pupils, two brows angled
+down toward the nose, a down-turned mouth, differing by a unit of pupil height, a unit of
+slope and a unit of mouth width. Twelve faces built from a small vocabulary of dots, brows,
+arcs and mouths **will** collide again, and string distinctness will not notice.
+
+So a pair whose meaning rests on one stroke gets a **semantic** check on that stroke.
+`sad`/`angry` is separated by which end of the brow is lower — inner end down is anger, inner
+end up is sadness, and the mouth cannot carry it because it is turned down in both — so
+`faceShapes` marks those four paths with `.iso-emotion-brow` via its own `brow()` helper, and
+`tests/index.html` reads the endpoints and asserts the two faces lean opposite ways by at
+least three units. Marking the strokes is what makes the check possible; comparing markup is
+what let the bug live. **`CLAUDE.md`'s "every brow is level end to end" rule is about a
+frog's** face and must not be applied here — the badge is exactly where mood belongs, so
+expressive brows are its whole job.
+
+`happy`/`relieved` is the same shape of latent collision one step less far gone (arcs up
+against arcs down, over the same smile, `relieved` saved only by its extra breath-dash), and
+`smug`/`suspicious` the next. Both looked at in 4.13 and left alone.
+
+Three more things to keep in mind:
 
 - **An emotion is an action *and* a modifier.** `emote` is a beat where the face is the
   move; `emotion` is also a field on `talk`/`move`/`do_nothing`, and Molly's turn carries
@@ -1855,7 +1878,8 @@ reason, as `createAgents({retryDelayMs})`.
 
 Milestone 1 is finished, and so are milestone 2 points **1–42**, **49** and **50**, plus
 all of `## 3` (Current bugs), points **1–8**, `## 4` (Small UI tweaks) points **3, 4, 8, 9,
-10, 11**, and `## 6` (Improve the management) point **1**.
+10, 11** and **13** (the sad face, which this worktree's `PROJECT.md` still numbers 12), and
+`## 6` (Improve the management) point **1**.
 (This paragraph was two half-merged copies of itself for three iterations; it is one again.)
 **`PROJECT.md` keeps
 growing** — points have been added mid-iteration four times now, and 30+ arrived while
@@ -2061,6 +2085,13 @@ covered by a documented iteration is marked `[ITERATION n]` immediately and that
 - **Item state during replay is reconstructed from the log**, beat by beat, from the
   `placed`, `itemMove` and `itemMoves` payloads on entries. Exact, but an episode whose log
   was pruned would lose the field.
+- **Two more pairs of faces are near-collisions** (4.13). `happy` and `relieved` are two
+  closed-eye arcs over a smile whose only structural difference is the curvature — arcs up
+  against arcs down — with `relieved`'s breath-dash the one mark present in one and absent in
+  the other; `smug` and `suspicious` are both flat lines over small pupils, separated by a
+  lopsided smile against a straight mouth. Looked at, reported, and left alone: one face was in
+  scope to change. Either would be fixed the same way `sad` was — mark the strokes that carry
+  the signal and check their direction, never the markup.
 - **Most ceremonies still have no faces.** The vote, the exit statement and the Toads'
   decision are among the most charged moments of the day and none of them carries an emotion
   — each needs its own schema field (see

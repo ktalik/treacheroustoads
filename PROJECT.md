@@ -194,7 +194,7 @@ Message
 9. [DONE] Label the player name and short model name under the player appearance inside the "reasoning" popup.
 10. [DONE] Also make sure that the karaoke-highlighted font in the "reasoning" box is italic, as the rest of the font in the box.
 11. [DONE] Bigger player name in the message box.
-12. "Sad" emotion looks like angry - fix it!
+12. [DONE] "Sad" emotion looks like angry - fix it!
 
 ## 5. Improving the experience
 
