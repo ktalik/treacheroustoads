@@ -6,13 +6,18 @@
 # counts the PASS/FAIL lines in the dumped DOM instead.
 CHROME="/c/Program Files (x86)/Google/Chrome/Application/chrome.exe"
 PAGES="${*:-index sim ui game estimate storage}"
+# Same override, and for the same reason, as run-tests.sh: a worktree can only
+# be served on a port of its own while the main checkout holds 8777, and
+# counting the wrong checkout's checks is a silent way to quote someone else's
+# numbers.
+PORT="${TT_PORT:-8777}"
 sh "$(dirname "$0")/clean-chrome.sh" >/dev/null 2>&1
 TOTAL=0
 for page in $PAGES; do
   profile="/tmp/tt-count-$$-$page"
   out=$("$CHROME" --headless=new --disable-gpu --user-data-dir="$profile" \
     --enable-logging=stderr --log-level=0 --virtual-time-budget=40000 \
-    --dump-dom "http://127.0.0.1:8777/tests/$page.html?v=$$$page" 2>/dev/null)
+    --dump-dom "http://127.0.0.1:$PORT/tests/$page.html?v=$$$page" 2>/dev/null)
   rm -rf "$profile"
   # index.html wraps each result in a <div>; sim.html and ui.html write the
   # whole list as one text node. Both are covered by "start of line, or just

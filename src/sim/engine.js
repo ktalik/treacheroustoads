@@ -48,6 +48,23 @@ export const ITEM_PHASE = 'competition';
 /** Molly comes back with the outcome (2.31). */
 export const RESULT_PHASE = 'competition-result';
 
+/**
+ * The phase that opens the Toads' sealed envelope (`PROJECT.md` 3.1).
+ *
+ * "The decision is revealed the next day at breakfast" — so it is the day's
+ * **first** phase. It used to be the greeting, an hour later, which meant the
+ * whole of breakfast ran with the person the Toads had taken still in the
+ * room: metaprompted every round, drawn on the stage, and greeted by Molly at
+ * a table she was about to be told was one chair short.
+ *
+ * Read off the schedule rather than hardcoded to `'breakfast'`, because day 1
+ * has no breakfast — and day 1 has no night behind it either, so it opens no
+ * envelope at all and is left completely alone.
+ */
+export function overnightPhaseId(dayNumber) {
+  return dayNumber > 1 ? phasesForDay(dayNumber)[0].id : null;
+}
+
 /** The rooms a phase runs in, who starts where, and what stands in them. */
 export function roomsForPhase(phase, players) {
   if (phase.rooms === 'boats') {
@@ -179,6 +196,32 @@ export async function* runDay({
     // A phase boundary is a hard cut: the last shot of the previous one is
     // closed and never extended again, so the checkpoint's scene count holds.
     cut = editor ? null : uncutCut(phase, index === startPhase ? startShots : 0);
+
+    /**
+     * Whoever the Toads sealed last night is gone **before the day's first
+     * phase is staged** (`PROJECT.md` 3.1) — they were carried off in the
+     * night and are not in the room to hear about it.
+     *
+     * The order is the fix, and it is why this sits above `alive` rather than
+     * beside the line it writes. `append` captures an entry's audience from
+     * occupancy at append time, which is the right rule and must not change;
+     * so a player still in occupancy when the phase header is written is in
+     * that header's audience, and `stageCast` in `day.js` unions a shot's
+     * audiences — which drew them standing in the hall for the whole scene
+     * while every prompt from the announcement onward said they had gone.
+     * Removing them here means they are in no occupancy, no audience, no
+     * prompt and no shot of the day at all.
+     *
+     * The announcement itself is written below, after the header, so the log
+     * still reads as a room being told something.
+     */
+    const overnight = !resumingMidPhase && phase.id === overnightPhaseId(day.number)
+      && day.overnight?.targetId
+      ? applyToadsChoice(season, day.overnight.targetId)
+      : null;
+    // A Shield holder produced it and stays; there is nothing to remove.
+    if (overnight?.removedId) remove(season, overnight.removedId, { day: day.number, reason: 'toads' });
+
     // Recomputed every phase: the Round Table and the night both remove people.
     const alive = livingPlayers(season);
     const rooms = roomsForPhase(phase, alive);
@@ -212,23 +255,17 @@ export async function* runDay({
       yield* drainEntries();
     }
 
-    // Whoever the Toads sealed last night leaves before the day starts.
-    if (!resumingMidPhase && phase.id === 'molly-greeting' && day.overnight?.targetId) {
-      const outcome = applyToadsChoice(season, day.overnight.targetId);
-      if (outcome.shielded) {
-        append(log, {
-          roomId: rooms[0].id, kind: 'system', phaseId: phase.id, time: phase.time,
-          text: `${agents.names[outcome.target.id]} produced The Pond Shield and stays in the castle.`,
-        });
-      } else if (outcome.removedId) {
-        const gone = remove(season, outcome.removedId, { day: day.number, reason: 'toads' });
-        append(log, {
-          roomId: rooms[0].id, kind: 'system', phaseId: phase.id, time: phase.time,
-          text: `${agents.names[gone.id]} was taken by the Toads in the night and has left the castle.`,
-        });
-        delete log.occupancy[gone.id];
-        for (const room of rooms) room.players = room.players.filter((p) => p.id !== gone.id);
-      }
+    // The envelope, opened in front of the room. The state change already
+    // happened above; this is the room being told about it.
+    // `applyToadsChoice` answers with no `target` when the sealed id names
+    // nobody in the cast; there is then nothing to announce.
+    if (overnight?.target) {
+      append(log, {
+        roomId: rooms[0].id, kind: 'system', phaseId: phase.id, time: phase.time,
+        text: overnight.shielded
+          ? `${agents.names[overnight.target.id]} produced The Pond Shield and stays in the castle.`
+          : `${agents.names[overnight.target.id]} was taken by the Toads in the night and has left the castle.`,
+      });
       yield* drainEntries();
     }
 
@@ -337,7 +374,7 @@ export async function* runDay({
         roomId: rooms[0].id,
         roomName: rooms[0].name,
         phase,
-        task: hostTaskFor(phase, day, agents.names),
+        task: hostTaskFor(phase, day, agents.names, overnight),
       });
       append(log, {
         roomId: rooms[0].id,
@@ -836,9 +873,14 @@ export const HOST_TASKS = {
     + 'and make them want to play. Then, at the very end, drop today’s competition tease — the '
     + 'teasing words alone, and nothing more about it.',
   'molly-greeting':
-    'Greet the group, reveal who was removed last night if anyone was, and ask how they are '
-    + 'feeling. This is small talk over breakfast, not a briefing. End by dropping today’s '
-    + 'competition tease — the teasing words alone, and nothing more about it.',
+    'Greet the group and ask how they are feeling. Last night’s envelope was opened at '
+    + 'breakfast and the room already knows what was in it, so do not go back over it. This '
+    + 'is small talk, not a briefing. End by dropping today’s competition tease — the teasing '
+    + 'words alone, and nothing more about it.',
+  // The envelope is opened here now (3.1) — this is the day's first phase, and
+  // "the decision is revealed the next day at breakfast" (PROJECT.md). What was
+  // in it is folded into the task by `hostTaskFor`, as a fact rather than as a
+  // question: see there.
   breakfast: 'Say good morning as people come down to eat.',
   competition: 'Announce the competition and explain the rules you planned this morning.',
   'competition-result':
@@ -864,9 +906,33 @@ export const HOST_TASKS = {
  * anybody had finished eating; she now gets the teasing words and an explicit
  * instruction that they are the entire subject. What she plans is on the field
  * at eleven, not at breakfast.
+ *
+ * @param {?object} [overnight]  what `applyToadsChoice` decided this morning,
+ *   when this is the phase that opened the envelope; null otherwise.
  */
-function hostTaskFor(phase, day, names = {}) {
+function hostTaskFor(phase, day, names = {}, overnight = null) {
   const task = HOST_TASKS[phase.id];
+
+  // The night, handed to her as a fact she has just performed rather than as a
+  // question (3.1). Her task used to read "reveal who was removed last night if
+  // anyone was", which asks the *model* to work out whether somebody had died
+  // from a log it may or may not have the right line in — and she answered that
+  // nobody had, in a room that had just been told otherwise. Same reasoning as
+  // the competition result below: the announcement must be the thing the log
+  // already says happened, not a second, freshly improvised one.
+  if (overnight?.target) {
+    const who = names[overnight.target.id] ?? overnight.target.id;
+    return `${task}\n\n`
+      + (overnight.shielded
+        ? `The envelope named ${who} — and ${who} produced The Pond Shield and stays in the `
+          + `castle. You have just said so, in front of everyone.`
+        : `${who} was taken by the Toads in the night and has left the castle. You have just `
+          + `read the name out, in front of everyone.`)
+      + '\n\nSay it plainly and in your own voice — you are not repeating a notice, you are '
+      + 'telling a room of people who was at this table yesterday. Do not name anyone else, '
+      + 'do not guess who did it, and do not say anything about The Pond Shield beyond what '
+      + 'is written above.';
+  }
   // The result was decided a moment ago, in her own notebook (2.31). Handing it
   // to her here is what makes the announcement the *same* result the log says
   // she reached, rather than a second, freshly improvised one.
