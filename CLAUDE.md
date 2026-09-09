@@ -22,7 +22,9 @@ ending screen: an endless spiral stair turning under a stationary robed Molly, w
 sealed envelope in her hand and a card inviting the next episode (2.40).
 
 A new day carries `status: 'pending'` and no scenes until it is generated. A day that
-stopped part-way carries a `checkpoint` and can be carried on rather than re-run.
+stopped part-way carries a `checkpoint` and can be carried on rather than re-run. The
+**last** day can also be taken back (6.1) — which undoes everything it did to the season,
+not just its two files; see "A day can be taken back" under **Persistence**.
 
 Not a git repo. Do not assume `git` history exists.
 
@@ -146,7 +148,10 @@ The game (a Mafia/Traitors variant) is what the code simulates, so the domain vo
 
 ### The day as the core structure
 
-A **season** contains **days**; one **episode** covers one full day. The day schedule in `PROJECT.md` is a fixed sequence of phases (Breakfast → Molly greeting → Morning chats → Competition → **The result** → Afternoon → Round Table → Evening → Toads Meeting → **The Envelope**), and it is the backbone of both the simulation and the playback timeline. It lives in `src/schedule.js` as data — `phasesForDay(n)` is the single source of truth, used by both the player and (eventually) generation. Add phase behaviour there, not inline in a view.
+A **season** contains **days**; one **episode** covers one full day. The season carries
+everything a day *decided* — roles, removals, The Pond Shield, the chosen names, the
+competitions already run, the winner — and the day carries what happened. That split is why
+removing a day is the inverse of a day (6.1) and not a file operation. The day schedule in `PROJECT.md` is a fixed sequence of phases (Breakfast → Molly greeting → Morning chats → Competition → **The result** → Afternoon → Round Table → Evening → Toads Meeting → **The Envelope**), and it is the backbone of both the simulation and the playback timeline. It lives in `src/schedule.js` as data — `phasesForDay(n)` is the single source of truth, used by both the player and (eventually) generation. Add phase behaviour there, not inline in a view.
 
 **Day 1 selects standard phases by id, never by index** (2.31). It used to slice
 `STANDARD_PHASES` — `slice(2, 5)` and `[6]` — which is a trap that springs in total
@@ -238,7 +243,7 @@ Views are **functions returning a DOM node**, not components. `src/app.js` mount
 |---|---|
 | `src/app.js` | Route table, mount/teardown, breadcrumbs |
 | `src/router.js` | Hash routing, `:param` capture |
-| `src/store.js` | Season CRUD + validation, `localStorage` persistence |
+| `src/store.js` | Season CRUD + validation, `localStorage` persistence, the inverse of a day |
 | `src/openrouter.js` | Model catalogue: fetch, 24h cache, offline fallback |
 | `src/llm.js` | OpenRouter chat completions — every LLM call goes here |
 | `src/env.js` | Reads `.env` at runtime; `openRouterKey()` returns null for a placeholder |
@@ -1130,7 +1135,58 @@ the seasons page offers. Writes are **queued per season and per day, never await
 day log carries every prompt of the day and generation must not stall behind the disk. On
 reconnect the folder wins for seasons it has; a season only this browser knows is kept and
 written out. `memoryStore()` in `files.js` is the same interface over a Map, which is what
-lets `tests/storage.html` prove the whole save / reload / resume path headlessly.
+lets `tests/storage.html` prove the whole save / reload / resume path headlessly —
+and, since 6.1, the whole *mirror* too: `useFolderStore(store)` is `connectFolder` without
+the gesture the File System Access API insists on, so the tests hand it a `memoryStore()`
+and watch real files appear and disappear.
+
+**A day can be taken back, and that is the inverse of a day rather than a delete button**
+(6.1). `removeLastDay(seasonId, dayNumber)` in `store.js` is the single gate; nothing else
+may remove a day.
+
+A day writes onto the **season**, not onto itself: Molly deals the roles at the choosing,
+the Round Table and the night take people out, The Pond Shield changes hands, the players
+choose their names, the competition Molly must not repeat joins a list, and a side can win.
+`saveOutcome` is where all of that lands. So dropping only the day would leave a season
+that contradicts itself — a player removed by a vote that no longer happened, a winner for
+a season still in play — which is the same class of bug as 3.1, where the stage and the
+prompts disagreed about who was playing.
+
+- **The rollback target already existed.** `snapshotDay` captures precisely those fields,
+  and `saveDayProgress` keeps the last one as `day.checkpoint`. A day's final checkpoint is
+  the state at the end of that day, which is the state at the **start** of the day after
+  it. So to remove day N, restore day N-1's checkpoint: exact, no replay, and it works on
+  the seasons already on disk without adding a field to anything.
+- **Removing day 1 restores a synthetic "configured" target** — every player's `name`,
+  `profession`, `role`, `removed` and `pondShield` gone, no `pastCompetitions`, no
+  `winner` — because players choose their own names on day 1. `rollbackField` **deletes**
+  an empty value rather than writing `null`, so what is left is byte-for-byte what
+  `createSeason` makes rather than a row of nulls a fresh season has never had.
+- **`season.winner` is recomputed, not restored.** It is a *cache* of `winner(season)`, a
+  rule about the living cast, and a checkpoint is written at a phase boundary while the day
+  view only learns the winner on `done` — so the day that *ended* a season still carries
+  `winner: null` in its own last snapshot. Trusting that would quietly put a finished
+  season back in play. Guarded on roles having been dealt, or an empty cast calls it for
+  the Frogs.
+- **Two refusals, both with a reason**, returned as `{ok: false, reason}` and never a bare
+  boolean: any day that is not `season.days.at(-1)`, and a previous day carrying no
+  checkpoint (a day generated before checkpoints existed). Do not guess, do not replay, do
+  not half-remove.
+- **A season always has a day 1**, so removing the only day reopens a pending one — which
+  is what `createSeason` means by "configured", and it keeps `addNextDay` working.
+- **The folder is a third queue.** `dayRemovals` sits beside `removals` and `dirty` in
+  `store.js`, and `removeDay(store, seasonId, n)` in `vault.js` takes both files. The
+  season file is rewritten in the same `persist` because its day list is shorter, and the
+  index because it counts days. Nothing has to be un-queued: the day is already off
+  `season.days`, so a `writeSeason` filtered on its number writes no day file.
+- **The affordance is absent on any day that is not the last one**, not present and
+  disabled, and it is `btn-danger` — destructive at rest, which is 2.16's lesson. The
+  confirmation names the season's rollback, not just the day: "the season goes back to the
+  end of day 2". `removalWarning()` is exported and pure so that wording is checked.
+- The property test is worth more than the feature: `tests/storage.html` plays three days
+  with `fakeModel`, copies the season's game state after two, removes the third, and
+  asserts the season is **identical** to the copy and both of day 3's files are gone from
+  the folder and from `localStorage`.
 
 `openrouter.js` caches the catalogue separately under `treacheroustoads.models.v1`.
 
@@ -1605,12 +1661,28 @@ Milestone 1 is finished, and so are milestone 2 points **1–42**, **49** and
 **50**. **`PROJECT.md` keeps
 
 Milestone 1 is finished, and so are milestone 2 points **1–39**, **41**, **42**, **49** and
-**50**, plus `## 3` (Current bugs) point **1**. **`PROJECT.md` keeps
+**50**, plus `## 3` (Current bugs) point **1** and `## 6` (Improve the management) point
+**1**. **`PROJECT.md` keeps
 growing** — points have been added mid-iteration four times now, and 30+ arrived while
 iteration 17 was running — so re-read it before assuming there is nothing left. A point
 covered by a documented iteration is marked `[ITERATION n]` immediately and that marker is
 **replaced** by `[DONE]` when the work lands.
 
+- **Only the last day can be taken back, one at a time** (6.1). Removing day 5 then day 4
+  then day 3 works and is the way to walk a season backwards; there is no "remove days 3-5"
+  and no removal of a day in the middle, because the rollback target is the *previous* day's
+  checkpoint and a gap in the day list has no meaning. That is what the point asks for.
+- **A day generated before checkpoints existed cannot be removed from above** (6.1). If
+  day N-1 carries no `checkpoint`, `removeLastDay` refuses and says so; regenerating that
+  day gives it one. Nothing in the file could say otherwise, exactly as with a checkpoint
+  written before `phaseId` existed.
+- **A removal is not undoable** (6.1). The confirmation is the whole of the safety, the way
+  2.16's `confirmDiscardDay` is; keeping the day's two files somewhere as an undo buffer
+  would be a second, silent copy of the largest thing the app writes.
+- **`disconnectFolder` can race a drain in flight** (pre-dates 6.1, and its day-removal
+  queue inherits it). It nulls `folder` and clears the queues while `drain` may be inside
+  an `await`, so the next write in that batch logs "could not write to the folder". Caught,
+  not fatal, and it costs at most the writes the user just asked to stop.
 - **The ending card is authored, not asked of Molly** (2.40). Two templates keyed on the day
   number and on `winner(season)`, and no model call. Asking her was rejected for one reason
   that is not cost: **she knows what is in the envelope**, so her prompt would have to be

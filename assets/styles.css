@@ -166,6 +166,13 @@ input[type="text"]:focus { outline: none; border-color: var(--accent-dim); box-s
 .day-row-number { font-weight: 600; }
 .day-row-meta { color: var(--text-muted); font-size: .85rem; }
 .day-row-go { color: var(--accent-dim); }
+/* The next day and the removal of the last one are the two operations on this
+   list, so they share a row. The removal keeps to the right, away from the
+   primary button. */
+.day-actions { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; margin-top: .85rem; }
+.day-actions > .banner { margin-top: 0; flex: 1 1 12rem; }
+.day-actions > p.muted { margin: 0; flex: 1 1 12rem; }
+.day-actions > .btn-danger { margin-left: auto; }
 
 .cast-list { list-style: none; margin: 0 0 .75rem; padding: 0; display: grid; gap: .4rem; }
 .cast-item { display: flex; justify-content: space-between; gap: 1rem; padding: .4rem 0; border-bottom: 1px solid var(--line-soft); }

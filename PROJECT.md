@@ -203,4 +203,4 @@ Message
 
 ## 6. Improve the management
 
-1. Allow for removal of days (only if they are the last day)
+1. [DONE] Allow for removal of days (only if they are the last day)

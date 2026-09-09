@@ -14,9 +14,15 @@
 // same code over `memoryStore()` — every path except the picker itself.
 import { memoryStore } from '../src/storage/files.js';
 import {
-  readAll, writeSeason, writeIndex, removeSeason,
+  readAll, writeSeason, writeIndex, removeSeason, removeDay,
   seasonPath, episodePath, logPath, INDEX_FILE,
 } from '../src/storage/vault.js';
+// 6.1 goes through the real store, because the whole point of removing a day is
+// that *both* stores have to agree about it.
+import {
+  createSeason, getSeason, saveDayProgress, saveOutcome, addNextDay, removeLastDay,
+  deleteSeason, useFolderStore, folderStatus,
+} from '../src/store.js';
 import { createLog } from '../src/sim/logs.js';
 import { createAgents } from '../src/sim/agents.js';
 import { runDay } from '../src/sim/engine.js';
@@ -25,10 +31,19 @@ import { createSession } from '../src/sim/session.js';
 import { fakeModel, resetFakeModel } from '../src/sim/fakeModel.js';
 import { colorForSeat } from '../src/world/palette.js';
 import { phasesForDay } from '../src/schedule.js';
-import { livingPlayers } from '../src/sim/rules.js';
+import { livingPlayers, winner } from '../src/sim/rules.js';
 
 const out = [];
 const check = (label, ok) => out.push((ok ? 'PASS ' : 'FAIL ') + label);
+
+// The 6.1 block below runs against the real store, so park whatever this
+// browser already holds and put it back on the way out.
+const STATE_KEY = 'treacheroustoads.state.v1';
+const savedState = localStorage.getItem(STATE_KEY);
+addEventListener('unload', () => {
+  if (savedState === null) localStorage.removeItem(STATE_KEY);
+  else localStorage.setItem(STATE_KEY, savedState);
+});
 
 function makeSeason(name = 'Files') {
   return {
@@ -42,7 +57,7 @@ function makeSeason(name = 'Files') {
 }
 
 /** Runs a day with the scripted model, stopping after `phases` of them. */
-async function generate(season, day, { stopAfter = Infinity } = {}) {
+async function generate(season, day, { stopAfter = Infinity, actionsPerPhase = 8 } = {}) {
   const log = createLog();
   const agents = createAgents({ season, log, callModel: fakeModel });
   const scenes = [];
@@ -54,7 +69,7 @@ async function generate(season, day, { stopAfter = Infinity } = {}) {
   let done = false;
   let completed = 0;
 
-  for await (const event of runDay({ season, day, log, agents, actionsPerPhase: 8 })) {
+  for await (const event of runDay({ season, day, log, agents, actionsPerPhase })) {
     if (event.type === 'scenes') scenes.push(...event.scenes);
     if (event.type === 'checkpoint') {
       checkpoints.push(event.checkpoint);
@@ -384,6 +399,237 @@ check('the competition equipment was not laid out twice',
 check('the day still has its Toads and its envelope',
   redo.players.filter((p) => p.role === 'Toad').length === 2
   && Boolean(redoDay.overnight?.targetId));
+
+// --- taking a day back (6.1) --------------------------------------------
+// Removing a day is the *inverse of a day*, not a delete button: a day writes
+// roles, removals, The Pond Shield, the chosen names, the competition list and
+// possibly a winner onto the **season**, and all of it has to be undone or the
+// season contradicts itself — which is exactly the bug section 3 point 1 was.
+//
+// So the check that matters is a property, not a transcript: play two days,
+// copy the season's game state, play a third, remove it, and the season must
+// be *identical* to the copy.
+
+/** Exactly what `snapshotDay` captures about a season, plus the day list. */
+const gameStateOf = (s) => JSON.stringify({
+  winner: s.winner ?? null,
+  pastCompetitions: s.pastCompetitions ?? [],
+  days: s.days.map((d) => d.number),
+  players: s.players.map((p) => ({
+    id: p.id, name: p.name ?? null, profession: p.profession ?? null,
+    role: p.role ?? null, removed: p.removed ?? null, pondShield: p.pondShield ?? false,
+  })),
+});
+
+/** Waits for the store's write queue, which is deliberately never awaited. */
+async function settled(predicate) {
+  for (let i = 0; i < 200; i += 1) {
+    if (await predicate()) return true;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  return false;
+}
+
+/**
+ * One whole day, written back exactly the way the day view writes it back.
+ *
+ * `actionsPerPhase` is deliberately small here: this block keeps three days in
+ * `localStorage` at once, and a day log carries every prompt of the day —
+ * eight actions a phase across three days is comfortably past the 5MB budget,
+ * where `persist` starts throwing `QuotaExceededError` and the two stores stop
+ * agreeing for a reason that has nothing to do with 6.1. The rules exercised
+ * here are the ceremonies, which run whatever the floor's budget is.
+ */
+async function playDay(seasonId, number) {
+  const live = getSeason(seasonId);
+  const target = live.days.find((d) => d.number === number);
+  const result = await generate(live, target, { actionsPerPhase: 2 });
+  saveDayProgress(seasonId, number, {
+    scenes: result.scenes, log: result.log, status: 'generated',
+    checkpoint: result.checkpoint, checkpoints: result.checkpoints,
+  });
+  saveOutcome(seasonId, {
+    players: live.players, overnight: target.overnight ?? null, dayNumber: number,
+    winner: winner(live), pastCompetitions: live.pastCompetitions ?? [],
+  });
+  return result;
+}
+
+resetFakeModel();
+localStorage.removeItem(STATE_KEY);
+const shelf = memoryStore('removal');
+await useFolderStore(shelf);
+check('the mirror can be driven without a picker', folderStatus().connected === true);
+
+const rollback = createSeason({
+  name: 'Rollback',
+  molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
+  // No editor: every visible beat reaches the episode, so the scenes a removal
+  // deletes are the log's own (2.3).
+  editor: { enabled: false },
+  // Seven seats: `toadCountFor` gives two Toads, so day 2's vote and night
+  // still leave the Frogs ahead and the season is genuinely in play when the
+  // copy is taken.
+  players: Array.from({ length: 7 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
+});
+
+await playDay(rollback.id, 1);
+check('day 1 played', getSeason(rollback.id).days[0].status === 'generated');
+check('day 1 dealt the roles', getSeason(rollback.id).players.filter((p) => p.role === 'Toad').length === 2);
+check('day 1 fits in localStorage, so both stores can be compared',
+  JSON.parse(localStorage.getItem(STATE_KEY)).seasons.some((s) => s.id === rollback.id));
+addNextDay(rollback.id);
+await playDay(rollback.id, 2);
+
+// The copy. Everything a day can change about a season, as it stands now.
+const afterTwo = gameStateOf(getSeason(rollback.id));
+
+addNextDay(rollback.id);
+await playDay(rollback.id, 3);
+check('a third day changed the season', gameStateOf(getSeason(rollback.id)) !== afterTwo);
+check('day 3 is on disk before it is removed',
+  await settled(async () => Boolean(await shelf.read(episodePath(rollback.id, 3)))
+    && Boolean(await shelf.read(logPath(rollback.id, 3)))));
+
+const removal = removeLastDay(rollback.id, 3);
+check('removing the last day is allowed',
+  removal.ok === true && removal.removed === 3 && removal.restoredTo === 2 && removal.reopened === false);
+check('REMOVING DAY 3 PUTS THE SEASON BACK EXACTLY AS IT STOOD AFTER DAY 2',
+  gameStateOf(getSeason(rollback.id)) === afterTwo);
+check('the day is off the season', getSeason(rollback.id).days.length === 2
+  && getSeason(rollback.id).days.at(-1).number === 2);
+check('both of day 3’s files are gone from the folder',
+  await settled(async () => (await shelf.read(episodePath(rollback.id, 3))) === null
+    && (await shelf.read(logPath(rollback.id, 3))) === null));
+check('the season file on disk no longer lists day 3',
+  JSON.stringify((await shelf.read(seasonPath(rollback.id))).days) === '[1,2]');
+check('the index counts the days it has left',
+  (await shelf.read(INDEX_FILE)).seasons.find((s) => s.id === rollback.id).days === 2);
+check('day 2 is left alone on disk', Boolean(await shelf.read(logPath(rollback.id, 2)))
+  && Boolean(await shelf.read(episodePath(rollback.id, 2))));
+check('and localStorage agrees with the folder', JSON.parse(localStorage.getItem(STATE_KEY))
+  .seasons.find((s) => s.id === rollback.id).days.length === 2);
+check('day 2 is still generated, so the next day opens again',
+  addNextDay(rollback.id)?.number === 3);
+// Undo that, so the fixture is back where the checks below expect it.
+removeLastDay(rollback.id, 3);
+
+// --- what it refuses, and why -------------------------------------------
+check('a day that is not the last one is refused, with a reason', (() => {
+  const refused = removeLastDay(rollback.id, 1);
+  return refused.ok === false && /last day/.test(refused.reason) && /2/.test(refused.reason);
+})());
+check('refusing changes nothing', getSeason(rollback.id).days.length === 2
+  && gameStateOf(getSeason(rollback.id)) === afterTwo);
+check('a season that does not exist is refused', removeLastDay('season_nope').ok === false);
+check('a previous day with no checkpoint is refused rather than guessed at', (() => {
+  const stale = getSeason(rollback.id);
+  const kept = stale.days[0].checkpoint;
+  stale.days[0].checkpoint = null;
+  const refused = removeLastDay(rollback.id, 2);
+  stale.days[0].checkpoint = kept;
+  return refused.ok === false && /checkpoint/.test(refused.reason)
+    && stale.days.length === 2 && gameStateOf(stale) === afterTwo;
+})());
+
+// --- a pending last day is the trivial case -----------------------------
+addNextDay(rollback.id);
+check('a day that was opened and never generated has nothing to undo', (() => {
+  const gone = removeLastDay(rollback.id, 3);
+  return gone.ok === true && gameStateOf(getSeason(rollback.id)) === afterTwo;
+})());
+
+// --- removing day 1: back to freshly configured -------------------------
+// Players choose their own names on day 1, so those go too. Every view already
+// falls back to `Player {seat}`.
+check('removing day 2 leaves the season as day 1 left it', (() => {
+  const back = removeLastDay(rollback.id, 2);
+  const live = getSeason(rollback.id);
+  return back.ok === true && back.restoredTo === 1
+    && live.days.length === 1
+    && live.players.every((p) => p.name) && live.players.filter((p) => p.role === 'Toad').length === 2;
+})());
+const firstRemoval = removeLastDay(rollback.id, 1);
+const configured = getSeason(rollback.id);
+check('removing day 1 is allowed and says it reopened one',
+  firstRemoval.ok === true && firstRemoval.restoredTo === null && firstRemoval.reopened === true);
+check('the season looks freshly configured again', configured.players.every((p) =>
+  p.name === undefined && p.profession === undefined && p.role === undefined
+  && p.removed === undefined && p.pondShield === undefined));
+check('no winner and no competitions are left behind',
+  configured.winner === undefined && configured.pastCompetitions === undefined);
+check('the cast, the crew and the colours are untouched',
+  configured.players.length === 7 && configured.players.every((p, i) => p.modelId === 'fake/p' + i)
+  && configured.molly.modelId === 'fake/molly');
+check('a season always keeps a day 1, pending and empty',
+  configured.days.length === 1 && configured.days[0].number === 1
+  && configured.days[0].status === 'pending' && configured.days[0].log === null
+  && configured.days[0].scenes.length === 0);
+check('and `addNextDay` behaves as it does on a brand new season',
+  addNextDay(rollback.id) === null);
+check('day 1’s log file is gone and its episode is a pending one again',
+  await settled(async () => (await shelf.read(logPath(rollback.id, 1))) === null
+    && (await shelf.read(episodePath(rollback.id, 1)))?.status === 'pending'));
+check('the old day 2 files went with it',
+  (await shelf.read(episodePath(rollback.id, 2))) === null
+  && (await shelf.read(logPath(rollback.id, 2))) === null);
+
+// --- a season that ended is in play again -------------------------------
+check('removing the day that ended a season puts it back in play', (() => {
+  const ended = createSeason({
+    name: 'Ended', molly: { modelId: 'fake/molly' }, editor: { enabled: false },
+    players: Array.from({ length: 5 }, (_, i) => ({ modelId: 'fake/p' + i })),
+  });
+  const live = getSeason(ended.id);
+  for (const [i, player] of live.players.entries()) {
+    player.name = 'N' + i;
+    player.role = i < 2 ? 'Toad' : 'Frog';
+  }
+  live.days[0].status = 'generated';
+  live.days[0].checkpoint = {
+    phaseIndex: 10, phaseId: null, sceneCount: 0, entryCount: 0, nextId: 1, step: 0,
+    occupancy: {}, notes: {}, items: {},
+    players: live.players.map((p) => ({ id: p.id, name: p.name, profession: null, role: p.role, removed: null, pondShield: false })),
+    overnight: null, pastCompetitions: ['The rope'], winner: null,
+  };
+  live.days.push({ number: 2, status: 'generated', scenes: [], log: null, checkpoint: null });
+  // Day 2 took the last two Frogs, so the Toads have the castle.
+  live.players[3].removed = { day: 2, reason: 'round-table' };
+  live.players[4].removed = { day: 2, reason: 'toads' };
+  live.winner = 'Toad';
+  live.pastCompetitions = ['The rope', 'The bridge'];
+
+  const back = removeLastDay(ended.id, 2);
+  const ok = back.ok === true
+    && live.winner === undefined
+    && livingPlayers(live).length === 5
+    && JSON.stringify(live.pastCompetitions) === '["The rope"]';
+  deleteSeason(ended.id);
+  return ok;
+})());
+
+// --- the layer under it -------------------------------------------------
+const twoFiles = memoryStore('two-files');
+await twoFiles.write(episodePath('s1', 2), { number: 2 });
+await twoFiles.write(logPath('s1', 2), { entries: [] });
+await twoFiles.write(episodePath('s1', 3), { number: 3 });
+await removeDay(twoFiles, 's1', 2);
+check('removeDay takes both of the day’s files and nothing else',
+  (await twoFiles.read(episodePath('s1', 2))) === null
+  && (await twoFiles.read(logPath('s1', 2))) === null
+  && Boolean(await twoFiles.read(episodePath('s1', 3))));
+// A file that is not there is not an error: the folder is the user's, and a
+// day that was never generated has no log file to begin with.
+let missingThrew = false;
+try { await removeDay(twoFiles, 's1', 9); } catch { missingThrew = true; }
+check('removeDay on a day that is not there is not an error', !missingThrew);
+
+// The folder is left connected on purpose: `disconnectFolder` clears the queue
+// and drops the store while `drain` may still be inside an `await`, which is a
+// race of the test's own making rather than anything 6.1 does.
+deleteSeason(rollback.id);
+check('deleting the whole season still takes its folder with it',
+  await settled(async () => (await shelf.read(seasonPath(rollback.id))) === null));
 
 const failures = out.filter((l) => l.startsWith('FAIL')).length;
 const total = out.length;

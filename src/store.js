@@ -10,8 +10,9 @@
 // to one place.
 
 import { colorForSeat } from './world/palette.js';
+import { winner as winnerOf } from './sim/rules.js';
 import { filesSupported, pickFolder, restoreFolder, forgetFolder } from './storage/files.js';
-import { readAll, writeSeason, writeIndex, removeSeason } from './storage/vault.js';
+import { readAll, writeSeason, writeIndex, removeSeason, removeDay } from './storage/vault.js';
 
 const STORAGE_KEY = 'treacheroustoads.state.v1';
 
@@ -51,9 +52,11 @@ function notify() {
  * a day log carries every prompt of the day, so rewriting all of them on every
  * beat would be the slowest thing the app does.
  */
-function persist({ seasonId = null, dayNumber = null, removedId = null, index = false } = {}) {
+function persist({
+  seasonId = null, dayNumber = null, removedId = null, removedDay = null, index = false,
+} = {}) {
   persistLocal();
-  mirror({ seasonId, dayNumber, removedId, index });
+  mirror({ seasonId, dayNumber, removedId, removedDay, index });
   notify();
 }
 
@@ -69,6 +72,8 @@ let folderError = null;
 /** seasonId -> Set of day numbers to write, or null meaning "the whole season". */
 const dirty = new Map();
 const removals = new Set();
+/** Single days whose two files are to be deleted, as `{seasonId, dayNumber}` (6.1). */
+const dayRemovals = [];
 let indexDirty = false;
 let draining = false;
 
@@ -82,11 +87,18 @@ function markDirty(seasonId, dayNumber) {
   dirty.set(seasonId, (days ?? new Set()).add(Number(dayNumber)));
 }
 
-function mirror({ seasonId, dayNumber, removedId, index }) {
+function mirror({ seasonId, dayNumber, removedId, removedDay, index }) {
   if (!folder) return;
   if (removedId) {
     removals.add(removedId);
     dirty.delete(removedId);
+    indexDirty = true;
+  }
+  // Nothing has to be un-queued for a removed day: it is already off
+  // `season.days`, so `writeSeason` filtering on its number finds nothing and
+  // writes only the season file, which is what has to change anyway.
+  if (removedDay) {
+    dayRemovals.push(removedDay);
     indexDirty = true;
   }
   if (seasonId) markDirty(seasonId, dayNumber);
@@ -103,10 +115,14 @@ async function drain() {
   if (draining || !folder) return;
   draining = true;
   try {
-    while (removals.size || dirty.size || indexDirty) {
+    while (removals.size || dayRemovals.length || dirty.size || indexDirty) {
       for (const id of [...removals]) {
         removals.delete(id);
         await removeSeason(folder, id);
+      }
+      while (dayRemovals.length) {
+        const gone = dayRemovals.shift();
+        await removeDay(folder, gone.seasonId, gone.dayNumber);
       }
       for (const [id, days] of [...dirty]) {
         dirty.delete(id);
@@ -167,6 +183,18 @@ export async function connectFolder() {
 }
 
 /**
+ * Adopts a store that did not come from the picker.
+ *
+ * `connectFolder` is this plus the gesture the File System Access API insists
+ * on, and that gesture is exactly why the mirror could only ever be reasoned
+ * about rather than checked: `tests/storage.html` hands this a `memoryStore()`
+ * and then watches real files appear and disappear as the store is used.
+ */
+export function useFolderStore(store) {
+  return adopt(store);
+}
+
+/**
  * Reconnects to last visit's folder without prompting, which is what makes
  * "restart and carry on" work. Returns null when Chrome no longer holds the
  * grant — the UI then offers a button, because asking again needs a gesture.
@@ -191,6 +219,7 @@ export async function disconnectFolder() {
   folder = null;
   dirty.clear();
   removals.clear();
+  dayRemovals.length = 0;
   await forgetFolder();
   notify();
 }
@@ -381,6 +410,135 @@ export function addNextDay(seasonId) {
   season.days.push(next);
   persist({ seasonId, dayNumber: next.number, index: true });
   return next;
+}
+
+// --- taking a day back (6.1) ------------------------------------------------
+//
+// Removing a day is **not** removing a file. A day writes onto the *season*:
+// Molly deals the roles at the choosing, the Round Table and the night take
+// people out, The Pond Shield changes hands, the players choose their names,
+// the competition Molly must not repeat is added to a list, and a side can win.
+// `saveOutcome` below is where all of that lands, and its own comment says why
+// it is season state rather than day state.
+//
+// So dropping only the day would leave a season that contradicts itself — a
+// player removed by a vote that no longer happened, a role dealt by a choosing
+// that is gone, a winner for a season still in play. That is the same class of
+// bug as section 3 point 1, where the stage and the prompts disagreed about who
+// was still playing, and it cost an iteration to find. The inverse of a day,
+// not a delete button.
+//
+// The rollback target already exists: `snapshotDay` captures precisely those
+// fields, and `saveDayProgress` keeps the last one as `day.checkpoint`. A
+// completed day's final checkpoint is the state at the end of that day, which
+// is the state at the start of the day after it. So **to remove day N, restore
+// day N-1's checkpoint** — exact, cheap, no replay, and it works on the seasons
+// already on disk.
+
+/**
+ * Writes a rolled-back value, or removes the property when there is nothing to
+ * write. Deleting rather than storing `null` is what lets undoing day 1 leave
+ * players that look exactly like `createSeason` made them, instead of ones
+ * carrying a row of nulls a freshly configured season has never had.
+ */
+function rollbackField(object, key, value) {
+  if (value === null || value === undefined || value === false) delete object[key];
+  else object[key] = value;
+}
+
+/**
+ * Puts the season-level state a checkpoint captured back on the season.
+ *
+ * Deliberately *not* the previous day's own fields: `day.overnight` belongs to
+ * the day that sealed it and nothing after day N-1 ever rewrites it, so it is
+ * already correct.
+ */
+function applyRollback(season, target) {
+  for (const saved of target.players ?? []) {
+    const player = season.players.find((candidate) => candidate.id === saved.id);
+    if (!player) continue;
+    rollbackField(player, 'name', saved.name ?? null);
+    rollbackField(player, 'profession', saved.profession ?? null);
+    rollbackField(player, 'role', saved.role ?? null);
+    rollbackField(player, 'removed', saved.removed ?? null);
+    rollbackField(player, 'pondShield', saved.pondShield ?? null);
+  }
+  rollbackField(season, 'pastCompetitions',
+    target.pastCompetitions?.length ? [...target.pastCompetitions] : null);
+  // `season.winner` is a **cache** of a rule about the living cast, so it is
+  // recomputed from the cast this rollback has just restored rather than taken
+  // from the checkpoint's copy of it. A checkpoint is written at a phase
+  // boundary and the day view only learns the winner on `done`, so a day that
+  // *ended* the season still carries `winner: null` in its own last snapshot;
+  // trusting that would quietly put a finished season back in play.
+  // `winner()` reads roles, and before day 1 has dealt any it would call an
+  // empty cast for the Frogs — hence the guard rather than a bare call.
+  const dealt = season.players.some((player) => player.role);
+  rollbackField(season, 'winner', target.winner ?? (dealt ? winnerOf(season) : null));
+}
+
+/**
+ * The rollback target for day 1: freshly configured. Players choose their own
+ * names and professions on day 1, so those go back to nothing too — every view
+ * already falls back to `Player {seat}`, which is a rule rather than a habit.
+ */
+function configuredState(season) {
+  return { players: season.players.map((player) => ({ id: player.id })), pastCompetitions: [], winner: null };
+}
+
+/**
+ * Removes a season's **last** day and undoes everything it did (6.1).
+ *
+ * `dayNumber` is checked rather than assumed: this is the single gate, and a
+ * caller naming any day but the last one is refused. So is a day whose
+ * predecessor carries no checkpoint — a day generated before checkpoints
+ * existed — because there is then no state to come back to, and guessing,
+ * replaying or half-removing are all worse than saying so. Refusing is this
+ * codebase's habit for exactly this situation.
+ *
+ * A season always has a day 1 (`createSeason`), so removing the only day
+ * reopens a pending one rather than leaving a season with nothing in it.
+ *
+ * @returns {{ok: true, removed: number, restoredTo: ?number, reopened: boolean}
+ *   | {ok: false, reason: string}} — never a bare boolean, which could not
+ *   explain a refusal to the person who asked for it.
+ */
+export function removeLastDay(seasonId, dayNumber = null) {
+  const season = getSeason(seasonId);
+  if (!season) return { ok: false, reason: 'There is no such season.' };
+  const last = season.days.at(-1);
+  if (!last) return { ok: false, reason: 'This season has no days to remove.' };
+  if (dayNumber !== null && Number(dayNumber) !== last.number) {
+    return {
+      ok: false,
+      reason: `Only the last day of a season can be removed, and that is day ${last.number}.`,
+    };
+  }
+
+  const previous = season.days.at(-2) ?? null;
+  if (previous && !previous.checkpoint) {
+    return {
+      ok: false,
+      reason: `Day ${previous.number} carries no checkpoint, so there is no state to put the season `
+        + `back to. Generate day ${previous.number} again before removing day ${last.number}.`,
+    };
+  }
+
+  applyRollback(season, previous ? previous.checkpoint : configuredState(season));
+  season.days.pop();
+  const reopened = season.days.length === 0;
+  if (reopened) season.days.push(makeDay(1));
+
+  persist({
+    seasonId,
+    // The number no longer names a day, so the season file is rewritten (its
+    // day list is shorter) and no day file is written with it — except when a
+    // fresh day 1 has just been reopened, which is exactly what should be.
+    dayNumber: last.number,
+    removedDay: { seasonId, dayNumber: last.number },
+    index: true,
+  });
+  return { ok: true, removed: last.number, restoredTo: previous?.number ?? null, reopened };
 }
 
 /** Everything the ceremonies decided, written back to the stored season. */
