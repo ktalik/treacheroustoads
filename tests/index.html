@@ -897,15 +897,22 @@ check('and Molly never raises the idea of harm to say it is absent',
   TOAD_RULES.every((line) => !/kill|harm|die|dead|hurt/i.test(line)));
 
 // --- what a removal is, told to both sides in the same words (5.8) -------
-check('both role briefs say a removal is not a killing',
+check('both role briefs say what a removal is',
   [ROLE_BRIEFS.Frog, ROLE_BRIEFS.Toad].every((brief) =>
-    /nobody is killed in this game/i.test(brief)
+    /a removal is a departure/i.test(brief)
     && /leaves the castle and is out of the game/i.test(brief)
-    && /never as killing or dying/i.test(brief)));
+    && /as leaving, and as being out/i.test(brief)));
+// Said positively, at Konrad's request, the same way Molly's own statement is
+// (5.4): naming the danger in order to deny it is what puts it in the room. So
+// the briefs describe the departure and the game's whole vocabulary has no
+// violent word left in it — which is a property worth asserting directly.
+check('and neither raises the idea of harm in order to deny it',
+  [ROLE_BRIEFS.Frog, ROLE_BRIEFS.Toad].every(
+    (brief) => !/kill|harm|die|dead|hurt|murder/i.test(brief)));
 check('and they say it in exactly the same words', (() => {
   // One shared paragraph, not two that can drift: the tail of both briefs is
   // byte-identical from the sentence that starts it.
-  const tail = (brief) => brief.slice(brief.indexOf('Nobody is killed'));
+  const tail = (brief) => brief.slice(brief.indexOf('A removal is a departure'));
   return tail(ROLE_BRIEFS.Frog) === tail(ROLE_BRIEFS.Toad) && tail(ROLE_BRIEFS.Frog).length > 100;
 })());
 check('each brief still says what its own side is',

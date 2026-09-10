@@ -542,10 +542,19 @@ export const SCHEMA_FOR_PURPOSE = {
  * Nothing in this game has ever been described as a killing — no prompt has
  * ever carried the word — but the shape of it is a night, a secret meeting and
  * a name, and a model asked to play that with nothing said will reach for the
- * language it has read a thousand times. So it is said explicitly instead, once,
- * in the one paragraph every player is handed: the Toads meet in the evening,
- * they choose one Frog, that Frog leaves the castle in the morning, and nobody
- * is hurt.
+ * language it has read a thousand times. So what a removal *is* is said
+ * explicitly instead, once, in the one paragraph every player is handed: the
+ * Toads meet in the evening, they choose one Frog, that Frog leaves the castle
+ * in the morning, and what they lose is the game.
+ *
+ * **It is said positively, and that is Konrad's call rather than a style
+ * choice.** This paragraph opened with "Nobody is killed in this game and
+ * nobody is harmed", and Molly's own statement opened the same way; both were
+ * changed, because naming the danger in order to deny it is what puts the idea
+ * of it in the room. Describing the departure carries the same instruction
+ * without ever raising the alternative — and it leaves the game's vocabulary
+ * with no violent word in it at all, which is what the check in
+ * `tests/sim.html` now asserts outright rather than by exception.
  *
  * It goes on the *brief* rather than into the four prompts that use it, so the
  * two roles cannot drift apart and a fifth call site gets it for free. Molly
@@ -554,10 +563,10 @@ export const SCHEMA_FOR_PURPOSE = {
  * this is what each player is told privately, and the two must agree.
  */
 const REMOVAL_NOTE =
-  '\n  Nobody is killed in this game and nobody is harmed. A removal is a departure: the\n'
-  + '  Toads meet in secret each evening and settle on one Frog, and the next morning that\n'
-  + '  player leaves the castle and is out of the game. The Round Table does the same thing\n'
-  + '  by vote in the afternoon. Talk about it as leaving, never as killing or dying.';
+  '\n  A removal is a departure. The Toads meet in secret each evening and settle on one\n'
+  + '  Frog, and the next morning that player leaves the castle and is out of the game. The\n'
+  + '  Round Table does the same thing by vote in the afternoon. Everyone goes home safe and\n'
+  + '  well; what they lose is the game. Write about it as leaving, and as being out.';
 
 export const ROLE_BRIEFS = {
   Frog:

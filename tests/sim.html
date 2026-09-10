@@ -1546,28 +1546,18 @@ for (const [label, payload] of badAnswers) {
     check(`both roles were asked something on day 2 (${sides('Frog').length}F/${sides('Toad').length}T)`,
       sides('Frog').length > 0 && sides('Toad').length > 0
       && sides('Frog').length + sides('Toad').length === briefed.length);
-    check('and every one of those prompts says a removal is not a killing',
+    check('and every one of those prompts says what a removal is',
       briefed.length > 0 && briefed.every((entry) =>
-        /Nobody is killed in this game and nobody is harmed/.test(entry.detail.prompt)
+        /A removal is a departure/.test(entry.detail.prompt)
         && /leaves the castle and is out of the game/.test(entry.detail.prompt)));
-    // The word itself had never appeared in a prompt before this and must not
-    // start now: the point is about being explicit that a removal is *not* a
-    // killing, so the brief's own two uses of the word are the only two the
-    // game is allowed to send.
-    // There are exactly two of them, and both are authored, both in the brief.
-    // Molly's spoken statement at the choosing (5.4) used to be a third —
-    // Konrad had it removed, because saying "nobody is killed here" out loud in
-    // the room is what puts the idea of killing in it. Strike these two out and
-    // no prompt in either whole day says it at all.
-    const authored = [
-      'Nobody is killed in this game and nobody is harmed',
-      'never as killing or dying',
-    ];
-    check('the only prompt in the game that says "kill" is the one saying it is not one',
-      sent.every((payload) => {
-        const rest = authored.reduce((text, phrase) => text.split(phrase).join(' '), String(payload));
-        return !/kill|murder/i.test(rest);
-      }));
+    // The strongest form this check has ever had, and it only became available
+    // once Konrad had the denials taken out of Molly's statement (5.4) and out
+    // of the briefs: **no prompt the game sends contains a violent word at
+    // all**, with no phrases struck out first. It used to need an exception
+    // list — the three authored sentences that said "nobody is killed" — and an
+    // exception list is a place for a fourth use to hide.
+    check('no prompt the game sends contains a violent word at all',
+      sent.every((payload) => !/kill|murder|harm|dying|dead/i.test(String(payload))));
   }
 }
 
