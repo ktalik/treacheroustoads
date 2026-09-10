@@ -202,19 +202,19 @@ Message
 
 1. [DONE] Make an animated title screen for each of the sections: Arrival by boats, Molly's intro, Morning chats, etc. For each screen, show Molly at the bottom of the screen, and prompt her to say something catchy and nonchalant about the phase starting. 
 2. [DONE] In the "what are you thinking/feeling" prompt, ask the models to reply with one very short sentence.
-3. The "head opening" in the robe graphic makes the entire picture look as a space rocket. Make it more robe-shape head opening, and draw eyeballs (with black pupils inside), so that it has a nice comic style.
+3. [DONE] The "head opening" in the robe graphic makes the entire picture look as a space rocket. Make it more robe-shape head opening, and draw eyeballs (with black pupils inside), so that it has a nice comic style.
 4. [DONE] After Molly selects the first Toads on the Round Table, make her saying a clear statement that she choose "2 or 3 of you as the Toads.", also adding a short explanation that the team of Toads, in order to win the game, has to hide their identity, and pretend to be in the team of Frogs. For the team of Frogs to win, they need to correctly eliminate all Toads during Round Table meetings. The first voting will be the next night. - Make it a static text that could be repeated every episode, like hard rules.
 5. [DONE] Make a bigger breakfast table - one that could fit up to 10 players on one side, and 20 players both sides.
 6. [DONE] When Molly is prompted to say a riddle/puzzle/short text about upcoming competition (saying at the breakfast), prompt her to explicitly say that today there will be a competition, and then say her creative line.
 7. [DONE] During the Round Table voting, show the chart (The Vote) bigger, and in top right, so that it is distinct from the intent test chart. Add an intent icon above the intent chart title, and a voting icon above the voting chart title.
 8. [DONE] Make sure the prompts explain to the players that the "killing" of the Frogs team is not real, is just a removal that happens during the secret meeting of the Toads team, in the evening.
 9. [DONE] Currently, the boats talk alternate order. The first boat introduces themselves, then the second boat introduces themselves, then we bo back to the first boat and have a small talk. Join it instead. Let the first boat introduce, and make the small talk, and then proceed to the second boat. This will be more manageable to watch, and less confusing to the viewer.
-10. Limit all "reasoning" popups only to the following:
+10. [ITERATION 50] Limit all "reasoning" popups only to the following:
  - a. When the first intent test is done in a phase - prompt the player who win that test, and show their "reasoning" ("because"), after showing their speak.
  - b. When the phase ends, prompt the player with the lowest sum of intent over the phase, and the player with the highest sum of intent over the phase, and show their "reasoning" one after another
 11. [DONE] Make the "not yet highlighted" text of messages and popups, a bit darker than now.
 12. [DONE] When showing "reasoning" boxes, show black "Frogs" text in a green background, above the player head, when the player is in the Frogs team, and "Toads" in a red background, when in Toads team. (Only when already after the Round Table)
-13. Create a nice title-alike screen when transitioning from one boat to another, so that the viewer knows what's going on. Btw. a bug shows "BOAT 1" for both boats - when isolating to one boat.
+13. [ITERATION 51] Create a nice title-alike screen when transitioning from one boat to another, so that the viewer knows what's going on. Btw. a bug shows "BOAT 1" for both boats - when isolating to one boat.
 
 ## 6. Improve the management
 

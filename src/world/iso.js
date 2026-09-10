@@ -1547,7 +1547,78 @@ export const ROBE_SHOULDER_HALF = 24;
 export const ROBE_SHOULDER_Y = -22;
 export const ROBE_COLLAR_Y = -14;
 export const ROBE_COLLAR_HALF = 16;
-export const ROBE_TOP = -58;
+export const ROBE_TOP = -50;
+
+/**
+ * How far out the cowl itself swells, above the collar (5.3).
+ *
+ * The third shape 2.37 arrived at was still the second one: an ogive 40 wide
+ * and 44 tall, tapering smoothly from the collar to a rounded point, which is a
+ * **nose cone** whatever is drawn on it. Two numbers fix that and they pull
+ * against each other, which is why both are named:
+ *
+ * - **The cowl is wider than it is tall.** 39 across against 36 up from the
+ *   collar, where it used to be 40 across against 44. Cloth thrown over a head
+ *   bulges out past the neck it lands on; a cone is the one silhouette that
+ *   cannot.
+ * - **…and still much narrower than the shoulders.** That step is 2.37's own
+ *   rule and it is the whole difference between a hooded figure and a chess
+ *   pawn, so the swell stops at 19.5 against the shoulders' 24. Widening it to
+ *   the shoulders is the *other* failure mode — the tub — and there is a check
+ *   on each side of it now rather than one.
+ */
+export const ROBE_COWL_HALF = 19.5;
+
+/**
+ * The head opening: wide, low, and the thing the point is actually about
+ * (`PROJECT.md` section 5 point 3).
+ *
+ * It was a circle 19 across and 14 tall sitting two thirds of the way up a
+ * cone, which reads as a porthole in a nose cone rather than as an opening in
+ * cloth. **Wider than it is tall** is the rule — a cone's opening is the
+ * opposite — and it sits low, close to the collar, where a face in a hood
+ * actually is.
+ *
+ * `ROBE_BRIM` is the rolled front edge, drawn *outside* the opening rather than
+ * across it: a hood's edge is a doubled band of cloth, and it is that band,
+ * more than the silhouette, that says the shape is draped rather than moulded.
+ */
+export const ROBE_FACE = { cy: -29, rx: 12.5, ry: 9 };
+export const ROBE_BRIM = { half: 15, y: -30, low: -17.2 };
+
+/**
+ * The eyes in the opening — fixed, and a function of **nothing** (5.3).
+ *
+ * This is the one part of the robe that had to be argued rather than drawn.
+ * Point 3 asks for eyeballs with black pupils, and eyes are the strongest
+ * identity signal a face has: `appearanceForSeat` deals five eye types and
+ * three eye sizes precisely so that a frog's eyes say which seat it is. So
+ * these are **not** eyes — they are the same two circles on every wearer, in
+ * this file's constants, and `robe()` has no seat, no appearance and no build
+ * to draw them from. They belong to the garment the way the brim does.
+ *
+ * They are the one deliberate fill in this world, following the same rule as a
+ * frog's: a white ball with a dark circle in it, both set as presentation
+ * attributes because the cowl's own fill is inherited and an attribute is what
+ * beats it. An outline-only eye on this dark stage has nothing to look at you
+ * with — which is the whole of "a nice comic style".
+ */
+export const ROBE_EYE = { x: 5.2, y: -29.4, r: 3.5, pupil: 1.6 };
+
+/**
+ * How far back the hood has to be before the garment's eyes have gone (5.3).
+ *
+ * The one frame this drawing must never produce is four eyes in one face: the
+ * hood's pair and the wearer's, both half there. The face only clears the
+ * collapsing cowl at about `hood = 0.79` (see `hoodBack` in `robes.js`), so a
+ * third is early enough that the two never overlap, and late enough that the
+ * eyes are not simply snapped off the moment the hood begins to move.
+ *
+ * It is one number because both halves of the crossing are solved against it —
+ * the garment's eyes reach nothing here, and a host's head starts from nothing
+ * here.
+ */
+export const EYES_GONE = 1 / 3;
 
 /**
  * How much of the cowl is left standing when the hood is all the way back.
@@ -1616,6 +1687,37 @@ export const ROBE_HEAD_SCALE = 0.86;
  *   fallen back on the shoulders.
  */
 export function robe(x, y, { color = ROBE_COLOR, host = false } = {}) {
+  const W = ROBE_COWL_HALF;
+  // The opening and what is in it, in one group so the hood going back takes
+  // the whole face away at once: a stray eyeball over a frog that has come into
+  // view would be the two-faces frame the reveal exists to avoid.
+  const opening = s(
+    'g',
+    { class: 'iso-robe-opening' },
+    // The dark inside the hood. **Wide, low, and wider than it is tall** — a
+    // small round void high in a tall shape is a porthole, which is how this
+    // read for four iterations. Unstroked it is invisible on this dark stage
+    // and the cowl goes back to being a solid dome, so the rim is what makes it
+    // a hole rather than a smudge.
+    s('ellipse', {
+      class: 'iso-robe-void', cx: 0, cy: ROBE_FACE.cy, rx: ROBE_FACE.rx, ry: ROBE_FACE.ry,
+    }),
+    // Two eyes, and the same two on every wearer (5.3). See `ROBE_EYE`: they
+    // are the garment's, not a frog's, and there is no seat here to draw them
+    // from. They are a group of their own because they go **before** the dark
+    // they sit in — see `pose`.
+    s('g', { class: 'iso-robe-eyes' }, ...[-1, 1].flatMap((side) => [
+      s('circle', {
+        class: 'iso-robe-eye',
+        cx: n(side * ROBE_EYE.x), cy: ROBE_EYE.y, r: ROBE_EYE.r, fill: EYE_WHITE,
+      }),
+      s('circle', {
+        class: 'iso-robe-pupil',
+        cx: n(side * ROBE_EYE.x), cy: ROBE_EYE.y, r: ROBE_EYE.pupil,
+        fill: EYE_PUPIL, stroke: 'none',
+      }),
+    ])),
+  );
   const cowl = s(
     'g',
     { class: 'iso-robe-cowl' },
@@ -1629,19 +1731,28 @@ export function robe(x, y, { color = ROBE_COLOR, host = false } = {}) {
       // It is as low as it is because of the reveal: at a collar 20 up the hood
       // came back and the frogs read as peering over a wall, with the grin
       // still under the cloth. "We see their faces" wants the mouth too.
-      d: `M ${-ROBE_COLLAR_HALF},${ROBE_COLLAR_Y} C -20,-26 -19,-44 -7,-53`
-        + ` C -3,${ROBE_TOP} 3,${ROBE_TOP} 7,-53`
-        + ` C 19,-44 20,-26 ${ROBE_COLLAR_HALF},${ROBE_COLLAR_Y} Z`,
+      //
+      // **It swells out past the collar and then comes back in to it** (5.3),
+      // which is the difference between cloth thrown over a head and a cone
+      // machined onto a neck, and the crown is off centre so the point falls to
+      // one side the way a hood's does. See `ROBE_COWL_HALF`.
+      d: `M ${-ROBE_COLLAR_HALF},${ROBE_COLLAR_Y}`
+        + ` C ${-W - 1},-22 ${-W - 0.5},-35 -13.5,-42`
+        + ` L -2,${ROBE_TOP}`
+        + ` C 7,-47 ${W - 3},-39 ${W - 1.5},-30`
+        + ` C ${W + 0.5},-24 ${W - 1},-17 ${ROBE_COLLAR_HALF},${ROBE_COLLAR_Y} Z`,
     }),
-    // The opening, and the dark inside it. **Wide and low**, not a circle: a
-    // small round void in a tall shape is a porthole, which is exactly how the
-    // first version read. The rim is what makes it a hole rather than a smudge
-    // — unstroked, on this dark stage it is invisible and the whole cowl goes
-    // back to being a solid dome.
-    s('ellipse', { class: 'iso-robe-void', cx: 0, cy: -34, rx: 9.5, ry: 7 }),
-    // The brim, across the front of the opening, and heavier than the rest of
-    // the cloth: it is the line that says the face is *inside* the hood.
-    s('path', { class: 'iso-robe-brim', fill: 'none', d: 'M -18,-26 Q 0,-19 18,-26' }),
+    opening,
+    // The brim: the rolled front edge, drawn **outside** the opening rather
+    // than across it. A hood's edge is a doubled band of cloth, and that band
+    // is what says the face is *inside* the hood rather than painted on it.
+    s('path', {
+      class: 'iso-robe-brim',
+      fill: 'none',
+      d: `M ${-ROBE_BRIM.half},${ROBE_BRIM.y} Q ${-ROBE_BRIM.half + 0.5},${ROBE_BRIM.low - 0.4}`
+        + ` 0,${ROBE_BRIM.low} Q ${ROBE_BRIM.half - 0.5},${ROBE_BRIM.low - 0.4}`
+        + ` ${ROBE_BRIM.half},${ROBE_BRIM.y}`,
+    }),
   );
   const body = s(
     'g',
@@ -1690,6 +1801,8 @@ export function robe(x, y, { color = ROBE_COLOR, host = false } = {}) {
   // *placed* can never be the group that is *posed*.
   const node = s('g', { class: 'iso-robe', stroke: color, fill: 'none' }, head, body, cowl);
   const voidNode = cowl.querySelector('.iso-robe-void');
+  const eyesNode = cowl.querySelector('.iso-robe-eyes');
+  const headNode = node.querySelector('.iso-robe-head');
   // `z` so a robed figure can stand on something that is not the floor — the
   // endless stair (2.40) is 45 treads over one footprint. Optional, so the
   // sealing's `place(x, y)` is unchanged.
@@ -1714,7 +1827,31 @@ export function robe(x, y, { color = ROBE_COLOR, host = false } = {}) {
     );
     // The void goes first and fastest: a dark hole still sitting over a face
     // that has come into view reads as a smudge rather than as a hood going back.
+    //
+    // **And the eyes go faster still** (5.3), because they are the one thing on
+    // this stage that the frog underneath also has. The face only clears the
+    // collapsing cowl at about `hood = 0.79`, so gone by a third the garment's
+    // pair has left long before the wearer's arrives and there is never a frame
+    // with two sets of eyes in it.
     voidNode.setAttribute('opacity', Math.max(0, 1 - k * 2).toFixed(2));
+    eyesNode.setAttribute('opacity', Math.max(0, 1 - k / EYES_GONE).toFixed(2));
+    // **And the head comes in on the hood, exactly as a Toad's does** (5.3).
+    // Molly is the only figure that has one, and she is never posed with the
+    // hood up — but "covered by the cowl" was a containment argument, which is
+    // the one thing 2.37 learned not to trust: her brow arcs reach 21 units out
+    // where the cowl reaches 19, so a hooded host has always shown a pair of
+    // white eyes and two brows either side of the cloth. `paintRobes` answers
+    // that for a Toad by not drawing the frog at all, and this is the same
+    // answer inside the primitive. Nothing to leak, rather than something
+    // covered up.
+    //
+    // It waits for `EYES_GONE`, so it starts from nothing at the moment the
+    // garment's own pair has finished going and reaches 1 with the hood: the
+    // one frame this drawing must never produce is a face with four eyes in it.
+    headNode?.setAttribute(
+      'opacity',
+      Math.max(0, (k - EYES_GONE) / (1 - EYES_GONE)).toFixed(2),
+    );
     node.setAttribute('opacity', Math.min(1, Math.max(0, Number(opacity))).toFixed(2));
     return node;
   };

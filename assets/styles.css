@@ -450,6 +450,13 @@ input[type="text"]:focus { outline: none; border-color: var(--accent-dim); box-s
 /* Heavier than the cloth around it: the brim is the line that says the face is
    inside the hood rather than painted on the front of it. */
 .iso-robe .iso-robe-brim { stroke-width: 1.9; }
+/* The eyes in the opening (5.3). Their *fills* are presentation attributes on
+   the shapes, for the same reason a frog's are — the cowl's own fill is
+   inherited and an attribute is what beats it — so all that is left here is a
+   lighter outline than the 1.7 the garment uses: at r = 3.5 the robe's own
+   stroke closes an eyeball up into a bead. Nothing here may set `opacity`,
+   which `robe().pose` writes. */
+.iso-robe .iso-robe-eye { stroke-width: 1; stroke-opacity: .7; }
 
 /* The sealing props (2.39): a sheet, an envelope, a red candle. Drawn by
    `sealing.js` from primitives in `iso.js` and deliberately *not* added to

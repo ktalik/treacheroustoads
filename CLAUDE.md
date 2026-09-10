@@ -25,7 +25,9 @@ robed arrival (2.37) and the sealing of the envelope (2.39) — and the day clos
 ending screen: an endless spiral stair turning under a stationary robed Molly, with the
 sealed envelope in her hand and a card inviting the next episode (2.40). She wears that robe
 with her **hood back and her own head in it** in both of the last two (section 3 bug 5),
-which is the one thing a robe in this castle is allowed to show.
+which is the one thing a robe in this castle is allowed to show. The hood itself stopped
+being a nose cone in 5.3, and there are two eyes looking out of it now — the garment's own,
+not anybody's.
 
 **And the game now says its own rules out loud** (5.4): the choosing ends with Molly stating
 them to the room, in five authored lines that name nobody and give no count. See "Game rules"
@@ -1215,7 +1217,8 @@ nothing to look at you with. Both colours are presentation attributes, not rules
 `styles.css`, because `.iso-frog-body`'s dark fill is inherited and an attribute is what
 beats it — `.iso-frog-pupil` is still `currentColor` and is what the nostrils use. The
 `patch` belly is the other fill, and it has to be *lighter* than the body: darker, it reads
-as a hole punched through the frog.
+as a hole punched through the frog. **A hooded figure's eyes follow the same rule and are
+deliberately not a frog's** (5.3): see "A hood, not a nose cone".
 
 **A location is a vector structure** (`locations.js`): `walls` are polylines with a height, `objects` are furniture / plants / decoration / doors, and every one has a stable `id`, a `kind` and a `name`. The ids are load-bearing — a log entry carries `objectIds` naming what it was about, the beat carries them into the episode, and the stage adds `is-focus` to those nodes. `findObject(id)` resolves one from anywhere in the castle.
 
@@ -1459,6 +1462,59 @@ Freed from containment, the shape can read: broad shoulders against a much narro
 check), a hem below the anchor, sleeves meeting in front, and a wide low void with a heavy
 brim across it — unstroked, the void is invisible on this dark stage and the cowl goes back
 to being a solid dome.
+
+### A hood, not a nose cone (5.3)
+
+2.37's third shape was still its second one. "The head opening makes the entire picture look
+as a space rocket" is a diagnosis of a **silhouette**, not of an opening: an ogive 40 across
+and 44 up, tapering smoothly from the collar to a rounded tip, with a 19-unit hole two thirds
+of the way up it. Everything else about the robe is unchanged — the reveal, the schedule, the
+constants 2.37 measured for the shoulders, the collar and the hem, and the whole `host: true`
+path.
+
+**Three numbers turn a cone into a cowl, and two of them pull against each other.**
+
+- **`ROBE_TOP` came down 58 → 50** and **`ROBE_COWL_HALF` (19.5) was named**, so the cowl is
+  39 across against 36 up — *wider than it is tall*, where a cone is by definition the
+  opposite. The swell is above the collar (16), which is the real anti-cone property: a
+  cone's widest point is its base, and cloth thrown over a head bulges past the neck it lands
+  on.
+- **…and it still stops well short of the shoulders** (24). That is 2.37's own step, and
+  widening the cowl to meet the shoulders is the *other* failure — the tub — so there is a
+  check on each side of it now rather than one.
+- **The opening spans more than half the cowl's width** (`ROBE_FACE`, rx 12.5 against the old
+  9.5) and sits low, near the collar, where a face in a hood actually is. This is the check
+  that bites: the old opening was *already* wider than it was tall and already below the
+  cowl's mid-line, so every obvious way of writing "not a porthole" passes it. 19 units of
+  hole in 40 units of cowl is what a porthole is.
+- **`ROBE_BRIM` is a band outside the opening, not an arc under it.** At stage scale — where
+  a figure is about 85px — the doubled front edge does more to say *draped* than the
+  silhouette does.
+
+**The eyes are the garment's, and there is nothing they could be drawn from.** Point 3 asks
+for eyeballs with black pupils, and eyes are the strongest identity signal a face has:
+`appearanceForSeat` deals five eye types and three eye sizes precisely so a frog's eyes say
+which seat it is. So `ROBE_EYE` is two fixed circles in this file's constants — the same pair
+on every wearer, mirrored about the centreline, at one radius — reached through a `robe()`
+that has no seat, no appearance and no build to take. They follow the frog's rule for the one
+deliberate fill in this world: a white ball with a dark circle in it, both set as
+**presentation attributes**, because the cowl's own fill is inherited and an attribute is
+what beats it. 2.37's byte-identity-across-permuted-seats check is untouched and still green.
+
+**`EYES_GONE` (1/3) is one number because both halves of the crossing are solved against
+it.** The frame this could have produced is four eyes in one face — the hood's pair and the
+wearer's, both half there. The garment's eyes reach nothing at `hood = 1/3`; a host's head
+starts from nothing at `hood = 1/3`; and the face only clears the collapsing cowl at about
+`hood = 0.79` (`hoodBack`), so the two never share a frame. `tests/index.html` asserts the
+crossing from both sides, and against `robesFrame`'s own `body = hood` for a Toad.
+
+**A hooded host has no head either, and that is not a containment argument.** `pose` fades
+`.iso-robe-head` in on the hood, exactly as `paintRobes` fades a Toad's frog in. It had to:
+"the cowl covers her" was never true — her brow arcs reach about 21 units out where the cowl
+reaches 19, so a hooded Molly showed two white eyeballs and two brows either side of the
+cloth **before 5.3 as well as after it**, verified by drawing 2.37's own path over her. She
+is never posed hood-up in the game, which is exactly why nothing caught it, and 2.37's lesson
+is that nothing to leak beats something covered up.
 
 Two numbers in the reveal are floors rather than taste:
 
@@ -2676,7 +2732,7 @@ reason, as `createAgents({retryDelayMs})`.
 
 Milestone 1 is finished, and so are milestone 2 points **1–42**, **49** and **50**, plus
 all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI tweaks),
-`## 5` (Improving the experience) points **1, 2, 4, 5, 6, 7, 8, 9, 11** and **12**, and
+`## 5` (Improving the experience) points **1–9**, **11** and **12**, and
 `## 6` (Improve the management) points **1–7**. **`PROJECT.md` keeps
 growing** — points have been added mid-iteration four times now, 30+ arrived while
 iteration 17 was running, and section 4 gained a **new point 12** after iteration 34 landed,
@@ -2891,11 +2947,24 @@ check it by eye after every merge rather than trusting a grep.
   either scene, so there is no `.iso-label` for her and nothing draws one; she is recognised
   by her face, which is what `HOST_BROW` and `HOST_EYES` are for. A name tag would be a node
   the two paint functions own and remove, for a figure the caption already names.
-- **The hooded silhouette still reads more like a tub than a cowled person.** `PROJECT.md`
-  section 5 point 3 is the point for it (a robe-shaped opening, and eyeballs drawn in it),
-  and bug 5 deliberately did not touch the shape: the head goes *behind* the cloth and the
-  cowl, so every constant in `robe()` is the one 2.37 measured. Screenshots before and after
-  are identical wherever the hood is up.
+- **The robe's *body* is still a tub** (5.3). The point was the head opening, and the cowl is
+  a cowl now — but below the collar it is the same trapezoid with a rim curve across the top
+  and two sleeve arcs inside it, and at stage scale that is what a tub looks like. The levers
+  are a mantle falling over the shoulder seam, or a hem that breaks rather than curving in one
+  arc; both change the silhouette rather than the opening, which is a decision to put to
+  Konrad.
+- **The gather line did not survive** (5.3). One stroke creasing the crown was drawn and
+  removed: at 1.1 width and half opacity it is invisible at stage scale, and a stroke nobody
+  can see is noise in a file where every path is measured. What carries "cloth" at this size
+  is the brim's doubled edge.
+- **`ROBE_TOP` has 5.4 units of margin left** (5.3). The cowl reaches 50 where the tallest
+  frog reaches 44.6, and the check is `-ROBE_TOP > FROG_RISE * frogScale({build: MAX_BUILD})`
+  — so a taller build in the catalogue, or a bigger `FROG_RISE`, would fail it rather than
+  silently drawing a frog through the hood. That is the right failure and it is also a
+  narrower margin than the 13 the cone had.
+- **Molly's hooded frame is right for the first time, and nothing draws it** (5.3). Both her
+  robes pose `hood: 1`, so the head fade only ever runs at its end point. If a future scene
+  ever poses her hood up or part-way, that is where to look first.
 - **The sealing does not name who writes** (2.39). The point does not say, and choosing a
   scribe by anything about a player would be reading a seat, so the sheet simply appears on
   the table with the writing going onto it.
