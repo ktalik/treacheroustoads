@@ -1548,19 +1548,23 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
     !card() && mindHost.querySelector('.log-row.is-current')?.dataset.entry === 't3');
   check('a line nobody was asked about carries no card', !card());
 
-  // --- 2.41 and 2.49, the end of the floor loop -------------------------
+  // --- 2.49, the end of the floor loop, as 5.10 leaves it ---------------
+  //
+  // The last round of this fixture is a quiet one, which before 5.10 played
+  // half of a six-frog room here as well: five cards in the phase against the
+  // three the point allows. The quiet cards are gone and only the two who were
+  // asked are left.
   await goTo('t7');
   check('the line that closes the loop plays as itself first', !card());
   const played = [];
-  for (let i = 0; i < 4; i += 1) {
+  for (let i = 0; i < 2; i += 1) {
     await step(1);
     played.push(card()?.querySelector('.thought-title')?.textContent ?? null);
   }
-  check('a quiet round plays half the room, then the two who were asked',
-    played.length === 4 && played.every(Boolean)
-    && played.slice(0, 2).every((title) => title.startsWith('Showing the internal thoughts of'))
-    && played[2] === 'Asked the player with the highest intent what they are thinking.'
-    && played[3] === 'Asked the player with the lowest intent what they are thinking.');
+  check('a quiet round plays the two who were asked, and nobody else',
+    played.length === 2
+    && played[0] === 'Asked the player with the highest intent what they are thinking.'
+    && played[1] === 'Asked the player with the lowest intent what they are thinking.');
   check('the last card is the reflection that was generated for it',
     /rather keep it that way/.test(card().querySelector('.thought-text').textContent));
   // The one place a private moment in this game wears a face (2.49) — see
@@ -1573,7 +1577,7 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
     return !!card() && !card().querySelector('.thought-face');
   })());
   await goTo('t7');
-  for (let i = 0; i < 4; i += 1) await step(1);
+  for (let i = 0; i < 2; i += 1) await step(1);
   check('the transport runs out only once the last card has played',
     [...mindHost.querySelectorAll('.transport > button')][3].disabled === true);
   check('the cards never scrolled the log off the line they belong to',
@@ -1585,6 +1589,26 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
   for (let i = 0; i < 60 && !card(); i += 1) await sleep(50);
   check('playback runs into the card on its own', !!card());
   mindHost.querySelector('.btn-play').click();
+
+  // --- 5.10, counted through the real player ----------------------------
+  //
+  // The whole phase, walked a step at a time from its first line to the end of
+  // its last card. Three: the one who took the floor, and the two who were
+  // asked. Before this it played five — that opening card, plus 2.41's half of
+  // a six-frog room on the quiet round — and Konrad's ten-player competition,
+  // where four players "won" the opening round without speaking, played six.
+  await goTo('t2');
+  const wholePhase = [];
+  for (let i = 0; i < 20; i += 1) {
+    const title = card()?.querySelector('.thought-title')?.textContent;
+    if (title) wholePhase.push(title);
+    if ([...mindHost.querySelectorAll('.transport > button')][3].disabled) break;
+    await step(1);
+  }
+  check(`the phase plays three cards in all (${wholePhase.length})`,
+    wholePhase.length === 3
+    && wholePhase.filter((title) => title.startsWith('Showing')).length === 1
+    && wholePhase.filter((title) => title.startsWith('Asked')).length === 2);
 
   mindHost.remove();
   deleteSeason(mind.id);

@@ -209,7 +209,7 @@ Message
 7. [DONE] During the Round Table voting, show the chart (The Vote) bigger, and in top right, so that it is distinct from the intent test chart. Add an intent icon above the intent chart title, and a voting icon above the voting chart title.
 8. [DONE] Make sure the prompts explain to the players that the "killing" of the Frogs team is not real, is just a removal that happens during the secret meeting of the Toads team, in the evening.
 9. [DONE] Currently, the boats talk alternate order. The first boat introduces themselves, then the second boat introduces themselves, then we bo back to the first boat and have a small talk. Join it instead. Let the first boat introduce, and make the small talk, and then proceed to the second boat. This will be more manageable to watch, and less confusing to the viewer.
-10. [ITERATION 50] Limit all "reasoning" popups only to the following:
+10. [DONE] Limit all "reasoning" popups only to the following:
  - a. When the first intent test is done in a phase - prompt the player who win that test, and show their "reasoning" ("because"), after showing their speak.
  - b. When the phase ends, prompt the player with the lowest sum of intent over the phase, and the player with the highest sum of intent over the phase, and show their "reasoning" one after another
 11. [DONE] Make the "not yet highlighted" text of messages and popups, a bit darker than now.

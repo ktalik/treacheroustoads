@@ -1,21 +1,29 @@
-// Thinking out loud (PROJECT.md 2.41, 2.42, 2.49).
+// Thinking out loud (PROJECT.md 2.41, 2.42, 2.49, and 5.10 which cut it back).
 //
-// Three points, one object: a card over the stage holding one frog and one line
+// Two points, one object: a card over the stage holding one frog and one line
 // of what that frog was thinking, read out word by word like a speech bubble.
 // They differ only in *when* the card appears and *where* the words come from:
 //
-//   - **2.42** — the first round of a phase that anybody won. After the
-//     winner's line, one card: why they wanted the floor.
-//   - **2.41** — a round where nobody wanted the floor at all, which is what
-//     ends a phase. Half the room, at random, each saying what they were
-//     thinking instead of speaking.
-//   - **2.49** — the end of the phase's floor loop. The players with the
-//     highest and the lowest total urgency across the whole phase were asked
-//     "how do you feel, what do you think?", and those two answers are cards.
+//   - **2.42, narrowed by 5.10** — the first round of a floor loop that gave
+//     somebody the floor to *speak*. After that one player's line, one card:
+//     why they wanted it.
+//   - **2.49** — the end of that floor loop. The players with the highest and
+//     the lowest total urgency across it were asked "how do you feel, what do
+//     you think?", and those two answers are cards.
 //
-// The first two cost nothing: `because` has been recorded for every player of
-// every round since 2.5 and has never once been shown. Only the third spends a
-// call, and the engine makes it.
+// **Three cards a loop, and that is the whole of 5.10.** There used to be a
+// third source — 2.41's "a round where nobody wanted the floor shows half the
+// room" — and Konrad watched a ten-player competition put **six** boxes on the
+// screen. Point 5.10 lists what survives and the quiet half-room is not on it,
+// so it is gone; and "the player who win that test" is singular, where
+// `chooseFloor` makes every non-speaker a winner too, so the opening card is
+// now the one who took the floor and used it. Both are reductions of what is
+// *shown*: nothing about how a day is generated changed, so a day already on
+// disk plays three cards a loop on the next reload without being regenerated.
+// That is the opposite of a marker written at generation time.
+//
+// The first costs nothing: `because` has been recorded for every player of
+// every round since 2.5. Only the second spends a call, and the engine makes it.
 //
 // The module follows `chart.js` and `choosing.js` exactly, for the same reasons:
 //
@@ -40,7 +48,6 @@
 
 import { el } from '../dom.js';
 import { isInvisible, THOUGHTS_ROOM } from '../sim/logs.js';
-import { seededShuffle, hashSeed } from '../sim/intent.js';
 import { FROG, TOAD } from '../sim/rules.js';
 import { frog, FROG_REACH, FROG_RISE, frogScale, speechWords,
   emotionFace, emotionLabelWidth, EMOTION_BADGE_R } from './iso.js';
@@ -54,29 +61,6 @@ export function innerTitle(name, model) {
 
 export function askedTitle(band) {
   return `Asked the player with the ${band} intent what they are thinking.`;
-}
-
-/**
- * Half a room, drawn the same way every time (2.41).
- *
- * "Half of the cast at random (pseudo-random, reproducible on plays)" — so the
- * seed is the id of the log entry the cards hang off, which is stable across a
- * reload, a rewind and a day reopened tomorrow. `seededShuffle`/`hashSeed` are
- * the ones the floor's own tie-breaks already use; a second generator would be
- * a second thing to keep deterministic.
- *
- * Rounds up, and never returns an empty list for a non-empty room: half of one
- * is one card, not none.
- */
-export function pickHalf(ids, seedText) {
-  const list = [...ids];
-  if (list.length <= 1) return list;
-  const want = Math.max(1, Math.round(list.length / 2));
-  const picked = new Set(seededShuffle(list, hashSeed(String(seedText))).slice(0, want));
-  // Back into the order the room was asked in: the shuffle chooses *who*, and
-  // reading them out in a stable order is easier to follow than in a scrambled
-  // one — and much easier to assert.
-  return list.filter((id) => picked.has(id));
 }
 
 /**
@@ -173,11 +157,10 @@ export function thoughtsFor(entries, entryId, ctx = {}) {
   if (isInvisible(list[index].roomId)) return [];
   return [
     ...openingCards(list, index, ctx),
-    ...quietCards(list, index, ctx),
     ...askedCards(list, index, ctx),
   ]
     // The team badge (5.12), stamped in one place rather than in each of the
-    // three builders: it is a fact about the beat and the player, and none of
+    // builders: it is a fact about the beat and the player, and neither of
     // them differs about either.
     .map((card) => ({
       ...card,
@@ -201,10 +184,32 @@ function cardFor({ key, playerId, title, text, emotion = null }, ctx) {
   };
 }
 
-/** Every round of a phase that was recorded before `index`, oldest first. */
-function roundsBefore(list, index, phaseId) {
+/**
+ * Where this beat's **floor loop** began, as an index into the log.
+ *
+ * The unit both cards are counted in is the loop, not the phase, and since 5.9
+ * those are different things: the arrival is five legs of one boat each, run one
+ * after another, and `closeFloor` writes a `detail.floorEnd` line at the end of
+ * every one of them. So the boundary is already on the log — the previous
+ * closing line of this phase — and nothing new has to be recorded for it.
+ *
+ * Without this, boat two's closing line replayed boat one's reflections as well
+ * as its own: **four** cards on one beat, which is what the measurement for 5.10
+ * found and what the point's "one after another" cannot mean.
+ */
+function legStart(list, index, phaseId) {
+  for (let at = index - 1; at >= 0; at -= 1) {
+    const entry = list[at];
+    if (entry.phaseId !== phaseId) continue;
+    if (entry.detail?.floorEnd) return at + 1;
+  }
+  return 0;
+}
+
+/** Every round of this beat's own floor loop, oldest first. */
+function roundsInLeg(list, index, phaseId) {
   const out = [];
-  for (let at = 0; at < index; at += 1) {
+  for (let at = legStart(list, index, phaseId); at < index; at += 1) {
     const entry = list[at];
     if (entry.roomId !== 'the-floor' || entry.phaseId !== phaseId) continue;
     if (Array.isArray(entry.detail?.floor) && entry.detail.floor.length) out.push(entry);
@@ -213,26 +218,56 @@ function roundsBefore(list, index, phaseId) {
 }
 
 /**
- * 2.42 — the opening of a phase.
+ * Who the round gave the floor to (2.42, narrowed by 5.10), or null.
  *
- * The first round of the phase that anybody won decided who spoke first; this
- * beat is that line if the speaker is one of the round's winners *and* nothing
+ * **`won` is not the answer, and that is why there were four cards.**
+ * `chooseFloor` pushes *every* non-speaker into the winners — handling a rope,
+ * moving, pulling a face; nobody has to wait their turn for those — so in a
+ * ten-player competition round four players "won" it and each got a card on
+ * their own next beat, one of them an `idle` frog explaining why they wanted a
+ * floor they never used. Point 5.10 says "the player who **win** that test",
+ * singular, and "after showing their **speak**": that is `won && canTalk`.
+ *
+ * There is at most one of those per room unless the urgencies were *exactly*
+ * equal, which puts the tied speakers in the room together in an order the
+ * round already fixed. The one who took the floor is the one who was not
+ * interrupting — a stronger tie-break than urgency, which by definition cannot
+ * separate them.
+ */
+function tookTheFloor(round) {
+  const spoke = round.detail.floor.filter((row) => row.won && row.canTalk);
+  if (!spoke.length) return null;
+  return spoke.reduce((best, row) => {
+    if (row.urgency !== best.urgency) return row.urgency > best.urgency ? row : best;
+    if (row.interjecting !== best.interjecting) return row.interjecting ? best : row;
+    return best;
+  });
+}
+
+/**
+ * 2.42 — the opening of a floor loop, as 5.10 leaves it: **one** card.
+ *
+ * The first round of the loop that gave anybody the floor to speak decided who
+ * spoke first; this beat is that line if it is that one player's, *and* nothing
  * of theirs has been on camera since the round was recorded. The second half is
  * what keeps the card on the opening line rather than on every later line of a
- * frog who happens to have won the first round too.
+ * frog who happens to have opened the phase too.
+ *
+ * The winner is picked across the whole round rather than per room, so a leg
+ * that holds two rooms — the morning chats span the hall and the quiet corner —
+ * still opens on exactly one card, in whichever of them the loudest voice was.
  */
 function openingCards(list, index, ctx) {
   const target = list[index];
   if (!target.actorId) return [];
 
-  const rounds = roundsBefore(list, index, target.phaseId);
-  const first = rounds.find((round) => round.detail.floor.some((row) => row.won));
-  if (!first) return [];
-
-  const row = first.detail.floor.find(
-    (one) => one.playerId === target.actorId && one.won && one.roomId === target.roomId,
-  );
-  if (!row) return [];
+  let first = null;
+  let winner = null;
+  for (const round of roundsInLeg(list, index, target.phaseId)) {
+    winner = tookTheFloor(round);
+    if (winner) { first = round; break; }
+  }
+  if (!winner || winner.playerId !== target.actorId || winner.roomId !== target.roomId) return [];
 
   // Their first appearance since the round, or nothing.
   for (let at = list.indexOf(first) + 1; at < index; at += 1) {
@@ -244,48 +279,9 @@ function openingCards(list, index, ctx) {
     key: `opening:${first.id}:${target.id}`,
     playerId: target.actorId,
     title: innerTitle(ctx.nameOf?.(target.actorId) ?? target.actorId, ctx.modelOf?.(target.actorId)),
-    text: row.because,
+    text: winner.because,
   }, ctx);
   return card ? [card] : [];
-}
-
-/**
- * 2.41 — the round where nobody wanted the floor.
- *
- * That round is what *ends* a phase, and it lives in `the-floor`, which is never
- * on camera — so the cards hang on the line the engine appends to close the
- * floor loop, which carries `detail.floorEnd` and, when the last round was
- * empty, `detail.quiet`.
- *
- * Narrowed to the room the closing line is in, the same way the floor chart is:
- * a phase running in five boats asks all five at once and the camera is only
- * ever in one of them.
- */
-function quietCards(list, index, ctx) {
-  const target = list[index];
-  if (!target.detail?.floorEnd || !target.detail?.quiet) return [];
-
-  const round = roundsBefore(list, index, target.phaseId).at(-1);
-  if (!round) return [];
-
-  // Only the frogs who actually wrote themselves a line. A card with nothing on
-  // it is worse than no card, so "half the cast" is half of the ones with
-  // something to show.
-  const rows = round.detail.floor.filter(
-    (row) => row.roomId === target.roomId && typeof row.because === 'string' && row.because.trim(),
-  );
-  if (!rows.length) return [];
-
-  const picked = new Set(pickHalf(rows.map((row) => row.playerId), round.id));
-  return rows
-    .filter((row) => picked.has(row.playerId))
-    .map((row) => cardFor({
-      key: `quiet:${round.id}:${row.playerId}`,
-      playerId: row.playerId,
-      title: innerTitle(ctx.nameOf?.(row.playerId) ?? row.playerId, ctx.modelOf?.(row.playerId)),
-      text: row.because,
-    }, ctx))
-    .filter(Boolean);
 }
 
 /**
@@ -305,15 +301,17 @@ const CARD_KINDS = new Set(['reflection']);
  * 2.49 — the two players who were asked.
  *
  * The engine writes both answers into `the-thoughts` immediately before the
- * closing line, so this reads backwards through the phase and finds them in the
- * order they were asked.
+ * closing line, so this reads backwards and finds them in the order they were
+ * asked. Back only as far as this **leg** started, though: a reflection carries
+ * no room of its own — the room it would name is `the-thoughts` — so the
+ * previous closing line is the only thing that says which loop it belongs to.
  */
 function askedCards(list, index, ctx) {
   const target = list[index];
   if (!target.detail?.floorEnd) return [];
 
   const out = [];
-  for (let at = 0; at < index; at += 1) {
+  for (let at = legStart(list, index, target.phaseId); at < index; at += 1) {
     const entry = list[at];
     if (entry.roomId !== THOUGHTS_ROOM || entry.phaseId !== target.phaseId) continue;
     const thought = entry.detail?.thought;

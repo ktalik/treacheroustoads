@@ -38,6 +38,10 @@ sharper than the ending card's.
 small talk and closes, and only then does boat two begin. A phase is a sequence of **legs**
 now — one leg holding every room, for every phase but that one.
 
+**A floor loop shows exactly three reasoning cards** (5.10): the one player who took the
+floor and spoke in its first round, and the two who were asked how they feel as it ends. It
+used to show six. See "A frog thinks out loud, on a card".
+
 A new day carries `status: 'pending'` and no scenes until it is generated. A day that
 stopped part-way carries a `checkpoint` and can be carried on rather than re-run. The
 **last** day can also be taken back (6.1) — which undoes everything it did to the season,
@@ -686,22 +690,52 @@ first and is mush at 20px: a hand needs fingers, and four strokes inside twenty 
 smudge. They are **not** world glyphs and must never be taken from `iso.js`'s catalogues;
 only `s()`, the namespace helper, is borrowed.
 
-### A frog thinks out loud, on a card (2.41, 2.42, 2.49)
+### A frog thinks out loud, on a card (2.42, 2.49 — three a loop since 5.10)
 
 `src/world/thoughts.js` is the third module in the `chart.js` / `choosing.js` shape — pure,
 derived, and reading a room no player can see. `thoughtsFor(entries, entryId, ctx)` returns
 an **ordered list** of cards for a beat (`[]` for almost every beat in the day) and
-`thoughtCard(card, {word, animate})` returns a node with its own `update(word)`. Three
+`thoughtCard(card, {word, animate})` returns a node with its own `update(word)`. **Two**
 sources feed the same object, and nothing downstream knows which:
 
-- **2.42** — the first round of a phase that anybody won: one card after the winner's line,
-  holding their `because`. Only their *first* appearance since that round, or it would fire
-  on every later line of a frog who happened to win the opening.
-- **2.41** — a round where nobody wanted the floor: **half the room** (`Math.max(1,
-  round(n/2))`, rounded up), each with their `because`, narrowed to the room the closing line
-  is in exactly as the chart is.
-- **2.49** — the loudest and the quietest of the whole phase, asked "how do you feel, what do
-  you think?" and answered into `the-thoughts`.
+- **2.42, as 5.10 leaves it** — the first round of the loop that gave somebody the floor to
+  **speak**: one card after that one player's line, holding their `because`. Only their
+  *first* appearance since that round, or it would fire on every later line of a frog who
+  happened to open the phase.
+- **2.49** — the loudest and the quietest of that loop, asked "how do you feel, what do you
+  think?" and answered into `the-thoughts`.
+
+**Three cards a floor loop, and 5.10 is the whole of that number.** Konrad watched a
+ten-player competition put **six** boxes on screen and the point is a *reduction*: it lists
+what survives, and two things are not on the list.
+
+- **2.41's half-the-room is deleted**, and `pickHalf` with it — a quiet round is now worth
+  nothing on its own, only the two reflections the engine wrote before the closing line. Do
+  not reintroduce it without a point that asks for it.
+- **`won` is not who won the floor.** `chooseFloor` pushes *every* non-speaker into the
+  winners — three frogs can haul on the same rope, which is the point of that rule — so
+  testing `row.won` gave a card to everybody who moved, handled something or pulled a face,
+  four of them in Konrad's round and one of them an `idle` frog explaining why it wanted a
+  floor it never used. `tookTheFloor` wants `won && canTalk`, highest urgency, and on an
+  **exact** tie — the one case that legitimately puts two voices in a room, where urgency
+  cannot separate them by definition — the one who was **not** interrupting.
+- **The unit is the floor loop, not the phase**, because since 5.9 those differ: the arrival
+  runs one leg per boat and `closeFloor` writes a closing line at the end of each.
+  `legStart` walks back to the previous `detail.floorEnd` of the same phase and bounds both
+  sources; nothing new is recorded for it, because 5.9 already put the boundary on the log.
+  Unbounded, boat two replayed boat one's reflections underneath its own — **four** asked
+  cards on one beat, since a reflection carries no room of its own.
+- **The opening winner is picked across the round, not per room.** A leg can hold two rooms
+  (the morning chats span the hall and the quiet corner), and per-room would make "three a
+  loop" true of one room while the phase quietly showed four. Across the round, such a leg
+  opens on exactly one card, in whichever room the loudest voice was in.
+- **`detail.floorEnd` and `detail.quiet` stay on the log.** The closing line is a real beat
+  that 2.49's cards hang on and that `chart.js` reads the round behind; what 5.10 changed is
+  only what the viewer is shown on it.
+- **It needs no regeneration.** A card is a lookup over `detail.floor` (since 2.33),
+  `because` (since 2.5) and `the-thoughts` (since 2.49), so a day already on disk plays three
+  cards a loop on the next reload — the opposite standing position from a marker written at
+  generation time.
 
 **The room is not what decides that something is a card** (2.50). `the-thoughts` says *who may
 read this*, and 2.50's "how do you feel, with Molly passing?" answers that the same way while
@@ -875,10 +909,11 @@ rests on:
 - **This has nothing to do with when a day was generated**, which the bug report guessed it
   might. Cards are derived from the log at render time and nothing about one is stored in an
   episode, so an old day and a new day behave identically. A day logged before 2.41 has no
-  `floorEnd` marker and no `the-thoughts` room, so it has no quiet cards and no asked cards —
-  but `detail.floor` has been written since 2.33 and `because` since 2.5, which is all 2.42's
-  opening card reads, so old days do show cards and were reachable by exactly this bug.
-  `tests/index.html` builds such a day and asserts it.
+  `floorEnd` marker and no `the-thoughts` room, so it has no asked cards — but `detail.floor`
+  has been written since 2.33 and `because` since 2.5, which is all 2.42's opening card
+  reads, so old days do show cards and were reachable by exactly this bug.
+  `tests/index.html` builds such a day and asserts it. **The same property is what makes
+  5.10 free**: cutting a source cuts what an old day shows too, with nothing regenerated.
 
 ### A title card is not a ceremony (5.1)
 
@@ -950,9 +985,9 @@ phase.
   asked. `floorRounds`, `urgencyTotals` and `reflectionBands` are exported and checked as
   arithmetic.
 - **Reproducibility uses the PRNG that is already here.** `seededShuffle`/`hashSeed` in
-  `intent.js`: `pickHalf` seeds from the round's **entry id** and `reflectionBands`' tie-break
-  from the phase id and day number, both stable across a reload, a rewind and a reopened day.
-  Do not add a second generator.
+  `intent.js`: `reflectionBands`' tie-break seeds from the phase id and day number, stable
+  across a reload, a rewind and a reopened day. Do not add a second generator. (`pickHalf`
+  was the other caller and is gone with 2.41's quiet cards, 5.10.)
 - **A failed reflection is skipped, not fatal** — the day has never stopped for a decoration
   — but an `AbortError` is rethrown, because that is the user pressing Stop.
 - **One player alone is asked once**, and the band that survives is `highest`.
@@ -2732,7 +2767,7 @@ reason, as `createAgents({retryDelayMs})`.
 
 Milestone 1 is finished, and so are milestone 2 points **1–42**, **49** and **50**, plus
 all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI tweaks),
-`## 5` (Improving the experience) points **1–9**, **11** and **12**, and
+`## 5` (Improving the experience) points **1–12**, and
 `## 6` (Improve the management) points **1–7**. **`PROJECT.md` keeps
 growing** — points have been added mid-iteration four times now, 30+ arrived while
 iteration 17 was running, and section 4 gained a **new point 12** after iteration 34 landed,
@@ -2797,7 +2832,8 @@ check it by eye after every merge rather than trusting a grep.
   that ends up on an inner-thought card — that is a different question with a different job,
   and a budget there wants its own number and its own argument.
 - **A title card cannot be turned off** (5.1). Nine of them a day at 5.2 seconds is about
-  forty-five seconds of episode, on top of 2.41's cards. There is no preference for it, for
+  forty-five seconds of episode, on top of the three reasoning cards each floor loop plays
+  (5.10). There is no preference for it, for
   the same reason there is none for the thought cards: that is the owner's decision, and the
   speed slider already scales all of it.
 - **A day 2 generated before 3.7 gets no card on its breakfast** (5.1). Its header names the
@@ -2968,26 +3004,41 @@ check it by eye after every merge rather than trusting a grep.
 - **The sealing does not name who writes** (2.39). The point does not say, and choosing a
   scribe by anything about a player would be reading a seat, so the sheet simply appears on
   the table with the writing going onto it.
-- **A scripted day never goes quiet, so 2.41's own trigger has no end-to-end test.**
-  `INTENT_URGENCIES` is a cycle with one zero in eight, so a whole round of stand-in answers
-  cannot come back empty — true before 2.41 as well. The engine only asserts that every
-  closing line *says* how the loop ended; the quiet branch itself is exercised against
-  hand-built logs in `tests/index.html` and through the real day view in `tests/ui.html`.
-  Adding a second zero to the cycle would move every call count in the suite.
-- **Nine phases of cards is a lot of screen time** (2.41). A quiet phase with a cast of six
-  plays three `because` cards and two reflections, each read out word by word. There is no
-  "skip thoughts" preference — that is the owner's decision, not an implementation one — and
-  the karaoke speed slider already scales all of it.
-- **2.49's totals are per *leg*, not per room** (5.9 closed most of this). One closing line
-  is written per leg, in that leg's first room, so in the boats — the one phase with more than
-  one leg — each boat closes on its own two thoughts. What is left is a phase whose single leg
-  really does hold two rooms: the morning chats span the hall and the quiet corner, and a frog
-  who wandered to the corner can still appear on a card shown over the hall. 2.41's cards
-  *are* narrowed to the room, the way the chart is.
+- **A scripted day never goes quiet**, which is why the quiet branch of the closing line is
+  exercised against hand-built logs in `tests/index.html` and through the real day view in
+  `tests/ui.html` rather than end to end. `INTENT_URGENCIES` is a cycle with one zero in
+  eight, so a whole round of stand-in answers cannot come back empty. The engine only asserts
+  that every closing line *says* how the loop ended. Adding a second zero to the cycle would
+  move every call count in the suite.
+- **A scripted round is not a real one, and card counts differ because of it** (5.10). The
+  same cycle gave a ten-player round *two* floor winners where Konrad's real cast gave it
+  four — so the bug he reported as six boxes measured as four on a dry run. The mechanism was
+  identical; only the number was not. Do not read a card count, or anything else that depends
+  on how many players want to act at once, off a dry run without saying it is one.
+- **Nine phases of cards is a lot of screen time** (2.41, cut back by 5.10). Every floor loop
+  plays three cards — the one who took the floor, and the two who were asked — each read out
+  word by word, and the arrival plays three per boat. There is no "skip thoughts" preference
+  — that is the owner's decision, not an implementation one — and the karaoke speed slider
+  already scales all of it.
+- **The opening card is the *first* round's, not the loudest round's** (5.10). "When the
+  first intent test is done" is what the point says, so a phase whose opening round was tepid
+  and whose fourth was furious shows the tepid one.
+- **A winner who walks out of the room before their turn shows no card** (5.10). The engine
+  skips that slot, so the line the card would hang on never exists and no later line
+  substitutes for it. Falling through to the second-loudest speaker would put a card about a
+  line the viewer never heard.
+- **2.49's totals are per *leg*, not per room** (5.9 closed most of this, 5.10 the rest of
+  what could be closed). One closing line is written per leg, in that leg's first room, so in
+  the boats — the one phase with more than one leg — each boat closes on its own two
+  thoughts, and since 5.10 its closing line *shows* only its own two rather than every boat's.
+  What is left is a phase whose single leg really does hold two rooms: the morning chats span
+  the hall and the quiet corner, and a frog who wandered to the corner can still appear on a
+  card shown over the hall. The opening card is picked across the round for that reason —
+  narrowing it per room would let such a phase show four cards.
 - **A card can cover the caption.** It is centred in the frame and a four-line reflection
   reaches over the bottom-left corner. Nothing is lost — the caption says where and when,
   and neither changes while a card is up — but they overlap.
-- **An editor can cut the line the cards hang on** (2.41), exactly as it can cut the
+- **An editor can cut the line either card hangs on** (2.42, 2.49), exactly as it can cut the
   choosing's walk line. With no editor — the default — `uncutCut` keeps every visible beat.
 - **A passing feeling's words never reach the screen** (2.50). Only the emotion is drawn, as
   the point asks, so the sentence a model wrote sits in the log panel under the hidden-rooms

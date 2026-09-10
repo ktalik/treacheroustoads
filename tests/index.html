@@ -24,7 +24,7 @@ import { estimateNote, MAX_SEATS } from '../src/views/seasonForm.js';
 import { phasesForDay } from '../src/schedule.js';
 import { loadModels, shortModelName, MAX_SHORT_MODEL } from '../src/openrouter.js';
 import { chartFor, chartPanel, chartIcon, barPct, MIN_BAR_PCT, CHART_ICON_SIZE } from '../src/world/chart.js';
-import { thoughtsFor, thoughtCard, pickHalf, innerTitle, askedTitle, lineScroll,
+import { thoughtsFor, thoughtCard, innerTitle, askedTitle, lineScroll,
   roleAt, teamLabel, CARD_FROG_W, CARD_FROG_H } from '../src/world/thoughts.js';
 import { titleFor, titlePanel, isPhaseHeader,
   TITLE_HOST_W, TITLE_HOST_H } from '../src/world/title.js';
@@ -3934,7 +3934,7 @@ check('nothing to shorten reads as nothing',
   }
 }
 
-// --- thinking out loud (2.41, 2.42, 2.49) -------------------------------
+// --- thinking out loud (2.42, 2.49, cut back to three a loop by 5.10) ---
 {
   const NAMES = { a: 'Hazel', b: 'Reed', c: 'Pip', d: 'Moss', e: 'Fen', f: 'Sedge' };
   const SEATS = { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 };
@@ -3945,11 +3945,18 @@ check('nothing to shorten reads as nothing',
     seatOf: (id) => SEATS[id] ?? null,
   };
 
-  const claim = (playerId, urgency, won, roomId = 'hall') => ({
+  // `extra` is how the rows `chooseFloor` really produces are written down: a
+  // non-speaker is a winner with `canTalk: false` (which is why there used to
+  // be four cards), and an exact tie is two winners with `canTalk: true` where
+  // only the first is not interrupting.
+  const claim = (playerId, urgency, won, roomId = 'hall', extra = {}) => ({
     playerId, roomId, urgency, intent: urgency > 0 ? 'speak' : 'none',
     act: urgency > 0, because: `${NAMES[playerId]} is thinking about ${urgency}.`,
-    won, canTalk: won, interjecting: false,
+    won, canTalk: won, interjecting: false, ...extra,
   });
+  /** Somebody who hauls on a rope: `chooseFloor` makes them a winner too. */
+  const handles = (playerId, urgency, roomId = 'hall') =>
+    claim(playerId, urgency, true, roomId, { intent: 'act', canTalk: false });
   const round = (id, rows, phaseId = 'breakfast') => ({
     id, step: 1, phaseId, roomId: 'the-floor', kind: 'plan', actorId: null,
     text: 'Round', detail: { floor: rows }, audience: [],
@@ -4037,47 +4044,72 @@ check('nothing to shorten reads as nothing',
     })());
   }
 
-  // 2.41 — the round where nobody wanted the floor. A scripted day never
-  // actually goes quiet (see `tests/sim.html`), so the branch is exercised here.
+  // 5.10 — the reduction. Konrad counted six boxes in one competition; the
+  // point lists what survives, and the two things not on it are 2.41's
+  // half-the-room and the three extra opening cards `chooseFloor` was handing
+  // out to everybody who did not want to *speak*.
   {
-    const room = ['a', 'b', 'c', 'd', 'e', 'f'];
-    const entries = [
-      round('q1', room.map((id) => claim(id, 0, false))),
-      ending('q2', true),
+    // The measured shape of the report: one round, four winners, one voice.
+    const many = [
+      round('m1', [
+        claim('a', 84, true), handles('b', 70), handles('c', 40), handles('d', 12),
+        claim('e', 0, false),
+      ]),
+      line('m2', 'a'), line('m3', 'b'), line('m4', 'c'), line('m5', 'd'),
     ];
-    const cards = thoughtsFor(entries, 'q2', ctx);
-    check('a quiet round shows half the room, one card each',
-      cards.length === 3 && new Set(cards.map((card) => card.playerId)).size === 3);
-    check('each of them is that player’s own note to themselves',
-      cards.every((card) => card.text === `${card.name} is thinking about 0.`));
-    check('the half is the same half every time it is played',
-      JSON.stringify(thoughtsFor(entries, 'q2', ctx).map((c) => c.playerId))
-      === JSON.stringify(cards.map((c) => c.playerId)));
-    check('a different round picks a different half', (() => {
-      const seen = new Set();
-      for (const id of ['r1', 'r2', 'r3', 'r4', 'r5']) {
-        const other = [round(id, room.map((one) => claim(one, 0, false))), ending(`${id}x`, true)];
-        seen.add(thoughtsFor(other, `${id}x`, ctx).map((card) => card.playerId).join());
-      }
-      return seen.size > 1;
+    const played = ['m2', 'm3', 'm4', 'm5'].flatMap((id) => thoughtsFor(many, id, ctx));
+    check('a round with four winners plays one card, and it is the speaker’s',
+      played.length === 1 && played[0].playerId === 'a');
+    check('a round whose only winners were handling things plays none', (() => {
+      const busy = [round('h1', [handles('a', 84), handles('b', 40)]), line('h2', 'a'), line('h3', 'b')];
+      return !thoughtsFor(busy, 'h2', ctx).length && !thoughtsFor(busy, 'h3', ctx).length;
     })());
-    check('half of one is one card, never none', (() => {
-      const alone = [round('a1', [claim('a', 0, false)]), ending('a2', true)];
-      return thoughtsFor(alone, 'a2', ctx).length === 1;
-    })());
-    check('half of five rounds up to three', pickHalf(['a', 'b', 'c', 'd', 'e'], 'seed').length === 3);
-    check('the picked half keeps the order the room was asked in',
-      pickHalf(room, 'seed').join() === room.filter((id) => pickHalf(room, 'seed').includes(id)).join());
-    check('only the room the closing line is in is asked', (() => {
-      const boats = [
-        round('b1', [claim('a', 0, false, 'boat-1'), claim('b', 0, false, 'boat-1'),
-          claim('c', 0, false, 'boat-2'), claim('d', 0, false, 'boat-2')]),
-        ending('b2', true, 'breakfast', 'boat-1'),
+    check('and it is the *first* round that gave anybody the floor to speak', (() => {
+      const late = [
+        round('l1', [handles('a', 84), handles('b', 70)]),
+        line('l2', 'a'),
+        round('l3', [claim('c', 55, true), handles('a', 90)]),
+        line('l4', 'c'),
       ];
-      return thoughtsFor(boats, 'b2', ctx).every((card) => ['a', 'b'].includes(card.playerId));
+      return !thoughtsFor(late, 'l2', ctx).length
+        && thoughtsFor(late, 'l4', ctx).map((card) => card.playerId).join() === 'c';
     })());
-    check('a loop that ran out of budget shows nobody’s note',
-      !thoughtsFor([round('f1', [claim('a', 80, true)]), ending('f2', false)], 'f2', ctx).length);
+    // An exact tie is the one case with two voices in the room. Urgency cannot
+    // separate them by definition, so the card follows the floor: the one who
+    // was not interrupting.
+    check('an exact tie gives the card to whoever was not interrupting', (() => {
+      const tie = [
+        round('i1', [
+          claim('a', 60, true, 'hall', { interjecting: true }),
+          claim('b', 60, true),
+        ]),
+        line('i2', 'b'), line('i3', 'a'),
+      ];
+      return thoughtsFor(tie, 'i2', ctx).map((card) => card.playerId).join() === 'b'
+        && !thoughtsFor(tie, 'i3', ctx).length;
+    })());
+    // 2.41's cards are gone, so a quiet round is now worth nothing on its own —
+    // only the two reflections the engine wrote before the line.
+    check('a quiet round plays nothing by itself any more', (() => {
+      const quiet = [
+        round('q1', ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => claim(id, 0, false))),
+        ending('q2', true),
+      ];
+      return !thoughtsFor(quiet, 'q2', ctx).length;
+    })());
+    // A leg holding two rooms — the morning chats span the hall and the quiet
+    // corner — still opens on exactly one card, in the room the loudest voice
+    // was in. That is what keeps "three a loop" true of the loop rather than
+    // only of one room in it.
+    check('a loop across two rooms still opens on one card', (() => {
+      const both = [
+        round('w1', [claim('a', 84, true, 'hall'), claim('c', 30, true, 'corner')]),
+        line('w2', 'a', 'breakfast', 'hall'),
+        line('w3', 'c', 'breakfast', 'corner'),
+      ];
+      return thoughtsFor(both, 'w2', ctx).map((card) => card.playerId).join() === 'a'
+        && !thoughtsFor(both, 'w3', ctx).length;
+    })());
   }
 
   // 2.49 — the two who were asked.
@@ -4124,14 +4156,38 @@ check('nothing to shorten reads as nothing',
       return played.length === 1 && played[0].playerId === 'a'
         && played.every((card) => !card.text.startsWith('Footsteps'));
     })());
-    check('a quiet ending plays the room’s notes first and the asked pair after', (() => {
+    check('a quiet ending plays the asked pair and nothing else (5.10)', (() => {
       const both = [
         round('z1', [claim('a', 0, false), claim('b', 0, false)]),
         reflection('z2', 'a', 'highest'),
         ending('z3', true),
       ];
       const played = thoughtsFor(both, 'z3', ctx);
-      return played.length === 2 && played[1].title.startsWith('Asked');
+      return played.length === 1 && played[0].title.startsWith('Asked');
+    })());
+    // 5.9 runs the arrival one boat at a time, so a phase can close its loop
+    // more than once — and a reflection carries no room of its own, only the
+    // phase. Bounded at the previous closing line, boat two shows its own two;
+    // unbounded, it showed all four, which is what the measurement found.
+    check('a second leg of the same phase plays only its own two reflections', (() => {
+      const boats = [
+        round('g1', [claim('a', 80, true, 'boat-1')], 'arrival'),
+        line('g2', 'a', 'arrival', 'boat-1'),
+        reflection('g3', 'a', 'highest', 'arrival'),
+        reflection('g4', 'b', 'lowest', 'arrival'),
+        ending('g5', false, 'arrival', 'boat-1'),
+        round('g6', [claim('c', 70, true, 'boat-2')], 'arrival'),
+        line('g7', 'c', 'arrival', 'boat-2'),
+        reflection('g8', 'c', 'highest', 'arrival'),
+        reflection('g9', 'd', 'lowest', 'arrival'),
+        ending('g10', false, 'arrival', 'boat-2'),
+      ];
+      const first = thoughtsFor(boats, 'g5', ctx);
+      const second = thoughtsFor(boats, 'g10', ctx);
+      return first.map((card) => card.playerId).join() === 'a,b'
+        && second.map((card) => card.playerId).join() === 'c,d'
+        // …and boat two opens on its own winner, not on boat one's.
+        && thoughtsFor(boats, 'g7', ctx).map((card) => card.playerId).join() === 'c';
     })());
   }
 

@@ -1496,6 +1496,65 @@ for (const [label, payload] of badAnswers) {
       }));
   }
 
+  // --- 5.10: three cards a floor loop, on a day that was really generated -
+  //
+  // The check that reproduces the report. Konrad watched a ten-player
+  // competition and counted **six** reasoning boxes in it; before this
+  // iteration a generated day put **four** on every floor loop (the stand-in
+  // urgencies give a round two winners where real models gave it four) and
+  // **four on one beat** at the end of boat two, which replayed boat one's
+  // reflections as well as its own.
+  //
+  // It is counted per **floor loop** rather than per phase, because that is the
+  // unit both halves of the point are written in and the unit 5.9 left behind:
+  // eight phases out of nine run exactly one loop and for them the two are the
+  // same sentence, while the arrival runs one per boat and closes each of them
+  // on its own line. Three logs, so the count is not a fact about one tree: a
+  // seven-player day 1 with two boats, and the sentinel run's day 1 and day 2.
+  {
+    const legTally = (log) => {
+      const closed = new Map();
+      const tally = new Map();
+      for (const entry of log.entries) {
+        const phase = entry.phaseId ?? '?';
+        const key = `${phase}#${closed.get(phase) ?? 0}`;
+        if (!isInvisible(entry.roomId)) {
+          for (const card of thoughtsFor(log.entries, entry.id, {})) {
+            const kind = card.title.startsWith('Asked') ? 'asked' : 'opening';
+            const row = tally.get(key) ?? { opening: 0, asked: 0 };
+            row[kind] += 1;
+            tally.set(key, row);
+          }
+        }
+        // The closing line belongs to the loop it closes, so this comes after.
+        if (entry.detail?.floorEnd) closed.set(phase, (closed.get(phase) ?? 0) + 1);
+      }
+      return tally;
+    };
+    const legs = [...legTally(log), ...legTally(leakLog1), ...legTally(leakLog2)];
+    const total = (row) => row.opening + row.asked;
+    const worst = Math.max(...legs.map(([, row]) => total(row)));
+
+    check(`no floor loop plays more than three cards (${legs.length} loops, worst ${worst})`,
+      legs.length >= 20 && worst <= 3);
+    // Anti-vacuous twice over: a `thoughtsFor` that answered `[]` to everything
+    // would satisfy the line above, and so would one that never opened a loop.
+    check(`and a full one really does play all three (${
+      legs.filter(([, row]) => total(row) === 3).length} of them)`,
+      legs.filter(([, row]) => total(row) === 3).length >= 15);
+    check('the opening card goes to one player, never to the room',
+      legs.every(([, row]) => row.opening <= 1)
+      && legs.filter(([, row]) => row.opening === 1).length >= 15);
+    check('and the two who were asked close the loop they were asked in',
+      legs.every(([, row]) => row.asked <= 2));
+    // The arrival is the phase with more than one leg (5.9), and the one that
+    // was wrong: boat two used to show four asked cards on its closing line.
+    check('each boat of the arrival closes on its own two reflections, not on both boats’',
+      legs.filter(([key]) => key.startsWith('arrival#')).length >= 3
+      && legs.filter(([key]) => key.startsWith('arrival#'))
+        .every(([, row]) => row.asked === 2));
+  }
+
   // --- a face as she passes (2.50) --------------------------------------
   //
   // The ordering is the whole iteration: the round of "how do you feel?" has to
