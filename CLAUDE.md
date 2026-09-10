@@ -56,6 +56,9 @@ the status it got, and offers a paste-in key as a fallback.
   count), `tests/storage.html` (files on disk, checkpoints, stop-and-resume).
   See `tests/README.md`. **They never call OpenRouter** — they inject `fakeModel`, so running
   them is free. Green means pass; the `<title>` becomes `PASS` or `FAIL (n)`.
+- A seventh page, `tests/live-store.html`, is **not** in `run-tests.sh` and has to be opened
+  in a real browser: IndexedDB never answers in headless Chrome here (6.3), so that is the
+  only place the season store's real capacity can be checked.
 
 There is no Node in this environment. `sh run-tests.sh` dumps every page headlessly and
 prints one line each, listing the failing checks and any console errors:
@@ -304,6 +307,7 @@ Views are **functions returning a DOM node**, not components. `src/app.js` mount
 | `src/emotions.js` | The twelve emotions, and the one place a model's answer is validated |
 | `src/sim/intent.js` | Who acts next: urgency, one voice per room, the tie that interrupts |
 | `src/storage/files.js` | The folder on disk: FSA store, remembered handle, `memoryStore` |
+| `src/storage/state.js` | The store always written: IndexedDB, and the one-time import off `localStorage` |
 | `src/storage/vault.js` | The on-disk layout, and reading a whole vault back |
 | `src/world/palette.js` | The fixed per-seat player colours |
 | `src/world/chart.js` | The two vote charts: derived from the log, drawn over the stage |
@@ -1328,10 +1332,10 @@ last call returns. The transport names the count and times the oldest call,
 which is the one holding the round up.
 
 **Persistence** is two stores and they are not alternatives, both reached only through
-`store.js`. `localStorage` under `treacheroustoads.state.v1` is always written, so the app
-works the moment it loads and the tests need no picker. A **folder on disk** is opt-in
-(point 10): `connectFolder()` asks for one, and from then on every season, day log and
-episode is mirrored as JSON —
+`store.js`. One is always there and always written, so the app works the moment it loads;
+since 6.3 that is **IndexedDB** (`src/storage/state.js`) and *not* a single `localStorage`
+key. A **folder on disk** is opt-in (point 10): `connectFolder()` asks for one, and from
+then on every season, day log and episode is mirrored as JSON —
 
 ```
 index.json                          every season, by id
@@ -1350,6 +1354,54 @@ lets `tests/storage.html` prove the whole save / reload / resume path headlessly
 and, since 6.1, the whole *mirror* too: `useFolderStore(store)` is `connectFolder` without
 the gesture the File System Access API insists on, so the tests hand it a `memoryStore()`
 and watch real files appear and disappear.
+
+**That layout is now the layout of both stores** (6.3). `idbStore()` in `storage/state.js`
+is the same read/write/remove/removeTree/list interface over IndexedDB, with those paths as
+keys, so `vault.js` writes into either without knowing which and **a day is one record**
+rather than a slice of one enormous one. Six things hold it up:
+
+- **The synchronous API did not move.** `getSeasons()`, `getSeason()` and `getDay()` still
+  read an in-memory `state` — making them async would ripple through every view. Reading is
+  asynchronous, so `store.js` exports `ready()` and `app.js` awaits it before mounting the
+  first view, the way it already calls `reconnectFolder()`.
+- **`STORE_OPEN_TIMEOUT_MS` (5s), and `boot()` is called at the *bottom* of its section.**
+  A blocked `indexedDB.open()` does not fail, it never returns — so without a deadline
+  `ready()` never resolves and the app mounts nothing at all, for ever. And a `boot()` call
+  placed above a `const` it reads runs into that binding's temporal dead zone (the body runs
+  synchronously to its first `await`), failing the open instantly with a `ReferenceError`
+  where the timeout should be. That happened twice while 6.3 was written;
+  `tests/index.html` asserts a boot never fails on the module itself.
+- **One write queue per store, not one shared.** A folder that has gone away must not
+  swallow the writes meant for the browser's own store — which is the exact shape of failure
+  6.3 is about. `createMirror(store, where)` owns a queue and an error; `mirrors()` is the
+  list.
+- **A failed write reaches the screen.** `saveStatus()` and `onSaveError()` are the store's
+  side; the day view draws a `.save-fault` card above everything (it is where a day is being
+  made, and where losing one costs most) and the seasons page draws one too. `retrySave()`
+  writes everything again. `console.error('[store] could not save state')` is invisible to
+  somebody watching an episode, and that silence is half of why a day was lost.
+- **The `localStorage` copy is imported once and then left alone for ever.**
+  `importLegacyState()` runs only when the store has **no index record** — the presence of
+  the index, never an empty season list, because a user who deleted their last season has an
+  index listing none and re-importing over that would resurrect what they threw away. It
+  writes the index on the first boot whatever happens, including when there is nothing to
+  import and when what is there is unparseable, so it can only ever run once. Nothing writes
+  `treacheroustoads.state.v1` again; it stays as the only backup of anything created before
+  6.3. **`treacheroustoads.prefs.v1` stays in `localStorage`** — it is small and is how one
+  browser looks, not what happened in the game.
+- **`useStateStore(store)` is `useFolderStore`'s twin for the always-on store**, and the
+  three test pages that touch `store.js` each take a `memoryStore()` through it before their
+  first check. `flushSaves()` waits for the queues, which the app never does.
+
+**IndexedDB cannot be exercised headlessly here, so there is a seventh page.** Neither
+IndexedDB nor OPFS nor the Cache API answers a single request in `--headless=new
+--dump-dom` Chrome on this machine — `open()` fires neither `onsuccess` nor `onerror` under
+every flag combination tried — which is why `STORE_OPEN_TIMEOUT_MS` exists at all.
+`tests/live-store.html` is **not** in `run-tests.sh`; open it in a real browser after
+touching `storage/state.js` or the persistence half of `store.js`. It puts a 30MB day
+through a real IndexedDB and back (113ms to write, 171ms through `store.js`) and runs the
+import. It reports through its `<title>`, on the page, and by asking the dev server for
+`/LIVE-RESULT/…` so a headful run can be read out of the access log.
 
 **A day can be taken back, and that is the inverse of a day rather than a delete button**
 (6.1). `removeLastDay(seasonId, dayNumber)` in `store.js` is the single gate; nothing else
@@ -1385,19 +1437,39 @@ prompts disagreed about who was playing.
   not half-remove.
 - **A season always has a day 1**, so removing the only day reopens a pending one — which
   is what `createSeason` means by "configured", and it keeps `addNextDay` working.
-- **The folder is a third queue.** `dayRemovals` sits beside `removals` and `dirty` in
-  `store.js`, and `removeDay(store, seasonId, n)` in `vault.js` takes both files. The
-  season file is rewritten in the same `persist` because its day list is shorter, and the
-  index because it counts days. Nothing has to be un-queued: the day is already off
-  `season.days`, so a `writeSeason` filtered on its number writes no day file.
+- **A day removal is a third kind of queue entry.** `dayRemovals` sits beside `removals` and
+  `dirty` in every mirror, and `removeDay(store, seasonId, n)` in `vault.js` takes both of a
+  day's records. The season file is rewritten in the same `persist` because its day list is
+  shorter, and the index because it counts days. Nothing has to be un-queued: the day is
+  already off `season.days`, so a `writeSeason` filtered on its number writes no day file.
 - **The affordance is absent on any day that is not the last one**, not present and
-  disabled, and it is `btn-danger` — destructive at rest, which is 2.16's lesson. The
-  confirmation names the season's rollback, not just the day: "the season goes back to the
-  end of day 2". `removalWarning()` is exported and pure so that wording is checked.
+  disabled, and it is `btn-danger` — destructive at rest, which is 2.16's lesson.
 - The property test is worth more than the feature: `tests/storage.html` plays three days
   with `fakeModel`, copies the season's game state after two, removes the third, and
-  asserts the season is **identical** to the copy and both of day 3's files are gone from
-  the folder and from `localStorage`.
+  asserts the season is **identical** to the copy and both of day 3's records are gone from
+  the folder *and* from the browser's own store.
+
+**The gate in front of it is not a `confirm`** (6.4). Iteration 33 put the control on the
+`.day-actions` row beside "Start day N" behind one `confirm`, arguing discoverability — and
+bought it with the one thing 2.16 says never to trade. Day 1 of "Game of 10 Players" was
+cleared with it: the log was gone, the players lost their chosen names, and no folder was
+connected, so nothing could bring it back. `removeLastDay` itself was never at fault and did
+not change. The gate did, in three ways, all in `views/season.js`:
+
+- **Off the primary row.** `.day-actions` now holds only "Start day N". The button lives
+  inside a `<details class="day-takeback">` below it, closed, so reaching it is a decision
+  rather than a mis-aim.
+- **Agreeing is typed.** `openRemovalDialog` is a `.modal`, not a `confirm` — a `confirm` is
+  one Enter key. The destructive button stays `disabled` until `removalPhrase(day)`
+  ("remove day 2") is in the field, **Cancel** is the one styled `btn-primary`, there is no
+  `<form>` so Enter is nobody's default, and Escape and the backdrop close. The phrase names
+  the day, so the words that removed day 2 will not remove day 1. `removalPhrase` and
+  `phraseMatches` are pure and exported; the button re-checks rather than trusting its own
+  `disabled`.
+- **It says what goes.** `removalWarning()` is unchanged and still the single source of the
+  wording — the line and scene count, what the season rolls back to, and for day 1 that the
+  cast lose the names they chose. Its first paragraph becomes the dialog's heading rather
+  than being written twice.
 
 `openrouter.js` caches the catalogue separately under `treacheroustoads.models.v1`.
 
@@ -1981,7 +2053,7 @@ reason, as `createAgents({retryDelayMs})`.
 
 Milestone 1 is finished, and so are milestone 2 points **1–42**, **49** and **50**, plus
 all of `## 3` (Current bugs), points **1–8**, `## 4` (Small UI tweaks) points **3, 4, 6, 8,
-9, 10, 11** and **13**, and `## 6` (Improve the management) points **1** and **2**.
+9, 10, 11** and **13**, and `## 6` (Improve the management) points **1–4**.
 (This paragraph was two half-merged copies of itself for three iterations; it is one again.)
 **`PROJECT.md` keeps
 growing** — points have been added mid-iteration four times now, and 30+ arrived while
@@ -2191,10 +2263,16 @@ covered by a documented iteration is marked `[ITERATION n]` immediately and that
   frog near an edge is clipped. Measured across a whole day; pre-existing, and the act
   variant does not add to it. Fitting the viewBox to bubble extents would rezoom every
   scene that has ever had a wide line in it.
-- **`localStorage` throws `QuotaExceededError` on a big day.** `[store] could not save
-  state` in the console; caught, not fatal, and the folder-on-disk store is unaffected — but
-  a day of 200+ entries carrying full prompts is past the 5MB budget, so a browser with no
-  folder connected silently stops persisting.
+- **A store that has been reloaded from the folder leaves orphan records behind.**
+  `reloadFolder()` discards seasons the folder does not have, and the index it rewrites stops
+  listing them — which is the only thing `readAll` follows, so they are invisible — but their
+  records stay in IndexedDB taking up room. Sweeping keys the index does not name would be
+  the fix, and it has to be a sweep rather than a removal at drop time, because "the folder
+  does not have it" is not the same as "delete it".
+- **Nothing tells the user their store is filling up.** IndexedDB's quota is a share of free
+  disk rather than 5MB, so it is far away — but when it is reached the write fails, and the
+  only thing that happens is the fault banner. `navigator.storage.estimate()` could say so
+  before rather than after, and `persist()` could ask for persistent storage.
 - **`day.checkpoints` grows with the day.** One snapshot per action, each carrying the
   cast, occupancy, notes and items — a few KB each, a couple of hundred KB over a day.
   Written only at phase boundaries, so the write *frequency* is unchanged, but the day

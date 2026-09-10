@@ -11,8 +11,12 @@
 <pre id="out">running&hellip;</pre>
 <script type="module">
 import { validateSeasonConfig, createSeason, getSeasons, getSeason, deleteSeason, MIN_PLAYERS,
-  configDraftFrom, duplicateSeason, folderStatus, addNextDay, removeLastDay } from '../src/store.js';
-import { removalWarning } from '../src/views/season.js';
+  configDraftFrom, duplicateSeason, folderStatus, addNextDay, removeLastDay,
+  ready, useStateStore, flushSaves, saveStatus, STORE_OPEN_TIMEOUT_MS } from '../src/store.js';
+import { memoryStore } from '../src/storage/files.js';
+import { seasonPath } from '../src/storage/vault.js';
+import { usableSeasons, importLegacyState, LEGACY_KEY } from '../src/storage/state.js';
+import { removalWarning, removalPhrase, phraseMatches } from '../src/views/season.js';
 import { estimateNote, MAX_SEATS } from '../src/views/seasonForm.js';
 import { phasesForDay } from '../src/schedule.js';
 import { loadModels, shortModelName, MAX_SHORT_MODEL } from '../src/openrouter.js';
@@ -64,17 +68,36 @@ import { HOST_TASKS, toBeat, floorRounds, urgencyTotals, reflectionBands,
   endingText, ENDING_PHASE, overnightPhaseId } from '../src/sim/engine.js';
 import { applyDefaults, resolveModel, DEFAULT_CREW_MODEL, DEFAULT_CAST_MODELS } from '../src/defaults.js';
 
-// These run against the real store, so park whatever the browser already holds
-// and put it back when we are done.
-const STATE_KEY = 'treacheroustoads.state.v1';
-const savedState = localStorage.getItem(STATE_KEY);
-addEventListener('unload', () => {
-  if (savedState === null) localStorage.removeItem(STATE_KEY);
-  else localStorage.setItem(STATE_KEY, savedState);
-});
+// These run against the real store, and since 6.3 that is IndexedDB. So the
+// page takes a store of its own before the first check: what it writes cannot
+// reach the seasons this browser actually holds, and nothing this browser holds
+// can reach the checks. `useStateStore` skips the localStorage import for the
+// same reason.
+const seasonStore = memoryStore('index-test-state');
+// Whatever the old key held before this page ran. It is a backup of everything
+// created before 6.3 and nothing is allowed to touch it again, so it is
+// compared rather than cleared.
+const legacyBefore = localStorage.getItem(LEGACY_KEY);
+await ready();
+const afterBoot = saveStatus();
+await useStateStore(seasonStore);
 
 const log = [];
 const check = (label, ok) => log.push((ok ? 'PASS ' : 'FAIL ') + label);
+
+// The boot runs before any check can, so what it did is inspected rather than
+// driven. It either opened the store or it did not — headless Chrome never
+// answers an IndexedDB request, a real browser answers in milliseconds — but
+// **whichever it was, it must not have gone wrong in the module itself**.
+// `STORE_OPEN_TIMEOUT_MS` was a `const` below `boot()`'s call for one commit:
+// `boot()` runs synchronously as far as its first `await`, so reading the
+// deadline threw a `ReferenceError` out of the temporal dead zone, the open
+// failed instantly, and it looked exactly like a store that was not there.
+check('booting never fails on the module rather than on the store',
+  afterBoot.faults.every((fault) => !/ReferenceError|is not a function|undefined/.test(fault.message)));
+check('and a boot that did fail says which store and how long it waited',
+  afterBoot.ok || afterBoot.faults.every((fault) =>
+    /season store/.test(fault.message) && fault.message.includes(String(STORE_OPEN_TIMEOUT_MS))));
 
 const five = (n) => Array.from({ length: n }, (_, i) => ({ modelId: 'm/' + i, modelName: 'M' + i }));
 const crew = { molly: { modelId: 'm/molly', modelName: 'Molly model' }, editor: { modelId: 'm/edit', modelName: 'Editor model' } };
@@ -189,7 +212,13 @@ check('players got ids', created.players.every((p) => p.id && p.id.startsWith('p
 check('players start unnamed', created.players.every((p) => p.name === null));
 check('players got seats 1..5', created.players.map((p) => p.seat).join() === '1,2,3,4,5');
 check('players kept their models', created.players.every((p, i) => p.modelId === 'm/' + i));
-check('survives reload', JSON.parse(localStorage.getItem('treacheroustoads.state.v1')).seasons.some((s) => s.id === created.id));
+// 6.3: a save goes to a store with no 5MB key in it, and it is a record per
+// season and per day rather than one blob holding the whole archive.
+await flushSaves();
+check('survives reload', Boolean(await seasonStore.read(seasonPath(created.id))));
+check('the old localStorage key is left exactly as it was found',
+  localStorage.getItem(LEGACY_KEY) === legacyBefore);
+check('and the store says the save reached it', saveStatus().ok === true);
 // --- copying a configuration (1.5) --------------------------------------
 // A copy is the line-up and nothing else: names, roles and days are the run.
 const played = createSeason(config({ name: 'Played' }));
@@ -232,6 +261,81 @@ deleteSeason(copy.id);
 deleteSeason(played.id);
 
 check('delete works', deleteSeason(created.id) && getSeasons().length === before);
+
+// --- off localStorage, without losing what was in it (6.3) ---------------
+// The import is the riskiest code in this iteration: it runs once, over data
+// that cannot be regenerated, on a store that may or may not have been written
+// before. So all four shapes of input are checked, and the `localStorage` copy
+// is asserted to survive every one of them.
+const legacyBlob = (ids) => JSON.stringify({
+  version: 1,
+  seasons: ids.map((id) => ({
+    id, name: 'Old ' + id, createdAt: '2026-01-01T00:00:00.000Z',
+    players: [{ id: 'p1', seat: 1, name: 'Hazel', modelId: 'm/1' }],
+    days: [{ number: 1, status: 'generated', scenes: [{ id: 'sc1', beats: [] }],
+      log: { entries: [{ id: 'e1', text: 'hello' }], notes: {}, occupancy: {}, items: {}, step: 0, nextId: 2 } }],
+  })),
+});
+
+const fresh = memoryStore('fresh');
+const firstImport = await importLegacyState(fresh, { readLegacy: () => legacyBlob(['s1', 's2']) });
+check('an empty store imports what localStorage held',
+  firstImport.imported === 2 && (await fresh.read(seasonPath('s1')))?.name === 'Old s1'
+  && (await fresh.read('index.json')).seasons.length === 2);
+check('and the day came across whole, episode and log both',
+  (await fresh.read('seasons/s1/day-1.log.json')).entries[0].text === 'hello'
+  && (await fresh.read('seasons/s1/day-1.episode.json')).scenes.length === 1);
+
+const used = memoryStore('used');
+await importLegacyState(used, { readLegacy: () => legacyBlob(['new']) });
+const secondImport = await importLegacyState(used, { readLegacy: () => legacyBlob(['old']) });
+check('a store that has been written before is never imported over',
+  secondImport.imported === 0 && (await used.read(seasonPath('old'))) === null
+  && Boolean(await used.read(seasonPath('new'))));
+
+// The stamp is the index record, not the season count: a user who deleted
+// their last season has an index listing none, and re-importing over that
+// would resurrect exactly what they threw away.
+const emptied = memoryStore('emptied');
+await importLegacyState(emptied, { readLegacy: () => null });
+const refill = await importLegacyState(emptied, { readLegacy: () => legacyBlob(['ghost']) });
+check('an emptied store is not refilled from the old key',
+  refill.imported === 0 && (await emptied.read(seasonPath('ghost'))) === null);
+
+const broken = memoryStore('broken');
+const brokenImport = await importLegacyState(broken, { readLegacy: () => '{not json' });
+check('a malformed localStorage value is not fatal, and is not retried',
+  brokenImport.imported === 0 && /parse/.test(brokenImport.reason)
+  && Boolean(await broken.read('index.json')));
+
+const blocked = memoryStore('blocked');
+const blockedImport = await importLegacyState(blocked, {
+  readLegacy: () => { throw new Error('storage is disabled'); },
+});
+check('a localStorage that throws on read is not fatal either',
+  blockedImport.imported === 0 && /could not be read/.test(blockedImport.reason)
+  && Boolean(await blocked.read('index.json')));
+
+check('a value that parses but is not a season list imports nothing',
+  (await importLegacyState(memoryStore('wrong'), { readLegacy: () => '{"seasons":"nope"}' }))
+    .imported === 0);
+
+check('one broken season does not cost the others', (() => {
+  const seasons = usableSeasons(JSON.stringify({
+    seasons: [
+      { id: 'good', days: [{ number: 1 }, { number: 'x' }, null] },
+      { id: null, days: [] },
+      { name: 'no id', days: [] },
+      { id: 'nodays' },
+    ],
+  }));
+  // A day with no usable number would throw inside `writeDay`.
+  return seasons.length === 1 && seasons[0].id === 'good' && seasons[0].days.length === 1;
+})());
+check('nothing usable comes out of nonsense',
+  usableSeasons('{oops') === null && usableSeasons('[]') === null && usableSeasons('null') === null);
+check('the import leaves the localStorage copy exactly where it was',
+  localStorage.getItem(LEGACY_KEY) === legacyBefore);
 
 // --- taking a day back (6.1) --------------------------------------------
 // The gate itself, as arithmetic. The whole property — that the season really
@@ -339,6 +443,21 @@ check('the warning for day 1 says the cast lose their names', (() => {
   const text = removalWarning({ name: 'S', days: [{ number: 1 }] }, { number: 1, log: null, scenes: [] });
   return /freshly configured/.test(text) && /names/.test(text);
 })());
+
+// 6.4: agreeing is typed, not pressed. The phrase names the day, so it cannot
+// be reused on a different one — and it is arithmetic, so it is checked here
+// rather than by driving a dialog.
+check('the phrase to type names the day', removalPhrase({ number: 7 }) === 'remove day 7');
+check('the phrase is what unlocks the removal',
+  phraseMatches({ number: 7 }, 'remove day 7') === true);
+check('case and stray spaces are forgiven, the words are not',
+  phraseMatches({ number: 7 }, '  Remove   Day 7 ') === true
+  && phraseMatches({ number: 7 }, 'remove') === false
+  && phraseMatches({ number: 7 }, 'yes') === false
+  && phraseMatches({ number: 7 }, '') === false
+  && phraseMatches({ number: 7 }, null) === false);
+check('the phrase for one day does not remove another',
+  phraseMatches({ number: 7 }, 'remove day 6') === false);
 deleteSeason(takeback.id);
 
 check('day 1 has 10 phases starting with arrival', phasesForDay(1).length === 10 && phasesForDay(1)[0].id === 'arrival');

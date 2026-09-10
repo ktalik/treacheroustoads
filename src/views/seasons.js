@@ -2,7 +2,8 @@
 // it is being kept.
 
 import { el } from '../dom.js';
-import { getSeasons, deleteSeason, folderStatus, connectFolder, reloadFolder, disconnectFolder } from '../store.js';
+import { getSeasons, deleteSeason, folderStatus, connectFolder, reloadFolder, disconnectFolder,
+  saveStatus, retrySave } from '../store.js';
 import { navigate } from '../router.js';
 
 function dayChip(season, day) {
@@ -77,6 +78,35 @@ function seasonCard(season, onChange) {
  * episodes are real files that the app reads back on the next visit and carries
  * on generating from.
  */
+/**
+ * A store that is not taking writes (6.3). The day view has its own, louder
+ * version of this — a day being generated is what a failed save costs most —
+ * but the seasons page is where "where the data lives" is answered, so it says
+ * so here too.
+ */
+function saveFault(rerender) {
+  const status = saveStatus();
+  if (status.ok) return null;
+  return el(
+    'div',
+    { class: 'card save-fault' },
+    el('h2', {}, 'Seasons are not being saved'),
+    status.faults.map((fault) => el('p', {}, el('strong', {}, `${fault.where}: `), fault.message)),
+    el(
+      'div',
+      { class: 'modal-actions' },
+      el(
+        'button',
+        {
+          class: 'btn btn-primary',
+          onclick: async () => { await retrySave(); rerender(); },
+        },
+        'Try saving again',
+      ),
+    ),
+  );
+}
+
 function storageBar(rerender) {
   const status = folderStatus();
 
@@ -163,6 +193,7 @@ export function seasonsView({ rerender }) {
           'Create the first season',
         ),
       ),
+      saveFault(rerender),
       storageBar(rerender),
     );
   }
@@ -172,6 +203,7 @@ export function seasonsView({ rerender }) {
     { class: 'page' },
     header,
     el('div', { class: 'season-grid' }, seasons.map((season) => seasonCard(season, rerender))),
+    saveFault(rerender),
     storageBar(rerender),
   );
 }

@@ -166,13 +166,47 @@ input[type="text"]:focus { outline: none; border-color: var(--accent-dim); box-s
 .day-row-number { font-weight: 600; }
 .day-row-meta { color: var(--text-muted); font-size: .85rem; }
 .day-row-go { color: var(--accent-dim); }
-/* The next day and the removal of the last one are the two operations on this
-   list, so they share a row. The removal keeps to the right, away from the
-   primary button. */
+/* Starting the next day is the primary operation on this list, and since 6.4
+   it is the *only* thing on this row: a day was cleared by a mis-aim at the
+   button that used to sit beside it. */
 .day-actions { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; margin-top: .85rem; }
 .day-actions > .banner { margin-top: 0; flex: 1 1 12rem; }
 .day-actions > p.muted { margin: 0; flex: 1 1 12rem; }
-.day-actions > .btn-danger { margin-left: auto; }
+
+/* Removing a day lives behind a disclosure of its own, below the primary row
+   and closed until asked for (6.4). */
+.day-takeback { margin-top: 1rem; border-top: 1px solid var(--line-soft); padding-top: .7rem; }
+.day-takeback > summary {
+  cursor: pointer; font-size: .85rem; color: var(--text-muted);
+  list-style: none; width: fit-content;
+}
+.day-takeback > summary::marker, .day-takeback > summary::-webkit-details-marker { display: none; }
+.day-takeback > summary::before { content: '▸ '; color: var(--danger); }
+.day-takeback[open] > summary::before { content: '▾ '; }
+.day-takeback > summary:hover { color: var(--danger); }
+.day-takeback > p { margin: .6rem 0 .7rem; }
+
+/* Typing the day's own phrase, because a `confirm` is one Enter key (6.4). */
+.confirm-phrase-line { display: grid; gap: .35rem; margin: .2rem 0 .4rem; font-size: .88rem; }
+.confirm-phrase-line code {
+  background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 3px;
+  padding: 0 .3rem; color: var(--danger);
+}
+.confirm-phrase {
+  font: inherit; padding: .45rem .6rem; border-radius: var(--radius-sm);
+  border: 1px solid var(--line); background: var(--bg-sunken); color: var(--text);
+}
+.confirm-phrase:focus { outline: none; border-color: var(--danger); }
+
+/* A store that is not taking writes (6.3). Loud, and not dismissible: a day
+   that is not being saved is the thing to deal with, not a notice. */
+.save-fault {
+  border-color: var(--danger); background: rgba(229, 115, 106, .08);
+  margin-bottom: .9rem; max-height: 40vh; overflow-y: auto;
+}
+.save-fault h2 { font-size: 1rem; margin: 0 0 .4rem; color: var(--danger); }
+.save-fault p { margin: .3rem 0; font-size: .88rem; overflow-wrap: anywhere; }
+.save-fault strong { color: var(--danger); }
 
 .cast-list { list-style: none; margin: 0 0 .75rem; padding: 0; display: grid; gap: .4rem; }
 .cast-item { display: flex; justify-content: space-between; gap: 1rem; padding: .4rem 0; border-bottom: 1px solid var(--line-soft); }

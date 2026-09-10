@@ -7,7 +7,8 @@
 // of 1.10.
 
 import { el, mount, append } from '../dom.js';
-import { getSeason, getDay, saveDayProgress, savePlayers, saveOutcome, getPref, setPref } from '../store.js';
+import { getSeason, getDay, saveDayProgress, savePlayers, saveOutcome, getPref, setPref,
+  saveStatus, onSaveError, retrySave } from '../store.js';
 import { detailBoxes } from '../components/detail.js';
 import { openPopup } from '../components/popup.js';
 import { phasesForDay } from '../schedule.js';
@@ -1067,6 +1068,59 @@ export function dayView({ params }) {
     render();
   }
 
+  // ------------------------------------------------------------ a lost save
+  //
+  // 6.3. A write that fails used to be `console.error('[store] could not save
+  // state')` and nothing else, which is invisible to somebody watching an
+  // episode generate — and that silence is half of why a day was lost. The
+  // store now says so, and this is the screen it has to reach: the day view is
+  // where a day is being made and where losing it costs the most.
+  //
+  // It is not dismissible. A day that is not being saved is not a notice, it is
+  // the thing to deal with before generating another three hundred lines.
+
+  const stopWatchingSaves = onSaveError(() => render());
+
+  function renderSaveFault() {
+    const status = saveStatus();
+    if (status.ok) return null;
+    return el(
+      'div',
+      { class: 'card save-fault' },
+      el('h2', {}, `Day ${day.number} is not being saved`),
+      status.faults.map((fault) => el(
+        'p',
+        {},
+        el('strong', {}, `${fault.where}: `),
+        fault.message,
+      )),
+      el(
+        'p',
+        { class: 'small' },
+        'Everything generated since is still on this screen and nowhere else. '
+        + 'Leaving or reloading this page loses it.',
+      ),
+      el(
+        'div',
+        { class: 'modal-actions' },
+        el(
+          'button',
+          {
+            class: 'btn btn-primary',
+            onclick: async (event) => {
+              const button = event.target;
+              button.disabled = true;
+              button.textContent = 'Saving…';
+              await retrySave();
+              render();
+            },
+          },
+          'Try saving again',
+        ),
+      ),
+    );
+  }
+
   // The view must not keep generating or playing once it is gone.
   root.addEventListener('view:teardown', () => {
     stopPlayback();
@@ -1074,6 +1128,7 @@ export function dayView({ params }) {
     stopAnim();
     clearTimeout(copyTimer);
     state.session?.stop();
+    stopWatchingSaves();
     endDrag();
   });
 
@@ -2570,6 +2625,10 @@ export function dayView({ params }) {
             el('a', { class: 'btn btn-ghost', href: `#/seasons/${season.id}` }, 'Back to season'),
           ),
         ),
+
+        // Above the error card: a call that failed costs one line, a save that
+        // failed costs the day.
+        renderSaveFault(),
 
         state.error && renderError(state.error),
 

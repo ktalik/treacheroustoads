@@ -1,6 +1,6 @@
 import { el, mount } from './dom.js';
 import { route, resolve, currentPath, onRouteChange } from './router.js';
-import { getSeason, reconnectFolder } from './store.js';
+import { getSeason, reconnectFolder, ready } from './store.js';
 import { seasonsView } from './views/seasons.js';
 import { seasonFormView } from './views/seasonForm.js';
 import { seasonView } from './views/season.js';
@@ -76,6 +76,12 @@ function render() {
 }
 
 onRouteChange(render);
+
+// The seasons live in IndexedDB now (6.3), so reading them is asynchronous
+// even though every getter in `store.js` is not. Mounting before they are in
+// memory would show an empty seasons page and, worse, a day view that thinks
+// its day does not exist — so the first render waits, and only the first.
+await ready();
 render();
 
 // If the user picked a folder on an earlier visit and Chrome still holds the

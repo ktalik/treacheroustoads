@@ -2,7 +2,9 @@
 <link rel="stylesheet" href="../assets/styles.css">
 <body><pre id="out">running…</pre><div id="host"></div><div id="host2"></div><div id="host3"></div><div id="host4"></div>
 <script type="module">
-import { createSeason, getSeason, getDay, saveDayProgress, getPref, setPref, deleteSeason } from '../src/store.js';
+import { createSeason, getSeason, getDay, saveDayProgress, getPref, setPref, deleteSeason,
+  useStateStore, flushSaves, saveStatus } from '../src/store.js';
+import { memoryStore } from '../src/storage/files.js';
 import { dayView, fitFontSize, MIN_TRANSPORT_FONT_PX, sliderToSpeed, speedToSlider, describeSpeed,
   bubbleKind, wordDurations, beatMs, debugReport } from '../src/views/day.js';
 import { seasonFormView } from '../src/views/seasonForm.js';
@@ -14,7 +16,16 @@ const out = [];
 const check = (label, ok) => out.push((ok ? 'PASS ' : 'FAIL ') + label);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-localStorage.removeItem('treacheroustoads.state.v1');
+// The seasons live in a store of their own since 6.3, so this page takes one
+// it can own outright: nothing it writes reaches the browser's real seasons,
+// and nothing they hold reaches these checks.
+// It does not wait for `ready()`: the app's own boot is left to finish or fail
+// on its own, superseded, which saves this page the deadline it would otherwise
+// spend on an IndexedDB that never answers here. `tests/index.html` is where
+// the boot itself is inspected.
+const uiStore = memoryStore('ui-test-state');
+await useStateStore(uiStore);
+
 const season = createSeason({
   name: 'UI', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
   editor: { modelId: 'fake/editor', modelName: 'Fake Editor' },
@@ -437,8 +448,8 @@ check('scene counter is shown', /scene \d+ \/ \d+/.test(host.textContent));
   window.confirm = realConfirm;
   document.querySelector('.modal-backdrop')?.remove();
   hostF.remove();
-  // A generated day is a lot of JSON; left behind, localStorage hits its quota
-  // and later saves in this page fail silently.
+  // Kept tidy rather than kept: since 6.3 a big day no longer costs the page
+  // its quota, but a season nothing needs is still noise in the store.
   deleteSeason(fragile.id);
 }
 
@@ -3157,9 +3168,11 @@ check('the copy screen seats the same number of players',
 check('the copy screen creates rather than edits',
   [...copyForm.querySelectorAll('button')].some((b) => b.textContent === 'Create the copy'));
 
-// 15. Removing a day (6.1). The affordance is on the last day only, it looks
-// destructive at rest, and a refused confirmation must leave everything alone —
-// the shape 2.16 established after a day was wiped twice.
+// 15. Removing a day (6.1), behind the gate 6.4 put in front of it. The
+// affordance is on the last day only, it is off the primary row and inside a
+// closed disclosure, agreeing means typing the day's own phrase, and a refused
+// confirmation must leave everything alone — the shape 2.16 established after a
+// day was wiped twice, and 6.4 after one was wiped for real.
 {
   const removal = createSeason({
     name: 'Removal', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
@@ -3200,33 +3213,145 @@ check('the copy screen creates rather than edits',
   const removeButtons = [...host6.querySelectorAll('button')].filter((b) => /Remove day/.test(b.textContent));
   check('exactly one day can be removed', removeButtons.length === 1);
   check('and it is the last one, not any earlier day',
-    removeButtons[0].textContent === 'Remove day 2' && !/Remove day 1/.test(host6.textContent));
+    removeButtons[0].textContent === 'Remove day 2…' && !/Remove day 1/.test(host6.textContent));
   check('the remove button looks destructive at rest (2.16)',
     removeButtons[0].classList.contains('btn-danger'));
 
+  // 6.4's first rule: it is not on the primary row, and it is not reachable
+  // without opening something first. The button that cleared a real day sat in
+  // `.day-actions` beside "Start day N".
+  check('the removal is off the primary action row (6.4)',
+    !host6.querySelector('.day-actions .btn-danger')
+    && host6.querySelector('.day-takeback .btn-danger') === removeButtons[0]);
+  const disclosure = host6.querySelector('details.day-takeback');
+  check('and it is behind a disclosure that starts closed',
+    Boolean(disclosure) && disclosure.open === false);
+  check('nothing destructive shares the row with "Start day N"',
+    [...host6.querySelectorAll('.day-actions button')]
+      .every((b) => !/Remove/.test(b.textContent)));
+
+  // 6.4's second rule: agreeing cannot be one keystroke.
   const realConfirm = window.confirm;
-  let asked = '';
-  window.confirm = (text) => { asked = text; return false; };
+  let confirms = 0;
+  window.confirm = () => { confirms += 1; return true; };
   removeButtons[0].click();
-  check('it asks before removing anything', /Remove day 2/.test(asked));
-  check('the confirmation names what the season goes back to',
-    /back to the end of day 1/.test(asked) && /Pond Shield/.test(asked));
+  const gate = document.querySelector('.modal-backdrop');
+  check('the button opens a dialog rather than a browser confirm',
+    Boolean(gate) && confirms === 0);
+  check('the dialog names the day, its lines and its scenes',
+    /Remove day 2/.test(gate.textContent)
+    && /1 log line/.test(gate.textContent) && /1 scene/.test(gate.textContent));
+  check('and what the season goes back to',
+    /back to the end of day 1/.test(gate.textContent) && /Pond Shield/.test(gate.textContent));
+
+  const phraseField = gate.querySelector('.confirm-phrase');
+  const doIt = [...gate.querySelectorAll('button')].find((b) => b.textContent === 'Remove day 2');
+  check('the destructive button starts disabled', doIt.disabled === true);
+  check('the safe option is the one that looks primary',
+    [...gate.querySelectorAll('button')].find((b) => b.classList.contains('btn-primary'))
+      ?.textContent === 'Cancel'
+    && doIt.classList.contains('btn-danger'));
+  check('the dialog says what to type', /remove day 2/.test(gate.querySelector('code').textContent));
+
+  // Pressing it anyway, and typing the wrong thing, both do nothing.
+  doIt.click();
+  phraseField.value = 'yes';
+  phraseField.dispatchEvent(new Event('input'));
+  check('a wrong phrase leaves the button disabled', doIt.disabled === true);
+  doIt.click();
+  check('and clicking it regardless removes nothing',
+    getSeason(removal.id).days.length === 2);
+
+  // Cancelling leaves everything exactly where it was — iteration 33's check,
+  // through the new gate.
+  [...gate.querySelectorAll('button')].find((b) => b.textContent === 'Cancel').click();
+  check('cancelling closes the dialog', !document.querySelector('.modal-backdrop'));
   check('refusing leaves the day exactly where it was',
     getSeason(removal.id).days.length === 2
     && getSeason(removal.id).days[1].log.entries.length === 1
     && getSeason(removal.id).players[4].removed?.day === 2);
 
-  window.confirm = () => true;
+  // The whole way through: open, type the phrase, agree.
   draw();
   [...host6.querySelectorAll('button')].find((b) => /Remove day/.test(b.textContent)).click();
+  const gate2 = document.querySelector('.modal-backdrop');
+  const field2 = gate2.querySelector('.confirm-phrase');
+  field2.value = 'Remove Day 2';
+  field2.dispatchEvent(new Event('input'));
+  const doIt2 = [...gate2.querySelectorAll('button')].find((b) => b.textContent === 'Remove day 2');
+  check('typing the phrase unlocks it', doIt2.disabled === false);
+  doIt2.click();
   window.confirm = realConfirm;
   check('agreeing removes the day', getSeason(removal.id).days.length === 1);
   check('and undoes what it did to the season',
     !getSeason(removal.id).players[4].removed);
+  check('the dialog closes behind it', !document.querySelector('.modal-backdrop'));
   check('the view redraws with the earlier day now removable',
     /Remove day 1/.test(host6.textContent));
+  // Day 1's phrase is its own: the dialog it opens cannot be agreed to with the
+  // words that removed day 2.
+  [...host6.querySelectorAll('button')].find((b) => /Remove day/.test(b.textContent)).click();
+  const gate3 = document.querySelector('.modal-backdrop');
+  const field3 = gate3.querySelector('.confirm-phrase');
+  field3.value = 'remove day 2';
+  field3.dispatchEvent(new Event('input'));
+  check('the phrase for the day just removed does not unlock this one',
+    [...gate3.querySelectorAll('button')].find((b) => b.textContent === 'Remove day 1').disabled === true);
+  check('and the dialog for day 1 says the cast lose their names',
+    /freshly configured/.test(gate3.textContent) && /names/.test(gate3.textContent));
+  gate3.remove();
   host6.remove();
   deleteSeason(removal.id);
+}
+
+// 15b. A store that will not take writes says so on the day view (6.3).
+// `console.error('[store] could not save state')` is invisible to somebody
+// watching an episode, and that silence is half of why a day was lost.
+{
+  const failing = createSeason({
+    name: 'Unsaveable', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
+    editor: { enabled: false },
+    players: Array.from({ length: 5 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
+  });
+  await flushSaves();
+
+  const host8 = document.createElement('div');
+  document.body.append(host8);
+  const failingView = dayView({ params: { seasonId: failing.id, dayNumber: '1' }, rerender() {} });
+  host8.append(failingView);
+  check('a day that is saving cleanly shows no banner', !host8.querySelector('.save-fault'));
+
+  // The store the page is running on, made to refuse. This is a full disk, a
+  // revoked permission or a browser that has turned storage off — from the
+  // store's side they are the same event.
+  const realWrite = uiStore.write;
+  uiStore.write = async () => { throw new Error('the disk is full'); };
+  saveDayProgress(failing.id, 1, { status: 'generating' });
+  await flushSaves();
+  await sleep(20);
+
+  check('a failed write is a fault the store reports', saveStatus().ok === false);
+  const banner = host8.querySelector('.save-fault');
+  check('and the day view says so on screen (6.3)', Boolean(banner));
+  check('the banner names the day and what went wrong',
+    /Day 1 is not being saved/.test(banner.textContent) && /disk is full/.test(banner.textContent));
+  check('it says what is at stake, not just that something failed',
+    /nowhere else/.test(banner.textContent));
+  check('there is nothing to dismiss it with, only a way to try again',
+    [...banner.querySelectorAll('button')].map((b) => b.textContent).join('|') === 'Try saving again');
+
+  uiStore.write = realWrite;
+  banner.querySelector('button').click();
+  await flushSaves();
+  await sleep(60);
+  check('a store that starts working again clears the fault', saveStatus().ok === true);
+  check('and the banner goes with it', !host8.querySelector('.save-fault'));
+  check('the writes that failed were made again, not lost',
+    Boolean(await uiStore.read(`seasons/${failing.id}/season.json`)));
+
+  failingView.dispatchEvent(new CustomEvent('view:teardown'));
+  host8.remove();
+  deleteSeason(failing.id);
 }
 
 // 16. The total-players field, and the estimate it drives (6.2). Opened as a

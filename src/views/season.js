@@ -28,6 +28,23 @@ function dayHasContent(day) {
  * the competitions Molly has run. "Delete day 3" alone would not tell anybody
  * that.
  */
+/**
+ * What has to be typed to remove a day (6.4).
+ *
+ * A browser `confirm` is one Enter key, and one Enter key on the button beside
+ * "Start day N" is how day 1 of "Game of 10 Players" went. Typing the day's own
+ * name cannot be done by reflex, and it cannot be done to the wrong day either:
+ * the phrase names the number, so a stale dialog will not accept it.
+ */
+export function removalPhrase(day) {
+  return `remove day ${day.number}`;
+}
+
+/** Whether what was typed is that phrase. Case and stray spaces are forgiven. */
+export function phraseMatches(day, typed) {
+  return String(typed ?? '').trim().toLowerCase().replace(/\s+/g, ' ') === removalPhrase(day);
+}
+
 export function removalWarning(season, day) {
   const previous = season.days[season.days.length - 2] ?? null;
   const held = [];
@@ -43,6 +60,96 @@ export function removalWarning(season, day) {
         + 'to how they stood then.'
       : 'The season goes back to freshly configured: no roles, no removals, no competitions, '
         + 'and the cast lose the names they chose on day 1. Day 1 reopens, ready to generate again.');
+}
+
+/**
+ * The gate in front of `removeLastDay` (6.4).
+ *
+ * Iteration 33 put the control on the `.day-actions` row beside "Start day N"
+ * behind a single `confirm`, and argued the placement on discoverability. It
+ * bought discoverability with the one thing 2.16 says never to trade: a
+ * destructive action one reflex away from the primary one. A day was cleared
+ * with it and could not be got back.
+ *
+ * So three things, and none of them is decoration:
+ *
+ * - **it is not on the primary row** — the button lives inside a closed
+ *   disclosure below the day list, so reaching it is a decision;
+ * - **agreeing is typed, not pressed.** `confirm` accepts one Enter; this needs
+ *   the day's own phrase in a field, and the destructive button stays disabled
+ *   until it is there. Escape and the backdrop close, Enter does nothing (there
+ *   is no form, so no button is a default), and Cancel is the one that looks
+ *   like the primary action;
+ * - **it says what goes.** `removalWarning()` is the wording, unchanged and
+ *   still the single source of it — the line and scene count, what the season
+ *   rolls back to, and for day 1 that the cast lose the names they chose.
+ */
+function openRemovalDialog(season, day, done) {
+  // The first paragraph of the warning is the question, so it is the heading
+  // rather than being written twice and drifting apart.
+  const [question, ...paragraphs] = removalWarning(season, day).split('\n\n');
+
+  const confirmButton = el(
+    'button',
+    {
+      class: 'btn btn-ghost btn-danger',
+      disabled: true,
+      onclick: () => {
+        // Checked again here, not only on the field's `input`: the button is
+        // the gate, and a disabled attribute is a request.
+        if (!phraseMatches(day, field.value)) return;
+        close();
+        const result = removeLastDay(season.id, day.number);
+        // A refusal has a reason, and it is the user's to read. Nothing is
+        // half-removed, so there is nothing to tidy up afterwards.
+        if (!result.ok) alert(result.reason);
+        done?.();
+      },
+    },
+    `Remove day ${day.number}`,
+  );
+
+  const field = el('input', {
+    type: 'text',
+    class: 'confirm-phrase',
+    autocomplete: 'off',
+    'aria-label': `Type ${removalPhrase(day)} to confirm`,
+    oninput: () => { confirmButton.disabled = !phraseMatches(day, field.value); },
+  });
+
+  const dialog = el(
+    'div',
+    {
+      class: 'modal-backdrop',
+      onclick: (event) => { if (event.target === dialog) close(); },
+      onkeydown: (event) => { if (event.key === 'Escape') close(); },
+    },
+    el(
+      'div',
+      { class: 'modal card', role: 'dialog', 'aria-modal': 'true' },
+      el('h2', {}, question),
+      paragraphs.map((text) => el('p', {}, text)),
+      el(
+        'label',
+        { class: 'confirm-phrase-line' },
+        el('span', {}, 'Type ', el('code', {}, removalPhrase(day)), ' to confirm.'),
+        field,
+      ),
+      el(
+        'div',
+        { class: 'modal-actions' },
+        // Cancel is the primary-looking button here. The destructive one is
+        // secondary and stays disabled until the phrase is typed.
+        el('button', { class: 'btn btn-primary', onclick: () => close() }, 'Cancel'),
+        confirmButton,
+      ),
+    ),
+  );
+
+  function close() { dialog.remove(); }
+  document.body.append(dialog);
+  field.focus();
+  return dialog;
 }
 
 export function seasonView({ params, rerender }) {
@@ -85,24 +192,34 @@ export function seasonView({ params, rerender }) {
 
   const lastDay = season.days.at(-1) ?? null;
   const removable = Boolean(lastDay) && (season.days.length > 1 || dayHasContent(lastDay));
-  const removeButton = removable
+  // Off the primary row and inside a closed disclosure (6.4). Only ever the
+  // last day, and **absent** on every other one rather than present and
+  // disabled: an affordance that is there but will not work is an invitation to
+  // argue with it. A fresh season's empty day 1 is not worth removing either —
+  // there is nothing to take back and a pending day 1 is what it would leave.
+  const takeback = removable
     ? el(
-        'button',
-        {
-          // Destructive at rest, not only on hover (2.16): the button that
-          // wiped a day twice looked like every other button on the page.
-          class: 'btn btn-ghost btn-danger btn-sm',
-          title: `Undo day ${lastDay.number} and put the season back to how it stood before it`,
-          onclick: () => {
-            if (!confirm(removalWarning(season, lastDay))) return;
-            const result = removeLastDay(season.id, lastDay.number);
-            // A refusal has a reason, and it is the user's to read. Nothing is
-            // half-removed, so there is nothing to tidy up afterwards.
-            if (!result.ok) alert(result.reason);
-            rerender?.();
+        'details',
+        { class: 'day-takeback' },
+        el('summary', {}, 'Take a day back…'),
+        el(
+          'p',
+          { class: 'muted small' },
+          `Removing day ${lastDay.number} undoes what it did to the season — the roles it dealt, `
+          + 'the people it took out, The Pond Shield and the competitions Molly has run. '
+          + 'It cannot be undone, and there is no copy of the day anywhere else.',
+        ),
+        el(
+          'button',
+          {
+            // Destructive at rest, not only on hover (2.16): the button that
+            // wiped a day twice looked like every other button on the page.
+            class: 'btn btn-ghost btn-danger btn-sm',
+            title: `Undo day ${lastDay.number} and put the season back to how it stood before it`,
+            onclick: () => openRemovalDialog(season, lastDay, () => rerender?.()),
           },
-        },
-        `Remove day ${lastDay.number}`,
+          `Remove day ${lastDay.number}…`,
+        ),
       )
     : null;
 
@@ -166,13 +283,9 @@ export function seasonView({ params, rerender }) {
                   `Start day ${(season.days.at(-1)?.number ?? 0) + 1}`,
                 )
               : el('p', { class: 'muted small' }, 'Generate the current day before the next one opens.'),
-          // Only ever the last day (6.1), and **absent** on every other one
-          // rather than present and disabled: an affordance that is there but
-          // will not work is an invitation to argue with it. A fresh season's
-          // empty day 1 is not worth removing either — there is nothing to
-          // take back and a pending day 1 is what it would leave behind.
-          removable ? removeButton : null,
         ),
+        // Deliberately its own row, below the primary one (6.4).
+        takeback,
       ),
       el(
         'div',

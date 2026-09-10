@@ -1,0 +1,155 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>TreacherousToads live store</title>
+<style>
+  body { background: #0b1512; color: #e7f2ec; font: 14px/1.6 ui-monospace, Consolas, monospace; padding: 1.5rem; }
+  .PASS { color: #4fd1a5; } .FAIL { color: #e5736a; font-weight: 700; }
+  h1 { font: 600 1.1rem/1.4 ui-sans-serif, system-ui, sans-serif; }
+</style>
+<body>
+<h1>The season store, against a real IndexedDB</h1>
+<p>Not part of <code>run-tests.sh</code>. Open it in a real browser.</p>
+<pre id="out">running&hellip;</pre>
+<script type="module">
+// The one page that has to be opened by hand (6.3).
+//
+// IndexedDB — and OPFS, and the Cache API, everything behind the quota manager
+// — never answers a single request in the headless Chrome the six suite pages
+// are dumped from: `indexedDB.open()` fires neither `onsuccess` nor `onerror`,
+// ever. That is why `STORE_OPEN_TIMEOUT_MS` exists, and it is why the suite
+// drives `store.js` over `memoryStore()`, which proves the pipeline but says
+// nothing about capacity.
+//
+// So this page checks the half a headless run cannot: that a real IndexedDB
+// takes a day an order of magnitude past the old 5MB key, gives it back
+// unchanged, and that the one-time import off `localStorage` behaves.
+//
+// It reports in three ways, because a headful window has no channel out: the
+// `<title>`, the list below, and a request to `/LIVE-RESULT/…` that names every
+// line — which the dev server writes to its own access log.
+import { ready, useStateStore, createSeason, getSeasons, saveDayProgress, savePlayers,
+  flushSaves, saveStatus, deleteSeason, removeLastDay } from '../src/store.js';
+import { idbStore, importLegacyState } from '../src/storage/state.js';
+import { readAll, writeSeason, writeIndex, seasonPath, logPath } from '../src/storage/vault.js';
+
+const out = [];
+const check = (label, ok) => out.push((ok ? 'PASS ' : 'FAIL ') + label);
+
+/** ~4.6KB a line, 6500 lines: the shape of a day log, where the weight is the
+ *  prompt and the response carried on every call-log entry. */
+const filler = 'The rope will not reach the post from here. '.repeat(36);
+const bigEntries = () => Array.from({ length: 6500 }, (_, i) => ({
+  id: 'e' + (i + 1), roomId: 'great-hall', kind: 'say',
+  text: `Line ${i + 1}. ${filler}`, audience: [], detail: { prompt: filler, response: filler },
+}));
+
+const RAW_DB = 'treacheroustoads.live-raw';
+const STORE_DB = 'treacheroustoads.live-store';
+
+try {
+  // --- the store itself -------------------------------------------------
+  await indexedDB.deleteDatabase(RAW_DB);
+  const raw = idbStore(RAW_DB);
+  check('a fresh store has no index yet', (await raw.read('index.json')) === null);
+
+  const imported = await importLegacyState(raw, {
+    readLegacy: () => JSON.stringify({
+      version: 1,
+      seasons: [{
+        id: 'live1', name: 'Live', createdAt: 'x', players: [{ id: 'p1', seat: 1 }],
+        days: [{ number: 1, status: 'generated', scenes: [],
+          log: { entries: [{ id: 'e1', text: 'hello' }] } }],
+      }],
+    }),
+  });
+  check('the migration imports on an empty store', imported.imported === 1);
+  check('and the day came across whole',
+    (await raw.read(logPath('live1', 1))).entries[0].text === 'hello');
+  check('a second boot imports nothing',
+    (await importLegacyState(raw, { readLegacy: () => '{"seasons":[{"id":"ghost","days":[]}]}' }))
+      .imported === 0);
+
+  const entries = bigEntries();
+  const mb = JSON.stringify(entries).length / 1024 / 1024;
+  const big = {
+    id: 'big', name: 'Enormous', createdAt: 'x', players: [{ id: 'p1', seat: 1 }],
+    days: [{ number: 1, status: 'generated', scenes: [], checkpoint: null,
+      log: { entries, notes: {}, occupancy: {}, items: {}, step: 0, nextId: entries.length + 1 } }],
+  };
+  let started = performance.now();
+  await writeSeason(raw, big);
+  await writeIndex(raw, [big, { id: 'live1', name: 'Live', createdAt: 'x', days: [1] }]);
+  const wroteMs = Math.round(performance.now() - started);
+  const back = await raw.read(logPath('big', 1));
+  check(`A ${mb.toFixed(1)}MB DAY ROUND-TRIPS THROUGH REAL INDEXEDDB (written in ${wroteMs}ms)`,
+    back?.entries.length === entries.length && back.entries.at(-1).detail.prompt === filler);
+  check('readAll brings both seasons back', (await readAll(raw)).length === 2);
+  check('the season record carries no log',
+    JSON.stringify(await raw.read(seasonPath('big'))).length < 2000);
+  const names = await raw.list('seasons/big');
+  check('list sees the season’s own records and no others',
+    names.includes('season.json') && names.includes('day-1.log.json')
+    && !names.some((name) => name.includes('/')));
+  await raw.removeTree('seasons/big');
+  check('removeTree takes the whole season and nothing else',
+    (await raw.read(seasonPath('big'))) === null && Boolean(await raw.read(seasonPath('live1'))));
+  await raw.close();
+  await indexedDB.deleteDatabase(RAW_DB);
+
+  // --- store.js over it -------------------------------------------------
+  await indexedDB.deleteDatabase(STORE_DB);
+  await ready();
+  check('ready() resolves against a real IndexedDB', true);
+  await useStateStore(idbStore(STORE_DB));
+  check('an empty store starts with no seasons', getSeasons().length === 0);
+
+  const season = createSeason({
+    name: 'Live season', molly: { modelId: 'fake/molly' }, editor: { enabled: false },
+    players: Array.from({ length: 10 }, (_, i) => ({ modelId: 'fake/p' + i })),
+  });
+  const day = bigEntries();
+  saveDayProgress(season.id, 1, {
+    status: 'generated', scenes: [{ id: 'sc1', phaseId: 'arrival', beats: [] }],
+    log: { entries: day, notes: {}, occupancy: {}, items: {}, step: 0, nextId: day.length + 1 },
+    checkpoint: null,
+  });
+  savePlayers(season.id, season.players.map((player, i) => ({ id: player.id, name: 'N' + i })));
+  started = performance.now();
+  const status = await flushSaves();
+  const savedMs = Math.round(performance.now() - started);
+  check(`saving that day through store.js reports clean (${savedMs}ms)`, status.ok === true);
+
+  const reloaded = (await readAll(idbStore(STORE_DB))).find((s) => s.id === season.id);
+  check('A RELOAD BRINGS THE WHOLE DAY BACK',
+    reloaded?.days[0].log.entries.length === day.length
+    && reloaded.days[0].log.entries.at(-1).detail.response === filler);
+  check('and the names the cast chose', reloaded.players.every((player) => player.name));
+
+  const gone = removeLastDay(season.id, 1);
+  await flushSaves();
+  check('removing the day works over the real store', gone.ok === true && gone.reopened === true);
+  check('and its log record is gone', (await idbStore(STORE_DB).read(logPath(season.id, 1))) === null);
+
+  deleteSeason(season.id);
+  await flushSaves();
+  check('deleting the season empties the store', (await readAll(idbStore(STORE_DB))).length === 0);
+  check('saveStatus stayed clean throughout', saveStatus().ok === true);
+  await indexedDB.deleteDatabase(STORE_DB);
+} catch (err) {
+  check('the whole check threw: ' + err, false);
+}
+
+const failures = out.filter((line) => line.startsWith('FAIL')).length;
+out.push('', failures ? `${failures} FAILED of ${out.length}` : `all ${out.length} live checks passed`);
+document.title = failures ? `FAIL (${failures})` : 'PASS';
+const node = document.getElementById('out');
+node.textContent = '';
+for (const line of out) {
+  const row = document.createElement('div');
+  row.className = line.slice(0, 4);
+  row.textContent = line;
+  node.append(row);
+}
+fetch('/LIVE-RESULT/' + encodeURIComponent(out.join(' || ')).slice(0, 2000)).catch(() => {});
+</script>
+</body>

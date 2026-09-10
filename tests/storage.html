@@ -22,6 +22,7 @@ import {
 import {
   createSeason, getSeason, saveDayProgress, saveOutcome, addNextDay, removeLastDay,
   deleteSeason, useFolderStore, folderStatus,
+  useStateStore, flushSaves, saveStatus, retrySave, STORE_OPEN_TIMEOUT_MS,
 } from '../src/store.js';
 import { createLog } from '../src/sim/logs.js';
 import { createAgents } from '../src/sim/agents.js';
@@ -36,14 +37,19 @@ import { livingPlayers, winner } from '../src/sim/rules.js';
 const out = [];
 const check = (label, ok) => out.push((ok ? 'PASS ' : 'FAIL ') + label);
 
-// The 6.1 block below runs against the real store, so park whatever this
-// browser already holds and put it back on the way out.
-const STATE_KEY = 'treacheroustoads.state.v1';
-const savedState = localStorage.getItem(STATE_KEY);
-addEventListener('unload', () => {
-  if (savedState === null) localStorage.removeItem(STATE_KEY);
-  else localStorage.setItem(STATE_KEY, savedState);
-});
+// The blocks below run against the real store, and since 6.3 the store the app
+// always writes to is a store like any other rather than one `localStorage`
+// key. So this page takes one of its own: what it writes cannot reach the
+// seasons this browser holds, and it is a store the checks can then *read*,
+// which is what makes "and the browser's own store agrees with the folder" a
+// check instead of a hope.
+const LEGACY_KEY = 'treacheroustoads.state.v1';
+const legacyBefore = localStorage.getItem(LEGACY_KEY);
+// Not `await ready()` first: the app's own boot is left to finish or fail on
+// its own, superseded by this, rather than costing the page the deadline it
+// spends on an IndexedDB that never answers headlessly.
+const browserStore = memoryStore('browser');
+await useStateStore(browserStore);
 
 function makeSeason(name = 'Files') {
   return {
@@ -433,12 +439,14 @@ async function settled(predicate) {
 /**
  * One whole day, written back exactly the way the day view writes it back.
  *
- * `actionsPerPhase` is deliberately small here: this block keeps three days in
- * `localStorage` at once, and a day log carries every prompt of the day —
- * eight actions a phase across three days is comfortably past the 5MB budget,
- * where `persist` starts throwing `QuotaExceededError` and the two stores stop
- * agreeing for a reason that has nothing to do with 6.1. The rules exercised
- * here are the ceremonies, which run whatever the floor's budget is.
+ * `actionsPerPhase` is deliberately small here, and no longer for the reason it
+ * was. Until 6.3 three days of full logs went past `localStorage`'s 5MB budget,
+ * `persist` threw `QuotaExceededError`, and the two stores stopped agreeing for
+ * a reason that had nothing to do with 6.1 — that budget is gone, and the
+ * separate check below runs a day of 10MB through the store on purpose. Two
+ * actions a phase is now simply about how long three generated days take. The
+ * rules exercised here are the ceremonies, which run whatever the floor's
+ * budget is.
  */
 async function playDay(seasonId, number) {
   const live = getSeason(seasonId);
@@ -456,7 +464,6 @@ async function playDay(seasonId, number) {
 }
 
 resetFakeModel();
-localStorage.removeItem(STATE_KEY);
 const shelf = memoryStore('removal');
 await useFolderStore(shelf);
 check('the mirror can be driven without a picker', folderStatus().connected === true);
@@ -476,8 +483,8 @@ const rollback = createSeason({
 await playDay(rollback.id, 1);
 check('day 1 played', getSeason(rollback.id).days[0].status === 'generated');
 check('day 1 dealt the roles', getSeason(rollback.id).players.filter((p) => p.role === 'Toad').length === 2);
-check('day 1 fits in localStorage, so both stores can be compared',
-  JSON.parse(localStorage.getItem(STATE_KEY)).seasons.some((s) => s.id === rollback.id));
+check('day 1 reached the browser’s own store, so both stores can be compared',
+  await settled(async () => Boolean(await browserStore.read(logPath(rollback.id, 1)))));
 addNextDay(rollback.id);
 await playDay(rollback.id, 2);
 
@@ -507,8 +514,9 @@ check('the index counts the days it has left',
   (await shelf.read(INDEX_FILE)).seasons.find((s) => s.id === rollback.id).days === 2);
 check('day 2 is left alone on disk', Boolean(await shelf.read(logPath(rollback.id, 2)))
   && Boolean(await shelf.read(episodePath(rollback.id, 2))));
-check('and localStorage agrees with the folder', JSON.parse(localStorage.getItem(STATE_KEY))
-  .seasons.find((s) => s.id === rollback.id).days.length === 2);
+check('and the browser’s own store agrees with the folder',
+  await settled(async () => (await browserStore.read(episodePath(rollback.id, 3))) === null
+    && JSON.stringify((await browserStore.read(seasonPath(rollback.id))).days) === '[1,2]'));
 check('day 2 is still generated, so the next day opens again',
   addNextDay(rollback.id)?.number === 3);
 // Undo that, so the fixture is back where the checks below expect it.
@@ -630,6 +638,123 @@ check('removeDay on a day that is not there is not an error', !missingThrew);
 deleteSeason(rollback.id);
 check('deleting the whole season still takes its folder with it',
   await settled(async () => (await shelf.read(seasonPath(rollback.id))) === null));
+
+// --- a day far too big for the old store (6.3) ---------------------------
+//
+// The check that could not have existed before this iteration. `localStorage`
+// gave the *whole archive* about 5MB in one key; a 10-player day measured
+// 2.88MB of it on its own, real prompts are longer than the stand-in's, and a
+// `setItem` past the budget threw where nothing was watching. So: one day an
+// order of magnitude past that budget, written through the store the app
+// always writes to and read back out.
+//
+// The store under it here is a `memoryStore`, which has no quota of its own —
+// what this proves is that nothing in the path truncates, chokes or collapses a
+// day of this size, and that a day is **one record** rather than a slice of one
+// enormous one. IndexedDB's own capacity cannot be checked from here: it never
+// answers at all in the headless Chrome these pages are dumped from, which is
+// why `STORE_OPEN_TIMEOUT_MS` exists.
+{
+  const big = createSeason({
+    name: 'Enormous', molly: { modelId: 'fake/molly' }, editor: { enabled: false },
+    players: Array.from({ length: 10 }, (_, i) => ({ modelId: 'fake/p' + i })),
+  });
+  // ~1.6KB a line, 6500 lines: the shape of a real day log, where the weight is
+  // the prompt and the response carried on every call-log entry.
+  const filler = 'The rope will not reach the post from here. '.repeat(36);
+  const entries = Array.from({ length: 6500 }, (_, i) => ({
+    id: 'e' + (i + 1), roomId: i % 3 ? 'great-hall' : 'call-log', kind: 'say',
+    text: `Line ${i + 1}. ${filler}`, audience: [],
+    detail: { prompt: filler, response: filler },
+  }));
+  const megabytes = JSON.stringify(entries).length / 1024 / 1024;
+  check(`the day under test is far past the old 5MB key (${megabytes.toFixed(1)}MB)`, megabytes > 10);
+
+  // And it genuinely will not go where the seasons used to live. This is the
+  // whole reason for the iteration, so it is asserted rather than asserted-of.
+  let quotaThrew = false;
+  try {
+    localStorage.setItem('treacheroustoads.oversize.probe', JSON.stringify(entries));
+  } catch {
+    quotaThrew = true;
+  }
+  localStorage.removeItem('treacheroustoads.oversize.probe');
+  check('localStorage refuses a day this size, which is what 6.3 is about', quotaThrew);
+
+  saveDayProgress(big.id, 1, {
+    status: 'generated', scenes: [{ id: 'sc1', phaseId: 'arrival', beats: [] }],
+    log: { entries, notes: {}, occupancy: {}, items: {}, step: 0, nextId: entries.length + 1 },
+    checkpoint: null,
+  });
+  const saved = await flushSaves();
+  check('a day this size saves without a complaint', saved.ok === true);
+
+  const reread = (await readAll(browserStore)).find((s) => s.id === big.id);
+  check('A DAY FAR LARGER THAN 5MB ROUND-TRIPS THROUGH THE STORE',
+    reread?.days[0].log.entries.length === entries.length
+    && reread.days[0].log.entries[0].text === entries[0].text
+    && reread.days[0].log.entries.at(-1).text === entries.at(-1).text
+    && reread.days[0].log.entries.at(-1).detail.prompt === filler);
+  check('the log is its own record, and the season file carries none of it',
+    JSON.stringify(await browserStore.read(seasonPath(big.id))).length < 4000);
+  check('the browser’s own store and the folder both took it',
+    await settled(async () => (await shelf.read(logPath(big.id, 1)))?.entries.length === entries.length));
+
+  deleteSeason(big.id);
+  await flushSaves();
+}
+
+// --- a failed write is a fault, not a console line (6.3) -----------------
+{
+  const fragileSeason = createSeason({
+    name: 'Fragile', molly: { modelId: 'fake/molly' }, editor: { enabled: false },
+    players: Array.from({ length: 5 }, (_, i) => ({ modelId: 'fake/p' + i })),
+  });
+  await flushSaves();
+  check('a clean save reports itself clean', saveStatus().ok === true);
+
+  // The folder gives out — a permission revoked, a drive unplugged. Each store
+  // owns its own queue precisely so this cannot swallow the other one's writes.
+  const realWrite = shelf.write;
+  shelf.write = async () => { throw new Error('the folder is gone'); };
+  saveDayProgress(fragileSeason.id, 1, { status: 'generating' });
+  await flushSaves();
+
+  check('a store that refuses a write says so', saveStatus().ok === false);
+  check('and it says which store, in words a person can act on',
+    saveStatus().faults.some((f) => /folder/.test(f.where) && /the folder is gone/.test(f.message)));
+  check('the folder’s own status carries it too', /the folder is gone/.test(folderStatus().error));
+  check('THE BROWSER’S OWN STORE KEPT THE DAY THE FOLDER LOST',
+    (await browserStore.read(seasonPath(fragileSeason.id)))?.name === 'Fragile');
+
+  shelf.write = realWrite;
+  const retried = await retrySave();
+  check('a store that starts working again clears the fault', retried.ok === true);
+  check('and what it missed was written, not lost',
+    Boolean(await shelf.read(seasonPath(fragileSeason.id))));
+
+  deleteSeason(fragileSeason.id);
+  await flushSaves();
+}
+
+// --- a store that never answers (6.3) ------------------------------------
+// An IndexedDB blocked by another tab holding an upgrade open does not fail,
+// it simply never returns — and `ready()` is awaited before the first view is
+// mounted, so without a deadline the app would show nothing at all, for ever.
+{
+  const hanging = { ...memoryStore('hangs'), read: () => new Promise(() => {}) };
+  const opened = await useStateStore(hanging);
+  check('a store that never answers gives up rather than hanging the app',
+    opened.seasons === 0 && saveStatus().ok === false);
+  check('and it says how long it waited',
+    saveStatus().faults.some((f) => f.message.includes(String(STORE_OPEN_TIMEOUT_MS))));
+  // Put a working store back, so the tally below is written by a healthy one.
+  await useStateStore(memoryStore('after'));
+  check('a working store afterwards is clean again', saveStatus().ok === true);
+}
+
+check('the old localStorage key was never touched, whatever happened above',
+  localStorage.getItem(LEGACY_KEY) === legacyBefore);
 
 const failures = out.filter((l) => l.startsWith('FAIL')).length;
 const total = out.length;

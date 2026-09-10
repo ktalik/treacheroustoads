@@ -1,10 +1,18 @@
 // Season persistence.
 //
-// There are two backing stores and they are not alternatives. `localStorage` is
-// always there and always written, so the app works the moment it loads. A
-// folder on disk (PROJECT.md 1.10) is opt-in: once the user picks one, every
-// season, every day log and every episode is mirrored into real files, and a
-// later visit reads them back and carries on from where generation stopped.
+// There are two backing stores and they are not alternatives. One is always
+// there and always written, so the app works the moment it loads; since 6.3
+// that is IndexedDB (`storage/state.js`) and not a single `localStorage` key,
+// which one 10-player day was already most of the way to filling. A folder on
+// disk (PROJECT.md 1.10) is opt-in: once the user picks one, every season,
+// every day log and every episode is mirrored into real files, and a later
+// visit reads them back and carries on from where generation stopped.
+//
+// Both are reached through the one small read/write/remove interface, so
+// `vault.js` writes into either without knowing which, and both queue their
+// writes the same way: never awaited by the caller, collapsed per season and
+// per day, and **a failure is surfaced rather than logged** (6.3). A save that
+// failed quietly is how day 1 of "Game of 10 Players" was lost.
 //
 // Every mutation goes through this file, which is what keeps that arrangement
 // to one place.
@@ -13,50 +21,28 @@ import { colorForSeat } from './world/palette.js';
 import { winner as winnerOf } from './sim/rules.js';
 import { filesSupported, pickFolder, restoreFolder, forgetFolder } from './storage/files.js';
 import { readAll, writeSeason, writeIndex, removeSeason, removeDay } from './storage/vault.js';
-
-const STORAGE_KEY = 'treacheroustoads.state.v1';
+import { idbStore, importLegacyState } from './storage/state.js';
 
 const EMPTY_STATE = { version: 1, seasons: [] };
 
 const listeners = new Set();
+const faultListeners = new Set();
 
-let state = load();
-
-function load() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return structuredClone(EMPTY_STATE);
-    const parsed = JSON.parse(raw);
-    if (!parsed || !Array.isArray(parsed.seasons)) return structuredClone(EMPTY_STATE);
-    return parsed;
-  } catch (err) {
-    console.warn('[store] could not read saved state, starting empty', err);
-    return structuredClone(EMPTY_STATE);
-  }
-}
-
-function persistLocal() {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  } catch (err) {
-    console.error('[store] could not save state', err);
-  }
-}
+let state = structuredClone(EMPTY_STATE);
 
 function notify() {
   for (const listener of listeners) listener(state);
 }
 
 /**
- * Saves. `seasonId` and `dayNumber` narrow what gets written to the folder —
- * a day log carries every prompt of the day, so rewriting all of them on every
- * beat would be the slowest thing the app does.
+ * Saves. `seasonId` and `dayNumber` narrow what gets written — a day log
+ * carries every prompt of the day, so rewriting all of them on every beat
+ * would be the slowest thing the app does.
  */
 function persist({
   seasonId = null, dayNumber = null, removedId = null, removedDay = null, index = false,
 } = {}) {
-  persistLocal();
-  mirror({ seasonId, dayNumber, removedId, removedDay, index });
+  for (const mirror of mirrors()) mirror.mark({ seasonId, dayNumber, removedId, removedDay, index });
   notify();
 }
 
@@ -65,92 +51,332 @@ export function subscribe(listener) {
   return () => listeners.delete(listener);
 }
 
-// --- the folder on disk (1.10) ----------------------------------------------
+// --- one write queue per store ----------------------------------------------
 
-let folder = null;
-let folderError = null;
-/** seasonId -> Set of day numbers to write, or null meaning "the whole season". */
-const dirty = new Map();
-const removals = new Set();
-/** Single days whose two files are to be deleted, as `{seasonId, dayNumber}` (6.1). */
-const dayRemovals = [];
-let indexDirty = false;
-let draining = false;
+/** The always-on store (6.3), and the opt-in folder (1.10). */
+let primaryMirror = null;
+let folderMirror = null;
+/** Set when the always-on store could not even be opened — nothing is saved. */
+let bootFault = null;
+/** What the move off `localStorage` did, so the seasons page can say so. */
+let migration = null;
 
-function markDirty(seasonId, dayNumber) {
-  if (dayNumber === null || dayNumber === undefined) {
-    dirty.set(seasonId, null);
-    return;
-  }
-  const days = dirty.get(seasonId);
-  if (days === null && dirty.has(seasonId)) return; // already writing everything
-  dirty.set(seasonId, (days ?? new Set()).add(Number(dayNumber)));
-}
-
-function mirror({ seasonId, dayNumber, removedId, removedDay, index }) {
-  if (!folder) return;
-  if (removedId) {
-    removals.add(removedId);
-    dirty.delete(removedId);
-    indexDirty = true;
-  }
-  // Nothing has to be un-queued for a removed day: it is already off
-  // `season.days`, so `writeSeason` filtering on its number finds nothing and
-  // writes only the season file, which is what has to change anyway.
-  if (removedDay) {
-    dayRemovals.push(removedDay);
-    indexDirty = true;
-  }
-  if (seasonId) markDirty(seasonId, dayNumber);
-  if (index || removedId) indexDirty = true;
-  drain();
+function mirrors() {
+  return [primaryMirror, folderMirror].filter(Boolean);
 }
 
 /**
- * Writes what is queued, one thing at a time. Writes are never awaited by the
- * caller: generation must not stall behind the disk, and the queue collapses
- * repeated writes of the same day into one.
+ * One store's write queue.
+ *
+ * Each store gets its own. A shared one would let a folder that has gone away
+ * swallow the writes meant for the browser's own store, which is exactly the
+ * shape of failure 6.3 is about — and `where` is what the UI says when this
+ * store is the one that failed.
  */
-async function drain() {
-  if (draining || !folder) return;
-  draining = true;
-  try {
-    while (removals.size || dayRemovals.length || dirty.size || indexDirty) {
-      for (const id of [...removals]) {
-        removals.delete(id);
-        await removeSeason(folder, id);
-      }
-      while (dayRemovals.length) {
-        const gone = dayRemovals.shift();
-        await removeDay(folder, gone.seasonId, gone.dayNumber);
-      }
-      for (const [id, days] of [...dirty]) {
-        dirty.delete(id);
-        const season = getSeason(id);
-        if (!season) continue;
-        if (days === null) await writeSeason(folder, season);
-        else for (const number of days) await writeSeason(folder, season, { dayNumber: number });
-      }
-      if (indexDirty) {
-        indexDirty = false;
-        await writeIndex(folder, state.seasons);
-      }
+function createMirror(store, where) {
+  /** seasonId -> Set of day numbers to write, or null meaning "the whole season". */
+  const dirty = new Map();
+  const removals = new Set();
+  /** Single days whose two records are to go, as `{seasonId, dayNumber}` (6.1). */
+  const dayRemovals = [];
+  let indexDirty = false;
+  let running = null;
+
+  function queued() {
+    return Boolean(removals.size || dayRemovals.length || dirty.size || indexDirty);
+  }
+
+  function markDay(seasonId, dayNumber) {
+    if (dayNumber === null || dayNumber === undefined) {
+      dirty.set(seasonId, null);
+      return;
     }
-    folderError = null;
-  } catch (err) {
-    folderError = err.message;
-    console.error('[store] could not write to the folder', err);
-  } finally {
-    draining = false;
+    const days = dirty.get(seasonId);
+    if (days === null && dirty.has(seasonId)) return; // already writing everything
+    dirty.set(seasonId, (days ?? new Set()).add(Number(dayNumber)));
+  }
+
+  /**
+   * Writes what is queued, one thing at a time. Never awaited by the caller:
+   * generation must not stall behind the disk, and the queue collapses
+   * repeated writes of the same day into one.
+   */
+  async function pump() {
+    try {
+      while (queued()) {
+        for (const id of [...removals]) {
+          removals.delete(id);
+          await removeSeason(store, id);
+        }
+        while (dayRemovals.length) {
+          const gone = dayRemovals.shift();
+          await removeDay(store, gone.seasonId, gone.dayNumber);
+        }
+        for (const [id, days] of [...dirty]) {
+          dirty.delete(id);
+          const season = getSeason(id);
+          if (!season) continue;
+          if (days === null) await writeSeason(store, season);
+          else for (const number of days) await writeSeason(store, season, { dayNumber: number });
+        }
+        if (indexDirty) {
+          indexDirty = false;
+          await writeIndex(store, state.seasons);
+        }
+      }
+      setFault(mirror, null);
+    } catch (err) {
+      setFault(mirror, err?.message || String(err));
+      console.error(`[store] could not save to ${where}`, err);
+    }
+  }
+
+  const mirror = {
+    store,
+    where,
+    error: null,
+
+    mark({ seasonId, dayNumber, removedId, removedDay, index }) {
+      if (removedId) {
+        removals.add(removedId);
+        dirty.delete(removedId);
+        indexDirty = true;
+      }
+      // Nothing has to be un-queued for a removed day: it is already off
+      // `season.days`, so `writeSeason` filtering on its number finds nothing
+      // and writes only the season record, which is what has to change anyway.
+      if (removedDay) {
+        dayRemovals.push(removedDay);
+        indexDirty = true;
+      }
+      if (seasonId) markDay(seasonId, dayNumber);
+      if (index || removedId) indexDirty = true;
+      mirror.drain();
+    },
+
+    /** Every season and every day — a store that has just been adopted. */
+    markAll() {
+      for (const season of state.seasons) markDay(season.id, null);
+      indexDirty = true;
+      mirror.drain();
+    },
+
+    drain() {
+      if (!running) running = pump().finally(() => { running = null; });
+      return running;
+    },
+
+    /** Waits for what is queued. The app never does this; the tests do. */
+    async flush() {
+      while (running || queued()) await mirror.drain();
+    },
+  };
+
+  return mirror;
+}
+
+// --- a failed write reaches the screen (6.3) --------------------------------
+//
+// `console.error('[store] could not save state')` is invisible to somebody
+// watching an episode generate, and that silence is half of why a day was lost.
+// So a fault is state the UI can read and be told about: the day view draws a
+// banner over the player, and the seasons page says it in the storage bar.
+
+function setFault(mirror, message) {
+  if (mirror.error === message) return;
+  mirror.error = message;
+  notifyFaults();
+}
+
+function notifyFaults() {
+  const status = saveStatus();
+  for (const listener of faultListeners) {
+    // A view that throws while drawing the bad news must not become the next
+    // fault, or take the write queue down with it. Same rule as `createSession`
+    // calling `onEvent` through a guard: a broken presentation is a bug to fix,
+    // not a reason to lose what is being saved.
+    try {
+      listener(status);
+    } catch (err) {
+      console.error('[store] a save-fault listener threw', err);
+    }
   }
 }
+
+/**
+ * Whether everything written so far actually reached a store, and what went
+ * wrong if it did not.
+ *
+ * @returns {{ok: boolean, faults: Array<{where: string, message: string}>}}
+ */
+export function saveStatus() {
+  const faults = bootFault ? [{ where: 'this browser', message: bootFault }] : [];
+  for (const mirror of mirrors()) {
+    if (mirror.error) faults.push({ where: mirror.where, message: mirror.error });
+  }
+  return { ok: faults.length === 0, faults };
+}
+
+/** Called whenever a store starts or stops failing, never on an ordinary save. */
+export function onSaveError(listener) {
+  faultListeners.add(listener);
+  return () => faultListeners.delete(listener);
+}
+
+/** Waits for every queued write, and says how they went. */
+export async function flushSaves() {
+  for (const mirror of mirrors()) await mirror.flush();
+  return saveStatus();
+}
+
+/**
+ * Writes everything again, for whichever store is behind. This is the button
+ * on the banner: a full-disk or a revoked-permission fault is usually
+ * something the user can go and fix, and then the day is worth saving again.
+ */
+export async function retrySave() {
+  if (!primaryMirror) await openPrimary(idbStore(), { migrate: false });
+  for (const mirror of mirrors()) if (mirror.error) mirror.markAll();
+  return flushSaves();
+}
+
+// --- opening the always-on store --------------------------------------------
+
+/**
+ * How long the app waits for its own store before giving up and saying so.
+ *
+ * The same rule as `CALL_TIMEOUT_MS` in `llm.js`, and for the same reason: an
+ * IndexedDB `open` that is blocked — by another tab holding an upgrade open, by
+ * a browser that has quietly turned storage off, by the headless Chrome these
+ * tests are driven from, where it never answers at all — does not fail, it
+ * simply never returns. Without a deadline `ready()` never resolves and the app
+ * never mounts a single view. A store that cannot be reached is a fault to
+ * report, not a reason to show nothing for ever.
+ *
+ * It is read by `boot()`, which is why **`boot()` is called at the very bottom
+ * of this section and not at the top of it.** A `boot()` call placed above a
+ * `const` or `let` it reads runs into that binding's temporal dead zone — the
+ * body runs synchronously as far as its first `await` — and the open then fails
+ * instantly with a `ReferenceError` where the timeout should be, which looks
+ * exactly like a store that is not there. It happened twice while this was
+ * being written, once for this constant and once for `storeGeneration`;
+ * `tests/index.html` asserts a boot never fails on the module itself.
+ */
+export const STORE_OPEN_TIMEOUT_MS = 5000;
+
+/**
+ * Resolves once the seasons have been read back.
+ *
+ * Every getter below is synchronous and reads an in-memory `state` — making
+ * them async would ripple through every view — so `app.js` awaits this before
+ * it mounts the first one, the way it already calls `reconnectFolder()`.
+ */
+export function ready() {
+  return booted;
+}
+
+/** What the one-time import off `localStorage` found, or null before boot. */
+export function migrationStatus() {
+  return migration;
+}
+
+function withDeadline(promise, ms, message) {
+  let timer = null;
+  return Promise.race([
+    promise.finally(() => clearTimeout(timer)),
+    new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), ms); }),
+  ]);
+}
+
+/** Never rejects: a store that cannot be opened is a fault, not a dead app. */
+async function boot() {
+  try {
+    await openPrimary(idbStore());
+  } catch (err) {
+    bootFault = err?.message || String(err);
+    console.error('[store] could not open the season store', err);
+    notifyFaults();
+  }
+}
+
+/**
+ * Which store the app is on. Bumped by every `openPrimary`, and checked after
+ * every `await` inside one: a slow open must never land on top of a newer store
+ * that has been adopted while it was waiting. That is not a hypothetical — the
+ * boot's own open takes `STORE_OPEN_TIMEOUT_MS` to give up where IndexedDB
+ * never answers, and a test page swaps in a store of its own long before then.
+ */
+let storeGeneration = 0;
+
+async function openPrimary(store, { migrate = true } = {}) {
+  const mine = ++storeGeneration;
+  const superseded = () => mine !== storeGeneration;
+  try {
+    const imported = migrate
+      ? await withDeadline(
+          importLegacyState(store), STORE_OPEN_TIMEOUT_MS,
+          `the season store (${store.name}) did not open within ${STORE_OPEN_TIMEOUT_MS}ms`,
+        )
+      : null;
+    const stored = await withDeadline(
+      readAll(store), STORE_OPEN_TIMEOUT_MS,
+      `the season store (${store.name}) did not answer within ${STORE_OPEN_TIMEOUT_MS}ms`,
+    );
+    if (superseded()) return;
+    if (migrate) migration = imported;
+    // A season created before the store was ready is kept and written out, the
+    // same reading `adopt` takes of a season only this browser knows about.
+    const known = new Set(stored.map((season) => season.id));
+    const unsaved = state.seasons.filter((season) => !known.has(season.id));
+    state = { version: 1, seasons: mergeSeasons(stored, state.seasons) };
+    primaryMirror = createMirror(store, 'this browser');
+    // Deliberately not `markAll()`: rewriting every day of every season on
+    // every page load would be the most expensive thing the app does, and
+    // nothing has changed.
+    for (const season of unsaved) primaryMirror.mark({ seasonId: season.id, index: true });
+    bootFault = null;
+  } catch (err) {
+    if (superseded()) return;
+    primaryMirror = null;
+    bootFault = err?.message || String(err);
+    console.error('[store] could not open the season store', err);
+  }
+  notifyFaults();
+  notify();
+}
+
+/**
+ * Adopts a store as the browser's own.
+ *
+ * `useFolderStore` is this seam for the folder; this is the same idea for the
+ * always-on store, and the tests are what need it: a page hands it a
+ * `memoryStore()` — or an IndexedDB of its own — so its checks can neither see
+ * nor write into the seasons the user's real browser holds. It takes the
+ * store's contents as the truth and discards what is in memory, which is what
+ * lets a test page start from nothing. The `localStorage` import is skipped for
+ * the same reason.
+ *
+ * It deliberately does **not** wait for the boot: where IndexedDB never answers
+ * that is five seconds a page would spend on a store it is about to replace.
+ * `storeGeneration` is what makes that safe — the boot's open, whenever it
+ * finishes, finds itself superseded and touches nothing.
+ */
+export async function useStateStore(store) {
+  state = structuredClone(EMPTY_STATE);
+  await openPrimary(store, { migrate: false });
+  return { seasons: state.seasons.length };
+}
+
+// The boot goes last in this section, after every binding it reads. See
+// `STORE_OPEN_TIMEOUT_MS` above for what a call placed earlier costs.
+const booted = boot();
 
 export function folderStatus() {
   return {
     supported: filesSupported(),
-    connected: Boolean(folder),
-    name: folder?.name ?? null,
-    error: folderError,
+    connected: Boolean(folderMirror),
+    name: folderMirror?.store.name ?? null,
+    error: folderMirror?.error ?? null,
   };
 }
 
@@ -165,13 +391,12 @@ function mergeSeasons(fromDisk, inMemory) {
 }
 
 async function adopt(store) {
-  folder = store;
+  folderMirror = createMirror(store, `the folder ${store.name}/`);
   const fromDisk = await readAll(store);
   state = { version: 1, seasons: mergeSeasons(fromDisk, state.seasons) };
-  persistLocal();
-  for (const season of state.seasons) markDirty(season.id, null);
-  indexDirty = true;
-  drain();
+  // Both stores: the merge may have handed this browser seasons it has never
+  // seen, and handed the folder ones only this browser knows.
+  for (const mirror of mirrors()) mirror.markAll();
   notify();
   return { connected: true, name: store.name, loaded: fromDisk.length };
 }
@@ -207,20 +432,22 @@ export async function reconnectFolder({ interactive = false } = {}) {
 
 /** Re-reads the folder, discarding whatever this browser holds for those seasons. */
 export async function reloadFolder() {
-  if (!folder) return null;
-  const fromDisk = await readAll(folder);
+  if (!folderMirror) return null;
+  const fromDisk = await readAll(folderMirror.store);
   state = { version: 1, seasons: mergeSeasons(fromDisk, []) };
-  persistLocal();
+  // The browser's own store is brought into line with the folder. Records for
+  // a season the folder does not have are left where they are and simply stop
+  // being listed in the index, which is the only thing `readAll` follows.
+  primaryMirror?.markAll();
   notify();
   return { loaded: fromDisk.length };
 }
 
 export async function disconnectFolder() {
-  folder = null;
-  dirty.clear();
-  removals.clear();
-  dayRemovals.length = 0;
+  // The queue goes with the mirror, so there is nothing left to clear.
+  folderMirror = null;
   await forgetFolder();
+  notifyFaults();
   notify();
 }
 
