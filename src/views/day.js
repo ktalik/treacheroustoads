@@ -106,6 +106,28 @@ export function beatMs(durations, speed = 1) {
   return Math.max(MIN_BEAT_MS, total + Math.round(900 / speed));
 }
 
+/**
+ * The extra moment a thought card is held after its last word (4.7).
+ *
+ * A card is an interlude, not a line: the viewer has just been shown the inside
+ * of somebody's head, and the beat's own 900ms tail — tuned for a line of
+ * speech with the next one already coming — takes it away as soon as the last
+ * word lights. This is that pause, and it is **divided by the playback speed**
+ * like every other duration in the player rather than being a fixed wait, so
+ * the slider still governs the whole of the pacing.
+ */
+export const CARD_TAIL_MS = 1500;
+
+/**
+ * How long a card is held: its words, the beat's own tail, and 4.7's pause.
+ *
+ * Pure and exported for the same reason `beatMs` is — the pacing is arithmetic
+ * and is checked as arithmetic, without a running player.
+ */
+export function cardMs(durations, speed = 1) {
+  return beatMs(durations, speed) + Math.round(CARD_TAIL_MS / speed);
+}
+
 /** Slider position (an exponent) to a playback speed, rounded to 2dp. */
 export function sliderToSpeed(t) {
   const speed = 2 ** Number(t);
@@ -407,6 +429,13 @@ export function dayView({ params }) {
      * was reading straight back to its first line.
      */
     detailScroll: new Map(),
+    /**
+     * …and so is the phase timeline (4.5), which is the same pattern a third
+     * time and the only one of the three that scrolls sideways. Clicking a
+     * step renders, so without this every click on the bar sent the bar itself
+     * back to the first phase of the day.
+     */
+    timelineScroll: 0,
     // What the last run was started with, so "Try again" matches it (2.11).
     lastDryRun: false,
     lastActionsPerPhase: DEFAULT_ACTIONS_PER_PHASE,
@@ -590,12 +619,16 @@ export function dayView({ params }) {
    */
   function beatDuration(beat) {
     const natural = beatMs(beatWordDurations(beat), karaokeSpeed());
-    // A card is held for exactly as long as its own words take, by the same
-    // arithmetic — so the playback-speed slider drives it and no second pacing
-    // constant was invented for it (2.41). It is checked before the ceremony
-    // hold: a card plays *after* its beat's own line, so a card riding a beat
-    // that also carries an animation must not inherit that animation's stretch.
-    if (currentThought()) return natural;
+    // A card is held for as long as its own words take, by the same arithmetic
+    // — so the playback-speed slider drives it (2.41) — **plus 4.7's pause**,
+    // which is the one thing a card is held for that a line is not: it is an
+    // interlude and the viewer needs a moment with it after the last word. That
+    // pause is scaled by the same speed, so it is still one slider.
+    //
+    // Checked before the ceremony hold: a card plays *after* its beat's own
+    // line, so a card riding a beat that also carries an animation must not
+    // inherit that animation's stretch.
+    if (currentThought()) return cardMs(beatWordDurations(beat), karaokeSpeed());
     const active = activeCeremony(beat);
     if (!active || !active.ceremony.animates(active.data)) return natural;
     // The bound is `maxEnd`, taken from the arithmetic rather than from a built
@@ -748,7 +781,12 @@ export function dayView({ params }) {
   function beatRemainingMs(beat) {
     const durations = beatWordDurations(beat);
     if (!state.word || state.word >= durations.length) return beatDuration(beat);
-    return beatMs(durations.slice(state.word), karaokeSpeed());
+    // A card resumed part-way still owes its pause at the end (4.7) — the
+    // interlude is not over the instant its last word lights.
+    const left = durations.slice(state.word);
+    return currentThought()
+      ? cardMs(left, karaokeSpeed())
+      : beatMs(left, karaokeSpeed());
   }
 
   function play() {
@@ -2373,7 +2411,18 @@ export function dayView({ params }) {
       return el(
         'aside',
         { class: 'log-panel is-collapsed' },
-        el('button', { class: 'btn btn-ghost btn-sm', onclick: () => { state.logOpen = true; render(); } }, '›  Log'),
+        // A chevron and nothing else (4.1). The collapsed column is 60px and
+        // `›  Log` at `btn-sm` measured wider than that, so the word was cut in
+        // half by the panel's own edge — the button that reopens the log looked
+        // broken. `btn-xs` and a bare glyph fit inside the column with room to
+        // spare; the word lives on as the title and the accessible name, which
+        // is the only thing it was doing for anybody.
+        el('button', {
+          class: 'btn btn-ghost btn-xs',
+          title: 'Show the day log',
+          'aria-label': 'Show the day log',
+          onclick: () => { state.logOpen = true; render(); },
+        }, '›'),
       );
     }
 
@@ -2587,7 +2636,31 @@ export function dayView({ params }) {
     );
     // After mount, so the boxes have been laid out and have a scrollTop to set.
     restoreDetailScroll();
+    restoreTimelineScroll();
     followThought();
+  }
+
+  /**
+   * Puts the phase timeline back where the user left it (4.5).
+   *
+   * The third instance of one pattern: the log list (2.13, 2.15), the boxes
+   * inside an expanded payload (2.26), and now the timeline. All three are
+   * rebuilt from scratch on every render, so all three start at offset 0 —
+   * and this one scrolls *horizontally*, over nine phases in about 800px of
+   * bar. Clicking a step calls `goToScene`, which renders, so late in the day
+   * with the bar scrolled right every click threw the scrollbar back to
+   * "Arrival by boats".
+   *
+   * **Restoring is the whole of it.** There is deliberately no
+   * `scrollIntoView` for the current phase: the point asks for the scrollbar
+   * to stop moving, not to move somewhere better, and a bar that re-centres
+   * itself on every beat is the bug the log panel had before 2.13.
+   */
+  function restoreTimelineScroll() {
+    const bar = root.querySelector('.timeline');
+    if (!bar) return;
+    bar.scrollLeft = state.timelineScroll;
+    bar.addEventListener('scroll', () => { state.timelineScroll = bar.scrollLeft; });
   }
 
   function renderTimeline() {

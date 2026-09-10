@@ -149,8 +149,19 @@ export function renderScene(scene) {
     const node = objectNode(object);
     if (!node) continue;
     // Doors sit flat on the floor and must never occlude a frog.
+    //
+    // A boat sorts by its **far end**, not by its middle (4.2). Depth sorts
+    // whole objects, and the hull is filled: at the beam it needs to hold its
+    // cast (3.4 tiles) the bow pair sit a whole tile *behind* the boat's centre,
+    // so a hull keyed on that centre paints over their feet. Nothing can be
+    // moved out of the way here — they are sitting in it — so the container goes
+    // behind everything it contains. `w/2 + h/2` is past the hull's most distant
+    // plan corner, which is what makes that true for every passenger.
+    const key = object.shape === 'boat'
+      ? iso.depth(object.x, object.y) - (object.w ?? 0) / 2 - (object.h ?? 0) / 2
+      : iso.depth(object.x, object.y);
     drawables.push({
-      depth: object.shape === 'door' ? -Infinity : iso.depth(object.x, object.y),
+      depth: object.shape === 'door' ? -Infinity : key,
       node: tag(node, object),
     });
   }
