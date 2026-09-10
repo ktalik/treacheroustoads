@@ -29,6 +29,9 @@
 // The one thing it does *not* inherit is a constant `maxEnd`: see below.
 
 import { isInvisible } from '../sim/logs.js';
+import { s, project, depth } from './iso.js';
+import { slotByDepth } from './stage.js';
+import { SPOTLIGHT_COLOR } from './palette.js';
 
 /**
  * How long one label is up, at 1× playback, in ms.
@@ -38,6 +41,99 @@ import { isInvisible } from '../sim/logs.js';
  * stays "one label" however many props the competition put out.
  */
 export const LABEL_MS = 3000;
+
+// ------------------------------------------------- the ring round the prop
+//
+// A label arriving quietly at the bottom of a wide field is easy to miss, which
+// is what 4.6a says: circle the item in yellow, pulse the circle twice, and let
+// it go before the next label arrives.
+//
+// **The pulse is a pure function of the label's own progress.** That is the rule
+// 2.36 arrived at for the touching hand — "the timing has to be the walk's
+// timing, and a second clock would drift away from it" — and it decides the
+// whole implementation here. A CSS keyframe would run on a clock of its own,
+// ignore the karaoke speed slider, and start again every time the stage is
+// rebuilt, which is the trap that has now caught six animations in this project.
+// `ringPose(p)` takes how far through *this* label's window the sequence has
+// got and returns a scale and an opacity; `paintField` turns those into an `r`
+// and an `opacity` on one circle. It is the shape 2.50 preferred to a freshness
+// key: the frame answers "is this arriving?" on its own, so a re-render lands
+// the ring exactly where it had got to with nothing to keep in sync.
+
+/** How many times the ring swells and falls back, from the point itself. */
+export const RING_PULSES = 2;
+
+/**
+ * How much of one label's window the ring lives in.
+ *
+ * "…and then disappear" — so both pulses are over with a third of the label's
+ * three seconds left, and the name is alone on the field before the next prop
+ * takes over. The ring is a fraction of the window rather than a duration of
+ * its own, which keeps it on the speed slider like everything else in the
+ * player.
+ */
+export const RING_WINDOW = 0.66;
+
+/** The last part of the ring's own window, over which it fades out. */
+export const RING_FADE = 0.22;
+
+/**
+ * The unscaled radius, and where its centre sits above the prop's feet.
+ *
+ * **One radius for every kind, not one per glyph.** Sizing it from the item
+ * would mean measuring the drawing, and a glyph is a handful of `<path>`s whose
+ * bounding box needs a layout — `paintField` runs against a *detached* `svg`
+ * (`renderStage` paints the ceremony in before wrapping it in `.stage-frame`),
+ * where `getBBox` is zeroes. The alternative, a radius per kind, is a second
+ * catalogue beside `itemShapes` that can silently drift out of step with it.
+ * So: one radius that clears the largest glyph, measured rather than guessed —
+ * `tests/ui.html` walks all twelve kinds in a real layout and asserts the ring
+ * at its *smallest* still contains each one.
+ *
+ * The glyphs run from `y = -27` (the banner's flag) to `y = +4.5` (every item's
+ * shadow ellipse) and 29 units across (the rope's curl and the plank), so the
+ * centre is the height that balances the tallest against the widest: at
+ * `y = -11` the worst reach is 21.6 and moving it either way makes one of those
+ * two worse. `RING_R * RING_MIN_SCALE` is 24.7, so the trough of the pulse
+ * clears the largest glyph by three units.
+ */
+export const RING_R = 26;
+export const RING_CY = -11;
+
+/** The trough and the peak of the pulse, as multiples of `RING_R`. */
+export const RING_MIN_SCALE = 0.95;
+export const RING_MAX_SCALE = 1.3;
+
+const TAU = Math.PI * 2;
+
+/**
+ * The ring's shape at `p`, how far through one label's window the sequence is.
+ *
+ * `null` once the pulses are done, which is what draws no ring at all.
+ *
+ * The wave is `(1 - cos)/2` over `RING_PULSES` periods, so it leaves and
+ * returns to the trough exactly twice: two maxima, at a quarter and three
+ * quarters of the ring's window, and nothing left over at the end. A sine would
+ * start the ring half-grown and end it half-grown, which is one and a half
+ * pulses however it is described.
+ *
+ * It **fades** over the last `RING_FADE` of its window rather than being cut
+ * off: the wave has already brought it back to its smallest by then, so the ring
+ * dies at its dimmest and its smallest instead of a bright circle blinking out.
+ * Opacity is the only thing that fade touches — the scale stays the wave's, so
+ * the two pulses are still two whole pulses.
+ *
+ * @param {number} p  0 at the moment the label appears, 1 when the next arrives
+ * @returns {?{scale: number, opacity: number}}
+ */
+export function ringPose(p) {
+  const u = (Number(p) || 0) / RING_WINDOW;
+  if (u < 0 || u >= 1) return null;
+  const wave = (1 - Math.cos(TAU * RING_PULSES * u)) / 2;
+  const scale = RING_MIN_SCALE + (RING_MAX_SCALE - RING_MIN_SCALE) * wave;
+  const opacity = u <= 1 - RING_FADE ? 1 : Math.max(0, (1 - u) / RING_FADE);
+  return { scale, opacity };
+}
 
 /**
  * What the field is naming at the beat `entryId`, or null.
@@ -74,12 +170,17 @@ export function fieldFor(entries, entryId) {
  * is the bound over what might be.
  */
 export function fieldScene(built, data) {
-  const drawn = new Set(
+  // Where each drawn prop stands, so the ring can be put round it (4.6a). The
+  // tile coordinates rather than the screen ones, because `fieldFrame` is the
+  // one place the two meet and everything on this stage projects there.
+  const drawn = new Map(
     (built.items ?? [])
       .filter((entry) => entry.focus && !entry.holderId)
-      .map((entry) => entry.id),
+      .map((entry) => [entry.id, entry]),
   );
-  const labels = data.items.filter((item) => drawn.has(item.id));
+  const labels = data.items
+    .filter((item) => drawn.has(item.id))
+    .map((item) => ({ ...item, x: drawn.get(item.id).x, y: drawn.get(item.id).y }));
   return labels.length ? { labels } : null;
 }
 
@@ -97,11 +198,30 @@ export function fieldEnd(scene) {
  * finishing.
  */
 export function fieldFrame(t, { labels }) {
-  const index = Math.max(0, Math.min(labels.length - 1, Math.floor(Number(t) || 0)));
+  const at = Number(t) || 0;
+  const index = Math.max(0, Math.min(labels.length - 1, Math.floor(at)));
+  const label = labels[index];
+  // How far through *this* label's own window we are. `t` counts labels, so it
+  // is the fractional part — clamped, so the frames past the end of the
+  // sequence hold the last label with no ring rather than pulsing again.
+  const pose = ringPose(Math.max(0, Math.min(1, at - index)));
+  const spot = project(label.x, label.y);
   return {
     index,
-    shown: labels[index].id,
-    ids: labels.map((label) => label.id),
+    shown: label.id,
+    ids: labels.map((one) => one.id),
+    // Screen geometry, so `paint` has nothing to work out. The depth is the
+    // prop's own key for an item on the ground (`renderScene` uses `0.2`), which
+    // puts the ring in the painter's stack beside the thing it is pointing at
+    // rather than over everybody's heads.
+    ring: pose && {
+      cx: spot.sx,
+      cy: spot.sy + RING_CY,
+      r: RING_R * pose.scale,
+      scale: pose.scale,
+      opacity: pose.opacity,
+      depth: depth(label.x, label.y, 0.2),
+    },
   };
 }
 
@@ -126,4 +246,41 @@ export function paintField(svg, frame) {
     if (id === frame.shown) node.removeAttribute('display');
     else node.setAttribute('display', 'none');
   }
+  paintRing(svg, frame.ring);
+}
+
+/**
+ * The yellow ring round whichever prop is being named (4.6a).
+ *
+ * One node, brought in and taken away by the frame — there is nothing to
+ * remember between frames and nothing to keep in sync, so a stage rebuilt by
+ * the wait ticker comes back with the ring exactly where the pulse had got to
+ * rather than starting it again.
+ *
+ * **Stroke, never fill.** A filled disc would cover the prop the ring exists to
+ * point at, and this stage is stroke-first everywhere except a frog's eyes and
+ * its belly patch. The colour is a presentation attribute for the same reason
+ * those two are (see `iso.js`): it must not be something a stylesheet rule can
+ * inherit its way past.
+ *
+ * `slotByDepth` puts it in the painter's stack at the prop's own depth, so it
+ * sorts with the thing it circles — and, being below the `.iso-labels` layer,
+ * always behind the name it is drawing attention to.
+ */
+function paintRing(svg, ring) {
+  const existing = svg.querySelector('.iso-item-ring');
+  if (!ring) {
+    existing?.remove();
+    return;
+  }
+  const node = existing ?? s('circle', {
+    class: 'iso-item-ring', fill: 'none', stroke: SPOTLIGHT_COLOR,
+  });
+  node.setAttribute('cx', ring.cx.toFixed(1));
+  node.setAttribute('cy', ring.cy.toFixed(1));
+  node.setAttribute('r', ring.r.toFixed(1));
+  node.setAttribute('opacity', ring.opacity.toFixed(3));
+  // Only when it has actually moved: re-slotting is a DOM move, and this runs
+  // twenty times a second.
+  if (node.dataset.depth !== String(ring.depth)) slotByDepth(svg, node, ring.depth);
 }

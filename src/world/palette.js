@@ -43,6 +43,22 @@ export const HOST_COLOR = '#f2f6f4';
 export const ROBE_COLOR = '#98a3b0';
 
 /**
+ * The colour of a ring drawn round something to point at it (4.6a).
+ *
+ * A spotlight, not an identity. The same argument as `ROBE_COLOR` taken the
+ * other way round: a seat's colour is the one thing on this stage that says who
+ * somebody is, so anything that means "look here" has to come from **outside**
+ * the player palette — and a prop has no identity to state in the first place.
+ * 2.36 made the touching hand `HOST_COLOR` rather than the touched frog's for
+ * exactly this reason.
+ *
+ * A pure, bright yellow: the point asks for yellow, and it has to be nobody's
+ * seat. The two nearest are `#e2b857` (gold) and `#ffb45e` (amber), both of
+ * which are muted or orange next to this.
+ */
+export const SPOTLIGHT_COLOR = '#ffe14a';
+
+/**
  * Colour for the player in `seat` (1-based). Wraps if a season somehow has more
  * players than colours, so a large cast still renders.
  */

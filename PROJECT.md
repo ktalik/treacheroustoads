@@ -189,6 +189,7 @@ Message
 4. [TESTED] [DONE] The title of the message bubble should be divided from the text. Make the title appear as a tab or label glued to the top of the bubble.
 5. [DONE] Do not autoscroll the scrollbar of the horizontal timeline, on each click of a timeline element.
 6. [DONE] The competition starts nice with items labeled with text at the beginning. That was a good idea, but it will be much better to animate the text labels of those items instead. Show text label of each item for 3 seconds, one item after another, and then proceed to the next line in the episode.
+   - 6a. [DONE] That is cool, but the viewer may not notice the first label of an item. Circle the item in yellow, and make that circle scaling up and down 2 times, and then disappear - for each item at the same time when a label appears.
 7. [DONE] Add more pause after the "reasoning" popup. Also make the reasoning popup larger.
 8. [TESTED] [DONE] In the message boxes and reasoning boxes, make the font constant width. Bold white styling of karaoke highlight is great, but makes the words jump between lines, when width is changing every highlight. Just make entire text in the message box in bold font, and keep the current colors of highlighted and non-highlighted.
 9. [TESTED] [DONE] Label the player name and short model name under the player appearance inside the "reasoning" popup.
