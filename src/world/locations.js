@@ -568,33 +568,73 @@ const BENCH_SIDE = 0.8;
 const BOAT_STAGGER = 3.1;
 
 /**
+ * What a boat is called, and the only place it is spelled (5.13).
+ *
+ * `boatRooms` names the room, the hull and the hull's label from this, and so
+ * does the card that announces a boat, so a boat cannot be called one thing on
+ * the stage and another on a card.
+ */
+export function boatName(number) {
+  return `Boat ${number}`;
+}
+
+/**
+ * The number in a boat's room id, or null for anything that is not one (5.13).
+ *
+ * A boat's identity lives in its room id and nowhere else — a shot names the
+ * room it happened in, and that is the only record of which boat the camera was
+ * in. Reading it back is therefore a shape test with a home, rather than a
+ * `startsWith('boat-')` repeated in three files: the hull id `boat-2-hull` also
+ * starts with it and is *not* a room.
+ */
+export function boatNumberOf(roomId) {
+  const match = /^boat-([1-9][0-9]*)$/.exec(roomId ?? '');
+  return match ? Number(match[1]) : null;
+}
+
+/**
  * Day 1 arrival: the cast travels in boats of five, and each boat is its own
  * room (PROJECT.md milestone 1.6 — conversations there run concurrently).
  * Returns one room per boat, with the boat drawn as its own object.
+ *
+ * @param {Array} players the passengers to seat, in order
+ * @param {object} [options]
+ * @param {number} [options.from] the number of the **first** boat built, 1 by
+ *   default (5.13). A shot of the arrival is staged for one boat's passengers
+ *   alone, so this is handed five players and builds one boat — and numbering
+ *   that boat from its position in the list it had just made labelled every
+ *   shot of the arrival "Boat 1". The identity is in the room id the scene
+ *   names; it is carried in here rather than re-derived.
  */
-export function boatRooms(players) {
+export function boatRooms(players, { from = 1 } = {}) {
   const river = LOCATIONS['the-river'].grid;
   const boatCount = Math.max(1, Math.ceil(players.length / BOAT_CAPACITY));
   const spacing = river.h / (boatCount + 1);
 
   return Array.from({ length: boatCount }, (_, index) => {
     const occupants = players.slice(index * BOAT_CAPACITY, (index + 1) * BOAT_CAPACITY);
+    const number = from + index;
     const cy = spacing * (index + 1);
     // Stagger along the other axis so boats do not stack up in screen space:
     // equal x and y shifts move a boat straight down the screen, so they need
     // to differ to open a gap. One boat has nothing to be staggered against and
     // is centred — see `BOAT_STAGGER`.
+    //
+    // **Keyed on the position in this list, never on the boat's number.** Where
+    // a boat sits is a fact about the boats drawn beside it, not about what it
+    // is called: a lone boat 2 on a stage of its own is centred, exactly as a
+    // lone boat 1 is, which is why the wrong label was invisible.
     const cx = river.w / 2
       + (boatCount === 1 ? 0 : (index % 2 === 0 ? -BOAT_STAGGER : BOAT_STAGGER));
     return {
-      id: `boat-${index + 1}`,
-      name: `Boat ${index + 1}`,
+      id: `boat-${number}`,
+      name: boatName(number),
       locationId: 'the-river',
       objects: [
         {
-          id: `boat-${index + 1}-hull`,
+          id: `boat-${number}-hull`,
           kind: 'furniture',
-          name: `Boat ${index + 1}`,
+          name: boatName(number),
           shape: 'boat',
           x: cx,
           y: cy,

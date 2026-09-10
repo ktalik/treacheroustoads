@@ -4,7 +4,7 @@
 // what the simulation reads too. `renderScene` is the only part that touches
 // SVG.
 
-import { getLocation, fitLocation, placeOccupants, boatRooms } from './locations.js';
+import { getLocation, fitLocation, placeOccupants, boatRooms, boatNumberOf } from './locations.js';
 import { HOST_COLOR } from './palette.js';
 import * as iso from './iso.js';
 
@@ -35,7 +35,13 @@ export function buildScene({
   // size that depends on one — ten seats a side do not fit a twelve-tile room —
   // and it is `fitLocation` rather than a special case here so the scene, the
   // seating and the viewBox are all built from one plan.
-  const wanted = roomId && roomId !== phase.location ? roomId : phase.location;
+  //
+  // A boat is a room without being a *location* — the five of them are rooms on
+  // one river — so a boat room id resolves to the river and is remembered
+  // separately. It is the whole of a shot's record of which boat the camera was
+  // in (5.13), and throwing it away here is what labelled every boat "Boat 1".
+  const boatNumber = boatNumberOf(roomId);
+  const wanted = !boatNumber && roomId && roomId !== phase.location ? roomId : phase.location;
   const location = fitLocation(wanted, players.length);
   if (!location) return null;
 
@@ -49,7 +55,12 @@ export function buildScene({
 
   // Day 1 arrival splits the cast across boats, and each boat is its own room.
   if (phase.rooms === 'boats' && location.id === 'the-river') {
-    const boats = boatRooms(cast);
+    // Numbered from the room the scene names when it names one: a shot of the
+    // arrival is staged for one boat's passengers, so this builds a single boat
+    // and would otherwise call it boat one whichever boat it is. Where it sits
+    // is unaffected — a lone boat is centred (4.2) — which is precisely why the
+    // label was wrong in silence.
+    const boats = boatRooms(cast, { from: boatNumber ?? 1 });
     const occupants = boats.flatMap((room) =>
       room.players.map((player, index) => ({
         ...player,

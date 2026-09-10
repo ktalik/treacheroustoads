@@ -36,7 +36,10 @@ sharper than the ending card's.
 
 **Day 1's arrival plays one boat at a time** (5.9): boat one introduces itself, makes its
 small talk and closes, and only then does boat two begin. A phase is a sequence of **legs**
-now — one leg holding every room, for every phase but that one.
+now — one leg holding every room, for every phase but that one. **And each boat says which
+one it is** (5.13): a small card in the corner of the frame as the camera moves to it, and
+the label beside the hull finally says "Boat 2" over boat two rather than "Boat 1" over all
+of them.
 
 **A floor loop shows exactly three reasoning cards** (5.10): the one player who took the
 floor and spoke in its first round, and the two who were asked how they feel as it ends. It
@@ -126,6 +129,12 @@ CHROME="/c/Program Files (x86)/Google/Chrome/Application/chrome.exe"
 
 `--screenshot=<path> --window-size=1536,760` is the way to *look* at the stage; several
 layout rules below were only visible in a screenshot.
+
+**A `--dump-dom` measurement of an animated node reads its `from` keyframe** (5.13). CSS
+animations do not advance under `--virtual-time-budget`, so a card that slides in measures
+where it starts rather than where it lands — 16px out, silently. Put the thing in its settled
+state first (for a one-beat card, click its log row twice: the second click is a render that
+does not move the playhead, so `is-settled` turns the animation off) and then read the rect.
 
 **Reuse one `--user-data-dir` and delete it.** A profile is 50–150MB; a long session filled
 the disk with about 130 of them and writes started failing with ENOSPC. If a run needs a
@@ -364,7 +373,7 @@ Views are **functions returning a DOM node**, not components. `src/app.js` mount
 | `src/world/chart.js` | The two vote charts: derived from the log, drawn over the stage |
 | `src/world/ceremony.js` | The registry of stage animations: one contract, one ticker |
 | `src/world/thoughts.js` | The inner-thought cards: which beat gets one, and the card itself |
-| `src/world/title.js` | The phase title card: which beat is a header, and the card itself |
+| `src/world/title.js` | The phase title card, and the quieter one that says which boat this is |
 | `src/world/choosing.js` | Day 1's choosing on camera: the shut-eye window, Molly's circuit, the face as she passes, the touch |
 | `src/world/robes.js` | The Toads' robed arrival: the file-in, the hold, the unhooding |
 | `src/world/sealing.js` | The envelope written, sealed, left, and collected |
@@ -964,6 +973,41 @@ room under it, and Molly at the bottom with one line beside her.
   schedule and the log. A header with no `detail.title` draws the full card with the line
   absent — not an empty box, which reads as a fault.
 
+### And a quieter one says which boat this is (5.13)
+
+`boatCardFor` / `boatPanel` sit beside them in `title.js` and are **the same layer in a
+variant**, not a second card: the same `.title-layer` / `.title-card` / `.title-kicker` /
+`.title-name` / `.title-where` classes with one `is-boat` modifier, the same `is-settled`
+contract, the same absence of a ticker. Only where it hangs and how loud it is changes. Five
+things:
+
+- **The anchor was already in the log.** 5.9 made the arrival a leg per boat, so the boundary
+  is the first time the camera is in that room — "is this the first entry of its room in its
+  phase?", a question about the entries *before* it. No marker is written, which is why it
+  reaches every arrival ever generated (the thing a generation-time marker cannot do, section
+  3 bug 4).
+- **How many boats there are comes off the size of the cast**, never counted out of the log:
+  while a day generates the later boats have not been reached, so a count from the log would
+  print "1 of 1" over boat one. `player.removed` is *current* state (`roleAt`'s trap) and the
+  arrival is day 1 anyway, so `season.players.length` is exact and stable.
+- **The two cards compose on one beat.** Boat one's first beat *is* the arrival's own header,
+  so both are up together — the phase card centred with Molly under it, this one a small plate
+  in the left band. That is 5.1's Toads-Meeting argument from the other side: being a layer
+  rather than a registry entry is what lets two overlays share a beat.
+- **No veil, because the beat under it has a line.** A phase header has no words; this rides
+  somebody introducing themselves, so darkening the frame would put a plate over the bubble
+  the beat exists for. It takes the **left band** instead — the strip the viewBox leaves empty
+  (see "the stage frame wastes about 40% of its width") — and that band is provably clear:
+  a played boat shot is one centred hull with at most five seats, so there are ten cases, and
+  at the owner's 1030px frame the card settles at 1.5%..26.7% against a nearest bubble edge of
+  **31.6%**. `wrap()` caps a line at 34 characters, so a longer speech is taller and never
+  wider.
+- **`.title-layer.is-settled *` must stay the last rule in that section of the stylesheet.**
+  It and `.title-card.is-boat` have exactly the same specificity, so the one written later
+  wins — written below it, the boat card wore `is-settled` and kept its entrance anyway. The
+  check asserts the class *and* that every node computes `animationName: none`, which is what
+  settled means; the class-only version passed the whole time.
+
 ### The floor loop ends with a line, and that line has a price
 
 `closeFloor()` in `engine.js` closes every floor loop: the two reflections into
@@ -1117,6 +1161,20 @@ sixteen tiles long, in a river thirteen wide.
   an off-centre single boat put its bow on the far bank. This is the common case: each boat is
   its own room, so a played arrival shot draws one boat and only the pre-generation phase
   preview ever shows them all.
+
+  **That rule is also what hid 5.13 for three iterations.** A boat's identity is its **room
+  id** and nothing else — `boat-2` is a room but not a *location*, since the five of them are
+  rooms on one river — and `stageFor` used to throw it away on the way into `buildScene`,
+  because `fitLocation('boat-2')` answers with nothing. So `boatRooms` was handed one boat's
+  five passengers, built a single boat, and numbered it from its position in the list it had
+  just made: **every** shot of the arrival was labelled "Boat 1". The seats come out of the
+  same rebuilt list and were right all along, precisely because a lone boat is centred
+  whichever boat it is — the one thing that would have shown the mistake never moves.
+  `boatRooms(players, {from})` takes the number of the first boat, the stagger stays keyed on
+  the position in the list it builds, and `boatNumberOf(roomId)` is the only way to read a
+  number back: `boat-2-hull` starts with the same prefix and is an object, not a room.
+  `boatName(n)` is the one place a boat is spelled, so the room, the hull, the hull's label
+  and 5.13's card cannot come to call the same boat different things.
 - `tests/index.html` asserts the drawn outline *is* the hexagon the containment arithmetic
   measures against — without that the test and the drawing could agree about a boat nobody
   draws.
@@ -1310,9 +1368,15 @@ Three more things to keep in mind:
 emotion pop (2.21), the floor/ballot chart via `chartedKey` (2.33), every ceremony
 animation via `poppedBeatKey` (2.36-2.40, and the field's labels since 4.6), the
 inner-thought card via `thoughtedKey`
-(2.41), and the phase title card off `freshBeat` **directly** (5.1). Anything added next
+(2.41), and the phase title card — and 5.13's boat card beside it — off `freshBeat`
+**directly** (5.1). Anything added next
 wants the same treatment: an animation that starts on a *render* replays every second while
 generation runs, which reads as a loop.
+
+**And once it is keyed, check what it computes to.** 5.13's card wore `is-settled` and kept
+its entrance regardless, because `.title-layer.is-settled *` and `.title-card.is-boat` have
+the same specificity and the later rule in the file wins. A check on the class alone cannot
+see that; `getComputedStyle(node).animationName === 'none'` can.
 
 **A second key is only needed when the thing can outlive a beat.** The chart is up for every
 line a round produced and the thought card is a position of its own, so both need a key
@@ -2767,7 +2831,7 @@ reason, as `createAgents({retryDelayMs})`.
 
 Milestone 1 is finished, and so are milestone 2 points **1–42**, **49** and **50**, plus
 all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI tweaks),
-`## 5` (Improving the experience) points **1–12**, and
+**all of `## 5`** (Improving the experience), and
 `## 6` (Improve the management) points **1–7**. **`PROJECT.md` keeps
 growing** — points have been added mid-iteration four times now, 30+ arrived while
 iteration 17 was running, and section 4 gained a **new point 12** after iteration 34 landed,
@@ -3118,9 +3182,21 @@ check it by eye after every merge rather than trusting a grep.
   closes, and the shot moves on. That is the right answer against a floor of one — which
   would spend more than the budget — but it does mean a very small `actionsPerPhase` now
   silences a whole boat rather than thinning every boat equally.
-- **Nothing gives a boat its own title card** (5.9, and `PROJECT.md` 5.13 asks for one). The
-  cut is one shot per boat now, so the transition is a clean one; what marks it is the room
-  changing under the caption, which is the same signal every other room change gets.
+- **A boat's card can be cut by an editor** (5.13). It hangs on the first *kept* beat of the
+  boat only when that is also the first *logged* one; a season with an editor can drop the
+  opening line of boat two's leg, and the lookup then correctly says the camera has been here
+  already. Same standing limitation as every derived overlay — and with an editor a whole
+  boat's shot can disappear from the episode, card and all.
+- **A day generated before 5.9 gets one card per boat and no more** (5.13). Its boats
+  interleave, so the camera cuts back and forth without a card; the legs are a fact about how
+  a phase is *run* and nothing in the log can stand in for one. Regenerating day 1 is the only
+  fix.
+- **In a frame narrower than about 780px the two cards touch** (5.13). The phase card's type
+  is in `rem` and centred, so its title is 374px wide in any frame, while the boat card takes
+  a share of the left band: 54px apart at the owner's 1030px frame, 9px of overlap at 764px.
+  Making the phase card's title responsive is a change to every phase in the game.
+- **The boat card names the boat, not who is in it** (5.13). It lands on the beat where the
+  first passenger is introducing themselves, so nobody in the boat has a name yet.
 - **The Toads Meeting is not charted.** Their picks are logged as plain speech with no
   `detail.vote`, so there is nothing to accumulate — and it is a sealed decision the room
   never hears, which is a different thing from a vote read out loud.

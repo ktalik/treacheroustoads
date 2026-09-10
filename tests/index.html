@@ -26,11 +26,12 @@ import { loadModels, shortModelName, MAX_SHORT_MODEL } from '../src/openrouter.j
 import { chartFor, chartPanel, chartIcon, barPct, MIN_BAR_PCT, CHART_ICON_SIZE } from '../src/world/chart.js';
 import { thoughtsFor, thoughtCard, innerTitle, askedTitle, lineScroll,
   roleAt, teamLabel, CARD_FROG_W, CARD_FROG_H } from '../src/world/thoughts.js';
-import { titleFor, titlePanel, isPhaseHeader,
+import { titleFor, titlePanel, isPhaseHeader, boatCardFor, boatPanel,
   TITLE_HOST_W, TITLE_HOST_H } from '../src/world/title.js';
 import { colorForSeat, PLAYER_COLORS, HOST_COLOR, SPOTLIGHT_COLOR,
   TEAM_COLORS, TEAM_INK } from '../src/world/palette.js';
-import { getLocation, fitLocation, boatRooms, placeOccupants, BOAT_CAPACITY, BOAT_W, BOAT_H,
+import { getLocation, fitLocation, boatRooms, boatNumberOf, boatName,
+  placeOccupants, BOAT_CAPACITY, BOAT_W, BOAT_H,
   LOCATIONS, OBJECT_KINDS, hallPlan, hallSides, hallAnchors, HALL_PER_SIDE,
   objectsOf, wallsOf, findObject, describeObjects } from '../src/world/locations.js';
 import { buildScene, renderScene, moveOccupant } from '../src/world/stage.js';
@@ -1087,6 +1088,50 @@ check('BOAT_CAPACITY is 5', BOAT_CAPACITY === 5);
     return frogs.length === 5
       && frogs.every((node) => Number(node.dataset.depth) > Number(hull.dataset.depth));
   })());
+
+  // **An isolated boat keeps its own number** (5.13). `stageFor` narrows a shot's
+  // cast to the players who were in that room — one boat's five — and used to
+  // throw the room id away on the way in, so `boatRooms` built a single boat and
+  // numbered it from its position in the list it had just made. Every shot of the
+  // arrival was labelled "Boat 1", including boat two's.
+  {
+    const isolated = (id, n = 5) =>
+      buildScene({ phase: phasesForDay(1)[0], players: cast(n), roomId: id });
+
+    check('a scene staged for boat 2 is labelled Boat 2', (() => {
+      const scene = isolated('boat-2');
+      return scene.rooms.length === 1
+        && scene.rooms[0].id === 'boat-2' && scene.rooms[0].name === 'Boat 2';
+    })());
+    check('an isolated boat names its hull after itself',
+      isolated('boat-3').objects.some((one) => one.id === 'boat-3-hull' && one.name === 'Boat 3'));
+    check('a boat room id resolves to the river, not to a location of its own',
+      isolated('boat-2').location.id === 'the-river');
+    // Iteration 36's rule: there is nothing to stagger a lone boat against, so it
+    // is centred — whichever boat it is. That is what hid the label being wrong.
+    check('an isolated boat is still centred on the river', (() => {
+      const mid = LOCATIONS['the-river'].grid.w / 2;
+      return ['boat-1', 'boat-2', 'boat-4'].every((id) => isolated(id).objects
+        .find((one) => one.id === `${id}-hull`).x === mid);
+    })());
+    // The other half of "what else is re-derived": the seats come out of the same
+    // rebuilt list as the name, so an isolated boat 2 must not sit its passengers
+    // in the places boat 1 would have used.
+    check('an isolated boat seats its passengers in its own hull', (() => {
+      const scene = isolated('boat-2');
+      const hull = scene.objects.find((one) => one.id === 'boat-2-hull');
+      return scene.occupants.length === 5
+        && scene.occupants.every((one) => one.room === 'boat-2'
+          && Math.abs(one.x - hull.x) <= BOAT_W / 2 && Math.abs(one.y - hull.y) <= BOAT_H / 2);
+    })());
+    check('boatNumberOf reads the number off the id', boatNumberOf('boat-12') === 12
+      && boatNumberOf('boat-1') === 1);
+    check('boatNumberOf refuses anything that is not a boat', boatNumberOf('the-river') === null
+      && boatNumberOf('boat-1-hull') === null && boatNumberOf('boat-0') === null
+      && boatNumberOf(null) === null);
+    check('boatName is the name boatRooms gives a boat',
+      boatName(2) === boatRooms(cast(10))[1].name);
+  }
 }
 
 check('Molly is placed when she attends', placeOccupants('the-pond', cast(5), { id: 'molly' }).some((o) => o.kind === 'host'));
@@ -4608,6 +4653,107 @@ check('nothing to shorten reads as nothing',
     check('neither marker disturbs the other',
       titled.line === 'Seven, and the door is shut.'
       && ceremonyFor(both, 't1')?.ceremony.id === 'robes');
+  }
+}
+
+// --- which boat this is (5.13) ------------------------------------------
+{
+  const ARRIVAL = { id: 'arrival', time: '08:00', title: 'Arrival by boats' };
+  const ctx = (count) => ({ phaseOf: (id) => (id === 'arrival' ? ARRIVAL : null), boatCount: count });
+  const line = (id, roomId, phaseId = 'arrival') => ({
+    id, roomId, phaseId, kind: 'say', actorId: 'a', text: 'I am Hazel.', audience: ['a'],
+  });
+
+  // The arrival as 5.9 runs it: boat one whole, then boat two.
+  const river = [
+    line('e1', 'boat-1'), line('e2', 'boat-1'), line('e3', 'boat-1'),
+    line('e4', 'boat-2'), line('e5', 'boat-2'),
+    line('e6', 'castle-hall', 'molly-introduction'),
+  ];
+
+  const first = boatCardFor(river, 'e1', ctx(2));
+  check('the first line of a boat’s leg carries a card',
+    Boolean(first) && first.name === 'Boat 1' && first.number === 1 && first.count === 2);
+  check('the card names the phase it is inside', first.kicker === 'Arrival by boats');
+  check('the card keys off the line it rides', first.key === 'boat:e1');
+  check('no later line of the same boat carries one',
+    !boatCardFor(river, 'e2', ctx(2)) && !boatCardFor(river, 'e3', ctx(2)));
+  check('the next boat gets its own card', (() => {
+    const second = boatCardFor(river, 'e4', ctx(2));
+    return Boolean(second) && second.name === 'Boat 2' && second.number === 2
+      && !boatCardFor(river, 'e5', ctx(2));
+  })());
+  check('a room that is not a boat never carries one', !boatCardFor(river, 'e6', ctx(2)));
+  check('the hull is an object, not a room', (() => {
+    // `boat-2-hull` starts with `boat-`, which is exactly why the shape test
+    // lives in `boatNumberOf` rather than being spelled out at each call site.
+    const odd = [line('h1', 'boat-2-hull'), line('h2', 'the-river'), line('h3', 'boat-')];
+    return odd.every((one) => !boatCardFor(odd, one.id, ctx(2)));
+  })());
+  check('an empty log and an unknown id both answer with no card',
+    !boatCardFor([], 'nope', ctx(2)) && !boatCardFor(null, null, ctx(2)));
+
+  // A day generated before 5.9 has its boats interleaved. The card still names
+  // the right boat and there is still exactly one per boat — what it cannot do
+  // is mark the cuts back and forth, which is not in the log to be read.
+  check('an interleaved arrival still gets one card per boat, and only one', (() => {
+    const old = [line('o1', 'boat-1'), line('o2', 'boat-2'), line('o3', 'boat-1'), line('o4', 'boat-2')];
+    const cards = old.map((one) => boatCardFor(old, one.id, ctx(2)));
+    return Boolean(cards[0]) && Boolean(cards[1]) && !cards[2] && !cards[3]
+      && cards[0].name === 'Boat 1' && cards[1].name === 'Boat 2';
+  })());
+  check('a card is drawn while the day is still generating', (() => {
+    // Backwards only: the log holding nothing after this line must not change
+    // the answer, or a card would appear on a reload and not on the night it
+    // was made — the rule 2.36 wrote down.
+    const live = river.slice(0, 4);
+    const partial = boatCardFor(live, 'e4', ctx(2));
+    return Boolean(partial) && partial.name === boatCardFor(river, 'e4', ctx(2)).name;
+  })());
+
+  // The card itself: the phase card's layer in a variant, never a second card.
+  {
+    const node = boatPanel(first);
+    check('the boat card is the title layer in a variant',
+      node.classList.contains('title-layer') && node.classList.contains('is-boat')
+      && node.querySelectorAll('.title-card.is-boat').length === 1);
+    check('it says the phase, the boat and where it comes in the river',
+      node.querySelector('.title-kicker').textContent === 'Arrival by boats'
+      && node.querySelector('.title-name').textContent === 'Boat 1'
+      && node.querySelector('.title-where').textContent === '1 of 2');
+    check('there is no counting line when there is only one boat', (() => {
+      const alone = boatCardFor([line('s1', 'boat-1')], 's1', ctx(1));
+      return alone.count === 1 && !boatPanel(alone).querySelector('.title-where');
+    })());
+    check('it brings no Molly — she is the phase card’s, not this one’s',
+      !node.querySelector('.title-host') && !node.querySelector('.iso-frog'));
+    check('a render that did not move the playhead draws it settled',
+      !node.classList.contains('is-settled')
+      && boatPanel(first, { animate: false }).classList.contains('is-settled'));
+    check('no data means no layer at all', boatPanel(null) === null);
+    check('the layer is hidden from a screen reader, like every other overlay',
+      node.getAttribute('aria-hidden') === 'true');
+    check('the boat is called the same thing on the card as beside the hull',
+      node.querySelector('.title-name').textContent
+        === boatRooms(cast(10))[0].objects[0].name);
+  }
+
+  // Boat one's first line *is* the arrival's own header, so both cards land on
+  // it — which is the reason this is a variant of the same layer rather than a
+  // second full-screen title.
+  {
+    const opening = [{
+      id: 'p1', roomId: 'boat-1', kind: 'system', phaseId: 'arrival', time: '08:00',
+      text: '08:00 — Arrival by boats, The River', audience: ['a'],
+      detail: { location: 'the-river', walls: [], objects: ['the near reeds (plant)'], title: 'Off we go.' },
+    }];
+    const phase = titleFor(opening, 'p1', {
+      phaseOf: (id) => (id === 'arrival' ? ARRIVAL : null), locationNameOf: () => 'The River',
+    });
+    const boat = boatCardFor(opening, 'p1', ctx(2));
+    check('the arrival’s header carries both cards at once',
+      Boolean(phase) && phase.title === 'Arrival by boats'
+      && Boolean(boat) && boat.name === 'Boat 1');
   }
 }
 

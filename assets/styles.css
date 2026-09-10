@@ -1446,8 +1446,55 @@ body:has(.player-page) { height: 100dvh; overflow: hidden; }
   font-size: 1.02rem; line-height: 1.45; font-style: italic; color: #f2fbf6;
   text-shadow: 0 1px 3px rgba(2, 8, 7, 1), 0 2px 16px rgba(2, 8, 7, .98);
 }
+/* ---------- which boat this is (5.13) ---------- */
+
+/* The same layer and the same card in a variant, so the two cannot drift into
+   looking like different things — only where it hangs and how loud it is
+   changes.
+
+   **No veil across the frame.** The phase card rides a header, which has no
+   words in it; this one rides the first *line* of the boat's leg — somebody
+   introducing themselves — and darkening the frame would put a plate over the
+   speech bubble the beat exists for. So the layer is transparent and the card
+   itself carries the ground it needs.
+
+   It sits in the **left band**: `renderScene` fits the viewBox to the floor
+   grid, which projects 2:1 into a frame nearer 3:1, so a strip either side is
+   empty in every room — and in a boat shot it is empty in *every* shot, because
+   a played arrival draws one centred hull however many boats the day has (4.2).
+   The right band belongs to the charts and the bottom-left corner to the
+   caption, which is why this is the top of the left one. */
+.title-layer.is-boat { background: none; animation: none; }
+.title-card.is-boat {
+  left: 14px; right: auto; top: 34px;
+  width: min(260px, 26%);
+  justify-items: start; text-align: left;
+  gap: 2px; padding: 12px 14px;
+  background: linear-gradient(90deg, rgba(4, 11, 9, .93), rgba(4, 11, 9, .72));
+  border-left: 3px solid var(--accent);
+  border-radius: 3px;
+  animation: boat-in .45s cubic-bezier(.2, .9, .3, 1) both;
+}
+/* Smaller than a phase title, which is the whole register of it: this is a
+   change of camera inside a phase, not the phase opening. */
+.title-card.is-boat .title-name { font-size: 1.5rem; }
+.title-card.is-boat .title-kicker { font-size: .58rem; letter-spacing: .28em; }
+.title-card.is-boat .title-where { font-size: .68rem; letter-spacing: .18em; }
+
+@keyframes boat-in {
+  from { opacity: 0; transform: translateX(-16px); }
+  to { opacity: 1; transform: none; }
+}
+
 /* Same contract as the chart's, the thought card's and the ending's: a render
-   that did not move the playhead draws the finished card and nothing moves. */
+   that did not move the playhead draws the finished card and nothing moves.
+
+   **It comes last in the file, and that is load-bearing.** `.title-layer
+   .is-settled *` and `.title-card.is-boat` have exactly the same specificity, so
+   the one written later wins — and with the boat card's rule below this one the
+   card kept its entrance while wearing `is-settled`, which is the trap this rule
+   exists to close. Anything else that animates inside a title layer goes
+   **above** here. */
 .title-layer.is-settled, .title-layer.is-settled * { animation: none; }
 
 /* ---------- the ending card (2.40) ---------- */

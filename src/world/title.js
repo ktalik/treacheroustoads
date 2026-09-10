@@ -43,6 +43,7 @@
 import { el } from '../dom.js';
 import { isInvisible } from '../sim/logs.js';
 import { frog, FROG_REACH, FROG_RISE, frogScale } from './iso.js';
+import { boatName, boatNumberOf } from './locations.js';
 import { HOST_COLOR } from './palette.js';
 
 /**
@@ -104,6 +105,99 @@ export function titleFor(entries, entryId, ctx = {}) {
     location: ctx.locationNameOf?.(entry.detail.location) ?? entry.detail.location,
     line: said || null,
   };
+}
+
+/**
+ * The card that says which boat the camera has moved to (5.13), or null — which
+ * is the answer for every beat in the day but one per boat.
+ *
+ * **The anchor is the first line of the boat's leg, and it is already in the
+ * log.** 5.9 made the arrival a leg per boat — boat one introduces itself, talks
+ * and closes, and only then does boat two begin — so the boundary is the first
+ * time the camera is in that room, and "is this entry the first of its room in
+ * its phase?" is a question about the entries *before* it. Backwards only, like
+ * every other overlay here, so a card appears while the day is still
+ * generating; derived, so a day already on disk shows it and a rewind replays
+ * it; and no marker had to be written, so it reaches every arrival ever
+ * generated.
+ *
+ * A day generated before 5.9 has its boats interleaved — the card still names
+ * the right boat, and there is still exactly one per boat, but the camera then
+ * cuts back and forth without one. That is what 5.9's record already says
+ * cannot be recovered from the log.
+ *
+ * @param {Array} entries the day log so far, in order
+ * @param {string} entryId the beat on screen
+ * @param {{phaseOf: function, boatCount: ?number}} ctx
+ *   `boatCount` is how many boats the arrival has — taken from the size of the
+ *   cast, never counted out of the log, which while a day generates has not met
+ *   the later boats yet.
+ * @returns {?{key, kicker, name, number, count}}
+ */
+export function boatCardFor(entries, entryId, ctx = {}) {
+  const list = entries ?? [];
+  const index = list.findIndex((one) => one.id === entryId);
+  if (index < 0) return null;
+
+  const entry = list[index];
+  // A boat's identity is its room id and nothing else, and `boatNumberOf`
+  // refuses everything that is not one — including `boat-2-hull`, which is an
+  // object rather than a room.
+  const number = boatNumberOf(entry.roomId);
+  if (!number || isInvisible(entry.roomId)) return null;
+
+  const already = list
+    .slice(0, index)
+    .some((one) => one.roomId === entry.roomId && one.phaseId === entry.phaseId);
+  if (already) return null;
+
+  return {
+    key: `boat:${entry.id}`,
+    kicker: ctx.phaseOf?.(entry.phaseId)?.title ?? '',
+    // One place spells a boat's name (`locations.js`), so the card and the label
+    // beside the hull cannot come to call the same boat different things.
+    name: boatName(number),
+    number,
+    count: ctx.boatCount ?? null,
+  };
+}
+
+/**
+ * The boat card, as a node.
+ *
+ * **It is `titlePanel`'s layer in a variant, not a second card.** Same
+ * `.title-layer` / `.title-card` classes, same `is-settled` contract, same
+ * absence of a ticker — only a modifier, so the two cannot drift into looking
+ * like different things. What the modifier changes is where it hangs and how
+ * loud it is: the phase card takes the whole frame with a veil over it, and this
+ * one is smaller, quieter and in the **left band** — the strip the isometric
+ * viewBox leaves empty in every boat shot, because a played arrival draws one
+ * centred hull however many boats the day has.
+ *
+ * That is what lets it compose with the phase card rather than fight it: boat
+ * one's first beat is the arrival's own header, so both are up at once, and they
+ * are in different parts of the frame saying different things.
+ */
+export function boatPanel(data, { animate = true } = {}) {
+  if (!data) return null;
+  return el(
+    'div',
+    {
+      class: `title-layer is-boat${animate ? '' : ' is-settled'}`,
+      // Same reason as the phase card's: the log panel prints every line of the
+      // day and the caption already names the room.
+      'aria-hidden': 'true',
+    },
+    el(
+      'div',
+      { class: 'title-card is-boat' },
+      data.kicker ? el('div', { class: 'title-kicker' }, data.kicker) : null,
+      el('h2', { class: 'title-name' }, data.name),
+      // Absent at one boat, where there is no transition to count through and
+      // "1 of 1" is a line that says nothing.
+      data.count > 1 ? el('div', { class: 'title-where' }, `${data.number} of ${data.count}`) : null,
+    ),
+  );
 }
 
 /**
