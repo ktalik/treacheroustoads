@@ -2,14 +2,15 @@
 <link rel="stylesheet" href="../assets/styles.css">
 <body><pre id="out">running…</pre><div id="host"></div><div id="host2"></div><div id="host3"></div><div id="host4"></div>
 <script type="module">
-import { createSeason, getSeason, getDay, saveDayProgress, getPref, setPref, deleteSeason,
+import { createSeason, getSeason, getSeasons, getDay, saveDayProgress, getPref, setPref, deleteSeason,
   useStateStore, flushSaves, saveStatus, useStorageManager } from '../src/store.js';
 import { memoryStore } from '../src/storage/files.js';
 import { dayView, fitFontSize, MIN_TRANSPORT_FONT_PX, sliderToSpeed, speedToSlider, describeSpeed,
   bubbleKind, wordDurations, beatMs, cardMs, CARD_TAIL_MS, debugReport } from '../src/views/day.js';
 import { seasonFormView } from '../src/views/seasonForm.js';
-import { seasonsView } from '../src/views/seasons.js';
 import { seasonView } from '../src/views/season.js';
+import { seasonsView, importSummary } from '../src/views/seasons.js';
+import { seasonFileText } from '../src/storage/transfer.js';
 import { thoughtCard } from '../src/world/thoughts.js';
 import { speechBubble } from '../src/world/iso.js';
 import { setFakePace, resetFakeModel } from '../src/sim/fakeModel.js';
@@ -3724,6 +3725,108 @@ check('the copy screen creates rather than edits',
     renders === settled && settled <= 8);
 
   useStorageManager(null);
+}
+
+// --- a season in a file: where the two controls live (6.7) ---------------
+// Export belongs with the other whole-season actions; import belongs with the
+// storage bar, because that region is "where your data lives". Neither may go
+// near the day-removal disclosure, which 6.4 put behind a typed phrase.
+{
+  const travel = createSeason({
+    name: 'Travelling', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
+    editor: { enabled: false },
+    players: Array.from({ length: 5 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
+  });
+
+  const host8 = document.createElement('div');
+  document.body.append(host8);
+  const drawSeason = () => {
+    host8.textContent = '';
+    host8.append(seasonView({ params: { seasonId: travel.id }, rerender: drawSeason }));
+  };
+  drawSeason();
+  const exportButton = [...host8.querySelectorAll('button')].find((b) => /Export/.test(b.textContent));
+  check('a season can be exported from its own page (6.7)', Boolean(exportButton));
+  check('and the control is up with the other whole-season actions',
+    exportButton.closest('.season-card-actions') !== null);
+  check('nowhere near the day-removal disclosure (6.4)',
+    !exportButton.closest('.day-takeback') && !host8.querySelector('.day-takeback button[title*="file"]'));
+  check('exporting is not destructive-looking, because it is not destructive',
+    !exportButton.classList.contains('btn-danger'));
+  host8.remove();
+
+  const host9 = document.createElement('div');
+  document.body.append(host9);
+  const drawSeasons = () => {
+    host9.textContent = '';
+    host9.append(seasonsView({ rerender: drawSeasons }));
+  };
+  drawSeasons();
+
+  const card = [...host9.querySelectorAll('.season-card')]
+    .find((node) => /Travelling/.test(node.textContent));
+  check('every season card offers its own export',
+    Boolean([...card.querySelectorAll('button')].find((b) => b.textContent === 'Export')));
+
+  const importButton = [...host9.querySelectorAll('button')].find((b) => /Import a season/.test(b.textContent));
+  check('the seasons page offers an import', Boolean(importButton));
+  check('and it sits with the storage bar, where "the data lives" is answered',
+    importButton.closest('.storage-bar') !== null);
+  check('it says in one line that an import never overwrites, so nobody expects a merge',
+    /never overwrites|nothing already here is overwritten/i
+      .test(importButton.closest('.storage-bar').textContent));
+  const fileField = host9.querySelector('input.import-field[type=file]');
+  check('the button drives a real file input', Boolean(fileField));
+
+  // The whole way through, as the browser would do it.
+  const text = seasonFileText(getSeason(travel.id));
+  const dt = new DataTransfer();
+  dt.items.add(new File([text], 'travelling.season.json', { type: 'application/json' }));
+  fileField.files = dt.files;
+  fileField.dispatchEvent(new Event('change'));
+  await sleep(30);
+
+  const brought = getSeasons().filter((s) => /^Travelling/.test(s.name));
+  check('choosing a file imports it', brought.length === 2);
+  check('AND THE IMPORT NEVER OVERWROTE THE SEASON IT CAME FROM',
+    Boolean(getSeason(travel.id)) && brought.some((s) => s.name === 'Travelling (2)'));
+  const result = host9.querySelector('.import-result');
+  check('the result of an import is reported on screen, not silently',
+    Boolean(result) && /Imported "Travelling \(2\)"/.test(result.textContent));
+  check('and it says how many days came in and that it was renamed',
+    /1 day/.test(result.textContent) && /renamed/.test(result.textContent));
+  check('the result offers a way into what it just made',
+    Boolean([...result.querySelectorAll('a')].find((a) => /Open it/.test(a.textContent))));
+  check('the field is cleared, so the same file can be chosen twice',
+    fileField.value === '');
+
+  [...result.querySelectorAll('button')].find((b) => /Dismiss/.test(b.textContent)).click();
+  check('the result can be dismissed', !host9.querySelector('.import-result'));
+
+  // A file that is not ours says what was wrong with it, and creates nothing.
+  const countBefore = getSeasons().length;
+  const bad = new DataTransfer();
+  bad.items.add(new File(['{"format":"something.else","version":1}'], 'x.json'));
+  fileField.files = bad.files;
+  fileField.dispatchEvent(new Event('change'));
+  await sleep(30);
+  const badResult = host9.querySelector('.import-result');
+  check('a file that is not ours is refused on screen, with the reason',
+    Boolean(badResult) && badResult.classList.contains('is-bad')
+    && /something\.else/.test(badResult.textContent));
+  check('and nothing was created by the refusal', getSeasons().length === countBefore);
+
+  // The wording itself, as arithmetic — the summary is pure and exported.
+  check('the summary counts a dropped day', /2 days were unreadable and dropped/
+    .test(importSummary({ ok: true, season: { name: 'S' }, days: 3, dropped: 2, withoutLog: 0 })));
+  check('and a day that arrived without its log',
+    /1 came in without its log/
+      .test(importSummary({ ok: true, season: { name: 'S' }, days: 1, dropped: 0, withoutLog: 1 })));
+  check('and a file with no readable days at all',
+    /fresh day 1/
+      .test(importSummary({ ok: true, season: { name: 'S' }, days: 0, reopened: true, dropped: 1 })));
+
+  for (const season of getSeasons().filter((s) => /^Travelling/.test(s.name))) deleteSeason(season.id);
   host9.remove();
 }
 

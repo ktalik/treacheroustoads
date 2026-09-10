@@ -2,6 +2,7 @@
 
 import { el } from '../dom.js';
 import { getSeason, addNextDay, removeLastDay } from '../store.js';
+import { downloadSeason } from '../storage/transfer.js';
 import { navigate } from '../router.js';
 import { livingPlayers, livingToads, hasEditor } from '../sim/rules.js';
 import { phasesForDay } from '../schedule.js';
@@ -246,6 +247,18 @@ export function seasonView({ params, rerender }) {
           'a',
           { class: 'btn btn-ghost', href: `#/seasons/${season.id}/copy`, title: 'Start a new season with this line-up' },
           'Copy configuration',
+        ),
+        // 6.7. Up here with the other whole-season actions, and a long way from
+        // the day-removal disclosure at the bottom of the day list — 6.4 put
+        // that behind a typed phrase, and nothing new should crowd it.
+        el(
+          'button',
+          {
+            class: 'btn btn-ghost',
+            title: 'Save this whole season — cast, days, logs — to a file',
+            onclick: () => downloadSeason(season),
+          },
+          'Export to a file',
         ),
         el('a', { class: 'btn btn-ghost', href: '#/' }, 'All seasons'),
       ),

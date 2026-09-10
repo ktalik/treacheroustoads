@@ -114,6 +114,21 @@ every display. It still gets a taskbar button; there is no way to open a headful
 without one. Both modes answered identically here (`persisted() false`, `best-effort`,
 an 11GB quota).
 
+IndexedDB — and OPFS, and the Cache API, everything behind the quota manager — never answers
+a single request in the headless Chrome the suite is dumped from: `indexedDB.open()` fires
+neither `onsuccess` nor `onerror`, ever, under every flag combination tried. That is why
+`STORE_OPEN_TIMEOUT_MS` exists, and it is why the suite can prove the pipeline but not the
+capacity. This page checks the half a headless run cannot: a 30MB day into a real IndexedDB
+and back out unchanged, and the one-time import off `localStorage`.
+
+Since 6.7 it also **times the season-file round trip**, and for a related reason:
+`performance.now()` runs on Chrome's *virtual* clock under `--virtual-time-budget`, so a
+`JSON.stringify` of thirty megabytes reports 0ms in a headless dump however long it really
+takes. A timing quoted from the suite would be a lie; this page measures it against a real
+clock. It says PASS or FAIL in
+its `<title>` and on the page, and also asks the dev server for `/LIVE-RESULT/…` so the run
+can be read out of the access log when there is no way to see the window.
+
 Chrome caches these across runs in the same `--user-data-dir`; if a check count does not
 move, append `?v=$RANDOM` (`run-tests.sh` already does).
 

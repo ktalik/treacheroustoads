@@ -3,8 +3,19 @@
 
 import { el } from '../dom.js';
 import { getSeasons, deleteSeason, folderStatus, connectFolder, reloadFolder, disconnectFolder,
-  saveStatus, retrySave, storageReport, refreshStorage, requestPersistence } from '../store.js';
+  saveStatus, retrySave, storageReport, refreshStorage, requestPersistence,
+  importSeasonFile } from '../store.js';
+import { downloadSeason } from '../storage/transfer.js';
 import { navigate } from '../router.js';
+
+/**
+ * What the last import did, so the page can say so (6.7).
+ *
+ * Module-level for the same reason `rolesShown` is in `season.js`: the import
+ * finishes by re-rendering the page, and a result kept inside the view would be
+ * thrown away by the very render that is meant to show it.
+ */
+let lastImport = null;
 
 function dayChip(season, day) {
   const partial = day.status !== 'generated' && day.checkpoint;
@@ -52,6 +63,18 @@ function seasonCard(season, onChange) {
             title: 'Start a new season with this line-up',
           },
           'Copy',
+        ),
+        // 6.7: the second copy a Firefox user can actually have. It is
+        // per-season deliberately — a single file of every season would be
+        // tens of megabytes and is not something anybody wants back.
+        el(
+          'button',
+          {
+            class: 'btn btn-ghost btn-sm',
+            title: 'Save this whole season — cast, days, logs — to a file',
+            onclick: () => downloadSeason(season),
+          },
+          'Export',
         ),
         el(
           'button',
@@ -104,6 +127,104 @@ function saveFault(rerender) {
         'Try saving again',
       ),
     ),
+  );
+}
+
+/**
+ * How an import went, on screen (6.7).
+ *
+ * A silent success is how 6.3's whole problem started, so this says all three
+ * things the result carries: how many days came in, how many were dropped, and
+ * what the season is called now — the name matters because an import never
+ * overwrites, so a re-import is a second copy under a suffixed name and nothing
+ * else on the page would say which one is new.
+ */
+export function importSummary(result) {
+  if (!result) return null;
+  if (!result.ok) return result.reason;
+  const parts = [`Imported "${result.season.name}"`];
+  parts.push(result.reopened
+    ? 'with no readable days, so it opens on a fresh day 1'
+    : `with ${result.days} day${result.days === 1 ? '' : 's'}`);
+  if (result.dropped) {
+    parts.push(`${result.dropped} day${result.dropped === 1 ? ' was' : 's were'} unreadable and dropped`);
+  }
+  if (result.withoutLog) {
+    parts.push(`${result.withoutLog} came in without ${result.withoutLog === 1 ? 'its' : 'their'} log`);
+  }
+  if (result.renamed) parts.push('renamed, because a season of that name is already here');
+  return `${parts.join(' — ')}.`;
+}
+
+function importResult(rerender) {
+  if (!lastImport) return null;
+  const message = importSummary(lastImport);
+  return el(
+    'div',
+    { class: `card import-result${lastImport.ok ? '' : ' is-bad'}` },
+    el('p', {}, message),
+    el(
+      'div',
+      { class: 'modal-actions' },
+      lastImport.ok
+        ? el('a', { class: 'btn btn-primary btn-sm', href: `#/seasons/${lastImport.season.id}` }, 'Open it')
+        : null,
+      el(
+        'button',
+        { class: 'btn btn-ghost btn-sm', onclick: () => { lastImport = null; rerender(); } },
+        'Dismiss',
+      ),
+    ),
+  );
+}
+
+/**
+ * Loading a season back from a file (6.7).
+ *
+ * It sits with the storage bar, because that region is "where your data lives"
+ * and this is the only second copy a browser without the File System Access API
+ * can have. It is deliberately nowhere near the day-removal control on the
+ * season page, which 6.4 put behind a disclosure and a typed phrase.
+ */
+function importBar(rerender) {
+  const field = el('input', {
+    type: 'file',
+    accept: 'application/json,.json',
+    class: 'import-field',
+    onchange: async () => {
+      const file = field.files?.[0];
+      if (!file) return;
+      try {
+        lastImport = importSeasonFile(await file.text());
+      } catch (err) {
+        lastImport = { ok: false, reason: `That file could not be read — ${err?.message || String(err)}` };
+      }
+      // A second import of the same file must fire `change` again.
+      field.value = '';
+      rerender();
+    },
+  });
+
+  return el(
+    'div',
+    { class: 'storage-bar transfer-bar' },
+    el(
+      'span',
+      { class: 'muted small' },
+      // Said out loud, so nobody expects a merge: importing the season you
+      // exported ten minutes ago gives you two seasons, not one updated one.
+      'An imported season is always a new season — nothing already here is overwritten or merged.',
+    ),
+    el(
+      'button',
+      {
+        class: 'btn btn-ghost btn-sm',
+        title: 'Load a season from a file exported from this app',
+        onclick: () => field.click(),
+      },
+      'Import a season…',
+    ),
+    field,
   );
 }
 
@@ -233,8 +354,10 @@ export function seasonsView({ rerender }) {
         ),
       ),
       saveFault(rerender),
+      importResult(rerender),
       storageBar(rerender),
       storageRoom(rerender),
+      importBar(rerender),
     );
   }
 
@@ -244,7 +367,9 @@ export function seasonsView({ rerender }) {
     header,
     el('div', { class: 'season-grid' }, seasons.map((season) => seasonCard(season, rerender))),
     saveFault(rerender),
+    importResult(rerender),
     storageBar(rerender),
     storageRoom(rerender),
+    importBar(rerender),
   );
 }

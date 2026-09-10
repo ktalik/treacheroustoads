@@ -11,10 +11,12 @@
 <pre id="out">running&hellip;</pre>
 <script type="module">
 import { validateSeasonConfig, createSeason, getSeasons, getSeason, deleteSeason, MIN_PLAYERS,
-  configDraftFrom, duplicateSeason, folderStatus, addNextDay, removeLastDay,
+  configDraftFrom, duplicateSeason, folderStatus, addNextDay, removeLastDay, importSeasonFile,
   ready, useStateStore, flushSaves, saveStatus, STORE_OPEN_TIMEOUT_MS } from '../src/store.js';
 import { memoryStore } from '../src/storage/files.js';
-import { seasonPath } from '../src/storage/vault.js';
+import { seasonPath, episodeOf } from '../src/storage/vault.js';
+import { seasonFile, seasonFileText, seasonFileName, readSeasonFile, uniqueName,
+  SEASON_FILE_FORMAT, SEASON_FILE_VERSION } from '../src/storage/transfer.js';
 import { usableSeasons, importLegacyState, LEGACY_KEY, formatBytes, describeStorage,
   describePersistence, askPersistence, readEstimate, STORAGE_WARN_AT } from '../src/storage/state.js';
 import { removalWarning, removalPhrase, phraseMatches } from '../src/views/season.js';
@@ -555,6 +557,141 @@ check('case and stray spaces are forgiven, the words are not',
 check('the phrase for one day does not remove another',
   phraseMatches({ number: 7 }, 'remove day 6') === false);
 deleteSeason(takeback.id);
+
+// --- a season in a file (6.7) -------------------------------------------
+// The pure half: what the file is, what the importer refuses, and the suffix
+// that keeps an import from ever needing to overwrite anything. The whole
+// round trip — two generated days out and back — is in `tests/storage.html`.
+{
+  const fileSeason = {
+    id: 'season_original', name: 'Game of 10 Players', createdAt: '2026-01-01T00:00:00.000Z',
+    status: 'configured', molly: { modelId: 'm/molly' }, editor: { enabled: false },
+    winner: null, pastCompetitions: ['The rope'],
+    players: [{ id: 'p1', seat: 1, name: 'Hazel', color: '#fff', modelId: 'm/1' }],
+    days: [{
+      number: 1, status: 'generated', generatedAt: null, scenes: [{ id: 'sc1', beats: [] }],
+      checkpoint: null, checkpoints: [], competition: { title: 'The rope' },
+      competitionResult: { succeeded: 'yes', gold: 4000 },
+      log: { entries: [{ id: 'e1', text: 'hello' }], notes: {}, occupancy: {}, items: {}, step: 3, nextId: 2 },
+    }],
+  };
+
+  const file = seasonFile(fileSeason, { exportedAt: '2026-09-10T00:00:00.000Z' });
+  check('a season file stamps its format and version',
+    file.format === SEASON_FILE_FORMAT && file.version === SEASON_FILE_VERSION
+    && file.exportedAt === '2026-09-10T00:00:00.000Z');
+  check('the file carries the folder’s own season shape, not a second one',
+    file.season.name === 'Game of 10 Players' && file.season.molly.modelId === 'm/molly'
+    && JSON.stringify(file.season.days) === '[1]'
+    && !JSON.stringify(file.season).includes('"entries"'));
+  check('and each day as the folder’s two records',
+    file.days.length === 1 && file.days[0].episode.number === 1
+    && file.days[0].episode.scenes.length === 1
+    && file.days[0].log.entries[0].text === 'hello' && file.days[0].log.nextId === 2);
+  // 2.31's verdict was missing from `episodeOf` until 6.7 needed a file and a
+  // folder to agree about what a day is, so it was being dropped by both.
+  check('a day carries Molly’s competition verdict into the file (2.31)',
+    file.days[0].episode.competitionResult.gold === 4000
+    && episodeOf(fileSeason.days[0]).competitionResult.succeeded === 'yes');
+  check('a day that was never generated has no log in the file',
+    seasonFile({ ...fileSeason, days: [{ number: 1, status: 'pending', scenes: [] }] })
+      .days[0].log === null);
+
+  check('the file is named after the season and the day',
+    seasonFileName(fileSeason, new Date('2026-09-10T12:00:00Z'))
+      === 'game-of-10-players-2026-09-10.season.json');
+  check('a season whose name is all punctuation still gets a filename',
+    seasonFileName({ name: '???' }, new Date('2026-09-10T12:00:00Z'))
+      === 'season-2026-09-10.season.json');
+
+  const text = seasonFileText(fileSeason, { exportedAt: '2026-09-10T00:00:00.000Z' });
+  const read = readSeasonFile(text);
+  check('reading a season file back gives the season and its days',
+    read.ok === true && read.season.name === 'Game of 10 Players'
+    && read.days.length === 1 && read.days[0].log.entries[0].text === 'hello'
+    && read.dropped === 0 && read.withoutLog === 0);
+
+  // What it refuses, and each refusal says what was wrong with the file.
+  const refusals = [
+    ['a file that is not JSON', '{not json', /not JSON/],
+    ['a JSON array', '[1,2,3]', /not an object/],
+    ['JSON with no format stamp', '{"version":1}', /no "format" stamp/],
+    ['a file written by something else', '{"format":"other.thing","version":1}', /"other\.thing"/],
+    ['a season file from a newer version', `{"format":"${SEASON_FILE_FORMAT}","version":99}`, /version 99/],
+    ['a stamped file with no season in it',
+      `{"format":"${SEASON_FILE_FORMAT}","version":1,"days":[]}`, /carries no season/],
+    ['a season with no cast',
+      `{"format":"${SEASON_FILE_FORMAT}","version":1,"season":{"name":"x","players":[]}}`, /no cast/],
+    ['a cast that is not players',
+      `{"format":"${SEASON_FILE_FORMAT}","version":1,"season":{"name":"x","players":["Hazel"]}}`,
+      /not a list of players/],
+  ];
+  for (const [what, body, pattern] of refusals) {
+    const result = readSeasonFile(body);
+    check(`${what} is refused, and the message says why`,
+      result.ok === false && pattern.test(result.reason));
+  }
+
+  // Lenient about days, strict about the season — `usableSeasons`' own reading.
+  const patchy = JSON.parse(text);
+  patchy.days = [
+    { episode: { number: 2, scenes: [] }, log: null },
+    { episode: null, log: {} },
+    { log: { entries: [] } },
+    { episode: { number: 'later', scenes: [] } },
+    { episode: { number: 1, scenes: [] }, log: 'not a log' },
+  ];
+  const lenient = readSeasonFile(JSON.stringify(patchy));
+  check('a broken day is dropped and counted, and the rest still come in',
+    lenient.ok === true && lenient.days.length === 2 && lenient.dropped === 3);
+  check('a day whose log is unreadable still arrives, without it, and is said so',
+    lenient.withoutLog === 1 && lenient.days[0].number === 1 && lenient.days[0].log === null);
+  check('the days come back in order whatever order the file held them in',
+    lenient.days.map((day) => day.number).join(',') === '1,2');
+
+  // The suffix is what makes "an import never overwrites" costless.
+  check('a free name is left exactly as it is', uniqueName('Rope', ['Other']) === 'Rope');
+  check('a name already taken is suffixed', uniqueName('Rope', ['Rope']) === 'Rope (2)');
+  check('and suffixed past the suffixes',
+    uniqueName('Rope', ['Rope', 'Rope (2)', 'Rope (3)']) === 'Rope (4)');
+  check('a season with no name at all still gets one', uniqueName('   ', []) === 'Imported season');
+
+  // Through the store: a new id, every time, and nothing existing touched.
+  const seasonsBefore = getSeasons().length;
+  const firstIn = importSeasonFile(text);
+  check('importing a file creates a season',
+    firstIn.ok === true && getSeasons().length === seasonsBefore + 1);
+  check('and it is a NEW season, never the one the file names',
+    firstIn.season.id !== 'season_original' && firstIn.season.id.startsWith('season_'));
+  check('the import says what it did',
+    firstIn.days === 1 && firstIn.dropped === 0 && firstIn.renamed === false);
+  check('player ids are kept, or the day logs would be about nobody',
+    firstIn.season.players[0].id === 'p1'
+    && firstIn.season.days[0].log.entries[0].text === 'hello');
+
+  const secondIn = importSeasonFile(text);
+  check('IMPORTING THE SAME FILE AGAIN NEVER OVERWRITES THE FIRST',
+    secondIn.ok === true && getSeasons().length === seasonsBefore + 2
+    && secondIn.season.id !== firstIn.season.id
+    && getSeason(firstIn.season.id)?.days[0].log.entries.length === 1);
+  check('the second copy is renamed rather than colliding',
+    secondIn.season.name === 'Game of 10 Players (2)' && secondIn.renamed === true);
+
+  const emptyDays = JSON.parse(text);
+  emptyDays.days = [{ episode: null }];
+  const nothingLeft = importSeasonFile(JSON.stringify(emptyDays));
+  check('a file whose days were all unreadable still imports, on a fresh day 1',
+    nothingLeft.ok === true && nothingLeft.reopened === true && nothingLeft.dropped === 1
+    && nothingLeft.season.days.length === 1 && nothingLeft.season.days[0].status === 'pending');
+
+  const badFile = importSeasonFile('nonsense');
+  check('a refused import creates nothing at all',
+    badFile.ok === false && getSeasons().length === seasonsBefore + 3);
+
+  deleteSeason(firstIn.season.id);
+  deleteSeason(secondIn.season.id);
+  deleteSeason(nothingLeft.season.id);
+}
 
 check('day 1 has 10 phases starting with arrival', phasesForDay(1).length === 10 && phasesForDay(1)[0].id === 'arrival');
 // 3.7: on days after the first, breakfast and Molly's greeting are one meeting.

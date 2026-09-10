@@ -219,6 +219,7 @@ Message
 ## 6. Improve the management
 
 1. [TESTED] [DONE] Allow for removal of days (only if they are the last day)
+<<<<<<< HEAD
 2. [TESTED] [DONE] When creating a season, add a field for setting the total number of players. When changing the number of players, provide a quick calculation what will be the estimated number of episodes, assuming: 2 Toads are selected day 1, and every day one Frog is removed, and the Toads win.
     - 2a. Looks good, and the text is saying "That is about {N} episodes." - but I had quite a number of seconds until I could find it. Make the "{N}" string in green color from the theme, and also bigger.
     - 2b. When increasing the number of Players in the input field, "Player {N}" fields are added nicely. Make them automatically populated with model value - cycle through exiting default list of 5 models.
@@ -227,8 +228,17 @@ Message
 5. [DONE] IndexedDB storage is "best-effort" by default, so the browser may evict it under disk pressure. Ask for persistent storage, so the seasons are not something the browser can decide to throw away.
 6. [DONE] Nothing says how full the store is. Show the space used against what the browser allows, and warn before it runs out - the same silence that lost a day, only further away.
 7. [ITERATION 42] Export a season to a file, and load one back. The folder feature needs the File System Access API, which Firefox does not have, so a Firefox user has no second copy of anything.
+=======
+2. [DONE] When creating a season, add a field for setting the total number of players. When changing the number of players, provide a quick calculation what will be the estimated number of episodes, assuming: 2 Toads are selected day 1, and every day one Frog is removed, and the Toads win.
+3. [DONE] Do not store seasons and day logs in localStorage - a single 5MB key is not enough. One day of a 10 player season is already about 3MB on its own, and a failed write is only a console line, so a day can be lost without anything saying so. Move persistence to a store with no such limit, and bring the existing seasons across.
+4. [DONE] Removing a day must be hard to do by accident. It sits next to "Start day N" behind one confirm, and I cleared day 1 of "Game of 10 Players" with it - the log was gone and the players lost their chosen names. Move it away from the primary action and make confirming it a deliberate act.
+5. [ITERATION 41] IndexedDB storage is "best-effort" by default, so the browser may evict it under disk pressure. Ask for persistent storage, so the seasons are not something the browser can decide to throw away.
+6. [ITERATION 41] Nothing says how full the store is. Show the space used against what the browser allows, and warn before it runs out - the same silence that lost a day, only further away.
+7. [DONE] Export a season to a file, and load one back. The folder feature needs the File System Access API, which Firefox does not have, so a Firefox user has no second copy of anything.
+>>>>>>> worktree-agent-a142e199bcae56e18
 
 ## 7. Interview
 
 1. On the first day of a season, organize an Interview phase, in addition to existing phases, right after the Afternoon phase. When Afternoon ends, Molly comes over to the players and invites them for a series of personal meetings. She says that it'll be an opportunity to know you better, and then exits to her chamber. In the Interview phase, Molly invites every player to her private chamber, one after another. In the chamber they have a short chat. Molly asks every player 2 questions: "how do you like the game so far?" - the player answers. Molly may comment if she wants (prompt). Then she asks: "do you think you want to be in the Toads team?". Molly may use the results of these discussions as a base of her selection later that night at the Round Table. The all-players Interview phase is not limited in beats. Only every player can speak up to three times (Molly also responds, but mainly asks). Molly does not make decisions and does not share her thoughts during the interviews. One player visit ends when nobody has anything else to say, or when player already spoke 3 times and asnwered 2 questions. 
 2. Allow editing of the Season title.
+3. At the top of the video area, show this information when players are visible on scene: "{player name} is {short model name}", properly colored, so that the viewers know what's going on. Text aligned to left.

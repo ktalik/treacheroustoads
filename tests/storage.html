@@ -20,11 +20,14 @@ import {
 // 6.1 goes through the real store, because the whole point of removing a day is
 // that *both* stores have to agree about it.
 import {
-  createSeason, getSeason, saveDayProgress, saveOutcome, addNextDay, removeLastDay,
-  deleteSeason, useFolderStore, folderStatus,
+  createSeason, getSeason, getSeasons, saveDayProgress, saveOutcome, addNextDay, removeLastDay,
+  deleteSeason, useFolderStore, folderStatus, importSeasonFile,
   useStateStore, flushSaves, saveStatus, retrySave, STORE_OPEN_TIMEOUT_MS,
   useStorageManager, requestPersistence, persistenceStatus, refreshStorage, storageReport,
 } from '../src/store.js';
+// 6.7: a season in a file, which is the only second copy a browser without the
+// File System Access API can have.
+import { seasonFile, seasonFileText, readSeasonFile } from '../src/storage/transfer.js';
 import { createLog } from '../src/sim/logs.js';
 import { createAgents } from '../src/sim/agents.js';
 import { runDay } from '../src/sim/engine.js';
@@ -120,10 +123,10 @@ check('the index lists the season', (await store.read(INDEX_FILE)).seasons[0].id
 check('the season config is its own file', Boolean(await store.read(seasonPath(season.id))));
 check('the episode is its own file (1.10)', Boolean(await store.read(episodePath(season.id, 1))));
 check('the log is its own file (1.10)', Boolean(await store.read(logPath(season.id, 1))));
-const seasonFile = await store.read(seasonPath(season.id));
+const seasonRecord = await store.read(seasonPath(season.id));
 check('the season file holds no day logs',
-  !JSON.stringify(seasonFile).includes('"entries"') && JSON.stringify(seasonFile).length < 4000);
-check('the season file lists its days by number', JSON.stringify(seasonFile.days) === '[1]');
+  !JSON.stringify(seasonRecord).includes('"entries"') && JSON.stringify(seasonRecord).length < 4000);
+check('the season file lists its days by number', JSON.stringify(seasonRecord.days) === '[1]');
 const episodeFile = await store.read(episodePath(season.id, 1));
 check('the episode file carries scenes, status and the checkpoint',
   episodeFile.scenes.length === first.scenes.length
@@ -709,7 +712,125 @@ check('deleting the whole season still takes its folder with it',
   check('the browser’s own store and the folder both took it',
     await settled(async () => (await shelf.read(logPath(big.id, 1)))?.entries.length === entries.length));
 
+  // 6.7: the same day out through the exporter. How *long* that takes is not
+  // asked here — `performance.now()` runs on Chrome's virtual clock under
+  // `--virtual-time-budget` and reports 0ms for synchronous work however heavy
+  // it is, which is a lie rather than a measurement. `tests/live-store.html`
+  // times it against a real browser, beside the IndexedDB numbers it exists
+  // for. What is checked here is that nothing in the path truncates it.
+  const bigText = seasonFileText(getSeason(big.id));
+  const bigMb = bigText.length / 1024 / 1024;
+  check(`a season of ${bigMb.toFixed(1)}MB stringifies to one file`, bigMb > 10);
+  const bigBack = readSeasonFile(bigText);
+  check('and a file that size reads back whole',
+    bigBack.ok === true && bigBack.days[0].log.entries.length === entries.length
+    && bigBack.days[0].log.entries.at(-1).detail.prompt === filler);
+
   deleteSeason(big.id);
+  await flushSaves();
+}
+
+// --- a season in a file, and back again (6.7) ----------------------------
+//
+// The check that matters. Konrad uses Firefox, so `showDirectoryPicker` does
+// not exist for him and the folder above has never been available at all: since
+// 6.3 his seasons live in IndexedDB and that is the only copy in existence. A
+// download and an upload need no API Firefox lacks.
+//
+// So: two generated days out through the exporter and back through the
+// importer, and the season that arrives must be **identical to the one that
+// left except its id and its name** — every entry of every day, the cast, the
+// roles, `pastCompetitions`, the checkpoints. The comparison is made on the
+// file each of them produces rather than on the live objects, because that is
+// what a folder and a file both normalise to, and because the two must agree.
+{
+  resetFakeModel();
+  const travelled = createSeason({
+    name: 'Travelled',
+    molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
+    editor: { enabled: false },
+    players: Array.from({ length: 7 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
+  });
+  await playDay(travelled.id, 1);
+  addNextDay(travelled.id);
+  await playDay(travelled.id, 2);
+  const original = getSeason(travelled.id);
+  check('the season under test really did play two days',
+    original.days.length === 2 && original.days.every((d) => d.status === 'generated')
+    && original.days[0].log.entries.length > 50
+    && original.players.filter((p) => p.role === 'Toad').length === 2);
+
+  const text = seasonFileText(original, { exportedAt: '2026-09-10T00:00:00.000Z' });
+  const seasonsBefore = getSeasons().length;
+  const arrived = importSeasonFile(text);
+  check('the file imports, with both days and nothing dropped',
+    arrived.ok === true && arrived.days === 2 && arrived.dropped === 0 && arrived.withoutLog === 0);
+
+  /** The file a season produces, with the two things allowed to differ blanked. */
+  const shape = (season) => {
+    const file = seasonFile(season, { exportedAt: 'X' });
+    file.season.id = '#';
+    file.season.name = '#';
+    return JSON.stringify(file);
+  };
+  check('A SEASON SURVIVES A FILE ROUND TRIP EXCEPT ITS ID AND ITS NAME',
+    shape(getSeason(arrived.season.id)) === shape(original));
+  check('and the two things that do differ, differ',
+    arrived.season.id !== original.id && arrived.season.name === 'Travelled (2)');
+
+  // Said one property at a time as well, because a single string comparison
+  // that has gone wrong says nothing about which half of the day it lost.
+  const there = getSeason(arrived.season.id);
+  check('every line of every day came across',
+    there.days.every((day, i) => day.log.entries.length === original.days[i].log.entries.length)
+    && there.days[1].log.entries.at(-1).text === original.days[1].log.entries.at(-1).text);
+  check('and every scene, with its beats',
+    there.days.every((day, i) => day.scenes.length === original.days[i].scenes.length)
+    && JSON.stringify(there.days[0].scenes) === JSON.stringify(original.days[0].scenes));
+  check('the cast came across with its names, roles and removals',
+    JSON.stringify(there.players) === JSON.stringify(original.players));
+  check('so did the crew, the competitions Molly has run and the outcome',
+    there.molly.modelId === original.molly.modelId
+    && JSON.stringify(there.editor) === JSON.stringify(original.editor)
+    && JSON.stringify(there.pastCompetitions) === JSON.stringify(original.pastCompetitions)
+    && (there.winner ?? null) === (original.winner ?? null));
+  check('the checkpoints came across, so the imported season can be carried on',
+    there.days.every((day, i) => day.checkpoints.length === original.days[i].checkpoints.length)
+    && JSON.stringify(there.days[1].checkpoint) === JSON.stringify(original.days[1].checkpoint));
+  check('and the sealed envelope and Molly’s verdict with them',
+    JSON.stringify(there.days[1].overnight) === JSON.stringify(original.days[1].overnight ?? null)
+    && JSON.stringify(there.days[0].competitionResult)
+      === JSON.stringify(original.days[0].competitionResult ?? null));
+
+  check('AN IMPORT NEVER TOUCHES THE SEASON IT CAME FROM',
+    getSeason(travelled.id)?.days.length === 2
+    && getSeason(travelled.id).days[1].log.entries.length === original.days[1].log.entries.length
+    && getSeasons().length === seasonsBefore + 1);
+
+  check('the imported season reached both stores like any other',
+    await settled(async () => (await browserStore.read(logPath(arrived.season.id, 2)))?.entries.length
+      === original.days[1].log.entries.length
+      && Boolean(await shelf.read(episodePath(arrived.season.id, 1)))));
+
+  // A file with one corrupt day imports the rest and says how many it dropped.
+  const damaged = JSON.parse(text);
+  damaged.days[0] = { episode: 'the disk went bad here', log: null };
+  const salvaged = importSeasonFile(JSON.stringify(damaged));
+  check('a file with one unreadable day imports the rest, and reports the drop',
+    salvaged.ok === true && salvaged.days === 1 && salvaged.dropped === 1
+    && getSeason(salvaged.season.id).days.length === 1
+    && getSeason(salvaged.season.id).days[0].number === 2);
+
+  // And a file that is not ours never gets as far as making a season.
+  const refusedBefore = getSeasons().length;
+  const refused = importSeasonFile(JSON.stringify({ format: 'something.else', version: 1 }));
+  check('a file that is not ours is refused, and nothing is created',
+    refused.ok === false && /something\.else/.test(refused.reason)
+    && getSeasons().length === refusedBefore);
+
+  deleteSeason(travelled.id);
+  deleteSeason(arrived.season.id);
+  deleteSeason(salvaged.season.id);
   await flushSaves();
 }
 

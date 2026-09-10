@@ -45,6 +45,11 @@ export function episodeOf(day) {
     generatedAt: day.generatedAt ?? null,
     overnight: day.overnight ?? null,
     competition: day.competition ?? null,
+    // How that competition went, as Molly judged it (2.31). It is read back by
+    // `runDay` at the result phase, so a day resumed — or exported (6.7) —
+    // without it announces a verdict the log does not hold. It was missing from
+    // here until 6.7 needed a file and a folder to agree about what a day is.
+    competitionResult: day.competitionResult ?? null,
     checkpoint: day.checkpoint ?? null,
     // One per action of the floor loop, so a stored day can be regenerated from
     // any line rather than only from a phase boundary (2.2).
