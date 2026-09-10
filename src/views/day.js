@@ -13,11 +13,12 @@ import { detailBoxes } from '../components/detail.js';
 import { openPopup } from '../components/popup.js';
 import { phasesForDay } from '../schedule.js';
 import { buildScene, renderScene } from '../world/stage.js';
-import { findObject } from '../world/locations.js';
+import { findObject, getLocation } from '../world/locations.js';
 import { speechBubble, emotionBubble, speechWords } from '../world/iso.js';
 import { chartFor, chartPanel } from '../world/chart.js';
 import { ceremonyFor, ceremonyMs } from '../world/ceremony.js';
 import { thoughtsFor, thoughtCard } from '../world/thoughts.js';
+import { titleFor, titlePanel } from '../world/title.js';
 import { HOST_COLOR } from '../world/palette.js';
 import { shortModelName } from '../openrouter.js';
 import { createSession, estimateCalls } from '../sim/session.js';
@@ -28,6 +29,17 @@ import { hasEditor } from '../sim/rules.js';
 import { envStatus, setKeyOverride, getKeyOverride } from '../env.js';
 
 const MIN_BEAT_MS = 3000;
+/**
+ * How long a phase's title card is held (5.1).
+ *
+ * A header beat has no words — it is a `system` line with no bubble — so it
+ * falls back to `MIN_BEAT_MS`, and three seconds is not long enough to read a
+ * phase name, a room and a line of Molly's over it. Scaled by the playback speed
+ * like every other duration in the player, and taken as a **maximum** with the
+ * ceremony hold rather than replacing it: the Toads Meeting's header carries a
+ * card and a still frame at once.
+ */
+const TITLE_HOLD_MS = 5200;
 /**
  * How long one word stays lit in a speech bubble (2.8), and therefore how long
  * a spoken beat lasts.
@@ -602,6 +614,22 @@ export function dayView({ params }) {
     });
   }
 
+  /**
+   * The phase title card riding a beat (5.1), or null.
+   *
+   * Read out of `state.entries` by id like every other overlay, and for the same
+   * reason: `toBeat()` copies a fixed set of fields and deliberately **not**
+   * `detail`, so Molly's line is only ever reachable from the log. That is the
+   * trap that cost the choosing's walk a whole iteration.
+   */
+  function titleCard(beat) {
+    if (!beat) return null;
+    return titleFor(state.entries, beat.id, {
+      phaseOf: (phaseId) => phaseById.get(phaseId) ?? null,
+      locationNameOf: (locationId) => getLocation(locationId)?.name ?? locationId,
+    });
+  }
+
   /** The card on screen right now, or null when the beat's own line is. */
   function currentThought() {
     if (state.thought === null) return null;
@@ -630,8 +658,14 @@ export function dayView({ params }) {
     // line, so a card riding a beat that also carries an animation must not
     // inherit that animation's stretch.
     if (currentThought()) return cardMs(beatWordDurations(beat), karaokeSpeed());
+    // A title card (5.1) rides a header, which has no words at all — so without
+    // this the card would be gone in `MIN_BEAT_MS`, which is the exact shape of
+    // the bug that cut the choosing's walk off a sixth of the way round the
+    // table. Never a replacement for the ceremony hold below: the Toads
+    // Meeting's header carries both, so the two are taken as a maximum.
+    const titled = titleCard(beat) ? Math.round(TITLE_HOLD_MS / karaokeSpeed()) : 0;
     const active = activeCeremony(beat);
-    if (!active || !active.ceremony.animates(active.data)) return natural;
+    if (!active || !active.ceremony.animates(active.data)) return Math.max(natural, titled);
     // The bound is `maxEnd`, taken from the arithmetic rather than from a built
     // scene: this is called to *schedule* the beat and the scene is not built
     // until the render, so reading `end(scene)` here would depend on which ran
@@ -642,6 +676,7 @@ export function dayView({ params }) {
     // the log rather than in a constant).
     return Math.max(
       natural,
+      titled,
       Math.round(ceremonyMs(active.ceremony, active.data, ANIM_TAIL_MS) / karaokeSpeed()),
     );
   }
@@ -1747,6 +1782,19 @@ export function dayView({ params }) {
       // rendering fault rather than two overlays. The round is still on screen
       // for every line the round produced; a card is an interlude between them.
       card ? null : chartPanel(chart, { animate: freshChart }),
+      // The phase's title card (5.1), on the header beat that opens it.
+      //
+      // **Not a ceremony**, and that is deliberate: the Toads Meeting's header
+      // is already owned by the robes' still frame, and the registry allows one
+      // owner per beat. So this is a derived lookup and a layer of its own,
+      // drawn over whatever the stage is doing underneath — which is why that
+      // header shows its empty chamber *and* its card.
+      //
+      // `freshBeat`, not a key of its own: a card is up for exactly one beat, so
+      // "the playhead moved" is the whole of "this card is arriving". No ticker
+      // — the entrance is CSS and `is-settled` turns it off on a render that did
+      // not move the playhead (2.21, and the four animations caught after it).
+      titlePanel(titleCard(beat), { animate: freshBeat }),
       // The card is the whole frame while it is up (2.41). It carries its own
       // `update(word)`, so the karaoke drives it in place exactly as it drives
       // a bubble.

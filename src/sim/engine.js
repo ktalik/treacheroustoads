@@ -269,6 +269,17 @@ export async function* runDay({
         yield* drainEntries();
       }
     } else if (!resumingMidPhase) {
+      // Molly's one line over the phase's title card (5.1), asked **before** the
+      // header is written so the header can carry the answer. That ordering is
+      // the whole reason the card can look backwards only: while a day is
+      // generating the player is handed each line as it arrives, and a card that
+      // had to look ahead for its own words would sometimes simply not appear.
+      //
+      // It is not a host turn. She is not placed in the room, is in no
+      // audience, and this reaches no `HOST_TASKS` entry — the line is spoken to
+      // camera, over a card, and the castle never hears it.
+      const titleLine = await mollyTitleLine({ agents, phase, day, room: rooms[0], abortIfNeeded });
+
       // The header names the room as a structure, not just a name (1.15), so the
       // log can be read back against what was actually standing there.
       append(log, {
@@ -298,6 +309,12 @@ export async function* runDay({
           // It names nobody and gives no count, exactly like the arrival's own
           // marker, and `detail` reaches no prompt, no beat and no personal log.
           ...(phase.id === 'toads-meeting' ? { robes: 'before' } : {}),
+          // **The line rides `detail`, never `text`** (5.1). `formatForPrompt`
+          // reads `entry.text` alone, so a line kept here cannot reach a prompt
+          // or a personal log — the same property `detail.floor` (2.33) and
+          // `detail.touched` (2.36) rest on, and `tests/sim.html` hunts a canary
+          // through two whole days rather than trusting it.
+          ...(titleLine ? { title: titleLine } : {}),
         },
       });
       yield* drainEntries();
@@ -839,6 +856,31 @@ export function reflectionBands(totals, seedText) {
  * decoration and must not start now; an abort is a different thing and is
  * rethrown.
  */
+/**
+ * Molly's one line over the phase's title card (5.1), or null.
+ *
+ * Not a generator and nothing is appended here: the answer is handed back so the
+ * **header** can carry it in `detail.title`. Making the call first and writing
+ * the answer onto the header is what keeps the card a backwards-looking lookup,
+ * the rule every derived overlay in this codebase keeps.
+ *
+ * A failed line is skipped, not fatal — exactly as a failed reflection is. The
+ * card is a decoration and the day has never stopped for one; without a line it
+ * draws the hour, the phase and the room, which is also what every day generated
+ * before this iteration draws. An abort is a different thing and is rethrown.
+ */
+async function mollyTitleLine({ agents, phase, day, room, abortIfNeeded }) {
+  abortIfNeeded();
+  try {
+    return (await agents.phaseTitle({
+      phase, dayNumber: day.number, locationName: room.locationName,
+    })) || null;
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err;
+    return null;
+  }
+}
+
 async function* closeFloor({ day, log, agents, phase, rooms, alive, abortIfNeeded, drainEntries }) {
   const rounds = floorRounds(log, phase.id);
   // A phase whose loop never ran a round — nobody present at all — has nothing

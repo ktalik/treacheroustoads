@@ -223,6 +223,21 @@ export async function fakeModel({ model, messages, schema }) {
     };
   }
 
+  if (schema?.name === 'phase_title') {
+    // Every third one runs long, so the clamp back to a first sentence (5.1) is
+    // exercised by a dry run rather than only by a unit check.
+    return {
+      text: '',
+      data: {
+        line: n % 3 === 0
+          ? `Stand-in title line ${n}. And then it goes on, and on, well past the point where `
+            + 'a title card would rather have stopped, which is precisely why it is here.'
+          : `Stand-in title line ${n}.`,
+      },
+      model,
+    };
+  }
+
   if (schema?.name === 'toad_selection') {
     const ids = [...prompt.matchAll(/\(id: (p?\w+)\)/g)].map((m) => m[1]);
     const want = Number((prompt.match(/exactly \*\*(\d+)\*\*/) ?? [])[1] ?? 2);

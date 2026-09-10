@@ -74,6 +74,12 @@ export function estimateCalls({ season, day, actionsPerPhase = DEFAULT_ACTIONS_P
       if (!target?.pondShield) alive -= 1;
     }
 
+    // Her one line over the phase's title card (5.1) — one call per phase that
+    // opens with a header, which is every phase but the ending screen. That one
+    // writes no header at all (a header names a room as a structure and the
+    // stair has none), so it has no card and costs nothing here either.
+    if (phase.id !== ENDING_PHASE) both(1);
+
     // Molly plans the competition where nobody can hear.
     if (phase.id === 'molly-greeting' || phase.id === 'molly-introduction') both(1);
 

@@ -12,7 +12,9 @@ has since been **restructured into sections** — the bug list and the small UI 
 `## 3`, `## 4` and `## 5`, and what was point 51 became 50. So re-read it rather than trusting
 remembered numbers, and quote a point's text rather than its number.
 
-The game plays end to end: Molly picks Toads on day 1, the Round Table votes from day 2,
+The game plays end to end, and **every phase of it now opens on a title card** (5.1) — the
+hour, the phase name and the room over the dimmed scene, with Molly at the bottom saying one
+line to camera. Molly picks Toads on day 1, the Round Table votes from day 2,
 the Toads take someone each night, competitions put real equipment on the field — which
 names itself one prop at a time as it goes out (4.6) — and Molly
 comes back at 11:30 with the result and the prize, and a season ends when one side wins.
@@ -178,6 +180,12 @@ was also the gentler thing for days already on disk: a checkpoint saying
 merged phase, and one saying `molly-greeting` resolves by id to the same place.
 Both land somewhere sensible, which is not true the other way round.
 
+**Every phase opens on a title card** (5.1), and it is the phase **header** — the `system`
+line that names the room as a structure (1.15) — that carries it. The ending screen is the
+one exception, because it writes no header at all. See "A title card is not a ceremony"
+under the stage's layers: the card is a derived lookup and an HTML layer, not a sixth entry
+on the ceremony registry, so it composes with whatever animation the beat already has.
+
 **Day 1 selects standard phases by id, never by index** (2.31). It used to slice
 `STANDARD_PHASES` — `slice(2, 5)` and `[6]` — which is a trap that springs in total
 silence: inserting the result phase at index 4 turned that slice into "morning chats,
@@ -264,6 +272,12 @@ for: 3.7 merged breakfast into the greeting, and the merged `HOST_TASKS['molly-g
 inherited the neutrality rather than the greeting's old "the envelope was opened at
 breakfast and the room already knows", which the merge made false.
 
+**Molly's title-card line is the one thing she says that is not a host turn** (5.1). She
+speaks over the card of every phase, the ones she does not attend included, and it reaches no
+`HOST_TASKS` entry, places her nowhere and puts her in no audience — see "A title card is not
+a ceremony". Do not be tempted to route it through `hostTaskFor`: that would put her in the
+room, which is the bug `host: false` exists to prevent.
+
 Day 1 is special: arrival by boats of five (chat opportunity), no breakfast, Molly's introduction, and Toads selected that evening.
 
 ### Players are configured as models, not characters
@@ -313,6 +327,7 @@ Views are **functions returning a DOM node**, not components. `src/app.js` mount
 | `src/world/chart.js` | The two vote charts: derived from the log, drawn over the stage |
 | `src/world/ceremony.js` | The registry of stage animations: one contract, one ticker |
 | `src/world/thoughts.js` | The inner-thought cards: which beat gets one, and the card itself |
+| `src/world/title.js` | The phase title card: which beat is a header, and the card itself |
 | `src/world/choosing.js` | Day 1's choosing on camera: the shut-eye window, Molly's circuit, the face as she passes, the touch |
 | `src/world/robes.js` | The Toads' robed arrival: the file-in, the hold, the unhooding |
 | `src/world/sealing.js` | The envelope written, sealed, left, and collected |
@@ -738,6 +753,55 @@ rests on:
   opening card reads, so old days do show cards and were reachable by exactly this bug.
   `tests/index.html` builds such a day and asserts it.
 
+### A title card is not a ceremony (5.1)
+
+`src/world/title.js` is the fourth module in the `chart.js` / `thoughts.js` shape — pure,
+derived, and drawn as HTML over `.stage-frame`. `titleFor(entries, entryId, ctx)` answers
+with `{key, time, title, location, line}` on a phase **header** and null on every other beat
+in the day; `titlePanel(data, {animate})` is the card: the hour, the phase name large, the
+room under it, and Molly at the bottom with one line beside her.
+
+- **It is deliberately not a registry entry, and the Toads Meeting is why.** That phase's
+  header is already owned by `detail.robes: 'before'` and the hooded still frame (section 3
+  bug 4), and the registry allows one animation per beat with first-in-the-list winning. A
+  sixth entry claiming every header would have been a coin toss decided by array order. As a
+  layer of its own the two **compose**: that header shows its empty chamber *and* its title
+  card, which is what you would want anyway. `tests/ui.html` asserts both on the one beat,
+  and it is the check that proves the design.
+- **A header is recognised by the shape of its payload**, never by its sentence:
+  `isPhaseHeader` wants `detail.location` beside `detail.walls` and `detail.objects`, which
+  is what "this line names a room as a structure" *is*. The header's text carries a location
+  name that may itself hold a comma, and re-parsing a formatted string is the lie `chart.js`
+  was written to avoid.
+- **No ticker, and no key of its own.** The entrance is CSS, `is-settled` turns it off, and
+  the freshness key is `freshBeat` itself — a card is up for exactly one beat, so "the
+  playhead moved" is the whole of "this card is arriving". `chartedKey` and `thoughtedKey`
+  exist because those two outlive a beat; this one cannot.
+- **`TITLE_HOLD_MS` is taken as a maximum with the ceremony hold, never instead of it.** A
+  header has no words, so it would fall back to `MIN_BEAT_MS` — three seconds, which runs out
+  in the middle of Molly's line. Scaled by the playback speed like every other duration.
+- **Molly's line is not a host turn.** It goes through no `HOST_TASKS` entry, places her
+  nowhere and puts her in no audience: she is speaking to camera, over a card, into an episode
+  nobody in the castle is watching. `agents.phaseTitle()` (purpose `phase title`,
+  `prompts/molly-title.md`, `TITLE_SCHEMA`) is told the hour, the phase, the room and the day
+  number and **nothing else** — no host log, no plan, no envelope. 2.24's lesson is that given
+  material she will use it, so the prompt with the fewest secrets in it is the one that cannot
+  leak one; `clampToSentence` (shared with `shortTease`) cuts an over-long answer back to its
+  first sentence, because a schema description is a request.
+- **The line rides `detail.title` on the header, and the call is made before the header is
+  appended.** `formatForPrompt` reads `entry.text` alone, so a line in `detail` reaches no
+  prompt and no personal log; making the call first is what keeps the card a
+  backwards-looking lookup, which is the rule that lets it appear while a day is still
+  generating. `tests/sim.html` stamps a canary into every line and hunts it through two whole
+  days: no prompt, no entry's `text`, nothing a personal log can read — and asserts it was
+  really produced, on all seventeen headers, so the block cannot pass vacuously.
+- **A failed line is skipped, not fatal**, exactly as a failed reflection is. One consequence
+  worth knowing: a model that is simply broken now burns three attempts here before the call
+  that actually stops the day burns three more.
+- **A day already on disk shows the card**, because everything but the line comes off the
+  schedule and the log. A header with no `detail.title` draws the full card with the line
+  absent — not an empty box, which reads as a fault.
+
 ### The floor loop ends with a line, and that line has a price
 
 `closeFloor()` in `engine.js` closes every floor loop: the two reflections into
@@ -1024,10 +1088,17 @@ Three more things to keep in mind:
 
 **Everything that animates does so once per beat, and it all keys off `freshBeat`.** The
 emotion pop (2.21), the floor/ballot chart via `chartedKey` (2.33), every ceremony
-animation via `poppedBeatKey` (2.36-2.40, and the field's labels since 4.6), and the
+animation via `poppedBeatKey` (2.36-2.40, and the field's labels since 4.6), the
 inner-thought card via `thoughtedKey`
-(2.41). Anything added next wants the same treatment: an animation that starts on a
-*render* replays every second while generation runs, which reads as a loop.
+(2.41), and the phase title card off `freshBeat` **directly** (5.1). Anything added next
+wants the same treatment: an animation that starts on a *render* replays every second while
+generation runs, which reads as a loop.
+
+**A second key is only needed when the thing can outlive a beat.** The chart is up for every
+line a round produced and the thought card is a position of its own, so both need a key
+beside `freshBeat`; the title card is up for exactly one beat, so "the playhead moved" is
+already the whole answer and a `titledKey` would be a second thing to keep in sync for
+nothing.
 
 **But "it keeps replaying" is not always the animation's fault, and once it was not.**
 The card kept popping up while a day generated (section 3, bug 6) with `thoughtedKey`
@@ -1647,17 +1718,22 @@ can reach; see "Who acts next, and the vote, are drawn as charts" above. Anythin
 nothing starts feeding `entry.detail` into a prompt.
 
 **Cost.** Metaprompting everybody every round is expensive: 6 players at 10 actions/phase
-measured **391 calls for day 1** (390 before 2.40's ending screen; 384 before 2.50's round
+measured **400 calls for day 1** (391 before 5.1's title card; 390 before 2.40's ending
+screen; 384 before 2.50's round
 of feelings at the choosing; 355
 before 2.38's first-night reactions and 2.49's two reflections a phase; 313 before the result
 phase was added in 2.31; ~96 under the old step loop), and `estimateCalls` brackets it at
-247..641. **Day 2 is now much cheaper than day 1**, and that is 3.7: merging breakfast into
+**256..650** (247..641 before 5.1). **Day 2 is now much cheaper than day 1**, and that is
+3.7: merging breakfast into
 the greeting takes a whole floor loop off every day after the first, measured at **359 →
-316** with an editor and **349 → 307** without, with the bracket going 225..543 → **201..479**.
+316** with an editor and **349 → 307** without, with the bracket going 225..543 → **201..479**
+(and to 209..487 with 5.1's eight title lines).
 Day 1 has never had a breakfast and did not move a single call. **A new phase does not have
 to cost a floor loop**, and 2.40's does not: the ending
 screen seats nobody, so its whole cost is the one editor cut — a season with no editor (the
-default) pays nothing for it, and measures 381 on day 1 against an estimate of 237..631. The jump when
+default) pays nothing for it, and measures 390 on day 1 against an estimate of **246..640**
+(381 and 237..631 before 5.1) — the ending is also the one phase 5.1 charges nothing, because
+it writes no header. The jump when
 a phase *does* run a loop is larger than the calls its own points add, and the reason is
 worth knowing: `fakeModel`'s urgency cycle is
 consumed by every intent call, so inserting calls anywhere **shifts the cycle** and changes
@@ -1667,7 +1743,10 @@ budget, `calls` assumes one action per round - and the generate dialog shows bot
 anything is spent. A phase that runs a loop costs a whole one, which is where nearly all of
 the 42 the result phase added went; 2.49's cost is exactly two calls per phase that runs one,
 +18 at both ends of
-the bracket. 2.38 and 2.50 are the only per-*day* costs, and both fall on day 1 alone: one
+the bracket. **5.1's is one call per phase that opens with a *header***, which is a different
+denominator again and the cheapest kind: +9 on day 1 and +8 on every day after, at both ends,
+whether or not the phase runs a loop. 2.38 and 2.50 are the only per-*day* costs, and both
+fall on day 1 alone: one
 first-night reaction per Toad, and one "how do you feel?" per living player at the choosing.
 
 ### The title-bar popups
@@ -2127,7 +2206,8 @@ reason, as `createAgents({retryDelayMs})`.
 ### Still to build
 
 Milestone 1 is finished, and so are milestone 2 points **1–42**, **49** and **50**, plus
-all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI tweaks), and
+all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI tweaks),
+`## 5` (Improving the experience) point **1**, and
 `## 6` (Improve the management) points **1–4**.
 (This paragraph was two half-merged copies of itself for three iterations; it is one again.)
 **`PROJECT.md` keeps
@@ -2138,6 +2218,31 @@ left, and quote a point's text rather than its number. A point
 covered by a documented iteration is marked `[ITERATION n]` immediately and that marker is
 **replaced** by `[DONE]` when the work lands.
 
+- **A title card cannot be turned off** (5.1). Nine of them a day at 5.2 seconds is about
+  forty-five seconds of episode, on top of 2.41's cards. There is no preference for it, for
+  the same reason there is none for the thought cards: that is the owner's decision, and the
+  speed slider already scales all of it.
+- **A day 2 generated before 3.7 gets no card on its breakfast** (5.1). Its header names the
+  phase id `breakfast`, which the schedule no longer has, and a card names a phase — guessing
+  a title from the phases either side would put the wrong words on screen in 52px type.
+  Nothing in the file could say otherwise, exactly as with a checkpoint written before
+  `phaseId` existed. Every other day already on disk *does* show the card, because everything
+  but Molly's line comes off the schedule and the log.
+- **Molly wears the same face on every title card** (5.1). `TITLE_SCHEMA` asks for a line and
+  no emotion, so the card draws her `HOST_APPEARANCE` — which reads as character rather than
+  as a mood, since she is the one figure allowed a permanent expression. An emotion field
+  would be one enum, as 2.38 showed, and it would need somewhere on the card to draw it.
+- **She is drawn standing, not walking on** (5.1). What is animated is the veil, the title
+  rising and Molly fading up under it — a CSS entrance, which is what having no ticker buys. A
+  figure that walks into frame would need a position, a ticker and view state, which is the
+  ceremony machinery this deliberately is not.
+- **Nothing measures whether the title line was catchy** (5.1). `clampToSentence` holds its
+  *length*; whether the sentence is nonchalant, or about the right thing, is prose — the same
+  standing gap as "nothing measures whether Molly kept the morning short" (2.24).
+- **`tests/ui.html` will not run under a large `--virtual-time-budget`.** At 200000 and above
+  it dumps nothing at all and reports `NO TITLE`; at the default 90000 it passes. So the suite
+  needs two invocations — `sh run-tests.sh` at the default, and `TT_BUDGET=200000 sh
+  run-tests.sh sim` — until `run-tests.sh` learns a per-page budget.
 - **The season-length estimate takes a player count, not a season** (6.2). It answers "how
   long will a season of ten be?", so nothing compares a running season's days against it and
   a live cast — dealt roles, real removals — cannot be handed to it. That would be a second
@@ -2174,8 +2279,11 @@ covered by a documented iteration is marked `[ITERATION n]` immediately and that
   number and on `winner(season)`, and no model call. Asking her was rejected for one reason
   that is not cost: **she knows what is in the envelope**, so her prompt would have to be
   either starved of the day she just hosted or trusted not to say the name, and a schema
-  description is a request rather than a guarantee. Point 43 will want her to introduce every
-  *phase*, which is a different problem — none of those lines has a secret in it.
+  description is a request rather than a guarantee. **5.1 is the other half of that sentence
+  and it went the other way**: she *does* say the line over every phase's title card, because
+  none of those lines has a secret in it — and the way it stays that way is the same lever,
+  applied at the prompt rather than at the call: she is told the hour, the phase and the room
+  and nothing else at all.
 - **The stair overlaps the caption.** The caption owns the bottom-left corner of every frame
   and the flight runs from the top of the frame to the bottom through it, so the two cross.
   Both are legible (the caption carries a text shadow) and the card has the right half to
@@ -2202,6 +2310,10 @@ covered by a documented iteration is marked `[ITERATION n]` immediately and that
 - **Nothing labels a prop when it is picked up** (4.6). The point is about the field at the
   beginning of the competition; a `pick_up` beat focuses its own item and draws that one
   label exactly as it always did.
+- **An editor can cut the header a title card hangs on** (5.1), and that beat is worse than
+  the rest: the header is what the *robes* hang on too, so cutting it in the Toads Meeting
+  loses the card and the hooded still together. Same standing limitation, one step worse for
+  the same reason section 3 bug 4's is.
 - **An editor can cut any ceremony animation's line** (2.36, 2.37, 2.39, 2.40, 4.6). With no
   editor — the default for a new season — `uncutCut` keeps every visible beat and all four
   always play; a season with one hands the phase to a model that may drop the walk, the

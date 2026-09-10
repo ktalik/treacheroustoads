@@ -240,6 +240,11 @@ check('call log keeps prompt and response', log.entries.filter((e) => e.roomId =
     // fixture, not a fact about the plan.
     const answers = {
       host_turn: { speech: 'Good morning.', emotion: null },
+      // And every phase now opens with Molly's title-card line (5.1), which is
+      // the *first* call of the day. Without an answer here the stub violates
+      // its schema, the call spends its three attempts and its backoff, and the
+      // window below closes before a round is ever outstanding. A fixture.
+      phase_title: { line: 'Morning, then.' },
       competition_plan: {
         title: 'The Long Haul', plan: 'They pull.', hint: 'Bring rope.',
         equipment: [{ kind: 'rope', name: 'the long red rope' }], hide_shield: false,
@@ -301,7 +306,18 @@ check('call log keeps prompt and response', log.entries.filter((e) => e.roomId =
   } catch (err) { failure = err; }
 
   check('a model that never recovers stops the day', Boolean(failure));
-  check('it gave up after exactly three attempts', attempts === CALL_ATTEMPTS);
+  // **Two failing calls now, not one.** The first call of every phase is Molly's
+  // title-card line (5.1), and that one is a decoration: it spends its three
+  // attempts, is skipped, and the day carries on — the day has never stopped for
+  // a decoration and must not start. The call after it is not a decoration and
+  // stops the day, after three more. What is being checked is unchanged —
+  // `withRetry` gives up at exactly three — so it is written as the multiple.
+  check(`it gave up after exactly three attempts per call (${attempts})`,
+    attempts === 2 * CALL_ATTEMPTS && attempts % CALL_ATTEMPTS === 0);
+  check('a failed title line is skipped rather than fatal', deadLog.entries.some(
+    (e) => e.roomId === 'call-log' && e.detail?.purpose === 'phase title' && e.detail?.error)
+    // The header it would have ridden was still written, with no line on it.
+    && deadLog.entries.some((e) => e.detail?.location && !e.detail?.title));
   check('the failure says how many attempts it made', failure.attempts === CALL_ATTEMPTS);
   check('the final row records the give-up, for the user to see', deadLog.entries.some(
     (e) => e.roomId === 'call-log' && /FAILED after 3 attempts/.test(e.text)));
@@ -987,6 +1003,9 @@ for (const [label, payload] of badAnswers) {
    */
   const THOUGHT_CANARY = 'qzvinnervoicecanary';
 
+  /** And one in every line Molly says over a phase's title card (5.1). */
+  const TITLE_CANARY = 'qzvtitlecardcanary';
+
   /** Everything that would have gone over the wire, minus the `model` field. */
   const sent = [];
   const models = [];
@@ -1008,6 +1027,14 @@ for (const [label, payload] of badAnswers) {
     // have to be held to exactly the same rule.
     if (args.schema?.name === 'player_passing') {
       result.data.feeling = `${THOUGHT_CANARY} ${result.data.feeling}`;
+    }
+    // Molly's title-card line (5.1). It is not a private thought — it is spoken
+    // to camera and the viewer hears it — but it is *not spoken in the room*
+    // either, and it rides `detail.title` on the header rather than `text` for
+    // exactly that reason. So it gets a canary of its own and a rule of its
+    // own: never in a prompt, and never in any entry's `text`.
+    if (args.schema?.name === 'phase_title') {
+      result.data.line = `${TITLE_CANARY} ${result.data.line}`;
     }
     return result;
   };
@@ -1038,7 +1065,7 @@ for (const [label, payload] of badAnswers) {
   check('every kind of call was exercised',
     ['intent', 'turn', 'introduction', 'host', 'competition plan', 'competition result',
       'cut', 'vote', 'choose toads', 'exit statement', 'toad reaction', 'toads decision',
-      'reflection', 'passing']
+      'reflection', 'passing', 'phase title']
       .every((purpose) => purposes.has(purpose)));
 
   check('no model name ever reaches a prompt, a schema or a caller label',
@@ -1054,6 +1081,48 @@ for (const [label, payload] of badAnswers) {
   check('nobody wrote a model name into their private notes',
     Object.values({ ...leakLog1.notes, ...leakLog2.notes })
       .every((note) => !String(note).includes(SENTINEL)));
+
+  // --- Molly's title-card line reaches the camera and nothing else (5.1) ---
+  //
+  // The card is a title screen, so the viewer hears her over it — but the
+  // castle does not, and no prompt may. That rests on one property and it is
+  // asserted rather than argued: `formatForPrompt` renders `entry.text` alone,
+  // so the line goes into `detail.title` and never into `text`.
+  {
+    const bothLogs = [...leakLog1.entries, ...leakLog2.entries];
+    const headers = bothLogs.filter((entry) => entry.detail?.location);
+    const titled = headers.filter((entry) => typeof entry.detail.title === 'string');
+    // Non-vacuous first: the block is worthless if no line was ever produced.
+    check(`Molly really did write a line over every phase’s card (${titled.length})`,
+      titled.length === headers.length && titled.length >= 17
+      && titled.every((entry) => entry.detail.title.includes(TITLE_CANARY)));
+    check('no title line ever reaches a prompt',
+      sent.every((payload) => !payload.includes(TITLE_CANARY)));
+    check('no title line is ever the text of a line in the log',
+      bothLogs.every((entry) => !String(entry.text ?? '').includes(TITLE_CANARY)
+        // The call log is the debug room and holds the prompt and the answer
+        // of every call, which is where the line legitimately appears whole.
+        || entry.roomId === 'call-log'));
+    check('a personal log carries no title line in anything a player can read',
+      leakSeason.players.every((player) =>
+        [...personalLog(leakLog1, player.id), ...personalLog(leakLog2, player.id)]
+          .every((entry) => !String(entry.text ?? '').includes(TITLE_CANARY))));
+    check('the ending screen writes no header, so it is charged no line',
+      !bothLogs.some((entry) => entry.phaseId === 'ending' && entry.detail?.location)
+      && !bothLogs.some((entry) => entry.phaseId === 'ending' && entry.detail?.title));
+    check('the line is asked for before the header it rides is written', (() => {
+      // The ordering is what lets the card look backwards only: while a day
+      // generates, the player is handed each line as it arrives.
+      const calls = leakLog1.entries
+        .map((entry, at) => ({ entry, at }))
+        .filter(({ entry }) => entry.roomId === 'call-log' && entry.detail?.purpose === 'phase title');
+      return calls.length > 0 && calls.every(({ entry, at }) => {
+        const header = leakLog1.entries.findIndex(
+          (one, i) => i > at && one.phaseId === entry.phaseId && one.detail?.location);
+        return header > at;
+      });
+    })());
+  }
 
   // --- and a Toad's name never reaches a player either (2.36) -----------
   //

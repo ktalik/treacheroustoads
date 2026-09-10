@@ -2390,7 +2390,16 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
     // `uncutCut` groups them into one. That is the whole of section 3 point 4:
     // `stageCast` unions a shot's audiences, so the Toads are in this beat's
     // cast whatever the marker says, and only the marker keeps them off it.
-    chamber('n0', 'system', '19:00 — The Toads Meeting, The Secret Chamber', { robes: 'before' }),
+    // The real header's payload, because two things now read it: `robesFor`
+    // reads `robes` and `titleFor` (5.1) reads the location/walls/objects
+    // triple that *makes* a line a header, plus Molly's line off `title`.
+    chamber('n0', 'system', '19:00 — The Toads Meeting, The Secret Chamber', {
+      robes: 'before',
+      location: 'secret-chamber',
+      walls: ['the chamber wall'],
+      objects: ['the low table (furniture)'],
+      title: 'Seven o’clock, and the quiet part of the evening.',
+    }),
     chamber('n1', 'system', 'The chamber door swings in. Hooded figures cross the stone.', { robes: 'arrival' }),
     chamber('n2', 'say', 'So that is what the hand on my shoulder was.', null,
       { actorId: toads[0].id, actorName: 'T1', emotion: 'nervous' }),
@@ -2445,6 +2454,46 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
     check('the header still documents the room it is the header for',
       nightHost.querySelectorAll('.iso-wall').length > 0
       && /Secret Chamber/.test(nightHost.querySelector('.stage-caption')?.textContent ?? ''));
+
+    // --- 5.1, and the check that proves the composition -----------------
+    //
+    // **This is the whole reason the title card is not a sixth entry on the
+    // ceremony registry.** The registry allows one animation per beat, and this
+    // beat is already owned by the robes' still frame — so a registry entry
+    // claiming every header would have fought it, and first-wins is not a
+    // design. Drawn as its own layer instead, the two compose: the empty
+    // chamber the robes put up is *behind* the phase's title card.
+    const titleLayer = nightHost.querySelector('.title-layer');
+    check('the phase header shows a title card as well as the hooded still',
+      Boolean(titleLayer)
+      && nightHost.querySelectorAll('.iso-frog[data-occupant]').length === toads.length
+      && [...nightHost.querySelectorAll('.iso-frog[data-occupant]')]
+        .every((one) => Number(one.getAttribute('opacity') ?? 1) === 0));
+    check('the card names the phase, the hour and the room',
+      titleLayer.querySelector('.title-name').textContent === 'The Toads Meeting'
+      && titleLayer.querySelector('.title-kicker').textContent === '19:00'
+      && titleLayer.querySelector('.title-where').textContent === 'The Secret Chamber');
+    check('Molly is on the card, and she is the only frog on it',
+      titleLayer.querySelectorAll('.title-host-svg .iso-frog.is-host').length === 1
+      && titleLayer.querySelectorAll('.iso-frog').length === 1);
+    check('her line is on it and names nobody in the chamber',
+      titleLayer.querySelector('.title-line').textContent
+        === 'Seven o’clock, and the quiet part of the evening.');
+    // The card is on screen for one beat and no longer. The arrival is the
+    // next line, and it must not still be wearing the phase's title.
+    await toNight('n1');
+    check('the card is gone on the next beat', !nightHost.querySelector('.title-layer'));
+
+    // Once per beat, not once per render — the trap that has now caught five
+    // animations on this stage (2.21, 2.33, 2.36, 2.41, 4.6). While a day
+    // generates the wait ticker re-renders every second, and an entrance that
+    // started on a render replays on every one of them.
+    await toNight('n0');
+    check('the card animates when the playhead lands on it',
+      !nightHost.querySelector('.title-layer').classList.contains('is-settled'));
+    await toNight('n0');
+    check('a re-render of the same beat does not replay its entrance',
+      nightHost.querySelector('.title-layer').classList.contains('is-settled'));
   }
 
   // --- 2.37, the arrival ------------------------------------------------
@@ -2570,11 +2619,15 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
 // (section 3 point 4, reopened).
 //
 // This is Konrad's Season 3 day 2 in miniature: the phase header carries no
-// `detail` at all, because the engine did not write one when that night was
+// `detail.robes`, because the engine did not write one when that night was
 // generated. Everything else is 6g. The assertion is the same one 6g makes for
 // a newly generated day — no lit frog, no name — and it is the whole of the
 // reopened bug, so it is made against the real player rather than against
 // `robesFor`.
+//
+// It is also the standing case for the title card (5.1), which took the
+// opposite position: a header with no line still draws one, off the schedule
+// and the log alone. Both are asserted below, on the same beat.
 {
   const older = createSeason({
     name: 'Old chamber', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
@@ -2589,9 +2642,15 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
     audience: olderToads.map((p) => p.id), detail, ...extra,
   });
   const olderEntries = [
-    // No `{ robes: 'before' }`. That is the only difference from 6g, and it is
-    // what every night on disk from before iteration 30 looks like.
-    olderLine('m0', 'system', '19:00 — The Toads Meeting, The Secret Chamber', null),
+    // No `{ robes: 'before' }` and no `{ title }`. Those two are the only
+    // differences from 6g, and together they are what every night on disk from
+    // before iteration 30 looks like: the location triple a header has carried
+    // since 1.15, and neither marker written since.
+    olderLine('m0', 'system', '19:00 — The Toads Meeting, The Secret Chamber', {
+      location: 'secret-chamber',
+      walls: ['the chamber wall'],
+      objects: ['the low table (furniture)'],
+    }),
     olderLine('m1', 'system', 'The chamber door swings in. Hooded figures cross the stone.',
       { robes: 'arrival' }),
     olderLine('m2', 'say', 'So that is what the hand on my shoulder was.', null,
@@ -2630,6 +2689,20 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
     check('…and the header still documents the room it is the header for',
       olderHost.querySelectorAll('.iso-wall').length > 0
       && /Secret Chamber/.test(olderHost.querySelector('.stage-caption')?.textContent ?? ''));
+
+    // 5.1 on a day already on disk. Iteration 35 exists because a fix reached
+    // only newly generated days; this one had to reach the ones already there,
+    // so everything but Molly's line comes off the schedule and the log.
+    const oldLayer = olderHost.querySelector('.title-layer');
+    check('a header written before this iteration still shows a title card',
+      Boolean(oldLayer)
+      && oldLayer.querySelector('.title-name').textContent === 'The Toads Meeting'
+      && oldLayer.querySelector('.title-where').textContent === 'The Secret Chamber');
+    check('…without a line, because there is none to show',
+      !oldLayer.querySelector('.title-line')
+      // She is still on it: the card is Molly and the phase, and only the words
+      // are missing.
+      && oldLayer.querySelectorAll('.title-host-svg .iso-frog.is-host').length === 1);
   }
 
   olderHost.remove();

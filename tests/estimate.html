@@ -135,7 +135,10 @@ check('the floor of the range rises with the budget too',
   };
   // Molly's host turn, her pick, one "how do you feel?" each, and then the
   // night: one pick per Toad plus one first-night reaction per Toad (2.38).
-  const expected = (players) => 2 + players + 2 * toadCountFor(players);
+  // Plus one title-card line for each of the three phases in that stretch that
+  // opens with a header (5.1) — the choosing, the evening and the meeting. The
+  // ending screen is the fourth and writes no header, so it is charged none.
+  const expected = (players) => 2 + 3 + players + 2 * toadCountFor(players);
   check(`the choosing costs one call per player (${evening(6)} for 6, ${evening(9)} for 9)`,
     evening(6) === expected(6) && evening(9) === expected(9));
   check('and one more player costs exactly one more call',
@@ -155,8 +158,49 @@ check('the floor of the range rises with the budget too',
     fromPhase: phasesForDay(2).findIndex((phase) => phase.id === id),
   }).calls;
   const morning = from(phasesForDay(2)[0].id) - from('morning-chats');
-  check(`the morning costs one plan and one greeting, not two greetings (${morning})`,
-    morning === 2);
+  check(`the morning costs a title line, one plan and one greeting, `
+    + `not two greetings (${morning})`,
+    morning === 3);
+}
+
+// 5.1: one title-card line per phase that opens with a header — which is every
+// phase but the ending screen, and the ending is charged none because it writes
+// no header at all. Measured with the floor loop switched off and no editor, so
+// the difference between a phase and the one after it is the phase's own fixed
+// cost; the whole day's title lines are then that count, one short of the
+// schedule's length.
+{
+  resetFakeModel();
+  const cast = makeSeason(6);
+  cast.editor = { enabled: false, modelId: '' };
+  const day1 = { number: 1, status: 'pending', scenes: [] };
+  const log = createLog();
+  const agents = createAgents({ season: cast, log, callModel: fakeModel });
+  for await (const _ of runDay({ season: cast, day: day1, log, agents, actionsPerPhase: 4 })) { /* drain */ }
+  const made = log.entries.filter(
+    (entry) => entry.roomId === 'call-log' && entry.detail?.purpose === 'phase title').length;
+  const headers = log.entries.filter((entry) => entry.detail?.location).length;
+  const phases = phasesForDay(1).length;
+  // The engine's own count, the number of headers it wrote, and the estimate's
+  // rule are all one number: every phase but the ending.
+  check(`one title line per phase that opens with a header (${made} of ${phases} phases)`,
+    made === phases - 1 && headers === made);
+  check('every header the day wrote carries a line', log.entries
+    .filter((entry) => entry.detail?.location)
+    .every((entry) => typeof entry.detail.title === 'string' && entry.detail.title));
+  // And the estimate charges it the same way, at both ends of the range. The
+  // last three phases of a day with no roles dealt cost nothing else at all
+  // with the floor loop off — the evening hosts nobody, the meeting has no
+  // Toads to ask, and the ending writes no header — so what is left is exactly
+  // two title lines.
+  const fresh = makeSeason(6);
+  fresh.editor = { enabled: false, modelId: '' };
+  const tail = estimateCalls({
+    season: fresh, day: { number: 2, status: 'pending', scenes: [] }, actionsPerPhase: 0,
+    fromPhase: phasesForDay(2).findIndex((phase) => phase.id === 'evening'),
+  });
+  check(`the last three phases cost two title lines and nothing else (${tail.calls})`,
+    tail.calls === 2 && tail.min === 2);
 }
 
 check('the metaprompt is most of the ceiling', (() => {
