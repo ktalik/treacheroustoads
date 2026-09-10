@@ -1322,6 +1322,26 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
     && showHost.querySelector('.stage-frame').clientHeight === bareFrame);
   check('the chart and the speech bubble are both on screen',
     Boolean(showHost.querySelector('.iso-bubble')) && Boolean(showHost.querySelector('.stage-chart')));
+  // 5.7 — the two charts are in *different* corners now, which is what makes
+  // them read as two objects rather than one panel changing its mind. The floor
+  // chart keeps 2.33's bottom-right, for 2.33's reason.
+  const floorBox = floorChart.getBoundingClientRect();
+  const chartFrame = showHost.querySelector('.stage-frame').getBoundingClientRect();
+  check('the floor chart still hugs the bottom-right corner (2.33)',
+    chartFrame.bottom - floorBox.bottom < 24 && chartFrame.right - floorBox.right < 24
+    && floorBox.top - chartFrame.top > 24);
+  const floorTrack = parseFloat(getComputedStyle(floorChart.querySelector('.stage-chart-track')).height);
+  const floorName = parseFloat(getComputedStyle(floorChart.querySelector('.stage-chart-name')).fontSize);
+  // The icon really is above the title, which is the half of 5.7 that only a
+  // layout can answer — `tests/index.html` has the markup and no stylesheet.
+  check('the icon sits above the chart’s title, not beside it (5.7)', (() => {
+    const icon = floorChart.querySelector('.stage-chart-icon').getBoundingClientRect();
+    const title = floorChart.querySelector('.stage-chart-title').getBoundingClientRect();
+    return icon.bottom <= title.top + 1 && icon.width > 8 && icon.height > 8;
+  })());
+  check('the icon takes the heading’s own colour rather than a colour of its own',
+    getComputedStyle(floorChart.querySelector('.stage-chart-icon')).color
+    === getComputedStyle(floorChart.querySelector('.stage-chart-title')).color);
 
   await jumpTo('f3');
   check('the chart stays up for the whole round, not just the winning line',
@@ -1333,6 +1353,10 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
   check('the first ballot read out starts the tally',
     firstBallot.classList.contains('is-ballot')
     && firstBallot.querySelectorAll('.stage-chart-row').length === 1);
+  // Where a one-row tally starts, so the three-row one below can be asked
+  // whether it grew *downward* (5.7) rather than upward off a bottom edge.
+  const oneRowTallyTop = firstBallot.getBoundingClientRect().top
+    - showHost.querySelector('.stage-frame').getBoundingClientRect().top;
   await jumpTo('v3');
   check('the tally grows as the papers are read',
     showHost.querySelectorAll('.stage-chart-row').length === 2);
@@ -1341,6 +1365,53 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
     showHost.querySelectorAll('.stage-chart.is-ballot .stage-chart-row.is-won').length === 1);
   check('the outcome is spelled out under the bars',
     /exit door/.test(showHost.querySelector('.stage-chart-note').textContent));
+
+  // 5.7 — the tally is top-right and bigger, and both halves of that are
+  // measured rather than asserted from the stylesheet.
+  {
+    const tally = showHost.querySelector('.stage-chart.is-ballot');
+    const box = tally.getBoundingClientRect();
+    const frame = showHost.querySelector('.stage-frame').getBoundingClientRect();
+    check('the tally goes to the **top**-right corner (5.7)',
+      box.top - frame.top < 24 && frame.right - box.right < 24
+      && frame.bottom - box.bottom > 24);
+    // "Grows downward" is a claim about two different tallies, so it takes two:
+    // one paper read out and three, starting in the same place. Asked
+    // geometrically because `getComputedStyle().bottom` on an absolutely
+    // positioned box is the *used* value in px — 'auto' never comes back.
+    check('it grows downward, so a short tally starts where a long one does',
+      Math.abs((box.top - frame.top) - oneRowTallyTop) < 1
+      && tally.querySelectorAll('.stage-chart-row').length > 1);
+    check('its bars are taller than the floor chart’s',
+      parseFloat(getComputedStyle(tally.querySelector('.stage-chart-track')).height) > floorTrack);
+    check('its names are bigger than the floor chart’s',
+      parseFloat(getComputedStyle(tally.querySelector('.stage-chart-name')).fontSize) > floorName);
+    // The width is a measured ceiling, not taste: Molly's bubble at the ring's
+    // gap reaches to within a pixel of the panel's left edge, so a name that
+    // does not fit has to be paid for out of the *track*, never out of the
+    // panel. Both are checked, because widening one silently narrows the other.
+    check('no name in the tally is cut short', (() => {
+      const names = [...tally.querySelectorAll('.stage-chart-name')];
+      return names.length > 0 && names.every((n) => n.scrollWidth <= n.clientWidth);
+    })());
+    // The one dimension that must NOT grow, and the reason is Molly: she stands
+    // at the ring's `gapTop`, so her bubble is drawn at the top of the frame and
+    // its right edge lands within a pixel of the panel's left one (measured over
+    // a whole Round Table at 1536x760 — see the iteration record). Every pixel
+    // of extra panel width is a pixel taken out of what she says, so the panel
+    // is held to the width the floor chart has always had.
+    check('the tally is no wider than the floor chart — Molly’s bubble is the ceiling',
+      Math.round(box.width) <= Math.round(floorBox.width));
+    // A fixed-height page: a panel that grows past the frame has its own note
+    // clipped off the bottom, which reads as a rendering fault. The note gives
+    // way first (two lines, clamped), and the panel has to fit.
+    check('the whole panel fits inside the frame', box.height <= frame.height);
+    check('the icon is above the title here too (5.7)', (() => {
+      const icon = tally.querySelector('.stage-chart-icon').getBoundingClientRect();
+      const title = tally.querySelector('.stage-chart-title').getBoundingClientRect();
+      return icon.bottom <= title.top + 1;
+    })());
+  }
 
   showHost.remove();
   deleteSeason(shown.id);

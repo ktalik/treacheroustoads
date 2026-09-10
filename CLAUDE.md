@@ -32,6 +32,10 @@ them to the room, in five authored lines that name nobody and give no count. See
 below — it is the second piece of authored text in the codebase and the reasoning behind it is
 sharper than the ending card's.
 
+**Day 1's arrival plays one boat at a time** (5.9): boat one introduces itself, makes its
+small talk and closes, and only then does boat two begin. A phase is a sequence of **legs**
+now — one leg holding every room, for every phase but that one.
+
 A new day carries `status: 'pending'` and no scenes until it is generated. A day that
 stopped part-way carries a `checkpoint` and can be carried on rather than re-run. The
 **last** day can also be taken back (6.1) — which undoes everything it did to the season,
@@ -634,6 +638,51 @@ Five rules:
   bottom-right corner is empty in every room for the same reason the caption owns the
   bottom-left one. Rows use `line-height: 1.3`, not the body's 1.6: nine frogs in one room is
   a legal cast and at the inherited leading the panel climbed back into the bubbles.
+
+  **That rule is the floor chart's, and 5.7 measured where it holds.** The ballot is
+  **top**-right now, and the difference between the two charts is the whole argument: the
+  floor chart is up all day, in every room, while somebody is talking; the ballot is up in
+  *one* room during *one* ceremony, and that room is a ring. So the question has an answer,
+  and it was got by walking every beat of a real Round Table at 1536×760 and reading the
+  bubble's rect off each: **no bubble's right edge passes 69% of the frame's width — except
+  Molly's, at 72%**, because she stands at the ring's `gapTop`, which projects to the top of
+  the frame and right of centre. The panel's left edge is at 76%. So the corner is free, and
+  **the panel's 244px is a measured ceiling rather than taste**: Molly's box lands within a
+  pixel of it, and every pixel of extra width would be a pixel taken out of what she says.
+  `tests/ui.html` holds the ballot to the floor chart's width for exactly that reason.
+
+### The tally is bigger, and it grew inwards (5.7)
+
+"Bigger" had to come out of the panel rather than out of the frame, so `.stage-chart.is-ballot`
+keeps the width and spends everything else: 13px bars against 8, `.78rem` names against `.7`,
+a `.72rem` title in full-strength text, and a 116px name column. Four things worth keeping:
+
+- **It grows downward.** `top: 12px; bottom: auto`, so a tally two papers long starts where a
+  tally nine papers long starts — which is the direction an accumulating count should grow in,
+  and is also what stops it reading as the floor chart's panel with different words in it.
+- **The name column was measured, not guessed.** At 88px "Fennel" came out as "Fen…" and at
+  100px "Bramble" as "Bram…", which is worse than the smaller name it replaced; the longest
+  name this game has produced wants 103px and the winner's `▸` marker eats the rest. The
+  **track** gives up the difference — a tally's bars are read against each other, and the
+  count is printed beside every one of them. `tests/ui.html` asserts no name is cut short.
+- **The head's icon is funded, not spent.** `.stage-chart-title` went to `line-height: 1.2`
+  from the body's 1.6 in the same edit, which pays for all but 4px of the 24 the icon costs;
+  and `.stage-chart-note` is clamped to **two lines**, which gives back 27px on the case that
+  needed it most (a tie between eight candidates names all eight). Net, a five-bar ballot is
+  **245px** tall where it used to be 277 — *shorter*, with bigger bars in it. Same rule as
+  `BUBBLE_HEADROOM`: a panel that already reaches the frame's top edge at six rows cannot
+  simply be given more.
+- **The whole panel has to fit the frame**, and `tests/ui.html` asserts it. At nine players
+  and eight candidates it is 330px against a 366px frame; top-anchored, an overflow clips the
+  *note* off the bottom, which reads as a rendering fault rather than as a full panel.
+
+**The two icons** are in `chart.js`, not `iso.js`: 24-unit stroke-only inline SVG on
+`currentColor`, drawn above each title. `chartIcon(kind)` returns null for a kind with none.
+The floor's is a speech balloon with an exclamation in it — the bars under it are *urgency* —
+and the ballot's is a marked paper going into a box. A raised hand was drawn for the floor
+first and is mush at 20px: a hand needs fingers, and four strokes inside twenty pixels is a
+smudge. They are **not** world glyphs and must never be taken from `iso.js`'s catalogues;
+only `s()`, the namespace helper, is borrowed.
 
 ### A frog thinks out loud, on a card (2.41, 2.42, 2.49)
 
@@ -1966,12 +2015,63 @@ Four things this rests on:
   that made that page slow, and a smaller day still runs every check.
 - **A round where nobody wants the floor ends the phase.** That is the anti-babbling
   mechanism, not an edge case: a quiet phase is meant to be quiet and to cost one round.
+  Since 5.9 it ends the **leg** — see below; for eight phases out of nine those are the
+  same sentence.
 - **`canTalk: false` is enforced twice.** `actionSchema({canTalk})` drops `talk` from the
   enum, and `applyAction` refuses it anyway — a JSON schema is a request, not a guarantee,
   and a provider ignoring the enum would put two voices in one room.
 - **A ceremony is not a round**, so the engine bumps `log.step` before dispatching one.
   Everybody speaks at the Round Table because Molly said so, and the floor is not
   answerable for those lines.
+
+### A phase is legs, and the arrival is the one with more than one (5.9)
+
+`legsOf(phase, rooms)` in `engine.js` splits a phase into the pieces its floor loop runs one
+after another. Almost every phase is **one** leg holding every room it has — the hall and the
+quiet corner are the same conversation, and somebody may walk between them mid-round — so
+everything above reads exactly as it always did. The **arrival** is five legs of one room
+each, played through in order: boat one introduces itself, talks, closes, and only then does
+boat two begin.
+
+The bug it fixes is `chooseFloor`'s one-voice-per-room rule meeting a phase-wide loop: every
+round handed a line to *each* boat, and `uncutCut` groups shots by room, so the episode cut
+back and forth every round — introduce, introduce, back to the first for small talk. Five
+things hold the new shape up:
+
+- **It is a loop over rooms, never a special case for two.** Five boats of five is a legal
+  cast; `tests/game.html` plays a river of twenty-five and asserts all five boats, in order,
+  none revisited.
+- **The budget divides, and it divides by passenger.** `legBudgets(total, sizes)` is
+  proportional with largest-remainder, not an even split — six players are a boat of five and
+  a boat of one, and half the phase's actions handed to the lone passenger is five beats of
+  somebody talking to themselves on a river. The shares always add back up to the total
+  exactly, and a boat can come out with **nought** at a small budget: a floor of one would
+  push the total over the moment there were more boats than actions. Its passengers still
+  introduce themselves and it still gets a closing line.
+- **The introductions moved into the leg, and are guarded on the log.** A player who has
+  already said their name in this phase (`detail.profession`) is not asked again, which is
+  what makes a rewind that lands mid-river replay the talk without a second round of
+  introductions. `player.name` is the obvious test and is the wrong one — regenerating a day
+  from scratch leaves last time's names on the cast and every frog would skip.
+- **An introduction gets a step of its own** (`log.step += 1`), the same rule and the same
+  reason as a ceremony. It used to be true by accident, because every introduction in the day
+  happened before the first round was ever asked; playing the boats one at a time puts boat
+  two's introductions *after* boat one's last round, and without the bump they share its step
+  and read as five frogs talking over each other in one round. `tests/game.html` has asserted
+  that since 2.5 and is what caught it.
+- **`closeFloor` runs per leg, and that is as much the fix as the loop is.** Its line is
+  written into `rooms[0]`, so one line per *phase* would have ended the arrival by cutting
+  back to boat one after boat two had finished talking — the very jump the point is about.
+  It also makes 2.49's loudest and quietest the loudest and quietest **of that boat**, which
+  closes a standing limitation: `floorRounds(log, phaseId, roomIds)` and
+  `urgencyTotals(rounds, roomIds)` narrow by round *and* by row, because an arrival generated
+  before 5.9 has one round holding every boat's passengers.
+
+**A checkpoint names its leg** (`legIndex`, beside `actionsDone`), and `actionsDone` now
+counts actions of that **leg**. For every phase but the arrival there is one leg, so it is
+the number it has always been and a day on disk resumes unchanged. `restoreDay` falls back to
+leg 0 when the field is absent — see "Resuming a stopped run". `tests/storage.html` rewinds
+into boat one and into boat two, because they fail differently.
 
 The floor's own record (`the-floor`) carries what everyone claimed and who got it. It is
 the only thing that explains why a phase went the way it did, and no player may ever read
@@ -1986,12 +2086,25 @@ can reach; see "Who acts next, and the vote, are drawn as charts" above. Anythin
 nothing starts feeding `entry.detail` into a prompt.
 
 **Cost.** Metaprompting everybody every round is expensive: 6 players at 10 actions/phase
-measured **400 calls for day 1** (391 before 5.1's title card; 390 before 2.40's ending
+measured **399 calls for day 1** (400 before 5.9; 391 before 5.1's title card; 390 before 2.40's ending
 screen; 384 before 2.50's round
 of feelings at the choosing; 355
 before 2.38's first-night reactions and 2.49's two reflections a phase; 313 before the result
 phase was added in 2.31; ~96 under the old step loop), and `estimateCalls` brackets it at
-**256..650** (247..641 before 5.1). **Day 2 is now much cheaper than day 1**, and that is
+**257..633** (256..650 before 5.9; 247..641 before 5.1).
+
+**5.9 barely moved the count, and the plan expected it to halve — the arithmetic is worth
+knowing.** Playing the boats one at a time asks five people per round instead of ten, so the
+saving looks obvious; but the budget is split too, so each leg needs as many *rounds* to
+spend its half as the phase used to need to spend the whole. `rounds × people` comes out
+invariant, and what is left is rounding and the two extra reflections each additional leg
+costs. Measured, at 10 actions a phase: the arrival went **44 → 43** calls at six players and
+**54 → 51** at ten, and day 1 as a whole 400 → 399 and 491 → 488. The *ceiling* is where it
+shows, because the worst case really is halved: a ten-player day 1 brackets at 254..**942**
+against 252..990, and a six-player one at 257..**633** against 256..650. Splitting a phase
+into legs is an editorial change, not an economy.
+
+**Day 2 is now much cheaper than day 1**, and that is
 3.7: merging breakfast into
 the greeting takes a whole floor loop off every day after the first, measured at **359 →
 316** with an editor and **349 → 307** without, with the bracket going 225..543 → **201..479**
@@ -2071,6 +2184,14 @@ given entry id. Four things this rests on:
   (the ceremonies, and the equipment going back on the field) has *not* happened yet at a
   mid-phase checkpoint and must still run. Idempotence, not a flag, is what keeps a replay
   honest there.
+- **A checkpoint names its leg as well** (5.9). `legIndex` sits beside `actionsDone`, which
+  since 5.9 counts the actions of that **leg** rather than of the whole phase. Eight phases
+  out of nine have exactly one leg, so both are the numbers they have always been and a day
+  on disk resumes unchanged; `restoreDay` reads `legIndex ?? 0`. The case nothing in the file
+  can answer is a day that stopped *inside* an arrival before 5.9: its `actionsDone` was
+  counted across both boats and it comes back at boat one with a number that belongs to the
+  pair. The introductions are guarded on the log rather than on the resume flag, so the worst
+  that costs is some small talk played twice.
 - **A checkpoint names its phase, and the name wins** (2.31). `snapshotDay` stores
   `phaseId` beside `phaseIndex`, and `restoreDay` resolves the id first, falling back to
   the index when it is absent or names a phase the schedule no longer has. An index is only
@@ -2555,7 +2676,7 @@ reason, as `createAgents({retryDelayMs})`.
 
 Milestone 1 is finished, and so are milestone 2 points **1–42**, **49** and **50**, plus
 all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI tweaks),
-`## 5` (Improving the experience) points **1, 2, 4, 5, 6, 8, 11** and **12**, and
+`## 5` (Improving the experience) points **1, 2, 4, 5, 6, 7, 8, 9, 11** and **12**, and
 `## 6` (Improve the management) points **1–7**. **`PROJECT.md` keeps
 growing** — points have been added mid-iteration four times now, 30+ arrived while
 iteration 17 was running, and section 4 gained a **new point 12** after iteration 34 landed,
@@ -2788,10 +2909,12 @@ check it by eye after every merge rather than trusting a grep.
   plays three `because` cards and two reflections, each read out word by word. There is no
   "skip thoughts" preference — that is the owner's decision, not an implementation one — and
   the karaoke speed slider already scales all of it.
-- **2.49's totals are per phase, not per room.** One closing line is written per phase, in
-  `rooms[0]`, and the pair asked are the loudest and quietest of the whole phase — so in the
-  boats, the one multi-room phase, a frog from boat three can appear on a card shown over
-  boat one. 2.41's cards *are* narrowed to the room, the way the chart is.
+- **2.49's totals are per *leg*, not per room** (5.9 closed most of this). One closing line
+  is written per leg, in that leg's first room, so in the boats — the one phase with more than
+  one leg — each boat closes on its own two thoughts. What is left is a phase whose single leg
+  really does hold two rooms: the morning chats span the hall and the quiet corner, and a frog
+  who wandered to the corner can still appear on a card shown over the hall. 2.41's cards
+  *are* narrowed to the room, the way the chart is.
 - **A card can cover the caption.** It is centred in the frame and a four-line reflection
   reaches over the bottom-left corner. Nothing is lost — the caption says where and when,
   and neither changes while a card is up — but they overlap.
@@ -2850,6 +2973,34 @@ check it by eye after every merge rather than trusting a grep.
   middle, chart lower right. At `MAX_CHART_ROWS` (nine) the panel is about 300px tall and
   starts to reach back into the bubble band; a cast that big would want two columns or a
   shorter row.
+- **The ballot's width cannot grow, and that is Molly** (5.7). She stands at the ring's
+  `gapTop`, which projects to the top of the frame and right of centre, so her box lands
+  within a pixel of the panel's left edge — measured across a whole Round Table. Anything
+  wider needs her out of that corner, which means moving where the host stands in a ring, or
+  the panel somewhere the reveal is not looking.
+- **The floor chart's note is clamped to two lines too** (5.7). It was clamped for the
+  ballot's sake — a tie between eight candidates names all eight — and the rule is on
+  `.stage-chart-note`, so a floor round where four frogs tie loses the tail of its sentence.
+  The bars still say it; a rule per chart would be two places to keep in step for one
+  sentence.
+- **`MAX_CHART_ROWS` does not apply to the ballot.** The floor chart slices at nine; the
+  tally maps every candidate, because dropping one would be dropping a vote the room heard.
+  A cast big enough to spread its votes over more than nine names would overflow the frame.
+- **The arrival is not cheaper, only better ordered** (5.9). Splitting a phase into legs
+  splits its rounds too, so the metaprompt count is invariant — see "Cost". A genuinely
+  cheaper arrival would mean asking fewer people, not asking them in a different order.
+- **A day already on disk keeps the old interleaving** (5.9). An arrival generated before
+  this cuts between the boats every round, because that is what its log says happened; the
+  legs are a fact about how a phase is *run*, and nothing in the file could stand in for one.
+  Regenerating day 1 is the only fix, exactly as after 3.1 and 3.7.
+- **A boat can be given nought actions** (5.9). At a budget smaller than the number of boats
+  the last ones get no floor loop at all: their passengers introduce themselves, the boat
+  closes, and the shot moves on. That is the right answer against a floor of one — which
+  would spend more than the budget — but it does mean a very small `actionsPerPhase` now
+  silences a whole boat rather than thinning every boat equally.
+- **Nothing gives a boat its own title card** (5.9, and `PROJECT.md` 5.13 asks for one). The
+  cut is one shot per boat now, so the transition is a clean one; what marks it is the room
+  changing under the caption, which is the same signal every other room change gets.
 - **The Toads Meeting is not charted.** Their picks are logged as plain speech with no
   `detail.vote`, so there is nothing to accumulate — and it is a sealed decision the room
   never hears, which is a different thing from a vote read out loud.

@@ -31,16 +31,27 @@ import { phasesForDay } from '../schedule.js';
  *   was current when it was written. Null at the end of the day, where the
  *   index deliberately points past the last phase.
  * @param {number} options.sceneCount     scenes in the episode at this point
- * @param {number} [options.actionsDone]  actions of that phase already taken;
- *   above zero means resume *inside* the floor loop, skipping the phase's
- *   opening (its header, Molly's plan, the equipment, the introductions)
+ * @param {number} [options.actionsDone]  actions of that phase's current **leg**
+ *   already taken (5.9); above zero means resume *inside* the floor loop,
+ *   skipping the phase's opening (its header, Molly's plan, the equipment)
+ * @param {number} [options.legIndex]     which leg that is. Every phase but the
+ *   arrival has exactly one, so this is 0 and `actionsDone` means what it has
+ *   always meant — a day already on disk resumes unchanged. A day that stopped
+ *   *inside* an arrival before 5.9 has no `legIndex` and its `actionsDone` was
+ *   counted across both boats, so it comes back at boat one with a number that
+ *   belongs to the pair; nothing in the file could say otherwise, and the
+ *   introductions are guarded on the log rather than on this so at worst it
+ *   replays some small talk.
  */
-export function snapshotDay({ season, day, log, phaseIndex, phaseId = null, sceneCount, actionsDone = 0 }) {
+export function snapshotDay({
+  season, day, log, phaseIndex, phaseId = null, sceneCount, actionsDone = 0, legIndex = 0,
+}) {
   return {
     phaseIndex,
     phaseId,
     sceneCount,
     actionsDone,
+    legIndex,
     // Entry ids are handed out by `append`, one per entry, so the count and the
     // next id move together and both are needed to rewind cleanly.
     entryCount: log.entries.length,
@@ -104,10 +115,10 @@ export function checkpointForEntry(checkpoints, entryId) {
  * Puts a season, a day and a log back to how they stood at a checkpoint, and
  * returns the episode trimmed to match.
  *
- * @returns {{scenes: Array, phaseIndex: number, actionsDone: number}}
+ * @returns {{scenes: Array, phaseIndex: number, actionsDone: number, legIndex: number}}
  */
 export function restoreDay({ season, day, log, scenes = [], checkpoint }) {
-  if (!checkpoint) return { scenes: [...scenes], phaseIndex: 0, actionsDone: 0 };
+  if (!checkpoint) return { scenes: [...scenes], phaseIndex: 0, actionsDone: 0, legIndex: 0 };
 
   for (const saved of checkpoint.players) {
     const player = season.players.find((candidate) => candidate.id === saved.id);
@@ -133,6 +144,7 @@ export function restoreDay({ season, day, log, scenes = [], checkpoint }) {
     scenes: trimScenes(scenes.slice(0, checkpoint.sceneCount), checkpoint.nextId),
     phaseIndex: phaseIndexOf(checkpoint, day),
     actionsDone: checkpoint.actionsDone ?? 0,
+    legIndex: checkpoint.legIndex ?? 0,
   };
 }
 

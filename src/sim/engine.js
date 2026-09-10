@@ -23,7 +23,7 @@ import {
   append, place, occupantsOf, setNotes, isInvisible, THOUGHTS_ROOM,
   seedItems, getItem, itemsIn, loose, carriedBy, takeItem, dropItem,
 } from './logs.js';
-import { getLocation, boatRooms, objectsOf, wallsOf } from '../world/locations.js';
+import { getLocation, boatRooms, objectsOf, wallsOf, BOAT_CAPACITY } from '../world/locations.js';
 import { equipmentFor } from '../world/items.js';
 import { phasesForDay } from '../schedule.js';
 import { normalizeEmotion, emotionLine } from '../emotions.js';
@@ -68,6 +68,79 @@ export const ENDING_PHASE = 'ending';
  */
 export function overnightPhaseId(dayNumber) {
   return dayNumber > 1 ? phasesForDay(dayNumber)[0].id : null;
+}
+
+/**
+ * A phase, split into the pieces its floor loop runs one after another (5.9).
+ *
+ * Almost every phase is **one** leg holding every room it has: the hall and the
+ * quiet corner are the same conversation, and somebody may walk between them
+ * mid-round. The arrival is the exception, and it is the whole of this point:
+ * the boats are five separate conversations that never hear each other (1.6,
+ * and `sealed: true` above), so running them in one loop asked every passenger
+ * of every boat to fill one boat's action, and `chooseFloor`'s one-voice-
+ * per-room rule then handed a line to each boat in the same round. `uncutCut`
+ * groups shots by room, so the episode cut back and forth every round —
+ * introduce, introduce, back to the first for small talk — which is exactly
+ * what Konrad reported.
+ *
+ * A loop over rooms, never a special case for two: five boats of five is a
+ * legal cast and comes out as five legs.
+ */
+export function legsOf(phase, rooms) {
+  return phase.rooms === 'boats' ? rooms.map((room) => [room]) : [rooms];
+}
+
+/**
+ * How `actionsPerPhase` is divided between the legs, one share each.
+ *
+ * The budget is a **total for the phase**, spent across every room in it — that
+ * is 2.5's rule, and a small value already starves a multi-room phase. So the
+ * legs divide it rather than each taking the whole thing, or an arrival would
+ * cost as many actions as the river has boats.
+ *
+ * **By passenger, not by boat.** An even split is the obvious reading and it is
+ * wrong at the common cast size: six players are a boat of five and a boat of
+ * one, and half the phase's actions handed to the lone passenger is five beats
+ * of somebody talking to themselves on a river. A share of the talk should be a
+ * share of the people, so this is proportional, with the remainder going to the
+ * largest fractional shares (ties to the earlier boat). The shares always add
+ * back up to the total exactly, and one leg gets all of it — which is every
+ * phase but the arrival, unchanged.
+ *
+ * A boat can come out with **nought** at a small budget, and that is the right
+ * answer rather than a floor of one: a floor would push the total over the
+ * budget the moment there were more boats than actions. Its passengers still
+ * introduce themselves and the boat still gets its closing line.
+ */
+export function legBudgets(total, sizes) {
+  const people = sizes.reduce((sum, n) => sum + n, 0);
+  if (people <= 0 || total <= 0) return sizes.map(() => 0);
+  const exact = sizes.map((n) => (total * n) / people);
+  const shares = exact.map((value) => Math.floor(value));
+  let left = total - shares.reduce((sum, n) => sum + n, 0);
+  const byRemainder = exact
+    .map((value, index) => ({ index, frac: value - Math.floor(value) }))
+    .sort((a, b) => (b.frac - a.frac) || (a.index - b.index));
+  for (const { index } of byRemainder) {
+    if (left <= 0) break;
+    shares[index] += 1;
+    left -= 1;
+  }
+  return shares;
+}
+
+/**
+ * How many people each leg holds, for a cast of `aliveCount`.
+ *
+ * Exported so `estimateCalls` can charge the arrival the way it is actually
+ * run — one round per boat rather than one round per phase — without a second
+ * copy of `boatRooms`' arithmetic that could drift from it.
+ */
+export function legSizes(phase, aliveCount) {
+  if (phase.rooms !== 'boats' || aliveCount <= 0) return [Math.max(0, aliveCount)];
+  const boats = Math.max(1, Math.ceil(aliveCount / BOAT_CAPACITY));
+  return Array.from({ length: boats }, (_, index) => Math.min(BOAT_CAPACITY, aliveCount - index * BOAT_CAPACITY));
 }
 
 /** The rooms a phase runs in, who starts where, and what stands in them. */
@@ -135,12 +208,16 @@ function itemContext({ log, phase, roomId, playerId }) {
  * @param {number} [options.actionsPerPhase]
  * @param {number} [options.startPhase]   resume: the first phase to run (1.10)
  * @param {number} [options.startScenes]  resume: scenes already in the episode
+ * @param {number} [options.startAction]  resume: actions already taken **in the
+ *   leg named by `startLeg`** (5.9; the same number as before for the eight
+ *   phases out of nine that have only one leg)
+ * @param {number} [options.startLeg]     resume: the leg of that phase (5.9)
  * @param {?AbortSignal} [options.signal]
  * @yields {{type: 'phase'|'entry'|'scenes'|'checkpoint'|'done', ...}}
  */
 export async function* runDay({
   season, day, log, agents, actionsPerPhase = DEFAULT_ACTIONS_PER_PHASE, signal = null,
-  startPhase = 0, startScenes = 0, startAction = 0, startShots = 0,
+  startPhase = 0, startScenes = 0, startAction = 0, startShots = 0, startLeg = 0,
 }) {
   const phases = phasesForDay(day.number);
   const roleOf = (player) => (player.role === TOAD ? TOAD : 'Frog');
@@ -201,7 +278,10 @@ export async function* runDay({
      * still in the log, so it must not happen twice. Only the first phase of a
      * run can be resumed this way; every phase after it starts properly.
      */
-    const resumingMidPhase = index === startPhase && startAction > 0;
+    // Since 5.9 a resume can also land at the *start* of a later leg — boat two,
+    // with boat one whole on the record — which is just as much "the phase's
+    // opening has already happened" as landing mid-round is.
+    const resumingMidPhase = index === startPhase && (startAction > 0 || startLeg > 0);
     // A phase boundary is a hard cut: the last shot of the previous one is
     // closed and never extended again, so the checkpoint's scene count holds.
     cut = editor ? null : uncutCut(phase, index === startPhase ? startShots : 0);
@@ -407,31 +487,6 @@ export async function* runDay({
       });
     }
 
-    // Day 1 in the boats: everyone chooses a name and a profession (1.13).
-    if (!resumingMidPhase && phase.rooms === 'boats') {
-      for (const room of rooms) {
-        for (const player of room.players) {
-          abortIfNeeded();
-          const taken = season.players.filter((p) => p.name).map((p) => p.name);
-          const intro = await agents.introduce({ player, roomId: room.id, phase, takenNames: taken });
-          player.name = intro.name;
-          player.profession = intro.profession;
-          agents.refreshNames();
-          append(log, {
-            roomId: room.id,
-            kind: 'say',
-            actorId: player.id,
-            actorName: intro.name,
-            phaseId: phase.id,
-            time: phase.time,
-            text: intro.speech,
-            detail: { profession: intro.profession },
-          });
-          yield* drainEntries();
-        }
-      }
-    }
-
     // Molly hosts the phases she attends.
     if (!resumingMidPhase && phase.host !== false && HOST_TASKS[phase.id]) {
       abortIfNeeded();
@@ -454,146 +509,222 @@ export async function* runDay({
       yield* drainEntries();
     }
 
-    // The floor loop (2.5). Every round, everyone present is asked whether they
-    // want to act and how badly; `chooseFloor` decides who actually does. The
-    // phase runs until its budget of actions is spent, or until a round comes
-    // back with nobody wanting anything — silence ends a phase, it does not get
-    // padded out with filler.
-    let actions = resumingMidPhase ? startAction : 0;
-    while (actions < actionsPerPhase) {
-      abortIfNeeded();
-      log.step += 1;
+    // The phase, one leg at a time (5.9). Every phase but the arrival is a
+    // single leg holding all of its rooms, so everything below reads exactly as
+    // it always did; the boats are five legs of one room each, played through
+    // in order — introductions, then the small talk, then on to the next boat.
+    const legs = legsOf(phase, rooms);
+    // Each leg's share of the phase's actions, by how many people are in it.
+    const budgets = legBudgets(
+      actionsPerPhase,
+      legs.map((leg) => leg.reduce((sum, one) => sum + one.players.length, 0)),
+    );
+    for (const [legIndex, legRooms] of legs.entries()) {
+      // Resuming into the middle of the phase lands in one particular leg; the
+      // legs before it are already on the record, whole.
+      if (index === startPhase && legIndex < startLeg) continue;
+      const resumingMidLeg = index === startPhase && legIndex === startLeg && startAction > 0;
 
-      const present = rooms.flatMap((room) => occupantsOf(log, room.id)
-        .map((id) => ({ room, player: alive.find((player) => player.id === id) }))
-        .filter((seat) => seat.player));
-      if (!present.length) break;
+      // Day 1 in the boats: everyone chooses a name and a profession (1.13).
+      // Inside the leg loop since 5.9, so a boat introduces itself and then
+      // talks, rather than every boat introducing itself before anybody says a
+      // second word.
+      //
+      // **Guarded on the log, not on the resume flag.** A player who has already
+      // said their name in this phase is not asked again, which is what makes a
+      // mid-leg resume — or a rewind that lands in the middle of a boat — replay
+      // the loop without a second round of introductions. `player.name` would be
+      // the obvious test and is the wrong one: regenerating a day from scratch
+      // leaves last time's names on the cast, and every frog would then skip.
+      if (phase.rooms === 'boats') {
+        // An introduction is not a round of the floor, so it gets a step of its
+        // own — the same rule, and the same reason, as the ceremonies below.
+        // It used to be true by accident, because every introduction in the day
+        // happened before the first round was ever asked; playing the boats one
+        // at a time puts boat two's introductions *after* boat one's last round,
+        // and without this they would share its step and read as five frogs
+        // talking over each other in one round.
+        log.step += 1;
+        const alreadySaid = new Set(log.entries
+          .filter((entry) => entry.phaseId === phase.id && entry.actorId && entry.detail?.profession)
+          .map((entry) => entry.actorId));
+        for (const room of legRooms) {
+          for (const player of room.players) {
+            if (alreadySaid.has(player.id)) continue;
+            abortIfNeeded();
+            const taken = season.players.filter((p) => p.name).map((p) => p.name);
+            const intro = await agents.introduce({ player, roomId: room.id, phase, takenNames: taken });
+            player.name = intro.name;
+            player.profession = intro.profession;
+            agents.refreshNames();
+            append(log, {
+              roomId: room.id,
+              kind: 'say',
+              actorId: player.id,
+              actorName: intro.name,
+              phaseId: phase.id,
+              time: phase.time,
+              text: intro.speech,
+              detail: { profession: intro.profession },
+            });
+            yield* drainEntries();
+          }
+        }
+      }
 
-      // Nobody hears an intent, so the whole round is asked at once — which is
-      // where the wall-clock cost of metaprompting everybody goes.
-      const intents = await Promise.all(present.map(async ({ room, player }) => ({
-        playerId: player.id,
-        roomId: room.id,
-        ...(await agents.playerIntent({
-          player,
-          roomId: room.id,
-          roomName: room.name,
-          locationName: room.locationName,
-          phase,
-          role: roleOf(player),
-          fellowToads: roleOf(player) === TOAD
-            ? livingToads(season).filter((other) => other.id !== player.id)
-            : [],
-          ...itemContext({ log, phase, roomId: room.id, playerId: player.id }),
-        })),
-      })));
-
-      const floor = chooseFloor(intents, { seed: log.step * 7919, limit: actionsPerPhase - actions });
-
-      // The round on the record, where no player can read it (2.5).
-      append(log, {
-        roomId: 'the-floor',
-        kind: 'plan',
-        actorName: 'The floor',
-        phaseId: phase.id,
-        time: phase.time,
-        text: floor.length
-          ? `Round ${log.step}: ${floor.map((slot) => `${agents.names[slot.playerId]} `
-            + `${slot.urgency}${slot.canTalk ? ' (speaks)' : ''}${slot.interjecting ? ', interrupting' : ''}`).join(', ')}`
-          : `Round ${log.step}: nobody wants the floor.`,
-        detail: {
-          asked: intents.map((one) => `${agents.names[one.playerId]} ${one.urgency} ${one.intent}`
-            + (one.because ? ` — ${one.because}` : '')),
-          acting: floor.map((slot) => agents.names[slot.playerId]),
-          // The same round as numbers, beside the same round as sentences
-          // (2.33). The text is what the log panel prints; a chart cannot be
-          // drawn from a formatted string, and re-parsing one would be a lie
-          // waiting to happen. It stays in `the-floor`, so it inherits that
-          // room's empty audience and can never reach a player.
-          floor: intents.map((one) => {
-            const slot = floor.find((won) => won.playerId === one.playerId) ?? null;
-            return {
-              playerId: one.playerId,
-              roomId: one.roomId,
-              urgency: one.urgency,
-              intent: one.intent,
-              act: one.act,
-              because: one.because,
-              won: Boolean(slot),
-              canTalk: Boolean(slot?.canTalk),
-              interjecting: Boolean(slot?.interjecting),
-            };
-          }),
-        },
-      });
-      yield* drainEntries();
-
-      // A round nobody wanted ends the phase. The line that says so is written
-      // by `closeFloor` below rather than here, because the reflections of 2.49
-      // have to be on the record *before* it: that line is the beat the cards
-      // hang on, and a card may only ever look backwards.
-      if (!floor.length) break;
-
-      // Highest urgency first, one at a time, so each player hears the one
-      // before — and so the episode gets each line the moment it exists (2.3).
-      for (const slot of floor) {
+      // The floor loop (2.5). Every round, everyone present is asked whether they
+      // want to act and how badly; `chooseFloor` decides who actually does. The
+      // leg runs until its share of the budget is spent, or until a round comes
+      // back with nobody wanting anything — silence ends it, it does not get
+      // padded out with filler.
+      const budget = budgets[legIndex];
+      let actions = resumingMidLeg ? startAction : 0;
+      while (actions < budget) {
         abortIfNeeded();
-        const player = alive.find((one) => one.id === slot.playerId);
-        const room = rooms.find((one) => one.id === log.occupancy[slot.playerId]);
-        // They were given the floor and then walked out of the room on it.
-        if (!player || !room) continue;
+        log.step += 1;
 
-        const reachable = room.sealed
-          ? []
-          : rooms.filter((other) => other.id !== room.id).map((other) => ({ id: other.id, name: other.name }));
-        const items = itemContext({ log, phase, roomId: room.id, playerId: player.id });
+        const present = legRooms.flatMap((room) => occupantsOf(log, room.id)
+          .map((id) => ({ room, player: alive.find((player) => player.id === id) }))
+          .filter((seat) => seat.player));
+        if (!present.length) break;
 
-        const action = await agents.playerTurn({
-          player,
+        // Nobody hears an intent, so the whole round is asked at once — which is
+        // where the wall-clock cost of metaprompting everybody goes.
+        const intents = await Promise.all(present.map(async ({ room, player }) => ({
+          playerId: player.id,
           roomId: room.id,
-          roomName: room.name,
-          locationName: room.locationName,
-          phase,
-          reachableRooms: reachable,
-          role: roleOf(player),
-          fellowToads: roleOf(player) === TOAD
-            ? livingToads(season).filter((other) => other.id !== player.id)
-            : [],
-          fixtures: room.objects,
-          canTalk: slot.canTalk,
-          interjecting: slot.interjecting,
-          ...items,
-        });
+          ...(await agents.playerIntent({
+            player,
+            roomId: room.id,
+            roomName: room.name,
+            locationName: room.locationName,
+            phase,
+            role: roleOf(player),
+            fellowToads: roleOf(player) === TOAD
+              ? livingToads(season).filter((other) => other.id !== player.id)
+              : [],
+            ...itemContext({ log, phase, roomId: room.id, playerId: player.id }),
+          })),
+        })));
 
-        applyAction({
-          log, phase, room, rooms, player, action, names: agents.names,
-          season, allowItems: items.canUseItems, canTalk: slot.canTalk,
+        const floor = chooseFloor(intents, { seed: log.step * 7919, limit: budget - actions });
+
+        // The round on the record, where no player can read it (2.5).
+        append(log, {
+          roomId: 'the-floor',
+          kind: 'plan',
+          actorName: 'The floor',
+          phaseId: phase.id,
+          time: phase.time,
+          text: floor.length
+            ? `Round ${log.step}: ${floor.map((slot) => `${agents.names[slot.playerId]} `
+              + `${slot.urgency}${slot.canTalk ? ' (speaks)' : ''}${slot.interjecting ? ', interrupting' : ''}`).join(', ')}`
+            : `Round ${log.step}: nobody wants the floor.`,
+          detail: {
+            asked: intents.map((one) => `${agents.names[one.playerId]} ${one.urgency} ${one.intent}`
+              + (one.because ? ` — ${one.because}` : '')),
+            acting: floor.map((slot) => agents.names[slot.playerId]),
+            // The same round as numbers, beside the same round as sentences
+            // (2.33). The text is what the log panel prints; a chart cannot be
+            // drawn from a formatted string, and re-parsing one would be a lie
+            // waiting to happen. It stays in `the-floor`, so it inherits that
+            // room's empty audience and can never reach a player.
+            floor: intents.map((one) => {
+              const slot = floor.find((won) => won.playerId === one.playerId) ?? null;
+              return {
+                playerId: one.playerId,
+                roomId: one.roomId,
+                urgency: one.urgency,
+                intent: one.intent,
+                act: one.act,
+                because: one.because,
+                won: Boolean(slot),
+                canTalk: Boolean(slot?.canTalk),
+                interjecting: Boolean(slot?.interjecting),
+              };
+            }),
+          },
         });
-        actions += 1;
         yield* drainEntries();
 
-        // One action, complete and on the record: the finest grain a run can be
-        // restarted from (2.2). Marked `action` so "generate one phase" and the
-        // view's save-on-checkpoint both keep working off phase boundaries —
-        // saving the whole day log after every line would be unusable.
-        yield {
-          type: 'checkpoint',
-          scope: 'action',
-          phase,
-          checkpoint: snapshotDay({
-            season, day, log, phaseIndex: index, phaseId: phase.id, sceneCount, actionsDone: actions,
-          }),
-        };
-      }
-    }
+        // A round nobody wanted ends the phase. The line that says so is written
+        // by `closeFloor` below rather than here, because the reflections of 2.49
+        // have to be on the record *before* it: that line is the beat the cards
+        // hang on, and a card may only ever look backwards.
+        if (!floor.length) break;
 
-    // The floor loop is over, however it ended: the two reflections (2.49) and
-    // the one line that says the talk here is finished. Part of the loop rather
-    // than of the epilogue below, so the line lands before the ceremonies and
-    // the cards it carries play at the end of the *conversation* rather than
-    // after a vote. It runs on a mid-phase resume too — the loop it closes has
-    // only just finished, whichever run finished it.
-    yield* closeFloor({ day, log, agents, phase, rooms, alive, abortIfNeeded, drainEntries });
+        // Highest urgency first, one at a time, so each player hears the one
+        // before — and so the episode gets each line the moment it exists (2.3).
+        for (const slot of floor) {
+          abortIfNeeded();
+          const player = alive.find((one) => one.id === slot.playerId);
+          const room = rooms.find((one) => one.id === log.occupancy[slot.playerId]);
+          // They were given the floor and then walked out of the room on it.
+          if (!player || !room) continue;
+
+          const reachable = room.sealed
+            ? []
+            : rooms.filter((other) => other.id !== room.id).map((other) => ({ id: other.id, name: other.name }));
+          const items = itemContext({ log, phase, roomId: room.id, playerId: player.id });
+
+          const action = await agents.playerTurn({
+            player,
+            roomId: room.id,
+            roomName: room.name,
+            locationName: room.locationName,
+            phase,
+            reachableRooms: reachable,
+            role: roleOf(player),
+            fellowToads: roleOf(player) === TOAD
+              ? livingToads(season).filter((other) => other.id !== player.id)
+              : [],
+            fixtures: room.objects,
+            canTalk: slot.canTalk,
+            interjecting: slot.interjecting,
+            ...items,
+          });
+
+          applyAction({
+            log, phase, room, rooms, player, action, names: agents.names,
+            season, allowItems: items.canUseItems, canTalk: slot.canTalk,
+          });
+          actions += 1;
+          yield* drainEntries();
+
+          // One action, complete and on the record: the finest grain a run can be
+          // restarted from (2.2). Marked `action` so "generate one phase" and the
+          // view's save-on-checkpoint both keep working off phase boundaries —
+          // saving the whole day log after every line would be unusable.
+          yield {
+            type: 'checkpoint',
+            scope: 'action',
+            phase,
+            checkpoint: snapshotDay({
+              season, day, log, phaseIndex: index, phaseId: phase.id, sceneCount,
+              // Actions of **this leg** since 5.9, with the leg beside it. For
+              // every phase but the arrival there is one leg, so this is the
+              // number it has always been and a day on disk resumes unchanged.
+              actionsDone: actions, legIndex,
+            }),
+          };
+        }
+      }
+
+      // The leg is over, however it ended: the two reflections (2.49) and the one
+      // line that says the talk here is finished. Part of the loop rather than of
+      // the epilogue below, so the line lands before the ceremonies and the cards
+      // it carries play at the end of the *conversation* rather than after a vote.
+      // It runs on a mid-phase resume too — the loop it closes has only just
+      // finished, whichever run finished it.
+      //
+      // **Per leg since 5.9**, and that is the fix as much as the loop is: the
+      // closing line is written into `rooms[0]`, so one line per *phase* would
+      // have ended the arrival by cutting back to boat one after boat two had
+      // finished talking — the very jump the point is about. It also makes 2.49's
+      // loudest and quietest the loudest and quietest **of that boat**, which is
+      // the standing limitation that block was written with.
+      yield* closeFloor({ day, log, agents, phase, rooms: legRooms, alive, abortIfNeeded, drainEntries });
+    }
 
     // --- the moments that change who is still in the game ---
 
@@ -780,10 +911,14 @@ function* returnEquipment({ log, phase, room, names, drainEntries }) {
 // --- the end of a floor loop (2.41, 2.49) ------------------------------------
 
 /** Every round of one phase, as recorded in `the-floor` (2.5, 2.33). */
-export function floorRounds(log, phaseId) {
+export function floorRounds(log, phaseId, roomIds = null) {
   return log.entries.filter((entry) => entry.roomId === 'the-floor'
     && entry.phaseId === phaseId
-    && Array.isArray(entry.detail?.floor) && entry.detail.floor.length);
+    && Array.isArray(entry.detail?.floor) && entry.detail.floor.length
+    // A round belongs to the leg its rows were asked in (5.9). Omit `roomIds`
+    // and every round of the phase counts, which is what every caller but
+    // `closeFloor` wants.
+    && (!roomIds || entry.detail.floor.some((row) => roomIds.has(row.roomId))));
 }
 
 /**
@@ -793,10 +928,14 @@ export function floorRounds(log, phaseId) {
  * picked up from a mid-phase checkpoint totals everything it already asked
  * instead of only the rounds this run happened to make.
  */
-export function urgencyTotals(rounds) {
+export function urgencyTotals(rounds, roomIds = null) {
   const totals = new Map();
   for (const round of rounds) {
     for (const row of round.detail.floor) {
+      // Rows, not rounds: a round of the arrival before 5.9 holds every boat's
+      // passengers, so narrowing has to happen here as well or a replayed old
+      // day would total a whole river into one boat's reflection.
+      if (roomIds && !roomIds.has(row.roomId)) continue;
       totals.set(row.playerId, (totals.get(row.playerId) ?? 0) + (Number(row.urgency) || 0));
     }
   }
@@ -882,12 +1021,18 @@ async function mollyTitleLine({ agents, phase, day, room, abortIfNeeded }) {
 }
 
 async function* closeFloor({ day, log, agents, phase, rooms, alive, abortIfNeeded, drainEntries }) {
-  const rounds = floorRounds(log, phase.id);
-  // A phase whose loop never ran a round — nobody present at all — has nothing
+  // Only this leg's rooms (5.9). On the arrival, boat one's rounds are already
+  // in the log when boat two closes, and totalling them together would ask a
+  // passenger of boat one how they feel about a conversation they never heard.
+  // For every other phase `rooms` is the whole phase and this narrows nothing.
+  const here = new Set(rooms.map((room) => room.id));
+  const rounds = floorRounds(log, phase.id, here);
+  // A leg whose loop never ran a round — nobody present at all — has nothing
   // to close and gets no line.
   if (!rounds.length) return;
 
-  for (const band of reflectionBands(urgencyTotals(rounds), `${phase.id}:${day.number}`)) {
+  const seed = `${phase.id}:${day.number}:${rooms[0]?.id ?? ''}`;
+  for (const band of reflectionBands(urgencyTotals(rounds, here), seed)) {
     const player = alive.find((one) => one.id === band.playerId);
     if (!player) continue;
     const where = rooms.find((one) => one.id === log.occupancy[player.id]) ?? rooms[0];

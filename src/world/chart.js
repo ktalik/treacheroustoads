@@ -27,8 +27,69 @@
 //     charts from the entries alone.
 
 import { el } from '../dom.js';
+import { s } from './iso.js';
 import { isInvisible } from '../sim/logs.js';
 import { MAX_URGENCY } from '../sim/intent.js';
+
+/**
+ * A glyph above each chart's title, so the two are told apart at a glance
+ * (5.7).
+ *
+ * Stroke-first and `currentColor`, like everything else this game draws — but
+ * these are **not** world glyphs and must never come out of `iso.js`'s
+ * catalogues. That module draws things that stand in a room, in tile
+ * coordinates, scaled by a viewBox fitted to the floor; these are two 24-unit
+ * icons in an HTML panel that rides *over* the scene. `s()` is borrowed because
+ * it is the namespace helper and nothing more.
+ *
+ * What each one says:
+ *
+ *   - **floor** — a speech balloon with an exclamation in it. The bars under it
+ *     are *urgency*: how badly somebody wants the floor. A raised hand was
+ *     drawn first and is mush at 20px; a hand needs fingers, and four strokes
+ *     inside 20 pixels is a smudge.
+ *   - **ballot** — a marked paper about to go into the box. Not a tick on its
+ *     own, which is the same mark the winning row already carries, and not an
+ *     urn, which at this size is a jar.
+ */
+export const CHART_ICON_SIZE = 24;
+
+const CHART_ICONS = {
+  floor: [
+    // The balloon, and its tail hanging off the bottom-left.
+    'M3.6 4.6h16.8a2.2 2.2 0 0 1 2.2 2.2v7.4a2.2 2.2 0 0 1-2.2 2.2H3.6a2.2 2.2 0 0 1-2.2-2.2V6.8a2.2 2.2 0 0 1 2.2-2.2z',
+    'M6.6 16.4v4.4l4.6-4.4',
+    // The bang: a stroke and, one round cap below it, a dot.
+    'M12 7.4v4.2',
+    'M12 13.9v0.01',
+  ],
+  ballot: [
+    // The box, open at the top — the slot is where the paper is going.
+    'M2.4 14.2v6.2a1.4 1.4 0 0 0 1.4 1.4h16.4a1.4 1.4 0 0 0 1.4-1.4v-6.2',
+    'M2.4 14.2h5.6M15.9 14.2h5.7',
+    // The paper, and the mark on it.
+    'M7.6 12.2V3.4a1.2 1.2 0 0 1 1.2-1.2h6.4a1.2 1.2 0 0 1 1.2 1.2v8.8z',
+    'M9.9 7.1l1.9 1.9 3.1-3.6',
+  ],
+};
+
+/** The icon for a chart kind, or null for a kind with none. */
+export function chartIcon(kind) {
+  const paths = CHART_ICONS[kind];
+  if (!paths) return null;
+  return s(
+    'svg',
+    {
+      class: 'stage-chart-icon',
+      viewBox: `0 0 ${CHART_ICON_SIZE} ${CHART_ICON_SIZE}`,
+      width: CHART_ICON_SIZE, height: CHART_ICON_SIZE,
+      fill: 'none', stroke: 'currentColor',
+      'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+      'aria-hidden': 'true',
+    },
+    paths.map((d) => s('path', { d })),
+  );
+}
 
 /**
  * The shortest bar drawn, as a percentage of the track.
@@ -70,15 +131,21 @@ export function chartPanel(data, { animate = true } = {}) {
       // reader following the day log would only hear the same thing twice.
       'aria-hidden': 'true',
     },
-    // Two halves on one line rather than one long one: "Who acts next · round 7"
-    // wrapped to two lines in a 240px panel, and a heading that changes height
-    // as the round number grows is exactly the kind of thing that reads as a
-    // bug. The right half is the part that moves.
+    // The icon sits *above* the title (5.7), and the title keeps its own row:
+    // two halves on one line rather than one long one, because "Who acts next ·
+    // round 7" wrapped to two lines in a 240px panel, and a heading that
+    // changes height as the round number grows is exactly the kind of thing
+    // that reads as a bug. The right half is the part that moves.
     el(
       'div',
       { class: 'stage-chart-head' },
-      el('span', { class: 'stage-chart-title' }, data.title),
-      data.subtitle ? el('span', { class: 'stage-chart-count' }, data.subtitle) : null,
+      chartIcon(data.kind),
+      el(
+        'div',
+        { class: 'stage-chart-titles' },
+        el('span', { class: 'stage-chart-title' }, data.title),
+        data.subtitle ? el('span', { class: 'stage-chart-count' }, data.subtitle) : null,
+      ),
     ),
     el(
       'div',
