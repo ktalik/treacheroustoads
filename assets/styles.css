@@ -12,6 +12,16 @@
   --accent-dim: #2b8f70;
   --gold: #e2b857;
   --danger: #e5736a;
+  /* The words a karaoke box has not reached yet (5.11), in the speech bubble
+     and on the reasoning card alike. One token because it is one decision: the
+     two boxes had drifted to different values (`--text-muted` in the bubble,
+     `#a9c2b9` on the card, which had no rule of its own and simply inherited
+     `.thought-text`), so the same sentence receded further in one than in the
+     other. It is deliberately **not** `--text-muted`: that token is the whole
+     app's secondary text and darkening it would restyle every caption, label
+     and log row in the game. 5.3:1 against both boxes' fills, so it is dim
+     rather than illegible. */
+  --word-unsaid: #718d83;
   --radius: 12px;
   --radius-sm: 8px;
   color-scheme: dark;
@@ -700,8 +710,13 @@ body.is-resizing .iso-stage, body.is-resizing .log-list { pointer-events: none; 
 }
 /* Karaoke (2.8): a word is dim before it is spoken, white while it is, and
    plain afterwards. No CSS transition — the highlight steps from word to word,
-   and a fade would smear two words together. */
-.iso-bubble-word { fill: var(--text-muted); }
+   and a fade would smear two words together.
+
+   A word that has not been reached yet is `--word-unsaid` (5.11), not
+   `--text-muted`: it was a third brighter, so on a long line the words still to
+   come read almost as loudly as the ones already spoken and the eye had nothing
+   to follow. The card below uses the same token — one value, two boxes. */
+.iso-bubble-word { fill: var(--word-unsaid); }
 .iso-bubble-word.is-said { fill: var(--text); }
 /* The word being spoken is the brightest thing in the bubble (2.17) — white,
    and it was bold when it was the only bold word here. It briefly took the
@@ -1180,6 +1195,26 @@ body:has(.player-page) { height: 100dvh; overflow: hidden; }
    and, for a long model id, wider than the frog, and dots measured against it
    drift off the head they belong beside. */
 .thought-frog { display: grid; justify-items: center; align-content: end; }
+/* The team badge over the frog's head (5.12).
+
+   A filled chip in the team's colour with black text, which is what the point
+   asks for — and it sits in the column *above* the drawing rather than over it,
+   because the frog's own viewBox is fitted to `FROG_REACH`/`FROG_RISE` and has
+   no air above the head to borrow. It is the one thing on this card that is
+   neither the seat's colour nor the muted greys: a team is not an identity, so
+   it comes from outside the player palette (see `TEAM_COLORS`).
+
+   Small type and tight padding on purpose. The frog column already sets the
+   card's height (4.7) and the card is within a few pixels of its own
+   `max-height` at the owner's viewport, so this row is the cheapest label the
+   words will fit in — measured at 20px against the 215px text window beside it,
+   which is what keeps the card inside its frame. */
+.thought-team {
+  padding: 1px 9px 2px; border-radius: 999px; margin-bottom: 3px;
+  background: var(--team, var(--accent)); color: var(--team-ink, #08110e);
+  font-size: .62rem; font-weight: 800; letter-spacing: .1em; text-transform: uppercase;
+  line-height: 1.25; white-space: nowrap;
+}
 .thought-frog-art { position: relative; }
 /* Big enough to be recognisably *this* frog — the whole point of the card is
    that the player is inside it. At the 104px it started at the face read as a
@@ -1218,7 +1253,7 @@ body:has(.player-page) { height: 100dvh; overflow: hidden; }
   position: relative;
   margin: 0; font-size: 1.15rem; line-height: 1.5; font-style: italic;
   font-weight: 700;
-  color: #a9c2b9; overflow-y: auto; max-height: 215px;
+  color: var(--word-unsaid); overflow-y: auto; max-height: 215px;
 }
 /* Whose head this is (4.9), under the frog rather than only in the title line
    at the top — the frog is where a viewer is looking. Same treatment as the
@@ -1247,6 +1282,12 @@ body:has(.player-page) { height: 100dvh; overflow: hidden; }
    the card the seat's colour is used for something other than the frame. */
 .thought-face { display: flex; justify-content: flex-end; margin-top: -2px; }
 .thought-face-svg { display: block; overflow: visible; }
+/* The same three-way ladder as the speech bubble's, and now on the same bottom
+   rung (5.11): not yet reached, already read out, being read out. Written here
+   as well as on the box above so all three states are legible in one place —
+   the card had no rule for the first of them at all, which is how it came to be
+   a third brighter than the bubble's. */
+.thought-word { color: var(--word-unsaid); }
 .thought-word.is-said { color: #dcebe4; }
 /* White, never tinted (2.17): a seat colour is darker than the text around it,
    so a tinted "highlight" reads as the word being dimmed. It is still bold —

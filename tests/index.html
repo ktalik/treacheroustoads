@@ -25,11 +25,13 @@ import { phasesForDay } from '../src/schedule.js';
 import { loadModels, shortModelName, MAX_SHORT_MODEL } from '../src/openrouter.js';
 import { chartFor, chartPanel, barPct, MIN_BAR_PCT } from '../src/world/chart.js';
 import { thoughtsFor, thoughtCard, pickHalf, innerTitle, askedTitle, lineScroll,
-  CARD_FROG_W, CARD_FROG_H } from '../src/world/thoughts.js';
+  roleAt, teamLabel, CARD_FROG_W, CARD_FROG_H } from '../src/world/thoughts.js';
 import { titleFor, titlePanel, isPhaseHeader,
   TITLE_HOST_W, TITLE_HOST_H } from '../src/world/title.js';
-import { colorForSeat, PLAYER_COLORS, HOST_COLOR, SPOTLIGHT_COLOR } from '../src/world/palette.js';
-import { getLocation, boatRooms, placeOccupants, BOAT_CAPACITY, BOAT_W, BOAT_H, LOCATIONS, OBJECT_KINDS,
+import { colorForSeat, PLAYER_COLORS, HOST_COLOR, SPOTLIGHT_COLOR,
+  TEAM_COLORS, TEAM_INK } from '../src/world/palette.js';
+import { getLocation, fitLocation, boatRooms, placeOccupants, BOAT_CAPACITY, BOAT_W, BOAT_H,
+  LOCATIONS, OBJECT_KINDS, hallPlan, hallSides, hallAnchors, HALL_PER_SIDE,
   objectsOf, wallsOf, findObject, describeObjects } from '../src/world/locations.js';
 import { buildScene, renderScene, moveOccupant } from '../src/world/stage.js';
 import { project, depth, emotionFace, emotionBubble, speechBubble, speechWordCount, speechWords, BUBBLE_HEADROOM, BUBBLE_MAX_LINES,
@@ -1092,6 +1094,145 @@ check('round table seats do not collide', (() => {
   const spots = placeOccupants('the-pond', cast(8), null);
   return spots.every((a, i) => spots.every((b, j) => i === j || Math.hypot(a.x - b.x, a.y - b.y) > 0.9));
 })());
+
+// --- the breakfast table, and the hall built round it (5.5) ---------------
+//
+// The point asks for ten a side and twenty on both, and the arithmetic is the
+// whole of it: a row of ten needs 23.4 tiles and the hall was twelve wide. So
+// the room is a function of the cast now, and all of this is numbers — the
+// seating, the table and the grid come out of one plan, and the checks are
+// what say they still agree.
+{
+  const hallCast = (n) => placeOccupants('castle-hall', cast(n), null);
+  const FROG_HALF = FROG_REACH * frogScale({ build: MAX_BUILD });
+
+  check('the two sides split evenly, with the odd one facing the camera',
+    JSON.stringify([1, 2, 5, 7, 10, 20].map((n) => hallSides(n)))
+    === JSON.stringify([{ near: 1, far: 0 }, { near: 1, far: 1 }, { near: 3, far: 2 },
+      { near: 4, far: 3 }, { near: 5, far: 5 }, { near: 10, far: 10 }]));
+  check(`the table holds ${HALL_PER_SIDE} a side at a cast of twice that`,
+    hallPlan(2 * HALL_PER_SIDE).near === HALL_PER_SIDE
+    && hallPlan(2 * HALL_PER_SIDE).far === HALL_PER_SIDE);
+  check('everyone gets a seat, at every cast from one to twenty',
+    Array.from({ length: 20 }, (_, i) => i + 1)
+      .every((n) => hallAnchors(n).length === n && hallCast(n).length === n));
+
+  // The overlap rule, on the axis it was written for: neighbours down one side
+  // of the table step `>= 2.6` tiles, which is what keeps a frog clear of the
+  // frog beside it.
+  check('no two neighbours down a side are closer than the row rule allows', (() => {
+    for (const n of [5, 6, 10, 12, 20]) {
+      const plan = hallPlan(n);
+      const spots = hallAnchors(n);
+      for (const y of [plan.nearY, plan.farY]) {
+        const row = spots.filter((s) => s.y === y).map((s) => s.x).sort((a, b) => a - b);
+        for (let i = 1; i < row.length; i += 1) {
+          if (row[i] - row[i - 1] < 2.6 - 1e-9) return false;
+        }
+      }
+    }
+    return true;
+  })());
+  check('nobody is seated past either end of the table, at any cast', (() => {
+    for (const n of [1, 5, 10, 20]) {
+      const plan = hallPlan(n);
+      const [x0, x1] = [plan.cx - plan.tableW / 2, plan.cx + plan.tableW / 2];
+      if (!hallAnchors(n).every((s) => s.x >= x0 && s.x <= x1)) return false;
+    }
+    return true;
+  })());
+  check('the table and everyone at it are inside the room, at any cast', (() => {
+    for (const n of [1, 5, 10, 20]) {
+      const plan = hallPlan(n);
+      const room = fitLocation('castle-hall', n);
+      if (room.grid.w !== plan.w || room.grid.h !== plan.h) return false;
+      const table = room.objects.find((o) => o.id === 'hall-long-table');
+      if (table.x - table.w / 2 < 0 || table.x + table.w / 2 > plan.w) return false;
+      const seats = [...hallAnchors(n), room.host];
+      if (!seats.every((s) => s.x > 0 && s.x < plan.w && s.y > 0 && s.y < plan.h)) return false;
+    }
+    return true;
+  })());
+
+  // The one number in the hall that is solved rather than chosen: the far row
+  // stands *behind* the table and is drawn over it, so its feet have to land
+  // above the tabletop's far edge or it reads as standing on the table.
+  check('the far row’s feet clear the top of the table', (() => {
+    const plan = hallPlan(20);
+    const table = fitLocation('castle-hall', 20).objects.find((o) => o.id === 'hall-long-table');
+    const feet = project(0, plan.farY).sy;
+    const farTopEdge = project(0, plan.cy - table.h / 2, table.height).sy;
+    return feet < farTopEdge - 5;
+  })());
+  // …and the near row's do not: they stand in front of it, and the table's own
+  // near base edge is above them.
+  check('the near row stands in front of the table, not on it', (() => {
+    const plan = hallPlan(20);
+    const table = fitLocation('castle-hall', 20).objects.find((o) => o.id === 'hall-long-table');
+    return project(0, plan.nearY).sy > project(0, plan.cy + table.h / 2).sy;
+  })());
+
+  // 4.2's rule, second customer: a long table cannot sort correctly between two
+  // rows of diners, so it goes behind all of them.
+  check('the long table is painted behind every diner, on both sides', (() => {
+    const scene = buildScene({ phase: phasesForDay(2).find((p) => p.id === 'afternoon'), players: cast(20) });
+    const svg = renderScene(scene);
+    const table = svg.querySelector('[data-object="hall-long-table"]');
+    const frogs = [...svg.querySelectorAll('.iso-frog[data-occupant]')];
+    return frogs.length === 20
+      && frogs.every((node) => Number(node.dataset.depth) > Number(table.dataset.depth));
+  })());
+  check('no diner is drawn over another one they overlap on screen', (() => {
+    const plan = hallPlan(20);
+    const spots = hallAnchors(20).map((s) => ({ ...s, ...project(s.x, s.y), d: depth(s.x, s.y, 0.5) }));
+    return spots.every((a) => spots.every((b) => {
+      if (a === b) return true;
+      if (Math.abs(a.sx - b.sx) >= 2 * FROG_HALF) return true;
+      // They overlap horizontally, so the lower one on screen must be the one
+      // drawn later.
+      return (a.sy - b.sy) * (a.d - b.d) >= 0;
+    })) && plan.far === 10;
+  })());
+  check('Molly stands clear of everyone at the table', (() => {
+    for (const n of [5, 10, 20]) {
+      const host = fitLocation('castle-hall', n).host;
+      const hostSx = project(host.x, host.y).sx;
+      const reach = FROG_HALF + FROG_REACH * frogScale({ host: true });
+      if (hallAnchors(n).some((s) => Math.abs(project(s.x, s.y).sx - hostSx) < reach)) return false;
+    }
+    return true;
+  })());
+
+  // "Twenty is the maximum, not the common case": the hall a small cast eats
+  // breakfast in has to stay small, or five people are lost in a banqueting
+  // hall. The scene's zoom is set by `w + h` and by nothing else — the
+  // projection fixes the frame's aspect at 2:1 — so that is the number to hold.
+  check('the hall grows with the cast and never shrinks', (() => {
+    const span = (n) => hallPlan(n).w + hallPlan(n).h;
+    return Array.from({ length: 19 }, (_, i) => i + 2).every((n) => span(n) >= span(n - 1));
+  })());
+  check(`a five-player hall is much smaller than a twenty-player one (${(hallPlan(5).w + hallPlan(5).h).toFixed(1)} vs ${(hallPlan(20).w + hallPlan(20).h).toFixed(1)} tiles)`,
+    (hallPlan(5).w + hallPlan(5).h) < 0.65 * (hallPlan(20).w + hallPlan(20).h));
+  check('and it is close to the hall a six-player season used to have', (() => {
+    const span = hallPlan(5).w + hallPlan(5).h;
+    return span > 21 && span < 25; // the old hall was 12 × 9 = 21
+  })());
+
+  // The room the *stage* draws and the room a *prompt* names are two objects,
+  // and the ids and names are what makes that safe.
+  check('the fitted hall names exactly the same things as the static one',
+    JSON.stringify(fitLocation('castle-hall', 20).objects.map((o) => [o.id, o.kind, o.name]))
+    === JSON.stringify(objectsOf('castle-hall').map((o) => [o.id, o.kind, o.name])));
+  check('a room with no `fit` answers with itself',
+    fitLocation('the-pond', 20) === getLocation('the-pond')
+    && fitLocation('nowhere', 6) === null);
+  check('the hall’s walls are rebuilt to its own grid', (() => {
+    const room = fitLocation('castle-hall', 20);
+    return room.walls.length === 2
+      && room.walls.some((wall2) => wall2.points.some(([x]) => x === room.grid.w))
+      && room.walls.some((wall2) => wall2.points.some(([, y]) => y === room.grid.h));
+  })());
+}
 
 const players = cast(7).map((p, i) => ({ ...p, name: i === 0 ? 'Ada' : null }));
 const arrival = buildScene({ phase: phasesForDay(1)[0], players });
@@ -3663,9 +3804,16 @@ check('nothing to shorten reads as nothing',
       && cards[0].text === 'Hazel is thinking about 84.');
     check('the card names the player and the model, in the point’s own words',
       cards[0].title === 'Showing the internal thoughts of Hazel (MODEL-A).');
-    check('the card carries the seat and the seat’s colour, and nothing else about them',
+    // It used to carry the seat, its colour and *nothing else* about the
+    // player. 5.12 adds one field and only one — the team as of **this beat**,
+    // which here is null because nothing in this log has dealt a role. The
+    // check is kept in that shape rather than deleted: `role` is the one thing
+    // allowed onto a card that is not a fact about the seat, and a second would
+    // want the same argument made again.
+    check('the card carries the seat, the seat’s colour and the team as of this beat',
       cards[0].seat === 1 && cards[0].color === colorForSeat(1)
-      && !('role' in cards[0]));
+      && cards[0].role === null
+      && Object.keys(cards[0]).join() === 'key,playerId,name,model,seat,color,title,text,emotion,role');
     check('nobody else’s line carries it', !thoughtsFor(entries, 'e3', ctx).length);
     check('and not the winner’s *second* line either — it is the opening or nothing',
       !thoughtsFor(entries, 'e4', ctx).length);
@@ -3913,6 +4061,141 @@ check('nothing to shorten reads as nothing',
         return long.querySelector('.thought-who-model').textContent === 'claude-haiku-4.5';
       })());
     }
+
+    // 5.12 — the team badge over the head, and 1.4 underneath it.
+    {
+      check('a card with no role dealt yet carries no badge at all',
+        card.role === null && !node.querySelector('.thought-team'));
+      const badged = (role) => thoughtCard({ ...card, role }, { word: 0 });
+      const frogsCard = badged(FROG);
+      const toadsCard = badged(TOAD);
+      check('a Frog’s card says "Frogs" and a Toad’s says "Toads"',
+        frogsCard.querySelector('.thought-team').textContent === 'Frogs'
+        && toadsCard.querySelector('.thought-team').textContent === 'Toads');
+      check('the words are there in the markup, not only in the colour',
+        teamLabel(FROG) === 'Frogs' && teamLabel(TOAD) === 'Toads' && teamLabel(null) === null);
+      check('the two badges are the two team colours, from outside the player palette',
+        frogsCard.querySelector('.thought-team').style.getPropertyValue('--team') === TEAM_COLORS[FROG]
+        && toadsCard.querySelector('.thought-team').style.getPropertyValue('--team') === TEAM_COLORS[TOAD]
+        && ![TEAM_COLORS[FROG], TEAM_COLORS[TOAD]].some((c) => PLAYER_COLORS.includes(c)));
+      check('the text on both is the black the point asks for',
+        [frogsCard, toadsCard].every((one) =>
+          one.querySelector('.thought-team').style.getPropertyValue('--team-ink') === TEAM_INK));
+      check('it sits above the frog, not below it and not beside it',
+        frogsCard.querySelector('.thought-team').nextElementSibling
+          ?.classList.contains('thought-frog-art') === true
+        && frogsCard.querySelector('.thought-frog > .thought-team'));
+      // 1.4, which is the whole reason the badge is a separate object: a look
+      // is a pure function of the seat, decided before any role existed. The
+      // strongest form of that is the byte-identity check 2.34 already makes on
+      // the stage, made again one card down.
+      check('the frog inside the card is byte-identical with a role and without one', (() => {
+        const bare = node.querySelector('.iso-frog').innerHTML;
+        return frogsCard.querySelector('.iso-frog').innerHTML === bare
+          && toadsCard.querySelector('.iso-frog').innerHTML === bare;
+      })());
+      check('and the badge is nowhere inside the drawing',
+        !frogsCard.querySelector('.iso-frog .thought-team')
+        && !frogsCard.querySelector('.thought-frog-svg .thought-team'));
+      check('the karaoke never touches the badge', (() => {
+        const before = frogsCard.querySelector('.thought-team');
+        frogsCard.update(2);
+        return frogsCard.querySelector('.thought-team') === before;
+      })());
+    }
+  }
+
+  // --- 5.12: which team, and *when* ---------------------------------------
+  //
+  // The wrong answer looks right: `season.players[n].role` is current state, so
+  // a day-1 morning card rewatched today would show a team the player did not
+  // have at that moment. The moment comes off the log.
+  {
+    const mind = (id, detail) => ({
+      id, phaseId: 'round-table', roomId: 'mollys-mind', kind: 'plan',
+      actorName: 'Molly', text: 'A note.', audience: [], detail,
+    });
+    const host = (id, detail) => ({
+      id, phaseId: 'round-table', roomId: 'hall', kind: 'host', actorId: 'molly',
+      actorName: 'Molly', text: 'Eyes.', audience: ['a', 'b', 'c'], detail,
+    });
+    // The choosing as `ceremonies.js` actually writes it: eyes shut, the pick,
+    // one line per shoulder, the walk, eyes open.
+    const choosing = [
+      line('d1', 'a'),
+      host('d2', { eyes: 'closed' }),
+      mind('d3', { toads: ['b'] }),
+      mind('d4', { touched: 'b' }),
+      { id: 'd5', phaseId: 'round-table', roomId: 'hall', kind: 'system', actorId: null,
+        text: 'A chair goes back.', audience: ['a', 'b', 'c'], detail: { walk: 'round-table' } },
+      host('d6', { eyes: 'open' }),
+      line('d7', 'a', 'evening'),
+    ];
+    check('before the choosing, nobody has a team',
+      roleAt(choosing, 'd1', 'a') === null && roleAt(choosing, 'd1', 'b') === null);
+    check('inside the eyes-shut window the hands are still coming down, so still none',
+      roleAt(choosing, 'd3', 'b') === null && roleAt(choosing, 'd5', 'b') === null);
+    check('once the eyes open, the Toad is a Toad and everyone else a Frog',
+      roleAt(choosing, 'd6', 'b') === TOAD && roleAt(choosing, 'd6', 'a') === FROG);
+    check('and it holds for the rest of the day',
+      roleAt(choosing, 'd7', 'b') === TOAD && roleAt(choosing, 'd7', 'c') === FROG);
+    check('the per-shoulder lines answer on their own, for a log with no `toads` list', (() => {
+      const shoulders = choosing.filter((e) => e.id !== 'd3');
+      return roleAt(shoulders, 'd6', 'b') === TOAD && roleAt(shoulders, 'd6', 'a') === FROG;
+    })());
+    // The log always wins over the fallback, which is the half of the guarantee
+    // that lives *here*. The other half — that a day 1 is never handed one at
+    // all, so a season whose roles were dealt hours ago still shows nothing on
+    // its own morning — belongs to `roleBeforeToday` in `day.js` and is checked
+    // against a real generated day 1 in `tests/ui.html`.
+    check('a log that holds the choosing ignores whatever the caller offers',
+      roleAt(choosing, 'd7', 'a', { roleBefore: () => TOAD }) === FROG
+      && roleAt(choosing, 'd7', 'b', { roleBefore: () => FROG }) === TOAD);
+    check('a day whose log holds no choosing takes the role it began with', (() => {
+      const later = [round('L1', [claim('a', 80, true)]), line('L2', 'a')];
+      const before = (id) => (id === 'a' ? TOAD : FROG);
+      return roleAt(later, 'L2', 'a', { roleBefore: before }) === TOAD
+        && roleAt(later, 'L2', 'b', { roleBefore: before }) === FROG
+        && roleAt(later, 'L2', 'a') === null;
+    })());
+    check('a fallback that answers with nonsense is refused rather than printed', (() => {
+      const later = [round('n1', [claim('a', 80, true)]), line('n2', 'a')];
+      return roleAt(later, 'n2', 'a', { roleBefore: () => 'Newt' }) === null
+        && roleAt(later, 'n2', 'a', { roleBefore: () => null }) === null;
+    })());
+    check('an unknown beat and an empty log both answer with no team',
+      roleAt(choosing, 'nope', 'b') === null && roleAt([], 'x', 'b') === null
+      && roleAt(null, null, 'b') === null);
+    // A ceremony emits no checkpoint, so a replayed Round Table writes its
+    // touches a second time. A fresh window has to discard the old one.
+    check('a second choosing in one log replaces the first, it does not add to it', (() => {
+      const twice = [...choosing,
+        host('r1', { eyes: 'closed' }), mind('r2', { toads: ['c'] }), host('r3', { eyes: 'open' })];
+      return roleAt(twice, 'r3', 'c') === TOAD && roleAt(twice, 'r3', 'b') === FROG;
+    })());
+    // And the whole thing lands on the card through `thoughtsFor`, which is the
+    // only route it takes.
+    check('the card built after the choosing carries the team it was dealt', (() => {
+      const played = [
+        host('t1', { eyes: 'closed' }), mind('t2', { toads: ['b'] }), host('t3', { eyes: 'open' }),
+        round('t4', [claim('b', 80, true)], 'evening'),
+        line('t5', 'b', 'evening'),
+      ];
+      const [one] = thoughtsFor(played, 't5', ctx);
+      return one?.role === TOAD;
+    })());
+    check('the same card before it carries none', (() => {
+      const early = [round('u1', [claim('b', 80, true)]), line('u2', 'b'),
+        host('u3', { eyes: 'closed' }), mind('u4', { toads: ['b'] }), host('u5', { eyes: 'open' })];
+      return thoughtsFor(early, 'u2', ctx)[0]?.role === null;
+    })());
+    // Derived, never stored — the rule every overlay on this stage is built on.
+    check('reading a team out of the log changes nothing in it', (() => {
+      const frozen = choosing.map((e) => JSON.stringify(e));
+      roleAt(choosing, 'd7', 'b');
+      thoughtsFor(choosing, 'd7', { ...ctx, roleBefore: () => TOAD });
+      return choosing.every((e, i) => JSON.stringify(e) === frozen[i]);
+    })());
   }
 
   // --- a long thought scrolls itself (`PROJECT.md` 3.2) -----------------

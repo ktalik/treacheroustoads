@@ -1243,6 +1243,39 @@ for (const [label, payload] of badAnswers) {
     // having been mis-sliced.
     check('and not one word of them names a Toad',
       rules.length > 0 && rules.every((entry) => !mentionsEntry(entry)));
+
+    // --- 5.12: the team badge reads only what nobody can read --------------
+    //
+    // The badge on a reasoning card is derived by `roleAt`, and this is the
+    // check that it cannot widen what a player knows. Two halves, and both
+    // matter: **every entry it is allowed to read a role out of is invisible**,
+    // so the source is already secret by construction; and the *only* other
+    // thing it can consult is the caller's `roleBefore`, which is the season's
+    // own record and reaches no prompt because the badge is drawn from it
+    // rather than written into anything. `tests/index.html` holds the second
+    // half from the other side — `thoughtsFor` over a frozen log changes
+    // nothing in it.
+    {
+      const roleSources = (log) => log.entries.filter(
+        (entry) => Array.isArray(entry.detail?.toads) || entry.detail?.touched,
+      );
+      const day1Sources = roleSources(leakLog1);
+      check(`the badge reads the roles out of invisible rooms only (${day1Sources.length} lines)`,
+        day1Sources.length > 0
+        && day1Sources.every((entry) => isInvisible(entry.roomId) && (entry.audience ?? []).length === 0));
+      check('nothing a player was present for carries a role at all',
+        leakSeason.players.every((player) => [
+          ...personalLog(leakLog1, player.id), ...personalLog(leakLog2, player.id),
+        ].every((entry) => !Array.isArray(entry.detail?.toads) && !entry.detail?.touched)));
+      check('and no scene the episode kept carries one either',
+        [leakDay1, leakDay2].every((day) => (day.scenes ?? [])
+          .flatMap((scene) => scene.beats ?? [])
+          .every((beat) => beat.detail === undefined && !('role' in beat) && !('team' in beat))));
+      // Day 2 has no choosing in it, which is exactly why `roleAt` needs a
+      // fallback there — and why day 1 must never be given one.
+      check('a later day’s log holds no choosing to read at all',
+        roleSources(leakLog2).length === 0);
+    }
   }
 
   // --- the night, and what it does not say either (2.37, 2.38, 2.39) ----

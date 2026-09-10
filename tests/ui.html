@@ -3,7 +3,9 @@
 <body><pre id="out">running…</pre><div id="host"></div><div id="host2"></div><div id="host3"></div><div id="host4"></div>
 <script type="module">
 import { createSeason, getSeason, getSeasons, getDay, saveDayProgress, getPref, setPref, deleteSeason,
-  useStateStore, flushSaves, saveStatus, useStorageManager } from '../src/store.js';
+  addNextDay, useStateStore, flushSaves, saveStatus, useStorageManager } from '../src/store.js';
+import { TOAD, FROG } from '../src/sim/rules.js';
+import { TEAM_COLORS, TEAM_INK } from '../src/world/palette.js';
 import { memoryStore } from '../src/storage/files.js';
 import { dayView, fitFontSize, MIN_TRANSPORT_FONT_PX, sliderToSpeed, speedToSlider, describeSpeed,
   bubbleKind, wordDurations, beatMs, cardMs, CARD_TAIL_MS, debugReport } from '../src/views/day.js';
@@ -1928,6 +1930,195 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
 
   wideHost.remove();
   deleteSeason(wide.id);
+}
+
+// 6d-4b. The team badge on a reasoning card (`PROJECT.md` 5.12).
+//
+// Everything here needs a real stylesheet or a real layout, which is what this
+// page has and `index.html` deliberately does not: the two colours as the
+// browser resolves them, black text on both, the badge above the head rather
+// than over it, and — the one that matters most — the card still inside its
+// frame with the extra row on it.
+//
+// And the trap the point exists for, end to end: the season's roles are dealt
+// on the *evening* of day 1, so a card from earlier that day must carry no
+// badge however long ago that was. The season below knows every role; the day-1
+// view must still show none, and the day-2 view must show them all.
+{
+  const teams = createSeason({
+    name: 'Teams', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
+    editor: { enabled: false, modelId: '', modelName: '' },
+    players: Array.from({ length: 3 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
+  });
+  const cast = getSeason(teams.id).players;
+  // What the choosing would have written onto the season on the evening of day
+  // 1. Nothing on either day's *log* below says any of this.
+  cast[0].role = TOAD;
+  cast[1].role = FROG;
+  cast[2].role = FROG;
+
+  const heard = cast.map((p) => p.id);
+  const base = {
+    roomId: 'the-grounds', phaseId: 'competition', time: '10:00', toId: null,
+    emotion: null, objectIds: [], audience: heard, detail: null, actorName: null, actorId: null,
+  };
+  const dayLog = () => {
+    const entries = [
+      {
+        ...base, id: 'k1', roomId: 'the-floor', kind: 'plan', actorName: 'The floor',
+        audience: [], text: 'Round', step: 1,
+        detail: {
+          asked: [], acting: [],
+          floor: [
+            { playerId: cast[0].id, roomId: 'the-grounds', urgency: 90, intent: 'speak',
+              act: true, because: 'I would rather nobody looked at me for the next hour.',
+              won: true, canTalk: true, interjecting: false },
+          ],
+        },
+      },
+      { ...base, id: 'k2', kind: 'say', actorId: cast[0].id, actorName: 'Bramble', text: 'Hold the far end.' },
+    ];
+    const onCamera = entries.filter((e) => e.roomId === 'the-grounds');
+    return {
+      status: 'generated',
+      log: { entries, notes: {}, occupancy: {}, items: {}, nextId: 20, step: 1 },
+      scenes: [{
+        id: 'competition-r1', phaseId: 'competition', roomId: 'the-grounds', camera: 'wide',
+        focusIds: [], caption: 'Competition', uncut: true,
+        logIds: onCamera.map((e) => e.id),
+        beats: onCamera.map((e) => ({
+          id: e.id, actorId: e.actorId, actorName: e.actorName, toId: null, emotion: null,
+          objectIds: [], kind: e.kind, text: e.text, audience: e.audience,
+        })),
+      }],
+    };
+  };
+
+  const openCard = async (dayNumber) => {
+    const box = document.createElement('div');
+    document.body.append(box);
+    box.append(dayView({ params: { seasonId: teams.id, dayNumber: String(dayNumber) }, rerender() {} }));
+    await sleep(40);
+    const playBtn = box.querySelector('.btn-play');
+    if (/Pause/.test(playBtn.textContent)) playBtn.click();
+    box.querySelector('.log-row[data-entry="k2"]').click();
+    await sleep(40);
+    [...box.querySelectorAll('.transport > button')][3].click();
+    await sleep(40);
+    return box;
+  };
+
+  saveDayProgress(teams.id, 1, dayLog());
+  const dayOne = await openCard(1);
+  check('the trap: a day-1 card is up, and it is the right one',
+    Boolean(dayOne.querySelector('.thought-layer')));
+  check('a day-1 card carries no team, though the season knows every role (5.12)',
+    !dayOne.querySelector('.thought-team'));
+  dayOne.remove();
+
+  addNextDay(teams.id);
+  saveDayProgress(teams.id, 2, dayLog());
+  const dayTwo = await openCard(2);
+  const badge = dayTwo.querySelector('.thought-team');
+  check('the same card on day 2 does carry one', Boolean(badge));
+  check('and it says the word, not only the colour', badge.textContent.trim() === 'Toads');
+  {
+    const style = getComputedStyle(badge);
+    const rgb = (hex) => {
+      const probe = document.createElement('span');
+      probe.style.color = hex;
+      document.body.append(probe);
+      const out = getComputedStyle(probe).color;
+      probe.remove();
+      return out;
+    };
+    check(`the ground is the Toads' red and the text is black (${style.backgroundColor})`,
+      style.backgroundColor === rgb(TEAM_COLORS[TOAD]) && style.color === rgb(TEAM_INK));
+    check('it is neither the seat colour nor anything else on the card', (() => {
+      const seat = getComputedStyle(dayTwo.querySelector('.thought-card')).borderTopColor;
+      return style.backgroundColor !== seat
+        && style.backgroundColor !== getComputedStyle(dayTwo.querySelector('.thought-text')).color;
+    })());
+    check('the words are set in capitals, so "TOADS" reads as a label',
+      style.textTransform === 'uppercase' && Number(style.fontWeight) >= 700);
+    check('it sits above the frog’s head, clear of the drawing', (() => {
+      const art = dayTwo.querySelector('.thought-frog-art').getBoundingClientRect();
+      const chip = badge.getBoundingClientRect();
+      return chip.bottom <= art.top + 1 && chip.height > 0;
+    })());
+    // The whole cost of the row, and the thing that would break if the badge
+    // were any bigger: 4.7 left the card within a few pixels of its own cap.
+    check(`the card still fits inside its frame with the badge on it (badge ${Math.round(badge.getBoundingClientRect().height)}px)`,
+      (() => {
+        const box = dayTwo.querySelector('.thought-card').getBoundingClientRect();
+        const frame = dayTwo.querySelector('.stage-frame').getBoundingClientRect();
+        return box.height <= frame.height && box.top >= frame.top - 1
+          && box.bottom <= frame.bottom + 1;
+      })());
+  }
+  dayTwo.remove();
+  deleteSeason(teams.id);
+}
+
+// 6d-4c. 5.11 — the words a box has not reached yet are darker than they were.
+//
+// One token for both boxes, which is the point of it: the bubble and the card
+// had drifted to different values, so the same sentence receded further in one
+// than in the other. Computed style, so it belongs here.
+{
+  const probe = document.createElement('div');
+  document.body.append(probe);
+  const bubble = speechBubble(3, 3, { text: 'one two three four five', color: '#4fd1a5', word: 1 });
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.append(bubble);
+  probe.append(svg);
+  const cardNode = thoughtCard({
+    key: 'k', playerId: 'p', name: 'Hazel', model: 'FAKE', seat: 1, color: '#4fd1a5',
+    role: null, title: 'Showing the internal thoughts of Hazel (FAKE).',
+    text: 'one two three four five', emotion: null,
+  }, { word: 1 });
+  probe.append(cardNode);
+
+  const unsaidWord = (root, sel) => [...root.querySelectorAll(sel)]
+    .find((w) => !w.classList.contains('is-said') && !w.classList.contains('is-now'));
+  const bubbleUnsaid = getComputedStyle(unsaidWord(svg, '.iso-bubble-word')).fill;
+  const cardUnsaid = getComputedStyle(unsaidWord(cardNode, '.thought-word')).color;
+  const token = getComputedStyle(document.documentElement).getPropertyValue('--word-unsaid').trim();
+  const swatch = document.createElement('span');
+  swatch.style.color = token;
+  document.body.append(swatch);
+  const wanted = getComputedStyle(swatch).color;
+  swatch.remove();
+
+  check(`both boxes dim an unsaid word to the same value (${bubbleUnsaid})`,
+    bubbleUnsaid === wanted && cardUnsaid === wanted);
+  check('it is darker than the muted grey the bubble used to use (5.11)', (() => {
+    const muted = getComputedStyle(document.documentElement).getPropertyValue('--text-muted').trim();
+    const lum = (css) => {
+      const [r, g, b] = css.match(/\d+/g).map(Number);
+      const lin = (c) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : (((c / 255) + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+    };
+    const probe2 = document.createElement('span');
+    probe2.style.color = muted;
+    document.body.append(probe2);
+    const mutedRgb = getComputedStyle(probe2).color;
+    probe2.remove();
+    return lum(wanted) < lum(mutedRgb) * 0.85;
+  })());
+  check('and the three-way distinction survives it — unsaid, said, being said', (() => {
+    const lum = (css) => {
+      const [r, g, b] = css.match(/\d+/g).map(Number);
+      const lin = (c) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : (((c / 255) + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+    };
+    const said = getComputedStyle(cardNode.querySelector('.thought-word.is-said')).color;
+    const now = getComputedStyle(cardNode.querySelector('.thought-word.is-now')).color;
+    return lum(cardUnsaid) < lum(said) && lum(said) < lum(now);
+  })());
+  check('the muted grey the rest of the app uses is untouched by it',
+    getComputedStyle(document.documentElement).getPropertyValue('--text-muted').trim() === '#8aa79c');
+  probe.remove();
 }
 
 // 6d-5. Play resumes where you paused (`PROJECT.md` section 3, bug 3).

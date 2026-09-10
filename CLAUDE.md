@@ -136,6 +136,11 @@ runs it whenever an agent or a session ends, which is the only step that survive
 the last run died. It kills only Chrome started with a `--user-data-dir` under `/tmp` named
 `tt-*` — a real browsing profile can never match, and that filter is the whole safety
 argument — and only after five minutes, so a run genuinely in flight is left alone.
+**Nothing else may be called `/tmp/tt-*`.** The sweep matches on that prefix and does not
+care what is inside: a scratch copy of two source files parked in `/tmp/tt-save-47/` while a
+"before" screenshot was taken was deleted by it, and took an hour of `locations.js` and
+`stage.js` with it (5.5). Scratch copies go in the session's scratchpad directory.
+
 `--all` drops the age test. It sweeps the `tt-*.err` files each run captures its console
 output into as well, but at ten minutes rather than five: an unfinished profile is *locked*
 so deleting it simply fails, where deleting another agent's .err file mid-run would take
@@ -355,7 +360,7 @@ Views are **functions returning a DOM node**, not components. `src/app.js` mount
 | `src/world/sealing.js` | The envelope written, sealed, left, and collected |
 | `src/world/staircase.js` | The ending screen: the endless stair, and the card over it |
 | `src/world/field.js` | The competition's props naming themselves, one label at a time |
-| `src/world/locations.js` | Rooms as structures: walls, objects, and where occupants stand |
+| `src/world/locations.js` | Rooms as structures: walls, objects, where occupants stand — and, for the hall alone, a room built to the size of the cast |
 | `src/world/items.js` | The twelve portable item kinds, and where equipment is laid out |
 | `src/world/iso.js` | Isometric projection and the wireframe primitives |
 | `src/world/stage.js` | `buildScene` (data) + `renderScene` (SVG) |
@@ -496,6 +501,15 @@ speech was simply lost. Instead the bubble is a **two-line window over the whole
   are pure and exported, so the pacing is checkable without a running player.
   `speechWords()` is the one place the player and the bubble agree on how the line splits;
   re-splitting in the view would drift from the wrap.
+- **A word not yet reached is `--word-unsaid`, and it is one token for both boxes** (5.11).
+  It was `--text-muted` in the bubble and `#a9c2b9` on the card — which had no rule of its
+  own and simply inherited `.thought-text` — so the same sentence receded a third further in
+  one box than in the other. `#718d83` is 32% darker than the bubble's old value and 52%
+  darker than the card's, and 5.3:1 against both fills. It is deliberately **not**
+  `--text-muted`: that token is every caption, label, log row and timestamp in the app, and
+  darkening it would restyle the game to fix two karaoke boxes. `tests/ui.html` asserts both
+  boxes resolve to the token, that the three-way ladder still climbs, and that
+  `--text-muted` is untouched.
 - **The current word is white, and every word is bold** (2.17, 4.8). It briefly took the
   speaker's colour, which is darker than the text around it — so the "highlight" read as
   the word being dimmed. It was then the *only* bold word, which was the other half of the
@@ -718,6 +732,46 @@ is wider than 148px of frog — wider, so the dots drifted up and right off the 
 in `.thought-frog-art` now, which is the drawing's own box. Seen in a screenshot, which is
 the only way it shows.
 
+**The card says which team, and the moment is what makes that hard** (5.12). A chip above the
+frog's head: green ground for Frogs, red for Toads, black text, the **words** on it because
+red and green alone are no distinction to a viewer who cannot tell them apart. `TEAM_COLORS`
+and `TEAM_INK` are in `palette.js` **outside** the player palette — the third pair after
+`ROBE_COLOR` and `SPOTLIGHT_COLOR`, for the third time on the same argument: a seat colour is
+what says *who* somebody is, so what says *what* they are comes from somewhere else. Chosen
+so black is legible on each (5.0:1 and 4.8:1), so neither shouts louder than the other (their
+luminances are within 5%, which a pair picked by eye never is, because a saturated red is much
+darker than a saturated green), and so neither is anybody's seat.
+
+**`season.players[n].role` is the wrong answer that looks right.** It is *current* state, so a
+card from day 1's morning rewatched today would carry a team the player did not have at that
+beat. `roleAt(entries, entryId, playerId, {roleBefore})` takes the **moment** off the log
+always, and the **answer** off the log where the log has it:
+
+- `mollys-mind` carries `detail.toads` (the whole list, written the instant Molly's pick
+  settles) and one `detail.touched` per shoulder. Either is read; the first has been written
+  since the initial commit, so every day 1 on disk has one.
+- Both sit **inside** 2.36's eyes-shut window, so a role read from them is withheld until
+  `detail.eyes: 'open'`. That is what the point's "only when already after the Round Table"
+  asks for — once the choosing has happened at all, not once *today's* Round Table is over.
+- A day whose log holds no choosing is either a day 1 that has not reached the evening (null,
+  which is the whole point) or a later day, where it is simply not in this file. Only the
+  caller can tell those apart, so `day.js`'s `roleBeforeToday` supplies it **and only when
+  `day.number > 1`**. From day 2 the season's record is exact rather than merely current,
+  because nothing after the choosing ever changes a role.
+
+**It must not colour the frog**, which is 1.4: the badge is a separate object beside the head,
+like 2.18's emotion, and `tests/index.html` renders the card with each role and with none and
+asserts all three `.iso-frog` drawings are byte-identical. **And it must not widen what a
+player can read**: `tests/sim.html` generates two days and asserts every entry `roleAt` can
+read a role out of is invisible with an empty audience, that no personal log and no kept beat
+carries either field, and that day 2 holds no choosing at all — which is why the fallback
+exists there and is forbidden on day 1.
+
+The chip is **20px** and deliberately the smallest thing that holds two words: the frog column
+already sets the card's height (4.7) and the card is within a few pixels of its own
+`max-height` at the owner's viewport. `tests/ui.html` measures it and asserts the card still
+fits its frame.
+
 **A reflection wears a face.** `REFLECTION_SCHEMA` asks for an emotion and the card draws it
 with the stage's own `emotionFace()`, bottom-right. It is the one private moment in this game
 that has one (see "Ceremonies have no faces"); a `because` has no emotion field, so those
@@ -938,12 +992,21 @@ Five rules learned by looking at the output — break them and the stage stops r
   is the only way to move one — a new transform, one `insertBefore`, and the name goes with
   it. Do **not** re-render to move somebody: that restarts the karaoke, the emotion pop and
   the chart along with it.
-- **A container sorts by its far end, because its contents cannot be moved out of its way**
-  (4.2). The boat is the case: its hull is *filled*, and at the beam it needs to hold five
-  frogs the bow pair sit a whole tile behind its centre — so a hull keyed on that centre is
-  painted over their legs. `renderScene` keys a boat on `depth - w/2 - h/2`, past its most
-  distant plan corner. The usual rule (move the cast in front of the prop) is unavailable
-  when the cast is sitting in the prop.
+- **`sortBy: 'far'` sorts an object by its far corner, because its people cannot be moved
+  out of its way** (4.2, then 5.5). The usual rule — move the cast in front of the prop — is
+  unavailable when the cast is *in* the prop or on *both sides* of it, and there are two of
+  those now, so it is a flag on the object rather than a test of its shape. `renderScene`
+  keys such an object on `depth - w/2 - h/2 - sortPad`.
+  - The **boat**: its hull is filled, and at the beam it needs to hold five frogs the bow
+    pair sit a whole tile behind its centre, so a hull keyed on that centre is painted over
+    their legs. `sortPad` is 0 — its passengers sit *inside* it, so the plan corner is
+    already past them.
+  - The **hall's long table** (5.5): a row of diners down each side. There is no single key
+    that is behind everyone on the far side and in front of everyone on the near side once
+    the table is longer than the rows are apart, which at ten seats it always is — so it goes
+    behind all of them. `sortPad` is `HALL_SEAT_OFFSET`, because these stand a seat offset
+    *clear* of the table, which is further back than any corner of it. That distinction cost
+    a failing check rather than a screenshot, which is the good way round.
 
 ### The boats hold their frogs, and that is arithmetic (4.2)
 
@@ -971,6 +1034,54 @@ sixteen tiles long, in a river thirteen wide.
 - `tests/index.html` asserts the drawn outline *is* the hexagon the containment arithmetic
   measures against — without that the test and the drawing could agree about a boat nobody
   draws.
+
+### The hall is a function of the cast (5.5)
+
+"A bigger breakfast table — up to 10 on one side, 20 both sides." Ten in a row need
+`9 × 2.6 = 23.4` tiles and the hall was **twelve** wide, so **the room is the binding
+constraint and the table cannot be widened on its own**. `castle-hall` is therefore the one
+location with a `fit(count)`, and `fitLocation(id, count)` is how the stage and the seating
+both get a room — everything comes out of `hallPlan(count)`: the table's length from the
+seats, the grid from the table, the walls from the grid, the furniture from the plan, Molly's
+place from the far row, and the room's width from the maximum of "the table plus its margins"
+and "wide enough to hold Molly". Every other location answers with itself.
+
+**`getLocation` is deliberately untouched.** `objectsOf`, `wallsOf` and `findObject` want a
+room's *names and ids* for a prompt and have no cast to hand, and those never move; the static
+entry is `hallStructure(HALL_DEFAULT_CAST)`, **built** rather than written out, because a
+hand-copied grid literal went stale within the hour. A check asserts the fitted hall names
+exactly what the static one does.
+
+Five things to keep:
+
+- **The cast is split evenly between the two sides**, so `HALL_PER_SIDE` (10) is a
+  **capacity** — asserted at a cast of twenty — and not a seating rule. The literal reading
+  (everyone on one side up to ten) was built first and rejected on the pictures: it makes a
+  ten-player hall thirty tiles long for a single row and draws its frogs at 24px where an even
+  split draws them at 32.
+- **`HALL_SEAT_OFFSET` is solved, not chosen.** The far row is drawn over the table, so its
+  feet must land above the tabletop's far edge:
+  `offset > TABLE_DEPTH/2 + height * UNIT_Z / TILE_HALF_H` = 1.90 tiles. 2.6 clears it —
+  and being exactly `HALL_SEAT_STEP` it also lines the rows up in **columns**, since `sx` is
+  `(x - y) * TILE_HALF_W` and a far diner then sits exactly two seats along from a near one.
+  That is the difference between two sides of a table and one long zigzag, and it shows in
+  nothing but a screenshot.
+- **Molly stands at the head of the table, at the far end**, and which end is arithmetic.
+  Behind it she is drawn before every diner and lands squarely behind whichever seat shares
+  her screen x. The two ends are not symmetric for the same reason the columns line up: the
+  far row always reaches furthest right and the near row furthest left, so the left-hand end
+  costs 2.8 tiles of clearance and puts her in the corner the speech bubbles live in, while a
+  step behind the far row at the right-hand end costs 0.8.
+- **The old seating was a row of constant `y`**, which projects to a *diagonal* — the trap
+  `itemSpots()` has a comment about, one axis over. At twenty it was five staggered ranks with
+  three pixels of centre gap and the back row off the frame.
+- **A day already on disk redraws in the new hall**, because a room is not stored — only the
+  entries are. The opposite standing position from a marker written at generation time.
+
+**The zoom is `w + h` and nothing else.** A room projects to `(w+h) * 26` by `(w+h) * 13` plus
+the headroom, so its frame is at best 2:1 against a stage frame of about 3:1 — the height
+always binds. A five-player hall is within 3% of the hall it always had; a twenty-player one
+is 34% smaller. See `.claude/iterations/47-a-longer-table-and-a-team-badge.md` for the table.
 
 Names are drawn in a single `.iso-labels` layer above every body — per-frog labels get hidden by whoever stands in front.
 
@@ -2444,7 +2555,7 @@ reason, as `createAgents({retryDelayMs})`.
 
 Milestone 1 is finished, and so are milestone 2 points **1–42**, **49** and **50**, plus
 all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI tweaks),
-`## 5` (Improving the experience) points **1, 2, 4, 6** and **8**, and
+`## 5` (Improving the experience) points **1, 2, 4, 5, 6, 8, 11** and **12**, and
 `## 6` (Improve the management) points **1–7**. **`PROJECT.md` keeps
 growing** — points have been added mid-iteration four times now, 30+ arrived while
 iteration 17 was running, and section 4 gained a **new point 12** after iteration 34 landed,
@@ -2458,6 +2569,35 @@ each of the last four merges that touched it, and twice it was declared fixed wh
 still doubled. A merge joins the two lists cleanly, so no conflict marker ever appears —
 check it by eye after every merge rather than trusting a grep.
 
+- **The stage frame wastes about 40% of its width, in every room** (5.5). It is roughly 3:1
+  (1030 × 330 at the owner's viewport) and `renderScene` fits the viewBox to the **floor
+  grid**, which projects to 2:1 — so the height always binds and every scene is letterboxed
+  left and right. Fitting the frame to the scene's *contents* instead, and letting the floor's
+  two empty corners run off the edges, measures about **+26%** of scale in a twenty-player
+  hall and something in every other room. It is the single biggest lever left on how large
+  anything on this stage is drawn, and it rezooms every scene in the game, so it wants an
+  iteration and a decision rather than a corner of one.
+- **Twenty players are small, and that is the frame rather than the hall** (5.5). 23px of frog
+  against 40px for a cast of six. Everything is legible and nothing overlaps or is clipped —
+  which the old hall could not say — but it is a wide shot of a long table and reads like one.
+- **Nothing caps a side of the breakfast table at ten** (5.5). `MAX_SEATS` allows forty and
+  `hallPlan(40)` obligingly builds a twenty-a-side table in a fifty-four-tile hall. It
+  degrades smoothly rather than breaking, but nobody has looked at it; a third row is the
+  answer if it ever matters.
+- **The far row is drawn over the table rather than cut off by it** (5.5). Their feet clear
+  the tabletop's far edge, so it reads as standing behind it, which is what a room with no
+  chairs can say. Sitting *at* a table wants chairs, and chairs want a primitive and a
+  painter's-order argument of their own.
+- **The other rooms have not been asked to hold twenty** (5.5). The Round Table's ring, the
+  Chimney Room's ring and the boats were sized for a cast of six or so, and 4.2 already
+  records that four boats clear each other by 2.4px. The point was about the breakfast table.
+- **Molly has no name tag on stage.** `MOLLY` in `stage.js` carries `name`, not `label`, so
+  `frogLabel` draws an empty string for her. Pre-dates 5.5 and nobody had noticed, because she
+  used to stand alone at the back; at the head of a table of twenty it is more obvious.
+- **The team badge cannot be turned off** (5.12), and does not ride `state.showInvisible` the
+  way the Players popup's role does. It shows the viewer something the players do not know,
+  which is what the whole card already does — but a preference for it is the owner's decision
+  rather than an implementation one.
 - **Nothing measures whether the rules were understood** (5.4). They are said, they are in
   every personal log from that evening, and the removal half is repeated privately in every
   brief — but whether a model plays differently for having been told is prose. Same standing

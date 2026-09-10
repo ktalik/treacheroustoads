@@ -59,6 +59,46 @@ export const ROBE_COLOR = '#98a3b0';
 export const SPOTLIGHT_COLOR = '#ffe14a';
 
 /**
+ * The two team badges on a reasoning card (5.12).
+ *
+ * Third pair of colours to live outside the player palette, and for the third
+ * time it is the same argument `ROBE_COLOR` and `SPOTLIGHT_COLOR` make: a seat's
+ * colour is the one thing on this stage that says *who* somebody is, so anything
+ * that says *what* they are has to come from somewhere else entirely. A badge
+ * tinted with a seat colour would be a second, contradictory identity on the one
+ * card; a seat colour reused as a team colour would make two unrelated players
+ * look like teammates.
+ *
+ * And the sharper reason, which is 1.4 itself: a look is a pure function of the
+ * seat, decided before the roles exist. The badge is therefore a **separate
+ * object beside the head**, exactly like 2.18's emotion, and the frog on the card
+ * is drawn from `seat` and nothing else — `tests/index.html` renders one with a
+ * role and one without and asserts the two frogs are byte-identical.
+ *
+ * The point names the colours: green for Frogs, red for Toads, black text on
+ * both. Chosen so that
+ *
+ *   - **black is legible on each** — 5.0:1 and 4.8:1 against `TEAM_INK`, which
+ *     is the AA bar for text this size rather than the 3:1 a large label would
+ *     get away with;
+ *   - **neither shouts louder than the other**: their relative luminances are
+ *     0.225 and 0.215, within 5% of each other. A saturated red is naturally
+ *     much darker than a saturated green, so a "matching" pair picked by eye
+ *     gives the Frogs a badge half again as bright as the Toads';
+ *   - **neither is anybody's seat.** The nearest player colour is 104 and 73
+ *     away in RGB — coral `#f08c74` is what the red has to keep clear of, and
+ *     it is a pale orange-pink against a firm red.
+ *
+ * Red and green alone are not a distinction for a viewer who cannot tell them
+ * apart, which is why the badge carries the **words** "Frogs" and "Toads" and
+ * must never be reduced to a swatch.
+ */
+export const TEAM_COLORS = { Frog: '#2f9457', Toad: '#d6564a' };
+
+/** The black the point asks for, one notch off pure so it belongs to this palette. */
+export const TEAM_INK = '#08110e';
+
+/**
  * Colour for the player in `seat` (1-based). Wraps if a season somehow has more
  * players than colours, so a large cast still renders.
  */

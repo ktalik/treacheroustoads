@@ -41,9 +41,11 @@
 import { el } from '../dom.js';
 import { isInvisible, THOUGHTS_ROOM } from '../sim/logs.js';
 import { seededShuffle, hashSeed } from '../sim/intent.js';
+import { FROG, TOAD } from '../sim/rules.js';
 import { frog, FROG_REACH, FROG_RISE, frogScale, speechWords,
   emotionFace, emotionLabelWidth, EMOTION_BADGE_R } from './iso.js';
 import { MAX_BUILD } from './appearance.js';
+import { TEAM_COLORS, TEAM_INK } from './palette.js';
 
 /** The wording the points ask for, verbatim. */
 export function innerTitle(name, model) {
@@ -78,13 +80,90 @@ export function pickHalf(ids, seedText) {
 }
 
 /**
+ * Which team a player was on **at the point `entryId` in the log** — `TOAD`,
+ * `FROG`, or null when the roles had not been dealt yet (5.12).
+ *
+ * The wrong answer here is the one that looks right: `season.players[n].role` is
+ * *current* state, so a card from day 1's morning — rewatched today, long after
+ * the choosing — would carry a team the player did not have at the moment the
+ * card is about. Roles are dealt on the evening of day 1, and the player has to
+ * show what was true at that beat.
+ *
+ * So the **moment** always comes from the log, and where the log knows the
+ * **answer** it supplies that too:
+ *
+ *   - `mollys-mind` carries `detail.toads` — the whole cast list, written the
+ *     instant Molly's pick is settled — and one `detail.touched` per shoulder
+ *     after it. Either is read; the first has been written since milestone 1,
+ *     so every day 1 on disk has one.
+ *   - Those lines sit **inside** 2.36's eyes-shut window, so a role read from
+ *     them is withheld until `detail.eyes: 'open'`. That is what the point's
+ *     "only when already after the Round Table" asks for: not that today's
+ *     Round Table is over, but that the choosing has happened at all. During
+ *     the ceremony itself the hands are still coming down and the room does not
+ *     know, so no badge.
+ *   - A day with **no choosing in it at all** is either a day 1 that has not
+ *     reached the evening — and then the answer is null, which is the whole
+ *     point — or a day from later in the season, where the choosing is simply
+ *     not in this file. Only the caller can tell those apart, so it passes
+ *     `roleBefore` and only when the roles predate this day. On day 1 it is
+ *     never passed, so the log alone decides and the bug above cannot happen;
+ *     from day 2 it is, and it is exact rather than merely current, because
+ *     nothing after the choosing ever changes a role (`newToads` deals none
+ *     after day 1, and a removal does not change what somebody was).
+ *
+ * Nothing here writes: it is a lookup over entries the module already reads, in
+ * rooms whose audience is empty by construction, and the answer reaches one
+ * `aria-hidden` badge on a card. `tests/sim.html` asserts across two generated
+ * days that every entry this function can read a role from is invisible.
+ *
+ * @param {Array} entries the day log so far, in order, invisible rooms included
+ * @param {string} entryId the beat the card hangs on
+ * @param {string} playerId
+ * @param {{roleBefore: ?function}} [options] the role this player already had
+ *   when the day began, for a day whose log does not contain the choosing
+ * @returns {?string} `TOAD`, `FROG`, or null
+ */
+export function roleAt(entries, entryId, playerId, { roleBefore = null } = {}) {
+  const list = entries ?? [];
+  const index = list.findIndex((entry) => entry.id === entryId);
+  if (index < 0) return null;
+
+  let toads = null;
+  let shut = false;
+  for (let at = 0; at <= index; at += 1) {
+    const detail = list[at].detail;
+    if (!detail) continue;
+    // The window is read exactly as `choosingFor` reads it, and a fresh window
+    // discards whatever the last one dealt — a ceremony emits no checkpoint, so
+    // a replayed Round Table writes its touches again.
+    if (detail.eyes === 'closed') { shut = true; toads = null; }
+    else if (detail.eyes === 'open') shut = false;
+    if (Array.isArray(detail.toads)) toads = new Set(detail.toads);
+    else if (detail.touched) (toads ??= new Set()).add(detail.touched);
+  }
+
+  if (toads) return shut ? null : (toads.has(playerId) ? TOAD : FROG);
+  const before = typeof roleBefore === 'function' ? roleBefore(playerId) : null;
+  return before === TOAD || before === FROG ? before : null;
+}
+
+/** The word the badge prints: a team, not one player's role. */
+export function teamLabel(role) {
+  if (role === TOAD) return 'Toads';
+  if (role === FROG) return 'Frogs';
+  return null;
+}
+
+/**
  * The cards to play after the beat `entryId`, in order. `[]` for almost every
  * beat in the day.
  *
  * @param {Array} entries the day log so far, in order, invisible rooms included
  * @param {string} entryId the beat on screen
- * @param {{nameOf: function, modelOf: function, colorOf: function, seatOf: function}} ctx
- * @returns {Array<{key, playerId, name, model, seat, color, title, text, emotion}>}
+ * @param {{nameOf: function, modelOf: function, colorOf: function, seatOf: function,
+ *   roleBefore: ?function}} ctx
+ * @returns {Array<{key, playerId, name, model, seat, color, role, title, text, emotion}>}
  */
 export function thoughtsFor(entries, entryId, ctx = {}) {
   const list = entries ?? [];
@@ -96,7 +175,14 @@ export function thoughtsFor(entries, entryId, ctx = {}) {
     ...openingCards(list, index, ctx),
     ...quietCards(list, index, ctx),
     ...askedCards(list, index, ctx),
-  ];
+  ]
+    // The team badge (5.12), stamped in one place rather than in each of the
+    // three builders: it is a fact about the beat and the player, and none of
+    // them differs about either.
+    .map((card) => ({
+      ...card,
+      role: roleAt(list, entryId, card.playerId, { roleBefore: ctx.roleBefore }),
+    }));
 }
 
 function cardFor({ key, playerId, title, text, emotion = null }, ctx) {
@@ -440,6 +526,29 @@ export function thoughtCard(card, { word = null, animate = true } = {}) {
       el(
         'div',
         { class: 'thought-frog' },
+        // Which team they are on, above their head (5.12) — and only once the
+        // choosing has actually happened, which is what `roleAt` answers off
+        // the log rather than off `season.players`.
+        //
+        // **A separate object beside the frog, never a change to the frog**,
+        // which is 1.4's rule and the reason this is a `<div>` and not an
+        // argument to `frog()`: a look is a pure function of the seat, decided
+        // when the season was created and therefore before any role existed.
+        // The same shape as 2.18's emotion badge, one card down.
+        //
+        // The words are load-bearing. Red and green alone say nothing to a
+        // viewer who cannot tell them apart, so the colour is the second signal
+        // and "Frogs"/"Toads" is the first.
+        card.role
+          ? el(
+            'div',
+            {
+              class: 'thought-team',
+              style: `--team:${TEAM_COLORS[card.role] ?? TEAM_COLORS[FROG]};--team-ink:${TEAM_INK}`,
+            },
+            teamLabel(card.role),
+          )
+          : null,
         // The frog and its two dots in a box of their own, so the dots are
         // pinned to the *drawing* rather than to the column. Once 4.9 put a
         // name row under the frog the column grew both taller and — a long

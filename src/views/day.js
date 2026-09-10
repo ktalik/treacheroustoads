@@ -610,8 +610,24 @@ export function dayView({ params }) {
   function beatThoughts(beat) {
     if (!beat) return [];
     return thoughtsFor(state.entries, beat.id, {
-      nameOf, modelOf, colorOf: seatColorOf, seatOf,
+      nameOf, modelOf, colorOf: seatColorOf, seatOf, roleBefore: roleBeforeToday,
     });
+  }
+
+  /**
+   * The role a player already had when **this day** began (5.12), or null.
+   *
+   * `roleAt` takes the *moment* off the log and needs this only for a day whose
+   * log does not contain the choosing at all. Day 1 is that day — its choosing
+   * is in its own evening — so this deliberately answers null there however far
+   * the season has since got, which is the whole reason the badge cannot appear
+   * on a day-1 morning card. From day 2 the roles were dealt before the day
+   * started and have not moved since (roles are only ever dealt on the evening
+   * of day 1), so the season's own record is exact rather than merely current.
+   */
+  function roleBeforeToday(playerId) {
+    if (day.number <= 1) return null;
+    return season.players.find((candidate) => candidate.id === playerId)?.role ?? null;
   }
 
   /**

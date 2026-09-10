@@ -4,7 +4,7 @@
 // what the simulation reads too. `renderScene` is the only part that touches
 // SVG.
 
-import { getLocation, placeOccupants, boatRooms } from './locations.js';
+import { getLocation, fitLocation, placeOccupants, boatRooms } from './locations.js';
 import { HOST_COLOR } from './palette.js';
 import * as iso from './iso.js';
 
@@ -31,7 +31,12 @@ export function buildScene({
 }) {
   // A scene from the episode names the room it happened in; the phase overview
   // just uses the phase's own location.
-  const location = getLocation(roomId && roomId !== phase.location ? roomId : phase.location);
+  // The room as it is drawn for *this* cast (5.5). Only the castle hall has a
+  // size that depends on one — ten seats a side do not fit a twelve-tile room —
+  // and it is `fitLocation` rather than a special case here so the scene, the
+  // seating and the viewBox are all built from one plan.
+  const wanted = roomId && roomId !== phase.location ? roomId : phase.location;
+  const location = fitLocation(wanted, players.length);
   if (!location) return null;
 
   const focus = new Set(focusObjectIds ?? []);
@@ -150,15 +155,22 @@ export function renderScene(scene) {
     if (!node) continue;
     // Doors sit flat on the floor and must never occlude a frog.
     //
-    // A boat sorts by its **far end**, not by its middle (4.2). Depth sorts
-    // whole objects, and the hull is filled: at the beam it needs to hold its
-    // cast (3.4 tiles) the bow pair sit a whole tile *behind* the boat's centre,
-    // so a hull keyed on that centre paints over their feet. Nothing can be
-    // moved out of the way here — they are sitting in it — so the container goes
-    // behind everything it contains. `w/2 + h/2` is past the hull's most distant
-    // plan corner, which is what makes that true for every passenger.
-    const key = object.shape === 'boat'
-      ? iso.depth(object.x, object.y) - (object.w ?? 0) / 2 - (object.h ?? 0) / 2
+    // `sortBy: 'far'` keys an object on its **far corner** rather than its
+    // middle (4.2). Depth sorts whole objects, so anything with people on more
+    // than one side of it, or inside it, cannot be sorted correctly by its
+    // centre — and they cannot be moved out of its way, which is the usual
+    // remedy. The boat was the first (its hull is filled and the bow pair sit a
+    // whole tile behind its centre, so a hull keyed on the centre paints over
+    // their feet); the hall's long table is the second, with a row of diners
+    // down each side (5.5). `w/2 + h/2` is past the most distant plan corner,
+    // which is what makes it true for every occupant rather than for most.
+    //
+    // `sortPad` is how far *past* that corner it has to go. The boat needs none
+    // — its passengers are inside it — but the hall's diners stand a seat offset
+    // clear of the table on the far side, which is further back than any corner
+    // of the table itself.
+    const key = object.sortBy === 'far'
+      ? iso.depth(object.x, object.y) - (object.w ?? 0) / 2 - (object.h ?? 0) / 2 - (object.sortPad ?? 0)
       : iso.depth(object.x, object.y);
     drawables.push({
       depth: object.shape === 'door' ? -Infinity : key,
