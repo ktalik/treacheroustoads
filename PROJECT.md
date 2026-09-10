@@ -214,7 +214,7 @@ Message
  - b. When the phase ends, prompt the player with the lowest sum of intent over the phase, and the player with the highest sum of intent over the phase, and show their "reasoning" one after another
 11. [DONE] Make the "not yet highlighted" text of messages and popups, a bit darker than now.
 12. [DONE] When showing "reasoning" boxes, show black "Frogs" text in a green background, above the player head, when the player is in the Frogs team, and "Toads" in a red background, when in Toads team. (Only when already after the Round Table)
-13. Create a nice title-alike screen when transitioning from one boat to another, so that the viewer knows what's going on. Btw. a bug shows "BOAT 1" for both boats - when isolating to one boat.
+13. [DONE] Create a nice title-alike screen when transitioning from one boat to another, so that the viewer knows what's going on. Btw. a bug shows "BOAT 1" for both boats - when isolating to one boat.
 
 ## 6. Improve the management
 

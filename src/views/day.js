@@ -13,12 +13,12 @@ import { detailBoxes } from '../components/detail.js';
 import { openPopup } from '../components/popup.js';
 import { phasesForDay } from '../schedule.js';
 import { buildScene, renderScene } from '../world/stage.js';
-import { findObject, getLocation } from '../world/locations.js';
+import { findObject, getLocation, BOAT_CAPACITY } from '../world/locations.js';
 import { speechBubble, emotionBubble, speechWords } from '../world/iso.js';
 import { chartFor, chartPanel } from '../world/chart.js';
 import { ceremonyFor, ceremonyMs } from '../world/ceremony.js';
 import { thoughtsFor, thoughtCard } from '../world/thoughts.js';
-import { titleFor, titlePanel } from '../world/title.js';
+import { titleFor, titlePanel, boatCardFor, boatPanel } from '../world/title.js';
 import { HOST_COLOR } from '../world/palette.js';
 import { shortModelName } from '../openrouter.js';
 import { createSession, estimateCalls } from '../sim/session.js';
@@ -643,6 +643,24 @@ export function dayView({ params }) {
     return titleFor(state.entries, beat.id, {
       phaseOf: (phaseId) => phaseById.get(phaseId) ?? null,
       locationNameOf: (locationId) => getLocation(locationId)?.name ?? locationId,
+    });
+  }
+
+  /**
+   * The card announcing a boat (5.13), on the first beat of that boat's leg.
+   *
+   * `boatCount` comes off the **size of the cast**, not out of the log: while a
+   * day generates the later boats have not been reached yet, so counting the
+   * boat rooms the log has met would print "1 of 1" over boat one and "2 of 2"
+   * over boat two. The arrival is day 1, where nobody has been removed yet, and
+   * `season.players[n].removed` is *current* state anyway — the trap `roleAt`
+   * exists for — so the cast's own length is both exact and stable.
+   */
+  function boatCard(beat) {
+    if (!beat) return null;
+    return boatCardFor(state.entries, beat.id, {
+      phaseOf: (phaseId) => phaseById.get(phaseId) ?? null,
+      boatCount: Math.max(1, Math.ceil(season.players.length / BOAT_CAPACITY)),
     });
   }
 
@@ -1673,7 +1691,12 @@ export function dayView({ params }) {
       built: buildScene({
         phase,
         players: cast.length ? cast : season.players,
-        roomId: scene.roomId.startsWith('boat-') ? null : scene.roomId,
+        // Including a boat's own id (5.13). This used to pass null for one,
+        // because `buildScene` could not resolve `boat-2` to a location — so the
+        // scene's only record of which boat the camera was in was thrown away
+        // one line before the boats were rebuilt, and every shot of the arrival
+        // came out labelled "Boat 1".
+        roomId: scene.roomId,
         items,
         // Whatever this beat is about gets picked out on the stage (1.15).
         focusObjectIds: beat?.objectIds ?? [],
@@ -1816,6 +1839,13 @@ export function dayView({ params }) {
       // — the entrance is CSS and `is-settled` turns it off on a render that did
       // not move the playhead (2.21, and the four animations caught after it).
       titlePanel(titleCard(beat), { animate: freshBeat }),
+      // Which boat the camera has moved to (5.13), on the first beat of that
+      // boat's leg. The same layer in a variant rather than a card of its own —
+      // and it deliberately **composes** with the one above: boat one's first
+      // beat *is* the arrival's header, so both are up together, in different
+      // parts of the frame, saying different things. `freshBeat` for the same
+      // reason the phase card uses it: a card is up for exactly one beat.
+      boatPanel(boatCard(beat), { animate: freshBeat }),
       // The card is the whole frame while it is up (2.41). It carries its own
       // `update(word)`, so the karaoke drives it in place exactly as it drives
       // a bubble.

@@ -130,8 +130,19 @@ check('scene counter is shown', /scene \d+ \/ \d+/.test(host.textContent));
     (node) => getComputedStyle(node).animationName !== 'none',
   );
   // Only the emotion pop earns one: it is the beat, not the transition (1.16).
-  check(`nothing on the stage animates but the emotion pop (${animated.length} found)`,
-    animated.every((node) => node.classList.contains('iso-emotion-pop')));
+  //
+  // …and a card that is up for exactly one beat, whose entrance *is* the thing
+  // being animated: the phase title (5.1) and the boat card (5.13). Both are
+  // layers over the frame rather than part of the scene, both are keyed on
+  // `freshBeat` so a re-render draws them settled, and neither is the stage
+  // fading itself in per line, which is what this check exists to forbid. The
+  // phase card has been in that position since 5.1 and escaped only because the
+  // playhead happens not to be on a header here.
+  const stray = animated.filter(
+    (node) => !node.classList.contains('iso-emotion-pop') && !node.closest('.title-layer'),
+  );
+  check(`nothing on the stage animates but the emotion pop and a one-beat card (${
+    stray.map((node) => node.className).join(' ') || 'none'} found)`, stray.length === 0);
 }
 
 // 4c. Per-line transport (2.1), in the order the spec asks for.
@@ -2675,6 +2686,190 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
 
   pondHost.remove();
   deleteSeason(pond.id);
+}
+
+// 6f2. Which boat this is (5.13), on a real stage.
+//
+// Built by hand for the same reason 6f and 6g are: this is about what the player
+// does with a shot's room id, not about how many rounds a stand-in model happens
+// to spend in boat one. That the arrival really is one leg per boat is
+// `tests/game.html`'s job, and has been since 5.9.
+{
+  const river = createSeason({
+    name: 'River', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
+    editor: { enabled: false, modelId: '', modelName: '' },
+    players: Array.from({ length: 10 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
+  });
+  const riverCast = getSeason(river.id).players;
+  const aboard = (boat) => riverCast.slice((boat - 1) * 5, boat * 5);
+  const onRiver = (id, boat, kind, text, detail, extra = {}) => ({
+    id, kind, text, roomId: `boat-${boat}`, phaseId: 'arrival', time: '08:00',
+    actorId: null, actorName: null, toId: null, emotion: null, objectIds: [],
+    audience: aboard(boat).map((p) => p.id), detail, ...extra,
+  });
+  const riverEntries = [
+    // The arrival's own header, which is written into `rooms[0]` — boat one — so
+    // it is boat one's first beat as well as the phase's. Both cards land on it,
+    // and that is the case worth having a check for.
+    onRiver('b0', 1, 'system', '08:00 — Arrival by boats, The River', {
+      location: 'the-river',
+      walls: [],
+      objects: ['the near reeds (plant)'],
+      title: 'Five in a boat, and the castle up ahead.',
+    }),
+    onRiver('b1', 1, 'say', 'I’m Bramble. I was a cartographer, for my sins.', { profession: 'cartographer' },
+      { actorId: aboard(1)[0].id, actorName: 'Bramble' }),
+    onRiver('b2', 2, 'say', 'I’m Hazel. I was an apiarist, for my sins.', { profession: 'apiarist' },
+      { actorId: aboard(2)[0].id, actorName: 'Hazel' }),
+    onRiver('b3', 2, 'say', 'Not much of a river, is it.', null,
+      { actorId: aboard(2)[1].id, actorName: 'Juniper' }),
+  ];
+  const shotOf = (boat, entries) => ({
+    id: `arrival-boat-${boat}`, phaseId: 'arrival', roomId: `boat-${boat}`,
+    camera: 'wide', focusIds: [], caption: 'Arrival by boats', uncut: true,
+    logIds: entries.map((one) => one.id),
+    beats: entries.map((one) => ({
+      id: one.id, kind: one.kind, text: one.text, actorId: one.actorId, actorName: one.actorName,
+      toId: null, emotion: null, objectIds: [], audience: one.audience,
+    })),
+  });
+  saveDayProgress(river.id, 1, {
+    status: 'generated',
+    log: { entries: riverEntries, notes: {}, occupancy: {}, items: {}, nextId: 5, step: 1 },
+    scenes: [shotOf(1, riverEntries.slice(0, 2)), shotOf(2, riverEntries.slice(2))],
+  });
+
+  const riverHost = document.createElement('div');
+  document.body.append(riverHost);
+  riverHost.append(dayView({ params: { seasonId: river.id, dayNumber: '1' }, rerender() {} }));
+  await sleep(40);
+  const pauseRiver = riverHost.querySelector('.btn-play');
+  if (/Pause/.test(pauseRiver.textContent)) pauseRiver.click();
+  const toRiver = async (id) => {
+    riverHost.querySelector(`.log-row[data-entry="${id}"]`).click();
+    await sleep(40);
+  };
+
+  // The bug the point reports, on the stage it was reported on. A shot is staged
+  // for one boat's passengers, so `boatRooms` was handed five players, built a
+  // single boat and numbered it from its position in the list it had just made.
+  await toRiver('b2');
+  {
+    const labels = [...riverHost.querySelectorAll('.iso-room-label')].map((one) => one.textContent);
+    check('a shot of boat two is labelled Boat 2 on the stage', labels.join() === 'Boat 2');
+    check('the shot draws one boat, and it is boat two’s hull',
+      riverHost.querySelectorAll('[data-object$="-hull"]').length === 1
+      && Boolean(riverHost.querySelector('[data-object="boat-2-hull"]')));
+    check('its five passengers are on it',
+      riverHost.querySelectorAll('.iso-frog[data-occupant]').length === 5);
+
+    const boatCard = riverHost.querySelector('.title-layer.is-boat');
+    check('the first beat of a boat’s leg carries the card that names it',
+      Boolean(boatCard)
+      && boatCard.querySelector('.title-name').textContent === 'Boat 2'
+      && boatCard.querySelector('.title-where').textContent === '2 of 2'
+      && boatCard.querySelector('.title-kicker').textContent === 'Arrival by boats');
+    check('the phase’s own card is not up on it — that was three lines ago',
+      !riverHost.querySelector('.title-layer:not(.is-boat)'));
+
+    check('the layer over the frame is see-through, so only the card darkens anything',
+      getComputedStyle(boatCard).backgroundImage === 'none'
+      && getComputedStyle(boatCard).backgroundColor === 'rgba(0, 0, 0, 0)');
+    check('the beat’s own line is still drawn under it',
+      Boolean(riverHost.querySelector('.iso-bubble')));
+  }
+
+  // One beat, like every other card on this stage.
+  await toRiver('b3');
+  check('the card is gone on the next beat of the same boat',
+    !riverHost.querySelector('.title-layer.is-boat'));
+
+  // Once per beat, not once per render — the trap that has now caught six
+  // animations here (2.21, 2.33, 2.36, 2.41, 4.6, 5.1).
+  await toRiver('b2');
+  check('the boat card animates when the playhead lands on it',
+    !riverHost.querySelector('.title-layer.is-boat').classList.contains('is-settled'));
+  await toRiver('b2');
+  // The class **and** what it actually computes to. They came apart here:
+  // `.title-layer.is-settled *` and `.title-card.is-boat` have the same
+  // specificity, so with the boat card's rule written after the settled one the
+  // card wore `is-settled` and kept its entrance anyway. A check on the class
+  // alone passed the whole time; this is the one that caught it.
+  check('a re-render of the same beat does not replay its entrance', (() => {
+    const layer = riverHost.querySelector('.title-layer.is-boat');
+    return layer.classList.contains('is-settled')
+      && [layer, ...layer.querySelectorAll('*')]
+        .every((node) => getComputedStyle(node).animationName === 'none');
+  })());
+
+  // Where it hangs, on the settled card — mid-entrance it is still sliding in
+  // from the left and its rect is a frame of the animation rather than a
+  // placement. **Asked as a corner rather than as a clearance**, the way 5.7
+  // asks about the ballot's: this page runs in an 800×600 headless window where
+  // a wide bubble hangs clean out of the frame, so a non-overlap assertion here
+  // would be about a layout nobody has. That claim is measured at the owner's
+  // 1536×760 instead and written into the iteration record: across all five
+  // seats of a boat, a bubble's left edge never comes further in than 31.6% of
+  // the frame, and the card ends at 26.6%.
+  {
+    const frame = riverHost.querySelector('.stage-frame').getBoundingClientRect();
+    const box = riverHost.querySelector('.title-card.is-boat').getBoundingClientRect();
+    check(`the card is inside the stage frame (card ${box.width.toFixed(0)}x${
+      box.height.toFixed(0)} at ${(box.left - frame.left).toFixed(0)},${
+      (box.top - frame.top).toFixed(0)} in ${frame.width.toFixed(0)}x${frame.height.toFixed(0)})`,
+      box.left >= frame.left && box.right <= frame.right
+      && box.top >= frame.top && box.bottom <= frame.bottom);
+    check('it takes the top-left corner, and only a band of it', (() => {
+      const inset = (a, b) => a - b;
+      return inset(box.left, frame.left) < 24 && inset(box.top, frame.top) < 48
+        && inset(frame.bottom, box.bottom) > 48
+        && box.width <= frame.width * 0.3;
+    })());
+  }
+
+  // The composition, which is the reason this is a variant of the phase card's
+  // own layer rather than a second full-screen title: boat one's first beat *is*
+  // the arrival's header, so both are up at once, in different parts of the
+  // frame, saying different things.
+  await toRiver('b0');
+  {
+    const phaseCard = riverHost.querySelector('.title-layer:not(.is-boat)');
+    const boatCard = riverHost.querySelector('.title-layer.is-boat');
+    check('the arrival’s header shows the phase card and the boat card together',
+      Boolean(phaseCard) && Boolean(boatCard)
+      && phaseCard.querySelector('.title-name').textContent === 'Arrival by boats'
+      && boatCard.querySelector('.title-name').textContent === 'Boat 1');
+    check('Molly is on the phase card and on nothing else',
+      phaseCard.querySelectorAll('.iso-frog.is-host').length === 1
+      && boatCard.querySelectorAll('.iso-frog').length === 0);
+    // Against the phase card's **words**, not against its boxes: `.title-card`
+    // is `left: 0; right: 0` and centres its text, and `.title-host` is a
+    // full-width flex row with Molly in the middle of it, so both rects span the
+    // frame and would overlap anything anywhere. Her own drawing is at the
+    // bottom of the frame and the boat card is at the top of it.
+    // **The two are anchored differently, which is the width-independent half of
+    // "they do not collide".** The phase card is centred and its type is in
+    // `rem`, so its words are the same 374px wide in any frame; the boat card
+    // takes a share of the left band. At the owner's 1030px frame they are 54px
+    // apart, which is a screenshot measurement and lives in the iteration
+    // record — this page runs in an 800px window, where the centred title is
+    // wide enough to reach into the band, so asserting the gap here would be
+    // asserting a layout nobody has.
+    const boatBox = boatCard.querySelector('.title-card').getBoundingClientRect();
+    const name = phaseCard.querySelector('.title-name').getBoundingClientRect();
+    const frame = riverHost.querySelector('.stage-frame').getBoundingClientRect();
+    const middle = frame.left + frame.width / 2;
+    check(`the two are anchored differently — the boat card left, the phase card centred (boat ends ${
+      (boatBox.right - frame.left).toFixed(0)} of ${frame.width.toFixed(0)})`,
+      boatBox.right < middle && name.left < middle && name.right > middle);
+    check('the boat card is the quieter of the two', (() => {
+      const size = (node) => Number.parseFloat(getComputedStyle(node.querySelector('.title-name')).fontSize);
+      return size(boatCard) < size(phaseCard);
+    })());
+  }
+
+  riverHost.remove();
+  deleteSeason(river.id);
 }
 
 // 6g. The Toads Meeting, on a real stage (2.37, 2.39).
