@@ -50,12 +50,16 @@ export const BUBBLE_PAD_BOTTOM = 15;
  * shares the box's top edge with no gap, so it reads as attached rather than as
  * a caption floating overhead.
  *
- * 23 units for a 17px name (4.11, up from 14px): a cap reaches 12.2 above the
- * baseline and a descender 4 below it, so a baseline at `BUBBLE_TAB_BASELINE`
- * leaves five units of air over the caps and six under the descenders.
+ * **27 units for a 21px name** (4.12, up from 23 for 17px, itself up from 14px
+ * in 4.11). The face's cap height is 0.72em and its descenders reach 0.235em
+ * below the baseline, so at 21px a cap is 15.1 and a descender 4.9: a baseline
+ * at `BUBBLE_TAB_BASELINE` leaves 4.9 units of air over the caps and 2.1 under
+ * the descenders, which is exactly the proportion 4.4 measured at 17px. The
+ * name is the only thing that grew — the model is still 14px — so this is the
+ * whole of what 4.12 costs, and it costs it in `BUBBLE_HEADROOM`.
  */
-export const BUBBLE_TAB_H = 23;
-export const BUBBLE_TAB_BASELINE = 17;
+export const BUBBLE_TAB_H = 27;
+export const BUBBLE_TAB_BASELINE = 20;
 const BUBBLE_TAB_PAD_X = 11;
 const BUBBLE_TAB_R = 6;
 
@@ -73,6 +77,16 @@ const BUBBLE_TAB_R = 6;
  * their tallest wall, so the five units are real — see
  * `.claude/iterations/34-the-two-text-boxes.md` for which rooms moved and by
  * how much.
+ *
+ * **4.12 then took it 150 → 154, and that four units is not paid for at all.**
+ * The point asks for a bigger player name and there was nothing left to fund it
+ * with: the top padding is already down to the six units the first line of
+ * speech needs, and the bottom fifteen are solved against the emotion badge
+ * (`padBottom >= EMOTION_BADGE_R - 5`), so a unit off either would put ink back
+ * under the badge. Six of the ten day-1/day-2 scenes are bubble-bound and every
+ * one of them rezoomed by about 1% — measured, listed, and left in place,
+ * because the name is what a viewer is looking for on a stage of six frogs. See
+ * `.claude/iterations/36-five-small-tweaks.md` for the table.
  */
 export const BUBBLE_HEADROOM = 58 + BUBBLE_TAB_H + 2 * 24 + BUBBLE_PAD_TOP + BUBBLE_PAD_BOTTOM;
 
@@ -242,27 +256,71 @@ export function fire(x, y) {
   );
 }
 
-/** A rowing boat, seen from the same angle as everything else. */
-export function boat(x, y, w = 4.6, h = 1.9) {
+/**
+ * How far in from the bow and the stern the hull reaches its full beam (4.2),
+ * as a fraction of the boat's length.
+ *
+ * **The plan-form is a hexagon, not a kite, and that is the whole of 4.2.** The
+ * old outline was four points — bow, one point either side, stern — so the beam
+ * existed at exactly one station and the hull tapered away to nothing at both
+ * ends. The forward bench sits at 2.4 tiles from the middle, where a kite of any
+ * size is already narrow: at the size it was drawn, the bow pair's feet were a
+ * third of a tile outside the hull and their bodies hung 28px past its ends. It
+ * could not be fixed by scaling — a kite that carries 1.4 tiles of half-beam out
+ * to 2.4 would have to be sixteen tiles long.
+ *
+ * So the hull carries its beam amidships and tapers only over the last tenth at
+ * each end, which is what a boat's waterline plan actually looks like.
+ */
+const BOAT_BOW = 0.1;
+const BOAT_STERN = 0.1;
+/** Height of the gunwale above the waterline, in units of elevation. */
+const BOAT_LIP = 0.5;
+
+/**
+ * A rowing boat, seen from the same angle as everything else.
+ *
+ * The default size is `boatRooms()`'s size, which is the only caller — the
+ * containment arithmetic lives beside the benches in `locations.js`, because it
+ * is the seating and the hull together that either hold the cast or do not.
+ */
+export function boat(x, y, w = 6.8, h = 3.4) {
+  const bow = w * BOAT_BOW;
+  const stern = w * BOAT_STERN;
   const x0 = x - w / 2;
   const x1 = x + w / 2;
   const y0 = y - h / 2;
   const y1 = y + h / 2;
-  const lip = 0.42;
+
+  // Bow at -x, stern at +x; the two shoulders either side of each.
+  const outline = (z) => [
+    pt(x0, y, z),
+    pt(x0 + bow, y0, z),
+    pt(x1 - stern, y0, z),
+    pt(x1, y, z),
+    pt(x1 - stern, y1, z),
+    pt(x0 + bow, y1, z),
+  ].join(' ');
+
+  // A vertical at each corner of the plan, so the gunwale reads as the top of a
+  // side and not as a second boat floating over the first.
+  const rib = (rx, ry) => s('line', {
+    class: 'iso-edge',
+    x1: project(rx, ry).sx, y1: project(rx, ry).sy,
+    x2: project(rx, ry, BOAT_LIP).sx, y2: project(rx, ry, BOAT_LIP).sy,
+  });
 
   return s(
     'g',
     { class: 'iso-boat' },
-    s('polygon', {
-      class: 'iso-hull',
-      points: [pt(x0, y), pt(x + w * 0.1, y0), pt(x1, y), pt(x + w * 0.1, y1)].join(' '),
-    }),
-    s('polygon', {
-      class: 'iso-gunwale',
-      points: [pt(x0, y, lip), pt(x + w * 0.1, y0, lip), pt(x1, y, lip), pt(x + w * 0.1, y1, lip)].join(' '),
-    }),
-    s('line', { class: 'iso-edge', x1: project(x0, y).sx, y1: project(x0, y).sy, x2: project(x0, y, lip).sx, y2: project(x0, y, lip).sy }),
-    s('line', { class: 'iso-edge', x1: project(x1, y).sx, y1: project(x1, y).sy, x2: project(x1, y, lip).sx, y2: project(x1, y, lip).sy }),
+    s('polygon', { class: 'iso-hull', points: outline(0) }),
+    s('polygon', { class: 'iso-gunwale', points: outline(BOAT_LIP) }),
+    rib(x0, y),
+    rib(x0 + bow, y0),
+    rib(x1 - stern, y0),
+    rib(x1, y),
+    rib(x1 - stern, y1),
+    rib(x0 + bow, y1),
   );
 }
 
@@ -1051,11 +1109,14 @@ const CHAR_W = 11.1;
  * so a header can never be the thing that overflows the box: `tabW` is one of
  * the widths `width` takes a maximum over.
  *
- * **The name half was re-measured for 4.11** — the name is 17px/700 now, not
- * 14px/650 — and that is the rule in CLAUDE.md, not an option: 8.8 covered a
- * worst realistic 8.23 units a character with barely 7% to spare, and at 17px
- * the same name measures 10.00, so 10.7 restores exactly that margin. The model
- * half is untouched because the model is untouched: 4.11 asks for a bigger
+ * **The name half is re-measured every time the name grows**, and that is the
+ * rule in CLAUDE.md rather than an option. 8.8 covered a worst realistic 8.23
+ * units a character at 14px with barely 7% to spare; 4.11 took the name to 17px
+ * and 10.7; **4.12 takes it to 21px and 13.2**. Measured rather than scaled:
+ * across every name the game has produced plus three long invented ones, the
+ * widest is `Willowmere` at 9.79 units a character at 17px and **12.09 at
+ * 21px**, and 13.2 restores the same 9% of margin 10.7 had. The model half is
+ * untouched because the model is untouched: both points ask for a bigger
  * *player name*, and leaving the model at 14px is what makes the name read as
  * the bigger of the two.
  *
@@ -1065,7 +1126,7 @@ const CHAR_W = 11.1;
  * to move in the same edit; `tests/ui.html` measures the real rendered header
  * against the real box, which is what actually keeps them honest.
  */
-const HEADER_CHAR_W = 10.7;
+const HEADER_CHAR_W = 13.2;
 const HEADER_BOLD_CHAR_W = 9.9;
 
 /**

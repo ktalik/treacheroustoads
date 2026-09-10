@@ -24,11 +24,11 @@ import { chartFor, chartPanel, barPct, MIN_BAR_PCT } from '../src/world/chart.js
 import { thoughtsFor, thoughtCard, pickHalf, innerTitle, askedTitle, lineScroll,
   CARD_FROG_W, CARD_FROG_H } from '../src/world/thoughts.js';
 import { colorForSeat, PLAYER_COLORS, HOST_COLOR } from '../src/world/palette.js';
-import { getLocation, boatRooms, placeOccupants, BOAT_CAPACITY, LOCATIONS, OBJECT_KINDS,
+import { getLocation, boatRooms, placeOccupants, BOAT_CAPACITY, BOAT_W, BOAT_H, LOCATIONS, OBJECT_KINDS,
   objectsOf, wallsOf, findObject, describeObjects } from '../src/world/locations.js';
 import { buildScene, renderScene, moveOccupant } from '../src/world/stage.js';
 import { project, depth, emotionFace, emotionBubble, speechBubble, speechWordCount, speechWords, BUBBLE_HEADROOM, BUBBLE_MAX_LINES,
-  hasItemGlyph, item as itemGlyph, wall, wallDepth, frog, frogLabel, hasAppearanceShapes, frogScale,
+  hasItemGlyph, item as itemGlyph, wall, wallDepth, boat, frog, frogLabel, hasAppearanceShapes, frogScale,
   FROG_REACH, FROG_RISE, TILE_HALF_W, BUBBLE_TAB_H, BUBBLE_TAB_BASELINE,
   BUBBLE_PAD_TOP, BUBBLE_PAD_BOTTOM, EMOTION_BADGE_R,
   CLOSED_EYES, touchHand, touchReach, TOUCH_RISE, TOUCH_HAND_H,
@@ -663,6 +663,113 @@ check('boats seat everyone once', (() => {
 })());
 check('each boat is its own room', new Set(boatRooms(cast(12)).map((b) => b.id)).size === 3);
 check('BOAT_CAPACITY is 5', BOAT_CAPACITY === 5);
+
+// The boat holds the frogs in it (4.2). All of this is plan geometry in screen
+// space — the hull is a flat polygon on the water and a frog is a fixed number
+// of screen pixels wide however wide the room is, so the two only meet there.
+{
+  const hullPlan = (cx, cy) => {
+    const bow = BOAT_W * 0.1;
+    const [x0, x1] = [cx - BOAT_W / 2, cx + BOAT_W / 2];
+    const [y0, y1] = [cy - BOAT_H / 2, cy + BOAT_H / 2];
+    return [[x0, cy], [x0 + bow, y0], [x1 - bow, y0], [x1, cy], [x1 - bow, y1], [x0 + bow, y1]]
+      .map(([x, y]) => project(x, y));
+  };
+  const insidePoly = (poly, p) => {
+    let hit = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i, i += 1) {
+      if ((poly[i].sy > p.sy) !== (poly[j].sy > p.sy)
+        && p.sx < (poly[j].sx - poly[i].sx) * (p.sy - poly[i].sy) / (poly[j].sy - poly[i].sy) + poly[i].sx) {
+        hit = !hit;
+      }
+    }
+    return hit;
+  };
+  const crosses = (a, b, c, d) => {
+    const side = (o, p, q) => (p.sx - o.sx) * (q.sy - o.sy) - (p.sy - o.sy) * (q.sx - o.sx);
+    return (side(c, d, a) > 0) !== (side(c, d, b) > 0) && (side(a, b, c) > 0) !== (side(a, b, d) > 0);
+  };
+  const overlap = (p, q) => {
+    for (let i = 0; i < p.length; i += 1) {
+      for (let j = 0; j < q.length; j += 1) {
+        if (crosses(p[i], p[(i + 1) % p.length], q[j], q[(j + 1) % q.length])) return true;
+      }
+    }
+    return insidePoly(p, q[0]) || insidePoly(q, p[0]);
+  };
+
+  // The plan-form is a hexagon, and that is the fix rather than a bigger kite:
+  // a four-point hull has its beam at one station only, so the end benches sit
+  // in the taper however large it is drawn.
+  const drawn = boat(5, 4);
+  const hullPoints = drawn.querySelector('.iso-hull').getAttribute('points').trim().split(/\s+/);
+  check('the hull is a six-point plan, not a four-point kite', hullPoints.length === 6);
+  check('the gunwale repeats the same outline one lip up',
+    drawn.querySelector('.iso-gunwale').getAttribute('points').trim().split(/\s+/).length === 6);
+  // …and the outline drawn is exactly the one the containment checks below
+  // measure against. Without this they could agree about a boat nobody draws.
+  check('the drawn hull is the hexagon the containment arithmetic assumes',
+    hullPoints.join(' ') === hullPlan(5, 4)
+      .map(({ sx, sy }) => `${sx.toFixed(1)},${sy.toFixed(1)}`).join(' '));
+
+  const reach = FROG_REACH * frogScale({ build: MAX_BUILD });
+  const seatsOf = (n) => boatRooms(cast(n)).map((room, i) => ({
+    hull: hullPlan(room.objects[0].x, room.objects[0].y),
+    spots: room.seats.map((seat) => project(seat.x, seat.y)),
+    index: i,
+  }));
+
+  check('every frog in a boat is inside the hull it is sitting in', (() => {
+    for (const n of [5, 6, 9, 10, 12, 15, 16, 20]) {
+      for (const { hull, spots } of seatsOf(n)) {
+        const xs = hull.map((p) => p.sx);
+        for (const spot of spots) {
+          if (!insidePoly(hull, spot)) return false;                    // feet on the water
+          if (spot.sx - reach < Math.min(...xs)) return false;          // shoulders past the bow
+          if (spot.sx + reach > Math.max(...xs)) return false;          // …or past the stern
+        }
+      }
+    }
+    return true;
+  })());
+
+  check('no two boats overlap, at every cast the river can hold', (() => {
+    for (const n of [6, 9, 10, 11, 15, 16, 20]) {
+      const boats = seatsOf(n);
+      for (let i = 0; i < boats.length; i += 1) {
+        for (let j = i + 1; j < boats.length; j += 1) {
+          if (overlap(boats[i].hull, boats[j].hull)) return false;
+        }
+      }
+    }
+    return true;
+  })());
+
+  check('a lone boat is centred on the river rather than staggered',
+    boatRooms(cast(5))[0].objects[0].x === LOCATIONS['the-river'].grid.w / 2);
+  check('two boats are staggered either side of it', (() => {
+    const [one, two] = boatRooms(cast(10)).map((room) => room.objects[0].x);
+    const mid = LOCATIONS['the-river'].grid.w / 2;
+    return one < mid && two > mid && Math.abs(Math.abs(one - mid) - Math.abs(two - mid)) < 1e-9;
+  })());
+  check('every hull stays on the water', boatRooms(cast(20)).every((room) => {
+    const { x, y } = room.objects[0];
+    const { w, h } = LOCATIONS['the-river'].grid;
+    return x - BOAT_W / 2 >= -0.05 && x + BOAT_W / 2 <= w + 0.05
+      && y - BOAT_H / 2 >= -0.05 && y + BOAT_H / 2 <= h + 0.05;
+  }));
+
+  // Depth sorts whole objects and the hull is filled, so a boat has to sort
+  // behind its own passengers — the bow pair sit a tile back from its centre.
+  check('a boat is painted behind everybody in it', (() => {
+    const scene = buildScene({ phase: phasesForDay(1)[0], players: cast(5) });
+    const svg = renderScene(scene);
+    const hull = svg.querySelector('[data-object="boat-1-hull"]');
+    const frogs = [...svg.querySelectorAll('.iso-frog[data-occupant]')];
+    return frogs.length === 5
+      && frogs.every((node) => Number(node.dataset.depth) > Number(hull.dataset.depth));
+  })());
+}
 
 check('Molly is placed when she attends', placeOccupants('the-pond', cast(5), { id: 'molly' }).some((o) => o.kind === 'host'));
 check('everyone gets coordinates', placeOccupants('castle-hall', cast(7), null)
@@ -2824,8 +2931,14 @@ check('nothing to shorten reads as nothing',
       && Number(d.match(/ h ([-\d.]+)/)[1]) > 0
       && !/z$/i.test(d.trim());
   })());
+  // Against the box's own drawn left edge, not against half its width: both
+  // paths round their coordinates to one decimal, so half of an odd width is
+  // half a rounding unit away from the edge that was actually drawn. 4.12's
+  // wider `HEADER_CHAR_W` is what first produced such a width.
+  const headerBoxLeft = (node) =>
+    Number(node.querySelector('.iso-bubble-box').getAttribute('d').match(/M ([-\d.]+)/)[1]);
   check('the tab starts at the box’s own left edge',
-    tabLeft(titled) === -headerBoxWidth(titled) / 2);
+    Math.abs(tabLeft(titled) - headerBoxLeft(titled)) <= 0.05);
   check('the tab rises out of the box, never into it',
     tabTop(titled) < headerBoxTop(titled));
   check('the title text sits inside the tab, above the box', (() => {

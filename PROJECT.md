@@ -183,18 +183,18 @@ Message
 
 ## 4. Small UI tweaks
 
-1. [ITERATION 36] When clicked "<" to collapse the sidebar "Day log", the "> Log" button appears, and it partially visible. Make it a ">" button instead (without text) and make it smaller.
-2. [ITERATION 36] Make the boat bigger on the Arrival By Boats, it does not fit the frogs visually.
+1. [DONE] When clicked "<" to collapse the sidebar "Day log", the "> Log" button appears, and it partially visible. Make it a ">" button instead (without text) and make it smaller.
+2. [DONE] Make the boat bigger on the Arrival By Boats, it does not fit the frogs visually.
 3. [TESTED] [DONE] Make some little padding on the bottom of the message bubble, so that the text does not overlap with the emotion indicator.
 4. [TESTED] [DONE] The title of the message bubble should be divided from the text. Make the title appear as a tab or label glued to the top of the bubble.
-5. [ITERATION 36] Do not autoscroll the scrollbar of the horizontal timeline, on each click of a timeline element.
+5. [DONE] Do not autoscroll the scrollbar of the horizontal timeline, on each click of a timeline element.
 6. [DONE] The competition starts nice with items labeled with text at the beginning. That was a good idea, but it will be much better to animate the text labels of those items instead. Show text label of each item for 3 seconds, one item after another, and then proceed to the next line in the episode.
-7. [ITERATION 36] Add more pause after the "reasoning" popup. Also make the reasoning popup larger.
+7. [DONE] Add more pause after the "reasoning" popup. Also make the reasoning popup larger.
 8. [TESTED] [DONE] In the message boxes and reasoning boxes, make the font constant width. Bold white styling of karaoke highlight is great, but makes the words jump between lines, when width is changing every highlight. Just make entire text in the message box in bold font, and keep the current colors of highlighted and non-highlighted.
 9. [TESTED] [DONE] Label the player name and short model name under the player appearance inside the "reasoning" popup.
 10. [TESTED] [DONE] Also make sure that the karaoke-highlighted font in the "reasoning" box is italic, as the rest of the font in the box.
 11. [TESTED] [DONE] Bigger player name in the message box.
-12. [ITERATION 36] Make the player name in the message box title even bigger.
+12. [DONE] Make the player name in the message box title even bigger.
 13. [DONE] "Sad" emotion looks like angry - fix it!
 
 ## 5. Improving the experience

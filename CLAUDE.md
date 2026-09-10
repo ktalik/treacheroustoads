@@ -398,8 +398,9 @@ geometry constants in `speechBubble()` (`lineHeight`, `padX`, `BUBBLE_PAD_TOP`,
 header has its own pair (`HEADER_CHAR_W`, `HEADER_BOLD_CHAR_W`) under the same rule, plus
 `BUBBLE_TAB_H` and `BUBBLE_TAB_BASELINE` for the tab it sits in. `.iso-bubble-model` is
 `text-transform: uppercase`, and capitals are much wider than the face they were first
-measured against; the name is 17px against the model's 14px (4.11), and `HEADER_CHAR_W` was
-re-measured for that in the same edit.
+measured against; the name is **21px** against the model's 14px (4.11, then 4.12), and
+`HEADER_CHAR_W` and the tab's two constants were re-measured for that in the same edit — both
+times, which is what makes this a rule rather than a habit.
 
 **Weight counts as a change of face here.** 4.8 made every word in both boxes
 `font-weight: 700`, and the answer to "does `CHAR_W` have to grow?" was reached by
@@ -485,24 +486,36 @@ The speaker's name in their own seat colour, then `shortModelName(player.modelId
   the widest thing there, and `width` takes a maximum over `tabW` too. A tab wider than the
   box's top edge would hang off the corner; `tests/index.html` walks four name/model pairs
   and asserts it never does.
-- **The headroom went 145 → 150, and that is a decision, not a slip.** The arithmetic:
-  the old header cost `15 + 6 = 21` *inside* the box, the tab costs `BUBBLE_TAB_H = 23`
+- **The headroom went 145 → 150 → 154, and both steps are decisions, not slips.** 4.3 + 4.4:
+  the old header cost `15 + 6 = 21` *inside* the box, the tab costs `BUBBLE_TAB_H`
   *outside* it, `BUBBLE_PAD_TOP` came down 9 → 6 (the 9 was tuned to clear a header cap that
   is no longer there), and `BUBBLE_PAD_BOTTOM` went 9 → 15 to get the emotion badge off the
-  last line (4.3). `BUBBLE_HEADROOM` is still written as arithmetic on those constants so
+  last line. Then **4.12 took the name to 21px**, which took the tab 23 → 27 and the headroom
+  150 → 154. `BUBBLE_HEADROOM` is still written as arithmetic on those constants so
   they cannot drift, and the test asserts a two-line bubble *with a tab* lands exactly on it.
-  **2.32's claim that "in most rooms the tallest wall binds `minY`" is optimistic** and was
-  measured properly this time: of the ten day-1/day-2 scenes, six are bound by the headroom
-  and rezoomed by 4.6–5 units — 1.1–1.5% of the frame, invisible in a screenshot but real.
-  Only the castle hall (greeting, chats, afternoon) and the ending card are wall-bound and
-  did not move — of the six rooms with a cast in them, exactly one has slack. See
-  `.claude/iterations/34-the-two-text-boxes.md` for the table.
+  **2.32's claim that "in most rooms the tallest wall binds `minY`" is optimistic** and has
+  now been measured twice: of the ten day-1/day-2 scenes, six are bound by the headroom — they
+  rezoomed 1.1–1.5% for 4.4 and another 0.9–1.2% for 4.12, invisible in a screenshot but real.
+  Only the castle hall (greeting, chats, afternoon) and the ending card are wall-bound, and
+  the hall's slack is down to 8.7 units. See `.claude/iterations/34-the-two-text-boxes.md` and
+  `36-five-small-tweaks.md` for the two tables.
+
+  **There is nothing left to pay with.** 4.4's five units were funded out of the header row it
+  replaced and the top padding; **4.12's four are not funded at all**, because `BUBBLE_PAD_TOP`
+  is already at the six units a line of speech needs and `BUBBLE_PAD_BOTTOM` is *solved*
+  against the badge (`padBottom >= EMOTION_BADGE_R - 5`). A third increase for this box has to
+  come out of the frogs, the two-line window or the badge, and that is a decision to put to
+  Konrad with the number rather than to take.
 - **The header text is outside `lineGroup`.** `bubble.update(word)` rebuilds only that
   group, five times a second; a header inside it would flicker on every word.
-- **The name is bigger than the model** (4.11): 17px against 14px. Both were 14px and the
-  name read as small print. Only the name grew, which is what makes it the bigger of the two
-  rather than both being louder — and `HEADER_CHAR_W` moved 8.8 → 10.7 in the same edit,
-  because that constant had barely 7% of slack.
+- **The name is bigger than the model, and now bigger than the speech** (4.11, 4.12): 21px
+  against the model's 14 and the line's 18. All three were 14px and the name read as small
+  print; only the name has grown, which is what makes it the bigger rather than everything
+  being louder, and a *label* is allowed to outrank the prose beside it. `HEADER_CHAR_W` moved
+  8.8 → 10.7 → **13.2** in the same edits, each time re-measured rather than scaled: the widest
+  name the game has produced measures 12.09 units a character at 21px, and 13.2 keeps the 9%
+  of margin the constant has always had. `HEADER_BOLD_CHAR_W` has never moved, because the
+  model has never moved.
 - The emotion badge still rides the box's *bottom*-left corner, and the act variant (2.29)
   gets a tab too — dotted, like its box.
 
@@ -606,8 +619,24 @@ The karaoke is genuinely re-used: `speechWords()` still splits the line, `wordDu
 repaint**, like the bubble, and the ticker looks for `.thought-layer` first — a card is up
 *instead* of the bubble, never beside it.
 
-**And it scrolls, by 2.8's rule** (section 3, bug 2). `.thought-text` is a 190px window over
-the thought — about five lines — and for three iterations nothing scrolled it, so a long
+**The card is as large as the frame allows, and that means wide** (4.7). `.thought-card` is
+`min(860px, 92%)`, up from `min(660px, 80%)` — and it was the *percentage* that bound, so
+raising the pixel cap alone would have done nothing. It grew sideways because at the owner's
+1536 × 718 the stage frame is about 330px and the card is already at its own
+`max-height: calc(100% - 32px)`: the **frog column** sets the height (148px of drawing plus
+4.9's identity row), not the text, so the text window has room it was not using and the card
+has none at all. The type went 1.05 → 1.15rem with it.
+
+**A card is held longer than a line of the same words** (4.7): `cardMs()` is `beatMs()` plus
+`CARD_TAIL_MS / speed`. A card is an interlude and the viewer has just been shown the inside
+of somebody's head; the beat's own 900ms tail is tuned for a line with the next one already
+coming. Divided by the playback speed like every other duration in the player — **never a
+fixed wait** — and pure and exported so the pacing is checked as arithmetic. `beatRemainingMs`
+uses it too: a card resumed part-way still owes its pause at the end.
+
+**And it scrolls, by 2.8's rule** (section 3, bug 2). `.thought-text` is a 215px window over
+the thought — exactly five line boxes, and it wants to stay a whole number of them because
+`lineScroll` snaps `scrollTop` to them — and for three iterations nothing scrolled it, so a long
 thought was lit word by word past the bottom edge where nobody could see it. `lineScroll()`
 is the arithmetic (pure, five numbers in, a `scrollTop` out) and `followWord()` the one
 layout read that applies it; `paint` ends by calling it, so the window follows the highlight.
@@ -823,6 +852,39 @@ Five rules learned by looking at the output — break them and the stage stops r
   is the only way to move one — a new transform, one `insertBefore`, and the name goes with
   it. Do **not** re-render to move somebody: that restarts the karaoke, the emotion pop and
   the chart along with it.
+- **A container sorts by its far end, because its contents cannot be moved out of its way**
+  (4.2). The boat is the case: its hull is *filled*, and at the beam it needs to hold five
+  frogs the bow pair sit a whole tile behind its centre — so a hull keyed on that centre is
+  painted over their legs. `renderScene` keys a boat on `depth - w/2 - h/2`, past its most
+  distant plan corner. The usual rule (move the cast in front of the prop) is unavailable
+  when the cast is sitting in the prop.
+
+### The boats hold their frogs, and that is arithmetic (4.2)
+
+`boat()` draws a **hexagonal** plan-form: full beam amidships, tapering only over the last
+tenth at each end. It was a kite — bow, one point either side, stern — which has its beam at
+one station and is already narrow where the end benches sit, so the bow pair's feet were a
+third of a tile outside the boat and their bodies hung 28px past its ends. **Scaling a kite
+cannot fix that**: to carry 1.4 tiles of half-beam out to 2.4 it would have to be about
+sixteen tiles long, in a river thirteen wide.
+
+- **One number decides the size**, and `locations.js` carries it beside the benches, because
+  it is the seating and the hull *together* that hold the cast or do not:
+  `(BOAT_W/2 - bow + BOAT_H/2) * TILE_HALF_W` — the hull's screen half-diagonal — must reach
+  `(BENCH_ALONG + BENCH_SIDE) * TILE_HALF_W + FROG_REACH * maxScale`, which is 114px. Every
+  hull that holds its cast therefore has the *same* screen bounding box (234 × 117); length
+  and beam only trade against each other inside it.
+- **A bigger hull needs a bigger stagger.** `BOAT_STAGGER` is 3.1, up from 2.2: equal x and y
+  shifts move a boat straight down the screen, and a 117px-tall hull does not fit the gaps an
+  86px one left. At 3.1 the four boat counts the river can hold clear each other by 11.3px,
+  5.8px and 2.4px — and 2.2 overlaps at *every* count, so this moved with the hull and had to.
+- **A lone boat is centred, not staggered.** There is nothing to separate it from, and at 3.1
+  an off-centre single boat put its bow on the far bank. This is the common case: each boat is
+  its own room, so a played arrival shot draws one boat and only the pre-generation phase
+  preview ever shows them all.
+- `tests/index.html` asserts the drawn outline *is* the hexagon the containment arithmetic
+  measures against — without that the test and the drawing could agree about a boat nobody
+  draws.
 
 Names are drawn in a single `.iso-labels` layer above every body — per-frog labels get hidden by whoever stands in front.
 
@@ -1725,7 +1787,7 @@ The rules now:
 refuse, walks every route out of the day view that could clear it, and asserts the day is
 untouched. Keep that test honest if you touch these dialogs.
 
-### The log follows the playhead, and nothing else (2.13, 2.15, 2.26)
+### The log follows the playhead, and nothing else (2.13, 2.15, 2.26, 4.5)
 
 The log list is rebuilt on every render and starts at the top, so its offset lives in
 `state.logScroll` and is restored by default. It only *re-centres* when `followLog` is set,
@@ -1750,6 +1812,19 @@ Three things it rests on:
   other.
 - **No scope means no key at all.** A bare `prompt` would be the same key for every entry in
   the panel; remembering the wrong offset is worse than remembering none.
+
+**And a third time, sideways: the phase timeline** (4.5). `state.timelineScroll` and
+`restoreTimelineScroll()`, which sits beside `restoreDetailScroll()` at the tail of
+`render()`. Nine phases in about 800px of bar, rebuilt on every render like everything else,
+and clicking a step calls `goToScene`, which renders — so every click threw the bar back to
+"Arrival by boats". **Anything else that scrolls and is rebuilt gets the same treatment**:
+remember the offset on scroll, re-apply it after mount.
+
+**None of the three ever moves the scrollbar *somewhere better*.** There is deliberately no
+`scrollIntoView` for the current phase: the point asks for the bar to stop moving, and a bar
+that re-centres itself on every beat is precisely the bug 2.13 cured the log panel of. The log
+list is the one exception and it is a narrow one — `followLog`, set by the three moves that
+are the playhead moving on purpose.
 
 So the engine yields `{type: 'checkpoint'}` at every phase boundary, snapshotting roles,
 removals, the Shield, the envelope, past competitions, occupancy, notes, items, and both
@@ -2052,12 +2127,14 @@ reason, as `createAgents({retryDelayMs})`.
 ### Still to build
 
 Milestone 1 is finished, and so are milestone 2 points **1–42**, **49** and **50**, plus
-all of `## 3` (Current bugs), points **1–8**, `## 4` (Small UI tweaks) points **3, 4, 6, 8,
-9, 10, 11** and **13**, and `## 6` (Improve the management) points **1–4**.
+all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI tweaks), and
+`## 6` (Improve the management) points **1–4**.
 (This paragraph was two half-merged copies of itself for three iterations; it is one again.)
 **`PROJECT.md` keeps
-growing** — points have been added mid-iteration four times now, and 30+ arrived while
-iteration 17 was running — so re-read it before assuming there is nothing left. A point
+growing** — points have been added mid-iteration four times now, 30+ arrived while
+iteration 17 was running, and section 4 gained a **new point 12** after iteration 34 landed,
+which pushed "sad looks like angry" to 13 — so re-read it before assuming there is nothing
+left, and quote a point's text rather than its number. A point
 covered by a documented iteration is marked `[ITERATION n]` immediately and that marker is
 **replaced** by `[DONE]` when the work lands.
 
@@ -2229,6 +2306,13 @@ covered by a documented iteration is marked `[ITERATION n]` immediately and that
   the night at the greeting and has the taken player in its breakfast shots, because that is
   what its log says happened. Regenerating the day is the only fix, exactly as with a
   checkpoint written before `phaseId` existed.
+- **Two frogs facing each other on a bench still overlap** (4.2). They sit 46.5px apart on
+  screen against a 61px frog, which is below CLAUDE.md's own 2.6-tile rule. 4.2 made the boat
+  hold them; sitting them further apart widens everything that has to contain them, and the
+  point was about the boat.
+- **Four boats now clear each other by 2.4px, where they used to have 17** (4.2). The river's
+  screen area holds about four hulls of this size and no more, so a cast of 21 would overlap
+  — in the phase *preview* only, since a played arrival shot draws one boat.
 - **`TOUCH_RISE` tracks the build, not the brow.** A `bare`-browed frog is touched with
   about five pixels to spare where a `ridge`-browed one of the same size is touched exactly.
   Closing that means a height per brow id, for five pixels.

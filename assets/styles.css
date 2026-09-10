@@ -975,12 +975,16 @@ body:has(.player-page) { height: 100dvh; overflow: hidden; }
    speaker's own colour, set on the element in iso.js. */
 .iso-bubble-tab { fill: rgba(6, 16, 14, .93); stroke-width: 1.4; stroke-linejoin: round; }
 .iso-bubble-header {
-  font: 400 17px ui-sans-serif, system-ui, sans-serif;
+  font: 400 21px ui-sans-serif, system-ui, sans-serif;
   stroke: none; letter-spacing: .01em;
 }
-/* 17px against the 18px of the speech, up from 14px (4.11) — the name is the
-   thing a viewer is looking for on a stage of six frogs, and at 14 it read as
-   small print. HEADER_CHAR_W in iso.js was re-measured for it in the same edit. */
+/* **21px, and now larger than the 18px of the speech itself** (4.12, up from
+   4.11's 17px and originally 14px) — the name is the thing a viewer is looking
+   for on a stage of six frogs, and it is a label rather than prose, so it may
+   outrank the line without competing with it for the eye. It is not free:
+   BUBBLE_TAB_H and BUBBLE_TAB_BASELINE grew with it and BUBBLE_HEADROOM went
+   150 → 154, which rezoomed six of the ten scenes by about 1%. HEADER_CHAR_W in
+   iso.js was re-measured in the same edit, which is the rule. */
 .iso-bubble-speaker { font-weight: 700; }
 /* The model is bold and set in caps, as the spec asks ("capitalised font"), and
    cooler than the name so the two halves of the line separate without a second
@@ -1093,12 +1097,22 @@ body:has(.player-page) { height: 100dvh; overflow: hidden; }
 /* Widths and max-heights in px, never rem: the type scale is 156% and a
    rem-sized card would swallow the stage (see CLAUDE.md, "Fitting the window").
    Only the type inside it is in rem. */
+/* Larger (4.7), and **wider rather than taller**: at the owner's 1536×718 the
+   stage frame is about 330px and the card was already within a few pixels of
+   its own `max-height`, because the frog column (148px of drawing plus the
+   identity row 4.9 put under it) sets the height and not the text. So height is
+   the one dimension there is no room in.
+   Width was `min(660px, 80%)`, and it was the **80%** that bound — 620px of a
+   775px stage; 92% takes it to about 713. That is a fifteen per cent bigger box
+   with no extra height at all, and it buys the text ~90px of measure, which is
+   most of a word a line. It also stops the title wrapping to two lines, which
+   is what used to push the card into its own cap. */
 .thought-card {
   position: absolute;
   left: 50%; top: 50%; transform: translate(-50%, -50%);
-  width: min(660px, 80%); max-height: calc(100% - 32px);
+  width: min(860px, 92%); max-height: calc(100% - 32px);
   display: grid; gap: 10px; align-content: start;
-  padding: 12px 20px 16px;
+  padding: 12px 22px 16px;
   border-radius: 22px;
   /* Double-struck and rounded, so it never reads as the square-cornered box a
      line somebody actually *said* is drawn in. */
@@ -1145,12 +1159,20 @@ body:has(.player-page) { height: 100dvh; overflow: hidden; }
    reason written beside `.iso-bubble-text`: the highlight was the only bold
    word in the paragraph, and bold is wider, so lighting a word reflowed the
    line under it. `line-height` is deliberately unchanged — `lineScroll` snaps
-   to it, and a different leading would be a different scroll arithmetic. */
+   to it, and a different leading would be a different scroll arithmetic.
+
+   The type went 1.05rem → 1.15rem and the window 190px → 215px with it (4.7).
+   `lineScroll` snaps `scrollTop` to whole line boxes, so the window wants to be
+   a whole number of them or the last line is cut in half: at 1.15rem × 1.5 a
+   line box is 43px, and 215 is **five of them** where 190 was 4.4 of the old
+   ones. Every one of iteration 29's checks reads `clientHeight`, `scrollHeight`
+   and `lineHeight` off the box rather than assuming any of them, so none of the
+   arithmetic moved — which is what that iteration bought. */
 .thought-text {
   position: relative;
-  margin: 0; font-size: 1.05rem; line-height: 1.5; font-style: italic;
+  margin: 0; font-size: 1.15rem; line-height: 1.5; font-style: italic;
   font-weight: 700;
-  color: #a9c2b9; overflow-y: auto; max-height: 190px;
+  color: #a9c2b9; overflow-y: auto; max-height: 215px;
 }
 /* Whose head this is (4.9), under the frog rather than only in the title line
    at the top — the frog is where a viewer is looking. Same treatment as the

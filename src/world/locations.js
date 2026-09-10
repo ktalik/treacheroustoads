@@ -41,14 +41,22 @@ function rows(cx, cy, count, perRow, gapX = 1.8, gapY = 1.9) {
 }
 
 /**
- * Two facing benches, the way five people sit in a small boat. Spacing is wide
- * enough that neighbouring frogs do not overlap once projected.
+ * Two facing benches, the way five people sit in a small boat.
+ *
+ * `BENCH_ALONG` and `BENCH_SIDE` are declared with the hull further down, not
+ * here: it is the seating and the hull *together* that either hold the cast or
+ * do not (4.2), and a spacing changed without the hull is how the frogs came to
+ * be sitting outside the boat in the first place.
  */
 function benches(cx, cy, count) {
   return Array.from({ length: count }, (_, i) => {
     const side = i % 2 === 0 ? -1 : 1;
     const along = Math.floor(i / 2) - (Math.ceil(count / 2) - 1) / 2;
-    return { x: cx + along * 2.4, y: cy + side * 0.8, facing: side < 0 ? Math.PI / 2 : -Math.PI / 2 };
+    return {
+      x: cx + along * BENCH_ALONG,
+      y: cy + side * BENCH_SIDE,
+      facing: side < 0 ? Math.PI / 2 : -Math.PI / 2,
+    };
   });
 }
 
@@ -271,6 +279,47 @@ export function describeObjects(objects) {
 export const BOAT_CAPACITY = 5;
 
 /**
+ * The hull, and the two numbers the seating has to agree with (4.2).
+ *
+ * A boat has to be big enough for the frogs in it, and "big enough" is
+ * arithmetic rather than taste. `benches()` puts the end pairs `BENCH_ALONG`
+ * from the middle and `BENCH_SIDE` either side of the keel; a frog reaches
+ * `FROG_REACH` × the largest build (30.7px) either side of its anchor. Projected,
+ * a screen half-width of that is `(BENCH_ALONG + BENCH_SIDE) * TILE_HALF_W +
+ * 30.7 = 114px`, and the hull's own screen half-width is
+ * `(BOAT_W / 2 - bow + BOAT_H / 2) * TILE_HALF_W` — so **6.8 × 3.4 with a tenth
+ * of the length given to the bow taper reaches 114.4px and the cast is inside
+ * it, with 0.5px to spare**. It was 6.6 × 2.1 as a kite, which reached 85.8 and
+ * left the bow pair's bodies hanging 28px past the ends.
+ *
+ * That is also why the beam is half the length: the two ends of the frame are
+ * fixed by the bench, and the projection turns *beam* into screen length just as
+ * readily as it turns *length* into it. A slimmer hull that still held its cast
+ * would have to be over two tiles longer, which does not fit the river.
+ */
+export const BOAT_W = 6.8;
+export const BOAT_H = 3.4;
+/** Along the boat, and either side of the keel: one bench pair per station. */
+const BENCH_ALONG = 2.4;
+const BENCH_SIDE = 0.8;
+
+/**
+ * How far off the river's centre line each boat sits, alternating (4.2).
+ *
+ * Equal x and y shifts move a boat straight down the screen, so boats spaced
+ * only along the river would stack up; the stagger is what opens a gap. It went
+ * **2.2 → 3.1** with the hull, and had to: the wider hull is 117px tall on
+ * screen against the old 86, and at two boats the old stagger left 41px of gap
+ * — 24 short of what the new hull needs. At 3.1 the four boat counts the river
+ * can hold clear each other by 11.3px, 5.8px and 2.4px.
+ *
+ * A lone boat is **centred instead**. The stagger exists to separate boats and
+ * there is nothing to separate, and at 3.1 an off-centre single boat put its bow
+ * exactly on the far bank.
+ */
+const BOAT_STAGGER = 3.1;
+
+/**
  * Day 1 arrival: the cast travels in boats of five, and each boat is its own
  * room (PROJECT.md milestone 1.6 — conversations there run concurrently).
  * Returns one room per boat, with the boat drawn as its own object.
@@ -285,8 +334,10 @@ export function boatRooms(players) {
     const cy = spacing * (index + 1);
     // Stagger along the other axis so boats do not stack up in screen space:
     // equal x and y shifts move a boat straight down the screen, so they need
-    // to differ to open a gap.
-    const cx = river.w / 2 + (index % 2 === 0 ? -2.2 : 2.2);
+    // to differ to open a gap. One boat has nothing to be staggered against and
+    // is centred — see `BOAT_STAGGER`.
+    const cx = river.w / 2
+      + (boatCount === 1 ? 0 : (index % 2 === 0 ? -BOAT_STAGGER : BOAT_STAGGER));
     return {
       id: `boat-${index + 1}`,
       name: `Boat ${index + 1}`,
@@ -299,8 +350,8 @@ export function boatRooms(players) {
           shape: 'boat',
           x: cx,
           y: cy,
-          w: 6.6,
-          h: 2.1,
+          w: BOAT_W,
+          h: BOAT_H,
         },
       ],
       seats: benches(cx, cy, occupants.length),

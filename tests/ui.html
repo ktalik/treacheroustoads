@@ -6,10 +6,11 @@ import { createSeason, getSeason, getDay, saveDayProgress, getPref, setPref, del
   useStateStore, flushSaves, saveStatus } from '../src/store.js';
 import { memoryStore } from '../src/storage/files.js';
 import { dayView, fitFontSize, MIN_TRANSPORT_FONT_PX, sliderToSpeed, speedToSlider, describeSpeed,
-  bubbleKind, wordDurations, beatMs, debugReport } from '../src/views/day.js';
+  bubbleKind, wordDurations, beatMs, cardMs, CARD_TAIL_MS, debugReport } from '../src/views/day.js';
 import { seasonFormView } from '../src/views/seasonForm.js';
 import { seasonView } from '../src/views/season.js';
 import { thoughtCard } from '../src/world/thoughts.js';
+import { speechBubble } from '../src/world/iso.js';
 import { setFakePace, resetFakeModel } from '../src/sim/fakeModel.js';
 
 const out = [];
@@ -1128,8 +1129,9 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
       return Math.abs((tabBox.y + tabBox.height) - boxBox.y) <= 1.5;
     })());
     // `getBBox` on an SVG `<text>` is the **em** box, not the ink box: this face
-    // has an ascent of 18 units at 17px against a cap height of 12.2, so the em
-    // box reaches about one unit above the tab with nothing drawn in it, and
+    // has an ascent of 18/17 em against a cap height of 0.72 em — at 4.12's 21px
+    // that is 22.2 against 15.1 — so the em box reaches several units above the
+    // tab with nothing drawn in it, and
     // asserting the em box fits would be paying a unit of BUBBLE_HEADROOM for a
     // measurement artefact. The two claims that matter are that nothing descends
     // out of the tab into the message area, and that the caps really are inside.
@@ -1155,6 +1157,35 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
     const modelSize = parseFloat(getComputedStyle(head.querySelector('.iso-bubble-model')).fontSize);
     check('the player’s name is bigger than the model beside it (4.11)',
       nameSize > modelSize && nameSize >= 16);
+    // 4.12 — bigger again, and now past the speech itself: the name is a label,
+    // and the label may outrank the line. This is the size that sets
+    // BUBBLE_TAB_H, so it is the number the headroom was recomputed from.
+    const speechSize = parseFloat(getComputedStyle(showHost.querySelector('.iso-bubble-text')).fontSize);
+    check(`the name is bigger again, and larger than the speech (${nameSize} vs ${speechSize})`,
+      nameSize >= 20 && nameSize > speechSize);
+
+    // …and the tab still holds the widest name the game can produce. This is the
+    // one check that keeps HEADER_CHAR_W honest at the new size: the header as
+    // it is really rendered, against the box the constant sized for it.
+    check('the longest name and the longest model still fit their tab', (() => {
+      const long = speechBubble(2, 2, {
+        text: 'Hold the far end of it.',
+        color: '#4fd1a5',
+        word: 0,
+        // `Willowmere` is the widest per-character name measured for 4.12, and
+        // an eighteen-character id is the longest `shortModelName` will hand
+        // over. Both realistic: HEADER_CHAR_W and HEADER_BOLD_CHAR_W are sized
+        // against the worst *realistic* advance, so a run of capital Ws
+        // overflows and always has — see the note on them in `iso.js`.
+        speaker: { name: 'Willowmere', model: 'qwen3-max-thinking' },
+      });
+      showHost.querySelector('.iso-stage').append(long);
+      const row = long.querySelector('.iso-bubble-header');
+      const width = Number(long.querySelector('.iso-bubble-box').getAttribute('d').match(/h ([-\d.]+)/)[1]);
+      const fits = row.getComputedTextLength() <= width - 20;
+      long.remove();
+      return fits;
+    })());
   }
 
   // 4.8 — every word in the box is bold, not only the lit one, so lighting a
@@ -1625,6 +1656,28 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
 
   const text = () => wideCard().querySelector('.thought-text');
   const lineH = parseFloat(getComputedStyle(text()).lineHeight);
+
+  // 4.7's other half: a larger box. It is wider rather than taller — the frog
+  // column sets the card's height and the stage frame has no room to spare —
+  // and the window is a whole number of line boxes, because `lineScroll` snaps
+  // to them and half a line at the bottom of the window reads as a bug.
+  {
+    const box = wideCard().querySelector('.thought-card').getBoundingClientRect();
+    const frame = wideHost.querySelector('.stage-frame').getBoundingClientRect();
+    // Measured against its own containing block, which is what the percentage
+    // in the stylesheet is a percentage *of*. It was 80% of this and is now
+    // 92%, capped at 860px — so anything over 80% says the box really grew.
+    const over = wideCard().getBoundingClientRect();
+    check(`the card is wider than the 80% it used to be (${Math.round(100 * box.width / over.width)}% of its layer)`,
+      box.width / over.width > 0.85);
+    const window5 = parseFloat(getComputedStyle(text()).maxHeight);
+    check(`the thought window is a whole number of lines (${window5} / ${lineH})`,
+      Math.abs(window5 / lineH - Math.round(window5 / lineH)) < 0.02);
+    check(`and it is five of them or more (${Math.round(window5 / lineH)})`,
+      Math.round(window5 / lineH) >= 5);
+    check('the card still fits inside the frame it is drawn over',
+      box.height <= frame.height + 1);
+  }
   // Guards, so nothing below can pass vacuously: the box really is a window,
   // and the thought really is longer than it.
   check('the thought box is a scroll window with more text than fits',
@@ -2113,6 +2166,21 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
   check('a beat with no bubble still gets the floor', beatMs([]) === beatMs([], 1));
   check('a faster speed makes the same line shorter',
     beatMs(wordDurations(ACT, { speed: 4 }), 4) < beatMs(wordDurations(ACT), 1));
+
+  // 4.7's pause, as arithmetic: a card is held longer than a line of the same
+  // words, and the extra is scaled by the playback speed like everything else.
+  // A hard-coded wait is exactly what this rules out.
+  const LONG = wordDurations('I would very much rather nobody asked me that again today.');
+  check('a card is held longer than the same words spoken aloud',
+    cardMs(LONG) > beatMs(LONG));
+  check(`the extra is 4.7's pause exactly (${cardMs(LONG) - beatMs(LONG)}ms)`,
+    cardMs(LONG) - beatMs(LONG) === CARD_TAIL_MS);
+  check('and the pause is divided by the playback speed, not fixed',
+    cardMs(LONG, 4) - beatMs(LONG, 4) === Math.round(CARD_TAIL_MS / 4)
+    && cardMs(LONG, 0.5) - beatMs(LONG, 0.5) === CARD_TAIL_MS * 2);
+  check('a slower speed still holds a card longer than a faster one',
+    cardMs(wordDurations('One short thought.', { speed: 0.5 }), 0.5)
+      > cardMs(wordDurations('One short thought.', { speed: 4 }), 4));
 }
 
 // 6f. The choosing, on a real stage (2.36).
@@ -3004,13 +3072,21 @@ check('the divider sits between the two columns',
   divider?.previousElementSibling?.classList.contains('log-panel')
   && divider?.nextElementSibling?.classList.contains('stage'));
 if (divider) {
+  // Reset to the default width first, which is what the divider's own
+  // double-click does. Without it this check depends on what a *previous* run
+  // left in `playerLogWidth`: the width is capped at `layout - 360`, so a run
+  // that dragged to the cap and saved it made the next run's drag a no-op and
+  // the check failed with nothing wrong. Only visible when localStorage
+  // survives between runs, which `run-tests.sh`'s fresh profile hides.
+  divider.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+  await sleep(20);
   const startWidth = parseInt(layout.style.getPropertyValue('--log-w'), 10);
   divider.dispatchEvent(new PointerEvent('pointerdown', { clientX: 500, bubbles: true }));
   document.dispatchEvent(new PointerEvent('pointermove', { clientX: 560, bubbles: true }));
   const dragged = parseInt(layout.style.getPropertyValue('--log-w'), 10);
   document.dispatchEvent(new PointerEvent('pointerup', { clientX: 560, bubbles: true }));
   await sleep(30);
-  check('dragging right widens the log', dragged > startWidth);
+  check(`dragging right widens the log (${startWidth} -> ${dragged}, layout ${Math.round(layout.getBoundingClientRect().width)})`, dragged > startWidth);
   check('the width is applied to the layout',
     parseInt(host.querySelector('.player-layout').style.getPropertyValue('--log-w'), 10) === dragged);
   check('the width is remembered',
@@ -3029,6 +3105,110 @@ if (divider) {
   const capped = parseInt(settled.style.getPropertyValue('--log-w'), 10);
   check('the stage keeps a usable width',
     capped <= Math.max(220, Math.min(900, settled.getBoundingClientRect().width - 360)));
+}
+
+// 10b. Collapsed, the log's reopen button has to fit the 60px column (4.1).
+// It read `›  Log` at `btn-sm` and was wider than the column, so the panel's
+// own edge cut the word in half. This is a rendered-width check rather than a
+// markup one: the failure was a measurement, and only a stylesheet can produce
+// it. `tests/index.html` carries none, which is why it lives here.
+{
+  const headBar = host.querySelector('.log-head-bar');
+  const collapse = [...headBar.querySelectorAll('button')].at(-1);
+  check('the log header ends with a collapse button', collapse?.textContent.trim() === '‹');
+  collapse.click();
+  await sleep(30);
+
+  const panel = host.querySelector('.log-panel.is-collapsed');
+  const reopen = panel?.querySelector('button');
+  check('collapsing leaves a collapsed log panel', !!panel);
+  check('the reopen button is a bare chevron, with no word on it',
+    reopen?.textContent.trim() === '›');
+  check('it still has an accessible name',
+    (reopen?.getAttribute('aria-label') ?? '').toLowerCase().includes('log'));
+  check('it is the smaller button size', reopen?.classList.contains('btn-xs'));
+
+  if (reopen) {
+    // The column is 60px (`.player-layout.is-log-collapsed`), and the headless
+    // runner's window is under the 900px breakpoint where that rule stops
+    // applying — so the panel on screen here is full width and measuring it
+    // would prove nothing. The probe is the column: a real collapsed panel at
+    // its real width, off to one side, with a real button in it. Intrinsic
+    // width is what overflowed, so intrinsic width is what is measured.
+    const probeAt = (className, label) => {
+      const probe = document.createElement('aside');
+      probe.className = 'log-panel is-collapsed';
+      probe.style.cssText = 'position:absolute; left:-4000px; top:0; width:60px; box-sizing:border-box;';
+      const button = document.createElement('button');
+      button.className = className;
+      button.textContent = label;
+      button.style.justifySelf = 'start';   // measure the button, not the column
+      probe.append(button);
+      document.body.append(probe);
+      const style = getComputedStyle(probe);
+      const inner = 60
+        - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+        - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth);
+      const { width, height } = button.getBoundingClientRect();
+      probe.remove();
+      return { width, inner, height };
+    };
+
+    const now = probeAt(reopen.className, reopen.textContent);
+    check(`the reopen button fits the 60px column (${now.width.toFixed(1)} <= ${now.inner.toFixed(1)})`,
+      now.width <= now.inner);
+
+    // Smaller than what it replaced, measured rather than asserted — and the
+    // old one is measured too, because "partially visible" is a claim about a
+    // number and the record should be able to quote it.
+    const was = probeAt('btn btn-ghost btn-sm', '›  Log');
+    check(`it is smaller than the button it replaced (${now.width.toFixed(1)} < ${was.width.toFixed(1)})`,
+      now.width < was.width);
+    check(`and the old one really did overflow the column (${was.width.toFixed(1)} > ${was.inner.toFixed(1)})`,
+      was.width > was.inner);
+    check(`and it is no taller either (${now.height.toFixed(1)} <= ${was.height.toFixed(1)})`,
+      now.height <= was.height);
+  }
+
+  reopen?.click();
+  await sleep(30);
+  check('clicking it opens the log again', !!host.querySelector('.log-head-bar'));
+}
+
+// 10c. The timeline keeps its own scroll offset (4.5).
+// The check that would have caught it: scroll the bar right, click a step, and
+// the offset has to survive the render that click causes. Third instance of
+// 2.13 / 2.26, and the first that scrolls sideways.
+{
+  const bar = host.querySelector('.timeline');
+  check('the phase timeline is a scrolling bar', !!bar && bar.scrollWidth > bar.clientWidth);
+  if (bar && bar.scrollWidth > bar.clientWidth) {
+    const target = Math.min(180, bar.scrollWidth - bar.clientWidth);
+    bar.scrollLeft = target;
+    // A programmatic `scrollLeft` fires its own `scroll` event, but only at the
+    // next rendering opportunity — which the headless runner does not always
+    // reach between two awaits. Dispatching it is what a user's scroll does.
+    bar.dispatchEvent(new Event('scroll'));
+    await sleep(40);
+    const before = bar.scrollLeft;
+    check('the bar can be scrolled right', before > 0);
+
+    const step = [...host.querySelectorAll('.timeline-step.is-cut')].at(-1);
+    step.click();
+    await sleep(40);
+    const after = host.querySelector('.timeline');
+    check('clicking a step rebuilds the bar', after !== bar);
+    check(`and the scroll offset survives it (${after.scrollLeft} vs ${before})`,
+      Math.abs(after.scrollLeft - before) < 2);
+
+    // And nothing re-centres it on the current phase, deliberately: that is
+    // the move the log panel was cured of in 2.13.
+    const parked = after.scrollLeft;
+    host.querySelector('.transport > button:nth-child(4)').click();
+    await sleep(40);
+    check('stepping a line does not move the bar either',
+      Math.abs(host.querySelector('.timeline').scrollLeft - parked) < 2);
+  }
 }
 
 // 11. One bad log line must cost one bad log line.
