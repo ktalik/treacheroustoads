@@ -1554,15 +1554,14 @@ for (const [label, payload] of badAnswers) {
     // start now: the point is about being explicit that a removal is *not* a
     // killing, so the brief's own two uses of the word are the only two the
     // game is allowed to send.
-    // There are exactly three of them, and they are all authored: two in the
-    // brief and one in Molly's own statement at the choosing (5.4), which the
-    // room heard and which is therefore in every player's log from that
-    // evening onwards. Strike those three out and no prompt in either whole day
-    // says it at all.
+    // There are exactly two of them, and both are authored, both in the brief.
+    // Molly's spoken statement at the choosing (5.4) used to be a third —
+    // Konrad had it removed, because saying "nobody is killed here" out loud in
+    // the room is what puts the idea of killing in it. Strike these two out and
+    // no prompt in either whole day says it at all.
     const authored = [
       'Nobody is killed in this game and nobody is harmed',
       'never as killing or dying',
-      'Nobody is killed here and nobody is harmed',
     ];
     check('the only prompt in the game that says "kill" is the one saying it is not one',
       sent.every((payload) => {

@@ -52,8 +52,8 @@ export const TOAD_RULES = [
   + 'as there are of them.',
   'Frogs: you win by voting the Toads out at this table, one name at a time, until none '
   + 'are left.',
-  'Nobody is killed here and nobody is harmed. A name is read out and that player leaves '
-  + 'the castle — this table in the afternoon, the Toads in their meeting at night.',
+  'A name is read out and that player leaves the castle — this table in the afternoon, '
+  + 'the Toads in their meeting at night.',
   'The first vote is tomorrow. Sleep well.',
 ];
 

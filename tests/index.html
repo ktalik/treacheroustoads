@@ -887,8 +887,14 @@ check('nor could they ever name a player',
 // 5.8 from the room's side: what the briefs tell each player privately, Molly
 // says out loud once, and the two have to agree.
 check('the rules say what a removal actually is',
-  /nobody is killed here and nobody is harmed/i.test(TOAD_RULES.join(' '))
-  && /that player leaves the castle/i.test(TOAD_RULES.join(' ')));
+  /that player leaves the castle/i.test(TOAD_RULES.join(' ')));
+// Konrad's call (5.4, after it landed): Molly used to open that line with
+// "Nobody is killed here and nobody is harmed", and naming the danger is what
+// puts it in the room. She describes a departure and never mentions the thing
+// it is not. The *briefs* still say it in full, privately, because a model
+// reaching for the language of killing is the thing 5.8 is actually about.
+check('and Molly never raises the idea of harm to say it is absent',
+  TOAD_RULES.every((line) => !/kill|harm|die|dead|hurt/i.test(line)));
 
 // --- what a removal is, told to both sides in the same words (5.8) -------
 check('both role briefs say a removal is not a killing',
