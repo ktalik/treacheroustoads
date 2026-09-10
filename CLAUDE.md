@@ -56,35 +56,46 @@ the status it got, and offers a paste-in key as a fallback.
   count), `tests/storage.html` (files on disk, checkpoints, stop-and-resume).
   See `tests/README.md`. **They never call OpenRouter** — they inject `fakeModel`, so running
   them is free. Green means pass; the `<title>` becomes `PASS` or `FAIL (n)`.
-- A seventh page, `tests/live-store.html`, is **not** in `run-tests.sh` and has to be opened
-  in a real browser: IndexedDB never answers in headless Chrome here (6.3), so that is the
-  only place the season store's real capacity can be checked.
+- A seventh page, `tests/live-store.html`, is **not** in `run-tests.sh` and is **not part of
+  routine verification** — run it after touching `storage/state.js` or the persistence half
+  of `store.js`, never "just to check". `sh run-live-store.sh` runs it with **no window on
+  screen**; `--headful` gives it a real window parked off-screen. It is the only place the
+  season store's real capacity is checked, because `--virtual-time-budget` breaks IndexedDB
+  (6.3) — see below.
 
 There is no Node in this environment. `sh run-tests.sh` dumps every page headlessly and
-prints one line each, listing the failing checks and any console errors:
+prints one line each — PASS/FAIL, **how many checks it ran** and how much virtual time it
+spent — listing the failing checks and any console errors underneath:
 
 ```sh
-sh run-tests.sh          # all six
+sh run-tests.sh          # all six, about a minute
 sh run-tests.sh sim ui   # just those
 TT_PORT=8791 sh run-tests.sh   # against a second checkout served on another port
 ```
 
-`run-tests.sh` reports PASS/FAIL and nothing else. `sh count-checks.sh` is its companion and
-prints how many checks each page ran, plus the total — which is the number every iteration
-record quotes. It counts PASS/FAIL lines in the dumped DOM rather than trusting the pages'
-own summaries, because they do not all print one.
+`sh count-checks.sh` still works and takes the same arguments: it is now a one-line wrapper
+round `run-tests.sh`, which counts the checks itself because it has the dumped DOM in its
+hand already. It used to render all six pages a second time to count what `run-tests.sh` had
+just rendered, so every verification paid twice (2.45).
 
-`TT_BUDGET` is the other override, and it is Chrome's `--virtual-time-budget` (90s by
-default, up from 40s). It is *virtual* time — timers are fast-forwarded while the page is
-idle — so a bigger budget costs a quick page nothing, and `ui.html` needs the room since it
-started playing a beat and a card against a call that is genuinely in flight. **A page cut
-off by the budget reports `NO TITLE`**, not a failure, which is what to look for.
+**Each page reports progress in its own `<title>`** — `RUNNING n` from its first check
+onwards — so the four ways a run can stop are told apart: `FAIL (n)` (ran, n checks failed,
+listed underneath), `CUT OFF after n checks` (threw, or ran out of virtual time — the
+console says which), `DID NOT RUN` (the module never reached its first check) and `DID NOT
+LOAD` (Chrome dumped nothing, which it does under load; the script retries once by itself).
+All four used to report `NO TITLE`, which cost three separate diagnoses — twice as "the
+budget is too small" when it was not.
+
+`TT_BUDGET` is Chrome's `--virtual-time-budget`, **200s by default** (2.45; it was 90s, and
+`ui.html` was spending 67s of that with nothing saying so). It is *virtual* time — timers
+are fast-forwarded while the page is idle, so **a wait costs nothing**: a page that sleeps
+for 60s dumps in under a second, and once a page is idle the clock jumps to the end of the
+budget, which is why a budget bigger than a page needs is free. What *does* cost wall clock
+is work. The `vt` column in the output is what each page actually spent.
 
 `TT_PORT` exists for one reason: `py -m http.server` serves **one** directory, so a worktree
 can only be tested on a port of its own while the main checkout is the thing on 8777.
 Running the suite against the wrong checkout is a silent way to test somebody else's code.
-`count-checks.sh` takes it too (2.50) — it had the port hardcoded, which meant quoting the
-main checkout's numbers in a worktree's record.
 
 To look at anything else without a browser window, render it headlessly and read the DOM:
 
@@ -117,7 +128,11 @@ runs it whenever an agent or a session ends, which is the only step that survive
 the last run died. It kills only Chrome started with a `--user-data-dir` under `/tmp` named
 `tt-*` — a real browsing profile can never match, and that filter is the whole safety
 argument — and only after five minutes, so a run genuinely in flight is left alone.
-`--all` drops the age test. One thing it cost to learn: **glob with `/tmp`, never `$TEMP`**,
+`--all` drops the age test. It sweeps the `tt-*.err` files each run captures its console
+output into as well, but at ten minutes rather than five: an unfinished profile is *locked*
+so deleting it simply fails, where deleting another agent's .err file mid-run would take
+away the only thing their failure line has to say. One thing it cost to learn: **glob with
+`/tmp`, never `$TEMP`**,
 which Git Bash sets to a backslashed Windows path the shell will not expand, so the loop
 matched nothing and cheerfully reported success.
 
@@ -1455,15 +1470,25 @@ rather than a slice of one enormous one. Six things hold it up:
   three test pages that touch `store.js` each take a `memoryStore()` through it before their
   first check. `flushSaves()` waits for the queues, which the app never does.
 
-**IndexedDB cannot be exercised headlessly here, so there is a seventh page.** Neither
-IndexedDB nor OPFS nor the Cache API answers a single request in `--headless=new
---dump-dom` Chrome on this machine — `open()` fires neither `onsuccess` nor `onerror` under
-every flag combination tried — which is why `STORE_OPEN_TIMEOUT_MS` exists at all.
-`tests/live-store.html` is **not** in `run-tests.sh`; open it in a real browser after
-touching `storage/state.js` or the persistence half of `store.js`. It puts a 30MB day
-through a real IndexedDB and back (113ms to write, 171ms through `store.js`) and runs the
-import. It reports through its `<title>`, on the page, and by asking the dev server for
-`/LIVE-RESULT/…` so a headful run can be read out of the access log.
+**IndexedDB cannot be exercised under virtual time, so there is a seventh page.** Neither
+IndexedDB nor OPFS nor the Cache API answers a single request when
+`--virtual-time-budget` is set — `open()` fires neither `onsuccess` nor `onerror`, in
+`--headless=new` and `--headless=old` alike — which is why `STORE_OPEN_TIMEOUT_MS` exists at
+all, and why the suite, which is dumped that way, drives `store.js` over `memoryStore()`.
+
+**It is virtual time, not headlessness** (2.45). Iteration 40 recorded the broader claim and
+41 had to correct half of it; the narrow one is: with no budget flag, headless Chrome opens
+a real IndexedDB and a 30MB day round-trips through it in 68ms. What virtual time was buying
+was a moment to `--dump-dom` at, and `tests/live-store.html` already had another channel —
+it ends by asking its server for `/LIVE-RESULT/…`. So `sh run-live-store.sh` serves the page
+itself on a port of its own, reads the result out of that server's access log, and **no
+window ever appears**. `--headful` parks a real one at `--window-position=-32000,-32000`
+(honoured, measured off every display) for the two lines that *report* what a real browser
+answers about persistence rather than asserting it.
+
+It is **not part of routine verification**: run it after touching `storage/state.js` or the
+persistence half of `store.js`, and not otherwise. It puts a 30MB day through a real
+IndexedDB and back (79ms to write, 149ms through `store.js`) and runs the import.
 
 **How full the store is, and whether the browser may take it** (6.5, 6.6). Two questions
 put to `navigator.storage` through `store.js`, and the register they are answered in is the
@@ -1656,7 +1681,9 @@ Four things this rests on:
 
 - **`actionsPerPhase` is a total, not a per-player rate** (default 10, was 2 beats each).
   It is spent across every room in the phase, so two boats share one budget. A small value
-  starves a multi-room phase — the tests use 8, not 1.
+  starves a multi-room phase — the tests use 8, not 1. `tests/ui.html` generates at **4**,
+  set through the dialog's own field (2.45): it is what a generated day costs *the view*
+  that made that page slow, and a smaller day still runs every check.
 - **A round where nobody wants the floor ends the phase.** That is the anti-babbling
   mechanism, not an edge case: a quiet phase is meant to be quiet and to cost one round.
 - **`canTalk: false` is enforced twice.** `actionSchema({canTalk})` drops `talk` from the
@@ -1768,6 +1795,13 @@ given entry id. Four things this rests on:
   checkpoint with `nextId <= target + 1`, so generation carries on from the line *after*
   the one the user pointed at. When no snapshot sits exactly there — the line is mid-action
   — it lands on the boundary before and the dialog says so.
+- **Regenerating uses the terms the day was generated on**, not the default (2.45). The
+  Regenerate dialog has no actions-per-phase field of its own, and it took
+  `DEFAULT_ACTIONS_PER_PHASE`: remaking half a day at ten actions a phase when the first
+  half was generated at four leaves it denser after the cut than before it. It reads
+  `state.lastActionsPerPhase` now, which is what **Try again** (2.11) already resumed on.
+  A fresh mount has not generated anything, so a day reopened from disk still falls back to
+  the default — nothing on the day records what it was made with.
 - **After a rewind the playhead lands on the last surviving line** (3.8), which is
   `lastLinePosition()` in `day.js` and is the one thing `startGeneration` does differently
   when it is handed a `from`. It used to end *every* run — a rewind included — with

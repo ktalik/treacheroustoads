@@ -394,9 +394,12 @@ const booted = boot();
  * The `StorageManager` these questions are put to.
  *
  * `useStorageManager` is this section's `useStateStore`: the tests hand it a
- * stub, because everything behind the quota manager hangs in the headless
- * Chrome the suite is dumped from — the same trap as IndexedDB itself (6.3).
- * `tests/live-store.html` is where the real one is exercised.
+ * stub, because a real `estimate()` answers with whichever machine is running
+ * it and there is nothing deterministic in that to check.
+ * `tests/live-store.html` is where the real one is exercised — under
+ * `--virtual-time-budget`, which is how the suite is dumped, everything behind
+ * the quota manager hangs, IndexedDB included (6.3). It is virtual time that
+ * does that, not headlessness.
  */
 let storageManager = globalThis.navigator?.storage ?? null;
 

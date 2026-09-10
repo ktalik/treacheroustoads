@@ -1,4 +1,4 @@
-<!doctype html><meta charset="utf-8"><body><pre id="out">running…</pre><script type="module">
+<!doctype html><meta charset="utf-8"><title>TreacherousToads sim</title><body><pre id="out">running…</pre><script type="module">
 import { createLog, personalLog, visibleLog, getNotes, NOTES_LIMIT, isInvisible, hostLog, editorLog,
   formatForPrompt, seedItems, itemsIn, carriedBy } from '../src/sim/logs.js';
 import { createAgents, actionSchema, SCHEMA_FOR_PURPOSE, shortTease, MAX_TEASE_WORDS } from '../src/sim/agents.js';
@@ -108,7 +108,17 @@ for await (const event of runDay({ season, day, log, agents, actionsPerPhase: 8 
 say(`phases=${phases} entries=${entries} scenes=${sceneCount} ms=${Math.round(performance.now() - t0)}`);
 
 // --- what the loop must guarantee ---
-const check = (label, ok) => say((ok ? 'PASS ' : 'FAIL ') + label);
+// The title reports progress and the root element reports how much virtual time
+// has been spent, so a run cut off by `--virtual-time-budget` says how far it
+// got instead of dumping no title at all. See `tests/README.md`, "When a page
+// reports no result".
+let checkCount = 0;
+const check = (label, ok) => {
+  say((ok ? 'PASS ' : 'FAIL ') + label);
+  checkCount += 1;
+  document.title = `RUNNING ${checkCount}`;
+  document.documentElement.dataset.vtime = String(Math.round(performance.now()));
+};
 
 check('every player chose a name', season.players.every((p) => p.name && p.name.length));
 check('names are unique', new Set(season.players.map((p) => p.name)).size === 7);

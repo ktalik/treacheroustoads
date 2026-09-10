@@ -30,7 +30,8 @@ TMP=/tmp
 # after five minutes is wedged, not slow. --all drops the age test, for when
 # you know nothing is running.
 MAX_AGE_MIN=5
-case "$1" in --all) MAX_AGE_MIN=0 ;; esac
+ERR_AGE_MIN=10
+case "$1" in --all) MAX_AGE_MIN=0; ERR_AGE_MIN=0 ;; esac
 
 powershell.exe -NoProfile -Command "
   \$max = $MAX_AGE_MIN
@@ -63,3 +64,19 @@ done
 printf 'profiles removed: %s' "$removed"
 [ "$locked" -gt 0 ] && printf ' (%s still in use)' "$locked"
 printf '\n'
+
+# The console output each run captures is a file, not a directory, so the loop
+# above never touched it. `run-tests.sh` deletes its own on the way out and they
+# are tiny, but they are left behind by exactly the same killed runs the sweep
+# above exists for. Same `tt-*` filter, same safety argument.
+#
+# **Age-guarded, unlike the profiles.** A profile that belongs to a run still in
+# flight is locked, so deleting it simply fails; an .err file is not locked, and
+# deleting another agent's while their Chrome is still writing to it would take
+# away the one thing their failure line has to say. Ten minutes is twice the
+# process guard above, because the file outlives the browser that wrote it.
+errs=0
+for file in $(find "$TMP" -maxdepth 1 -type f -name 'tt-*.err' -mmin "+$ERR_AGE_MIN" 2>/dev/null); do
+  rm -f "$file" 2>/dev/null && errs=$((errs + 1))
+done
+printf 'console logs removed: %s\n' "$errs"

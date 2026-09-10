@@ -1,4 +1,4 @@
-<!doctype html><meta charset="utf-8">
+<!doctype html><meta charset="utf-8"><title>TreacherousToads ui</title>
 <link rel="stylesheet" href="../assets/styles.css">
 <body><pre id="out">running…</pre><div id="host"></div><div id="host2"></div><div id="host3"></div><div id="host4"></div>
 <script type="module">
@@ -15,8 +15,45 @@ import { speechBubble } from '../src/world/iso.js';
 import { setFakePace, resetFakeModel } from '../src/sim/fakeModel.js';
 
 const out = [];
-const check = (label, ok) => out.push((ok ? 'PASS ' : 'FAIL ') + label);
+// The title reports progress, so a run cut off by the virtual-time budget says
+// how far it got instead of dumping no title at all. "NO TITLE" has cost three
+// separate diagnoses (iterations 28, 30 and 44) because it cannot tell "the
+// page never loaded" apart from "the page ran 400 checks and was cut off".
+const check = (label, ok) => {
+  out.push((ok ? 'PASS ' : 'FAIL ') + label);
+  document.title = `RUNNING ${out.length}`;
+  document.documentElement.dataset.vtime = String(Math.round(performance.now()));
+};
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Every day generated here is a *small* day: four actions per phase instead of
+// the dialog's default of ten. A smaller day is not a less-checked one — the
+// floor loop still runs several rounds a phase, every ceremony still happens,
+// every phase still completes and every assertion below still runs against a
+// real generated day. It is where this page's running time went: a generated
+// day costs almost nothing in the engine (`game.html` runs two whole days in
+// three seconds) and almost everything in the *view*, which re-renders on every
+// entry and rebuilds the whole log list each time — quadratic in the entries a
+// day has. Ten actions a phase cost 33s of wall clock for the first day here;
+// four cost 9s, for the same checks.
+//
+// Note this is real wall clock, not virtual: `--virtual-time-budget` fast-
+// forwards timers, so the sleeps and the playback below are free (a 60s sleep
+// costs under a second of wall time). Only work costs time here.
+const SMALL_DAY = '4';
+const smallDay = (dialog) => {
+  const field = dialog.querySelector('input[type="number"]');
+  // The Regenerate dialog has no field of its own — it inherits the terms the
+  // day was generated on, the same way "Try again" does.
+  if (field) { field.value = SMALL_DAY; field.dispatchEvent(new Event('input')); }
+  return dialog;
+};
+
+// Karaoke speed is a *persisted* pref, so a block that changes it changes every
+// block after it. Iteration 36 found the same shape with `playerLogWidth`. The
+// ambient speed is declared once, here; a block that changes it puts it back.
+const PLAYBACK_SPEED = 1;
+setPref('karaokeSpeed', PLAYBACK_SPEED);
 
 // The seasons live in a store of their own since 6.3, so this page takes one
 // it can own outright: nothing it writes reaches the browser's real seasons,
@@ -51,6 +88,7 @@ check('dialog shows a call estimate', /model calls|scripted responses/.test(dial
 const dryRun = dialog.querySelector('input[type="checkbox"]');
 dryRun.checked = true;
 dryRun.dispatchEvent(new Event('change'));
+smallDay(dialog);
 await sleep(20);
 check('dry run says nothing is spent', /nothing spent/.test(dialog.textContent));
 
@@ -617,6 +655,7 @@ check('scene counter is shown', /scene \d+ \/ \d+/.test(host.textContent));
   const dryS = dlg.querySelector('input[type="checkbox"]');
   dryS.checked = true;
   dryS.dispatchEvent(new Event('change'));
+  smallDay(dlg);
   [...dlg.querySelectorAll('button')].find((b) => b.textContent.includes('Generate and play')).click();
 
   // The stand-in answers in a microtask, so nothing is ever observably in
@@ -702,6 +741,13 @@ check('scene counter is shown', /scene \d+ \/ \d+/.test(host.textContent));
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   await sleep(20);
   check('Escape closes Settings', !document.querySelector('.popup'));
+
+  // The slider above put the pref back to normal, and that is one of the checks
+  // — but every block after this one would otherwise be playing at whatever the
+  // last drag left behind. Put it back explicitly, so the blocks below depend on
+  // the declared ambient speed rather than on the order this file happens to be
+  // written in.
+  setPref('karaokeSpeed', PLAYBACK_SPEED);
 }
 
 // 4j. A failure, copyable in one click (2.27).
@@ -1512,6 +1558,7 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
   const liveDry = liveDialog.querySelector('input[type="checkbox"]');
   liveDry.checked = true;
   liveDry.dispatchEvent(new Event('change'));
+  smallDay(liveDialog);
   [...liveDialog.querySelectorAll('button')].find((b) => b.textContent === 'One phase').click();
   for (let i = 0; i < 400 && !/Part-generated/.test(liveHost.textContent); i += 1) await sleep(20);
   if (/Pause/.test(playBtn().textContent)) playBtn().click();
@@ -3256,6 +3303,7 @@ const firstDialog = document.querySelector('.modal-backdrop');
 const dry = firstDialog.querySelector('input[type="checkbox"]');
 dry.checked = true;
 dry.dispatchEvent(new Event('change'));
+smallDay(firstDialog);
 [...firstDialog.querySelectorAll('button')].find((b) => b.textContent === 'One phase').click();
 
 for (let i = 0; i < 300 && !/Part-generated/.test(host2.textContent); i += 1) await sleep(50);
@@ -3289,6 +3337,7 @@ check('the dialog offers to start over as well',
 const dry2 = resumeDialog.querySelector('input[type="checkbox"]');
 dry2.checked = true;
 dry2.dispatchEvent(new Event('change'));
+smallDay(resumeDialog);
 const scenesBefore = getDay(paused.id, 1).scenes.length;
 [...resumeDialog.querySelectorAll('button')].find((b) => b.textContent === 'Carry on').click();
 
@@ -3325,6 +3374,7 @@ check('the cast kept the names they chose before the pause',
   const uncutDry = uncutDialog.querySelector('input[type="checkbox"]');
   uncutDry.checked = true;
   uncutDry.dispatchEvent(new Event('change'));
+  smallDay(uncutDialog);
   [...uncutDialog.querySelectorAll('button')].find((b) => b.textContent === 'One phase').click();
   for (let i = 0; i < 300 && !/Part-generated/.test(host5.textContent); i += 1) await sleep(50);
 

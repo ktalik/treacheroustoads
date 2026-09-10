@@ -36,7 +36,14 @@ import { phasesForDay } from '../src/schedule.js';
 import { livingPlayers, winner } from '../src/sim/rules.js';
 
 const out = [];
-const check = (label, ok) => out.push((ok ? 'PASS ' : 'FAIL ') + label);
+// The title reports progress and the root element reports how much virtual time
+// has been spent, so a run cut off by `--virtual-time-budget` says how far it
+// got. See `tests/README.md`, "When a page reports no result".
+const check = (label, ok) => {
+  out.push((ok ? 'PASS ' : 'FAIL ') + label);
+  document.title = `RUNNING ${out.length}`;
+  document.documentElement.dataset.vtime = String(Math.round(performance.now()));
+};
 
 // The blocks below run against the real store, and since 6.3 the store the app
 // always writes to is a store like any other rather than one `localStorage`
@@ -48,7 +55,8 @@ const LEGACY_KEY = 'treacheroustoads.state.v1';
 const legacyBefore = localStorage.getItem(LEGACY_KEY);
 // Not `await ready()` first: the app's own boot is left to finish or fail on
 // its own, superseded by this, rather than costing the page the deadline it
-// spends on an IndexedDB that never answers headlessly.
+// spends on an IndexedDB that never answers under `--virtual-time-budget`,
+// which is how this page is dumped.
 const browserStore = memoryStore('browser');
 await useStateStore(browserStore);
 

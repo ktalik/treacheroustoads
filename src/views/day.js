@@ -1241,7 +1241,12 @@ export function dayView({ params }) {
     const exact = from.nextId === target + 1;
 
     let dryRun = false;
-    let actionsPerPhase = DEFAULT_ACTIONS_PER_PHASE;
+    // The terms the day was generated on, not the default: remaking half a day
+    // at ten actions a phase when the first half was generated at four leaves a
+    // day denser after the cut than before it. "Try again" (2.11) already
+    // resumes on `state.lastActionsPerPhase`; this dialog has no field of its
+    // own, so it inherits the same way.
+    let actionsPerPhase = state.lastActionsPerPhase ?? DEFAULT_ACTIONS_PER_PHASE;
 
     const estimate = el('p', { class: 'muted small' });
     function updateEstimate() {

@@ -11,22 +11,31 @@
 <p>Not part of <code>run-tests.sh</code>. Open it in a real browser.</p>
 <pre id="out">running&hellip;</pre>
 <script type="module">
-// The one page that has to be opened by hand (6.3).
+// The one page that is not in `run-tests.sh` (6.3). Run it with
+// `sh run-live-store.sh` after touching `storage/state.js` or the persistence
+// half of `store.js` — not as part of routine verification.
 //
 // IndexedDB — and OPFS, and the Cache API, everything behind the quota manager
-// — never answers a single request in the headless Chrome the six suite pages
-// are dumped from: `indexedDB.open()` fires neither `onsuccess` nor `onerror`,
-// ever. That is why `STORE_OPEN_TIMEOUT_MS` exists, and it is why the suite
-// drives `store.js` over `memoryStore()`, which proves the pipeline but says
-// nothing about capacity.
+// — never answers a single request under `--virtual-time-budget`, which is how
+// the six suite pages are dumped: `indexedDB.open()` fires neither `onsuccess`
+// nor `onerror`, ever, in `--headless=new` and `--headless=old` alike. That is
+// why `STORE_OPEN_TIMEOUT_MS` exists, and it is why the suite drives `store.js`
+// over `memoryStore()`, which proves the pipeline but says nothing about
+// capacity.
 //
-// So this page checks the half a headless run cannot: that a real IndexedDB
-// takes a day an order of magnitude past the old 5MB key, gives it back
-// unchanged, and that the one-time import off `localStorage` behaves.
+// **It is virtual time that does that, not headlessness.** With no budget flag
+// a headless Chrome opens a real IndexedDB and the 30MB day below round-trips
+// through it in under 100ms — which is how `run-live-store.sh` runs this page
+// with no window on anybody's screen.
 //
-// It reports in three ways, because a headful window has no channel out: the
-// `<title>`, the list below, and a request to `/LIVE-RESULT/…` that names every
-// line — which the dev server writes to its own access log.
+// So this page checks the half the suite cannot: that a real IndexedDB takes a
+// day an order of magnitude past the old 5MB key, gives it back unchanged, and
+// that the one-time import off `localStorage` behaves.
+//
+// It reports in three ways, because a window nobody is looking at has no
+// channel out: the `<title>`, the list below, and a request to `/LIVE-RESULT/…`
+// that names every line — which the server writes to its own access log, and
+// `run-live-store.sh` reads back.
 import { ready, useStateStore, createSeason, getSeasons, saveDayProgress, savePlayers,
   flushSaves, saveStatus, deleteSeason, removeLastDay } from '../src/store.js';
 import { idbStore, importLegacyState, askPersistence, readEstimate, describeStorage,
@@ -34,7 +43,13 @@ import { idbStore, importLegacyState, askPersistence, readEstimate, describeStor
 import { readAll, writeSeason, writeIndex, seasonPath, logPath } from '../src/storage/vault.js';
 
 const out = [];
-const check = (label, ok) => out.push((ok ? 'PASS ' : 'FAIL ') + label);
+// This page runs in a *real* browser, so there is no virtual-time budget to be
+// cut off by — but the progress title is what `run-live-store.sh` shows when
+// the run stops half way, and the window is off-screen where nobody can see it.
+const check = (label, ok) => {
+  out.push((ok ? 'PASS ' : 'FAIL ') + label);
+  document.title = `RUNNING ${out.length}`;
+};
 
 /** ~4.6KB a line, 6500 lines: the shape of a day log, where the weight is the
  *  prompt and the response carried on every call-log entry. */
