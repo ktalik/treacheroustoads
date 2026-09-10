@@ -378,6 +378,13 @@ input[type="text"]:focus { outline: none; border-color: var(--accent-dim); box-s
   paint-order: stroke; stroke: rgba(8, 18, 16, .9); stroke-width: 3px; stroke-linejoin: round;
 }
 
+/* The pulsing ring round the prop being named (4.6a). Stroke only — a filled
+   disc would hide the prop it is pointing at — and the colour is a presentation
+   attribute from `SPOTLIGHT_COLOR`, not a rule here. The radius and the opacity
+   are the animation's, written on the node by `paintField` twenty times a
+   second, so nothing about the pulse may live in CSS. */
+.iso-item-ring { fill: none; stroke-width: 2.4; filter: drop-shadow(0 0 5px rgba(255, 225, 74, .45)); }
+
 .iso-room-label {
   fill: var(--text-muted); font-size: 13.75px; letter-spacing: .08em; text-transform: uppercase;
   font-family: ui-sans-serif, system-ui, sans-serif;

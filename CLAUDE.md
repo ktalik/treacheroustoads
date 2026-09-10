@@ -14,7 +14,8 @@ remembered numbers, and quote a point's text rather than its number.
 
 The game plays end to end: Molly picks Toads on day 1, the Round Table votes from day 2,
 the Toads take someone each night, competitions put real equipment on the field — which
-names itself one prop at a time as it goes out (4.6) — and Molly
+names itself one prop at a time as it goes out, a yellow ring pulsing round each in turn
+(4.6, 4.6a) — and Molly
 comes back at 11:30 with the result and the prize, and a season ends when one side wins.
 The three ceremonies that change who is playing are on camera now — the choosing's circuit
 (2.36, with a face on every frog as she passes it on the first lap since 2.50), the Toads'
@@ -1071,12 +1072,15 @@ so "the lit word never goes backwards while one card is up" catches it determini
 where "the card popped twice" only catches it when the wait ticker happens to land in the
 500ms gap.
 
-**The sixth one does it without a key, and that is the better shape where it applies**
-(2.50). A badge on the choosing's first lap is a node built when its window opens, which is
+**The sixth and the seventh do it without a key, and that is the better shape where it
+applies** (2.50, 4.6a). A badge on the choosing's first lap is a node built when its window opens, which is
 only "once" within one stage; the freshness question is answered from the *frame* instead —
 `animate: face.p < PASS_POP`, so a rebuild past a quarter of the window draws it settled.
 Whenever "is this arriving?" is a function of the animation's own progress, prefer that to
 another key: there is nothing to keep in sync and it is self-correcting across re-renders.
+The field's ring (4.6a) is the same shape taken all the way — its whole existence, not just
+its entrance, is `ringPose(p)` of the label's own progress, so the node is created and
+removed by the frame and a rebuilt stage comes back with the pulse exactly where it was.
 
 The ceremony animations are the ones that also have a *position*, so they follow the
 karaoke's other half as well: `state.animT` lives in view state beside `state.word`, and a
@@ -1471,7 +1475,6 @@ rather than a slice of one enormous one. Six things hold it up:
   three test pages that touch `store.js` each take a `memoryStore()` through it before their
   first check. `flushSaves()` waits for the queues, which the app never does.
 
-<<<<<<< HEAD
 **IndexedDB cannot be exercised under virtual time, so there is a seventh page.** Neither
 IndexedDB nor OPFS nor the Cache API answers a single request when
 `--virtual-time-budget` is set — `open()` fires neither `onsuccess` nor `onerror`, in
@@ -1523,7 +1526,7 @@ seasons page says it in one `.storage-room` line under the storage bar, and
   not because the real API hangs (it is, oddly, the one thing behind the quota manager that
   *does* answer headlessly) but because a real `estimate()` answers with whichever machine
   is running it. `tests/live-store.html` asks the real one and prints what it said.
-=======
+
 **A third place a season can be, and the only one Firefox can reach: a file** (6.7).
 `showDirectoryPicker` is Chromium-only, so **the folder above has never been available to
 Konrad at all** — he uses Firefox, and since 6.3 IndexedDB is the only copy of his seasons
@@ -1578,7 +1581,6 @@ server for `/LIVE-RESULT/…` so a headful run can be read out of the access log
 runs on Chrome's *virtual* clock under `--virtual-time-budget`, so a `JSON.stringify` of
 thirty megabytes reports **0ms** in a headless dump however long it really takes. A timing
 printed into a check label there is a lie, not a measurement.
->>>>>>> worktree-agent-a142e199bcae56e18
 
 **A day can be taken back, and that is the inverse of a day rather than a delete button**
 (6.1). `removeLastDay(seasonId, dayNumber)` in `store.js` is the single gate; nothing else
@@ -1999,6 +2001,38 @@ Four things to keep:
   and `fieldFor` copies only `id` and `name`, so a prop that hides the Shield is labelled
   exactly like one that does not. Asserted.
 
+**And a yellow ring pulses round the prop as its label arrives** (4.6a) — a name appearing
+quietly at the bottom of a wide field is easy to miss, which is what the point says. Four
+things, and the first decides the other three:
+
+- **The pulse is a pure function of the label's own progress.** `ringPose(p)` sits beside
+  `fieldFrame` and takes how far through *this* label's window the sequence has got;
+  `paintField` turns its `{scale, opacity}` into an `r` and an `opacity` on one circle.
+  There is no CSS keyframe and there must never be one: it would run on a clock of its own,
+  ignore the karaoke speed slider and start again every time the stage is rebuilt, which is
+  the trap that has caught six animations here. It is 2.50's shape rather than 2.36's —
+  the frame answers "is this arriving?" on its own, so it needs no freshness key and there
+  is nothing to keep in sync. `tests/ui.html` samples the radius off the real ticker and
+  counts the peaks.
+- **The wave is `(1 - cos)/2` over `RING_PULSES` periods**, so it leaves and returns to the
+  trough exactly twice — the point asks for two, and a sine would give one and a half. It
+  lives in the first `RING_WINDOW` (0.66) of the label's three seconds and fades over the
+  last `RING_FADE` of that, so it is gone with a third of the label still up rather than
+  blinking off at full brightness.
+- **Stroke, and yellow, and one radius.** A filled disc would hide the prop the ring exists
+  to point at. `SPOTLIGHT_COLOR` is in `palette.js` **outside** the player palette, for
+  2.36's reason: a seat colour is the one thing on this stage that says who somebody is, and
+  a prop has no identity to state. `RING_R`/`RING_CY` (26 at `y = -11`) are one circle for
+  all twelve kinds rather than a radius per glyph — `paintField` runs against a *detached*
+  `svg`, where `getBBox` is zeroes, and a table per kind is a second catalogue beside
+  `itemShapes` that can drift. The centre balances the banner's flag against the rope's
+  curl and every item's shadow; `tests/ui.html` measures all twelve in a real layout and
+  asserts the ring at its **smallest** still contains the largest (21.8 against 24.7).
+- **It sorts with the prop, through `slotByDepth`.** The prop's own depth, so a frog in
+  front of the field covers it like anything else — and, being below `.iso-labels`, always
+  behind the name it is drawing attention to. The label's dark `paint-order: stroke` halo is
+  what keeps it readable where the ring's lower arc runs behind it.
+
 **The morning is starved of detail on purpose** (2.24). Breakfast is small talk; the hint
 is one mysterious note struck at the end of it — a one-line riddle, two mysterious words,
 or one fun word — and `hostTaskFor` hands Molly the tease together with an explicit
@@ -2252,11 +2286,7 @@ reason, as `createAgents({retryDelayMs})`.
 
 Milestone 1 is finished, and so are milestone 2 points **1–42**, **49** and **50**, plus
 all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI tweaks), and
-<<<<<<< HEAD
-`## 6` (Improve the management) points **1–6**.
-=======
-`## 6` (Improve the management) points **1–4** and **7**.
->>>>>>> worktree-agent-a142e199bcae56e18
+`## 6` (Improve the management) points **1–7**.
 (This paragraph was two half-merged copies of itself for three iterations; it is one again.)
 **`PROJECT.md` keeps
 growing** — points have been added mid-iteration four times now, 30+ arrived while
@@ -2329,7 +2359,22 @@ covered by a documented iteration is marked `[ITERATION n]` immediately and that
   the thing `maxEnd` exists to avoid, and `robesScene`/`sealingScene` have the same shape.
 - **Nothing labels a prop when it is picked up** (4.6). The point is about the field at the
   beginning of the competition; a `pick_up` beat focuses its own item and draws that one
-  label exactly as it always did.
+  label exactly as it always did — and since 4.6a it gets no ring either, for the same
+  reason: the ring belongs to the naming sequence, not to a label.
+- **The label runs across the bottom of its own ring** (4.6a). The circle is centred on the
+  prop and the name sits 16 units under the prop's feet, so the ring's lower arc passes
+  behind the text. It stays readable because the label already carries a dark
+  `paint-order: stroke` halo; the levers not taken were moving the label down while a ring is
+  up (a layout that changes under the viewer) and shrinking the ring past what contains the
+  banner.
+- **One radius for twelve glyphs, so a small prop gets a roomy ring** (4.6a). The key and the
+  torch reach 20 and 18 units against the banner's 21.6, so their rings have a few units more
+  air in them. A radius per kind is the fix and it is a second catalogue beside `itemShapes`;
+  measuring the drawing instead needs a layout, which `paintField` does not have.
+- **Nothing rings a prop the stage did not draw** (4.6a). The ring follows the label, and
+  `fieldScene` walks only the labels `renderScene` actually drew — so on a rewind onto the
+  lay-out line with a prop already in somebody's hands, that prop is neither named nor
+  circled. Same shape as the bound above it.
 - **An editor can cut any ceremony animation's line** (2.36, 2.37, 2.39, 2.40, 4.6). With no
   editor — the default for a new season — `uncutCut` keeps every visible beat and all four
   always play; a season with one hands the phase to a model that may drop the walk, the

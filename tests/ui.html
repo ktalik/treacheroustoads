@@ -12,7 +12,9 @@ import { seasonView } from '../src/views/season.js';
 import { seasonsView, importSummary } from '../src/views/seasons.js';
 import { seasonFileText } from '../src/storage/transfer.js';
 import { thoughtCard } from '../src/world/thoughts.js';
-import { speechBubble } from '../src/world/iso.js';
+import { speechBubble, item as itemGlyph } from '../src/world/iso.js';
+import { ITEM_KINDS } from '../src/world/items.js';
+import { RING_R, RING_CY, RING_MIN_SCALE, RING_MAX_SCALE } from '../src/world/field.js';
 import { setFakePace, resetFakeModel } from '../src/sim/fakeModel.js';
 
 const out = [];
@@ -2898,6 +2900,98 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
     check('never two names on the field at once', atOnce === 1);
     check('and the name on the label is the prop’s own',
       fieldHost2.querySelector('.iso-item-label[data-item="item-3"]').textContent === 'the brass bell');
+  }
+
+  // 6j. The ring round the prop being named (4.6a).
+  //
+  // The arithmetic is `tests/index.html`; what belongs here is the ring on the
+  // real stage, driven by the real ticker — that it pulses at all rather than
+  // sitting at one size, that it goes before the label does, and that a
+  // re-render does not send it back to the start.
+  {
+    setPref('karaokeSpeed', 1);
+    await toLine('w1');
+    await toLine('w2');
+    const ringNow = () => fieldHost2.querySelector('.iso-item-ring');
+    const radiusNow = () => Number(ringNow()?.getAttribute('r') ?? 0);
+    check('a ring is drawn round the prop as its label arrives',
+      !!ringNow() && upNow().join() === 'item-1');
+    check('it is a stroke, so the prop it points at is still visible',
+      ringNow().getAttribute('fill') === 'none'
+      && getComputedStyle(ringNow()).fill === 'none'
+      && Number(getComputedStyle(ringNow()).strokeWidth.replace('px', '')) > 1);
+    // The ring is centred over the prop, not over the label under it.
+    check('and it is centred on the prop it circles', (() => {
+      const prop = fieldHost2.querySelector('.iso-item[data-object="item-1"]');
+      const at = /translate\(([-\d.]+),\s*([-\d.]+)\)/.exec(prop.getAttribute('transform'));
+      return Math.abs(Number(ringNow().getAttribute('cx')) - Number(at[1])) < 0.6
+        && Math.abs(Number(ringNow().getAttribute('cy')) - (Number(at[2]) + RING_CY)) < 0.6;
+    })());
+
+    // Sampled off the real clock: the radius has to rise and fall twice inside
+    // one label's three seconds. A ring on a CSS keyframe would pass "a ring is
+    // there" and fail this one the moment the speed slider moved.
+    const radii = [];
+    for (let i = 0; i < 46; i += 1) {
+      radii.push(radiusNow());
+      await sleep(45);
+    }
+    const live = radii.filter((r) => r > 0);
+    const peaks = (() => {
+      const rise = [];
+      for (let i = 1; i < live.length; i += 1) {
+        const d = live[i] - live[i - 1];
+        if (Math.abs(d) > 0.05) rise.push(d > 0);
+      }
+      return rise.filter((up, i) => i > 0 && rise[i - 1] && !up).length;
+    })();
+    check(`the ring pulses twice across the label's window (${peaks} peaks)`, peaks === 2);
+    check(`it stays inside the band the pulse allows (${Math.min(...live).toFixed(1)}..${Math.max(...live).toFixed(1)})`,
+      Math.min(...live) >= RING_R * RING_MIN_SCALE - 0.2
+      && Math.max(...live) <= RING_R * RING_MAX_SCALE + 0.2
+      && Math.max(...live) > RING_R * (RING_MAX_SCALE - 0.05));
+    check('and it is gone while its own label is still up',
+      !ringNow() && upNow().join() === 'item-1' && radii.at(-1) === 0);
+
+    // The trap, for the seventh animation on this stage: a render that does not
+    // move the playhead must not restart the pulse. The ring answers this from
+    // its own frame rather than from a freshness key (2.50's shape), so the
+    // check is that the radius picks up where it was rather than at the trough.
+    await toLine('w1');
+    await toLine('w2');
+    await sleep(3500);
+    const before = radiusNow();
+    fieldHost2.querySelector('.log-row[data-entry="w2"]').click();
+    await sleep(60);
+    const after = radiusNow();
+    check(`a re-render leaves the pulse where it was (${before.toFixed(1)} → ${after.toFixed(1)})`,
+      before > 0 && after > 0 && Math.abs(after - before) < 3);
+  }
+
+  // The one radius has to clear the largest glyph, and that is measured rather
+  // than argued: `paintField` runs against a detached `svg` where `getBBox` is
+  // zeroes, so this is the only page that can weigh it. At its *smallest* — the
+  // trough of the pulse — the ring must still contain every kind a competition
+  // can put on the field, or a prop pokes out of the circle drawn round it.
+  {
+    const gauge = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    gauge.setAttribute('width', '400');
+    gauge.setAttribute('height', '400');
+    document.body.append(gauge);
+    const reach = ITEM_KINDS.map((kind) => {
+      const node = itemGlyph(0, 0, kind);
+      gauge.append(node);
+      const box = node.getBBox();
+      const corners = [[box.x, box.y], [box.x + box.width, box.y],
+        [box.x, box.y + box.height], [box.x + box.width, box.y + box.height]];
+      return { kind, far: Math.max(...corners.map(([x, y]) => Math.hypot(x, y - RING_CY))) };
+    });
+    const worst = reach.reduce((a, b) => (a.far > b.far ? a : b));
+    check(`every item kind was measured (${reach.length})`,
+      reach.length === ITEM_KINDS.length && reach.every((one) => one.far > 0));
+    check(`the ring at its smallest clears the largest glyph (${worst.kind} ${worst.far.toFixed(1)} < ${(RING_R * RING_MIN_SCALE).toFixed(1)})`,
+      worst.far < RING_R * RING_MIN_SCALE);
+    gauge.remove();
   }
 
   // The same `freshBeat` rule as the walk, the arrival and the stair: a render

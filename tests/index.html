@@ -26,7 +26,7 @@ import { loadModels, shortModelName, MAX_SHORT_MODEL } from '../src/openrouter.j
 import { chartFor, chartPanel, barPct, MIN_BAR_PCT } from '../src/world/chart.js';
 import { thoughtsFor, thoughtCard, pickHalf, innerTitle, askedTitle, lineScroll,
   CARD_FROG_W, CARD_FROG_H } from '../src/world/thoughts.js';
-import { colorForSeat, PLAYER_COLORS, HOST_COLOR } from '../src/world/palette.js';
+import { colorForSeat, PLAYER_COLORS, HOST_COLOR, SPOTLIGHT_COLOR } from '../src/world/palette.js';
 import { getLocation, boatRooms, placeOccupants, BOAT_CAPACITY, BOAT_W, BOAT_H, LOCATIONS, OBJECT_KINDS,
   objectsOf, wallsOf, findObject, describeObjects } from '../src/world/locations.js';
 import { buildScene, renderScene, moveOccupant } from '../src/world/stage.js';
@@ -47,8 +47,9 @@ import { sealingFor, sealingScene, sealingFrame, sealingEnd, paintSealing, SEALI
   WRITE_UNTIL, FOLD_UNTIL, SEAL_UNTIL, LEAVE_UNTIL, ALONE_UNTIL, ARRIVE_UNTIL }
   from '../src/world/sealing.js';
 import { CEREMONIES, ROBES, FIELD, ceremonyFor, ceremonyMs, ceremonyBound } from '../src/world/ceremony.js';
-import { fieldFor, fieldScene, fieldFrame, fieldEnd, paintField, LABEL_MS }
-  from '../src/world/field.js';
+import { fieldFor, fieldScene, fieldFrame, fieldEnd, paintField, LABEL_MS,
+  ringPose, RING_R, RING_CY, RING_PULSES, RING_WINDOW, RING_FADE,
+  RING_MIN_SCALE, RING_MAX_SCALE } from '../src/world/field.js';
 import { endingFor, stairScene, stairFrame, stairEnd, paintEnding, endingCard, stepPhase,
   stairDepth, Z_DEPTH, STAIR_STEPS, STAIR_RISE, STAIR_R1, STAIR_REACH, STAIR_FADE,
   STAIR_TURNS, STAIR_MS } from '../src/world/staircase.js';
@@ -2647,6 +2648,110 @@ check('nothing about the sequence knows which prop hides the Pond Shield', (() =
   }], 'g4');
   return JSON.stringify(withShield.items) === JSON.stringify([{ id: 'item-2', name: 'the barrel' }]);
 })());
+
+// --- and a ring round the prop being named (4.6a) ------------------------
+//
+// The pulse is arithmetic, so it is checked as arithmetic: `ringPose(p)` is a
+// pure function of how far through one label's own window the sequence has got,
+// which is the rule 2.36 wrote down for the touching hand. A CSS keyframe would
+// have nothing to check here at all, would ignore the speed slider, and would
+// start again on every re-render.
+const ringSamples = Array.from({ length: 2001 }, (_, i) => {
+  const p = i / 2000;
+  return { p, pose: ringPose(p) };
+});
+const ringLive = ringSamples.filter((one) => one.pose);
+check('the ring is up the moment the label is, and gone before the next one',
+  ringPose(0) !== null && ringPose(RING_WINDOW) === null && ringPose(0.999) === null
+  && ringPose(1) === null && RING_WINDOW < 1);
+check('it swells and falls back exactly twice', (() => {
+  // Turning points: every place the radius stops rising and starts falling.
+  const rise = [];
+  for (let i = 1; i < ringLive.length; i += 1) {
+    const d = ringLive[i].pose.scale - ringLive[i - 1].pose.scale;
+    if (d !== 0) rise.push(d > 0);
+  }
+  const peaks = rise.filter((up, i) => i > 0 && rise[i - 1] && !up).length;
+  return peaks === RING_PULSES && RING_PULSES === 2;
+})());
+check('and it starts and ends at the trough, so both pulses are whole', (() => {
+  const first = ringLive[0].pose.scale;
+  const last = ringLive.at(-1).pose.scale;
+  return Math.abs(first - RING_MIN_SCALE) < 1e-9 && Math.abs(last - RING_MIN_SCALE) < 0.01;
+})());
+check('the scale never leaves the trough-to-peak band, and is never negative',
+  ringLive.every((one) => one.pose.scale >= RING_MIN_SCALE - 1e-9
+    && one.pose.scale <= RING_MAX_SCALE + 1e-9)
+  && ringLive.some((one) => one.pose.scale > RING_MAX_SCALE - 1e-6)
+  && RING_MIN_SCALE > 0);
+check('it fades out rather than blinking off', (() => {
+  const full = ringLive.filter((one) => one.p / RING_WINDOW <= 1 - RING_FADE);
+  const fading = ringLive.filter((one) => one.p / RING_WINDOW > 1 - RING_FADE);
+  return full.every((one) => one.pose.opacity === 1)
+    && fading.every((one, i) => one.pose.opacity <= (fading[i - 1]?.pose.opacity ?? 1))
+    && fading.at(-1).pose.opacity < 0.02;
+})());
+// The point asks for a ring "for each item at the same time when a label
+// appears", so the two cannot come apart: whichever label is up owns the ring.
+check('the ring belongs to the same prop the label does, at every t', (() => {
+  const spots = new Map(laidOut.map((item) => [item.id, project(item.x, item.y)]));
+  return [0, 0.1, 0.5, 1, 1.2, 2, 2.4].every((t) => {
+    const frame = fieldFrame(t, fieldStaged);
+    if (!frame.ring) return false;
+    const spot = spots.get(frame.shown);
+    return Math.abs(frame.ring.cx - spot.sx) < 0.001
+      && Math.abs(frame.ring.cy - (spot.sy + RING_CY)) < 0.001;
+  });
+})());
+check('and there is no ring left over on the tail of a label, or past the end',
+  fieldFrame(0.9, fieldStaged).ring === null
+  && fieldFrame(0.9, fieldStaged).shown === 'item-1'
+  && fieldFrame(2.9, fieldStaged).ring === null
+  && fieldFrame(3, fieldStaged).ring === null
+  && fieldFrame(99, fieldStaged).ring === null);
+check('painting a frame draws one yellow stroked ring and no more', (() => {
+  const svg = renderScene(fieldStage);
+  paintField(svg, fieldFrame(0.2, fieldStaged));
+  paintField(svg, fieldFrame(0.3, fieldStaged));
+  const rings = [...svg.querySelectorAll('.iso-item-ring')];
+  const ring = rings[0];
+  return rings.length === 1
+    && ring.getAttribute('stroke') === SPOTLIGHT_COLOR
+    && ring.getAttribute('fill') === 'none'
+    && ring.tagName === 'circle';
+})());
+check('the ring sorts with the prop it circles, and under the name layer', (() => {
+  const svg = renderScene(fieldStage);
+  paintField(svg, fieldFrame(0.2, fieldStaged));
+  const ring = svg.querySelector('.iso-item-ring');
+  const prop = svg.querySelector('.iso-item[data-object="item-1"]');
+  const kids = [...svg.children];
+  return ring.dataset.depth === prop.dataset.depth
+    && kids.indexOf(ring) < kids.indexOf(svg.querySelector('.iso-labels'));
+})());
+check('and it is taken away again when the pulses are over', (() => {
+  const svg = renderScene(fieldStage);
+  paintField(svg, fieldFrame(0.2, fieldStaged));
+  const during = svg.querySelectorAll('.iso-item-ring').length;
+  paintField(svg, fieldFrame(0.9, fieldStaged));
+  return during === 1 && svg.querySelectorAll('.iso-item-ring').length === 0;
+})());
+check('painting the same ring frame twice is the same picture', (() => {
+  const svg = renderScene(fieldStage);
+  paintField(svg, fieldFrame(1.2, fieldStaged));
+  const once = svg.innerHTML;
+  paintField(svg, fieldFrame(1.2, fieldStaged));
+  return svg.innerHTML === once;
+})());
+// A spotlight, never an identity (2.36's rule for the touching hand). A prop
+// has nobody to be, and a seat colour is the one thing on this stage that says
+// who somebody is.
+check('the ring is yellow, and is nobody’s seat colour',
+  !PLAYER_COLORS.includes(SPOTLIGHT_COLOR) && SPOTLIGHT_COLOR !== HOST_COLOR
+  && (() => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(SPOTLIGHT_COLOR.slice(i, i + 2), 16));
+    return r > 200 && g > 200 && b < 120;
+  })());
 
 // --- emotions (1.16) ---------------------------------------------------
 const faces = EMOTIONS.map((id) => emotionFace(id, { color: '#fff' }));
