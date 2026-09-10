@@ -1800,21 +1800,28 @@ start on the first cut scenes while generation continues.
   missing key — a silently empty prompt section is worse than a crash.
 
 **A removal is a departure, and every player is told so in the same words** (5.8).
-`REMOVAL_NOTE` in `agents.js` is one paragraph on **both** entries of `ROLE_BRIEFS`: nobody is
-killed and nobody is harmed, the Toads meet in secret each evening and settle on one Frog,
-that player leaves the castle in the morning, the Round Table does the same by vote in the
-afternoon, and it is talked about as leaving. It goes on the *brief* rather than into the four
-prompts that use it (the turn, the metaprompt, the vote, the reflection), so the two roles
-cannot drift apart and a fifth call site gets it free.
+`REMOVAL_NOTE` in `agents.js` is one paragraph on **both** entries of `ROLE_BRIEFS`: the Toads
+meet in secret each evening and settle on one Frog, that player leaves the castle in the
+morning, the Round Table does the same by vote in the afternoon, everyone goes home safe and
+well, and what they lose is the game. It goes on the *brief* rather than into the four prompts
+that use it (the turn, the metaprompt, the vote, the reflection), so the two roles cannot
+drift apart and a fifth call site gets it free.
+
+**It says what a removal is, never what it is not**, and that is Konrad's call rather than a
+style choice. Both this paragraph and Molly's statement at the choosing (5.4) opened with
+"Nobody is killed…and nobody is harmed"; both were changed, because **naming the danger in
+order to deny it is what puts the idea of it in the room**. Describing the departure carries
+the same instruction without ever raising the alternative.
 
 Nothing in this codebase has ever said "kill" — that was checked before the point was built,
 and the grep came back empty — so this is about being **explicit**, not about removing violent
 language: the shape of the thing is a night, a secret meeting and a name, and a model given
 nothing will reach for the language it has read a thousand times. `tests/sim.html` holds the
-line from the other side: across every prompt of two whole generated days, the only
-occurrences of the word are the **three authored** ones — two in the brief, and one in Molly's
-own statement at the choosing, which the room heard and which is therefore in every player's
-log from that evening onwards. Add a fourth and that check fails, which is the point of it.
+line from the other side, and saying it positively is what let that check reach its strongest
+form: across every prompt of two whole generated days, **no violent word appears at all** —
+with no authored phrases struck out first. It used to need an exception list of the three
+sentences that said "nobody is killed", and an exception list is a place a fourth use can
+hide.
 
 **"How do you feel?" gets one very short sentence, and the clamp is what makes that true**
 (5.2). Both calls that ask it — 2.49's reflection at the end of a phase and 2.50's feeling as
