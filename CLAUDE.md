@@ -2438,17 +2438,18 @@ reason, as `createAgents({retryDelayMs})`.
 Milestone 1 is finished, and so are milestone 2 points **1–42**, **49** and **50**, plus
 all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI tweaks),
 `## 5` (Improving the experience) points **1, 2, 4, 6** and **8**, and
-`## 6` (Improve the management) points **1–7**.
-(This paragraph was two half-merged copies of itself for four iterations. It is one again —
-and it went back to being two the moment it was last claimed fixed, so check it, do not
-trust it.)
-**`PROJECT.md` keeps
+`## 6` (Improve the management) points **1–7**. **`PROJECT.md` keeps
 growing** — points have been added mid-iteration four times now, 30+ arrived while
 iteration 17 was running, and section 4 gained a **new point 12** after iteration 34 landed,
 which pushed "sad looks like angry" to 13 — so re-read it before assuming there is nothing
 left, and quote a point's text rather than its number. A point
 covered by a documented iteration is marked `[ITERATION n]` immediately and that marker is
 **replaced** by `[DONE]` when the work lands.
+
+**This paragraph has split into two half-merged copies of itself four times**, once on
+each of the last four merges that touched it, and twice it was declared fixed while
+still doubled. A merge joins the two lists cleanly, so no conflict marker ever appears —
+check it by eye after every merge rather than trusting a grep.
 
 - **Nothing measures whether the rules were understood** (5.4). They are said, they are in
   every personal log from that evening, and the removal half is repeated privately in every
