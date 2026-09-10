@@ -309,6 +309,7 @@ Views are **functions returning a DOM node**, not components. `src/app.js` mount
 | `src/storage/files.js` | The folder on disk: FSA store, remembered handle, `memoryStore` |
 | `src/storage/state.js` | The store always written: IndexedDB, and the one-time import off `localStorage` |
 | `src/storage/vault.js` | The on-disk layout, and reading a whole vault back |
+| `src/storage/transfer.js` | A season in a file: the download, and reading one back |
 | `src/world/palette.js` | The fixed per-seat player colours |
 | `src/world/chart.js` | The two vote charts: derived from the log, drawn over the stage |
 | `src/world/ceremony.js` | The registry of stage animations: one contract, one ticker |
@@ -1455,15 +1456,60 @@ rather than a slice of one enormous one. Six things hold it up:
   three test pages that touch `store.js` each take a `memoryStore()` through it before their
   first check. `flushSaves()` waits for the queues, which the app never does.
 
+**A third place a season can be, and the only one Firefox can reach: a file** (6.7).
+`showDirectoryPicker` is Chromium-only, so **the folder above has never been available to
+Konrad at all** — he uses Firefox, and since 6.3 IndexedDB is the only copy of his seasons
+in existence. `src/storage/transfer.js` is a download and an upload, which need no API
+Firefox lacks. Export is on the season page and on each season card; import is beside the
+storage bar on the seasons page, and deliberately nowhere near 6.4's day-removal
+disclosure.
+
+```
+{ format: 'treacheroustoads.season', version: 1, exportedAt,
+  season: seasonConfigOf(season),
+  days: [{ episode: episodeOf(day), log: logOf(day) }, …] }
+```
+
+- **The file is the folder's own shapes, bundled.** `seasonConfigOf`, `episodeOf` and
+  `logOf` are reused rather than a second serialisation written, so a file and a folder can
+  never disagree about what a season is. Holding them to that found a real loss: `episodeOf`
+  had never carried `competitionResult`, so 2.31's verdict was being dropped by **both**
+  stores. One line, and it now round-trips.
+- **An import never overwrites, and that is the whole safety argument.**
+  `importSeasonFile(text)` in `store.js` always makes a **new season with a new id**, even
+  when the file was written by this browser five minutes ago; a colliding name is suffixed
+  `(2)`. So there is no confirmation to get wrong and no way to lose a day to a mis-click —
+  and the seasons page says it in one line, because somebody expecting a merge would find
+  two copies and delete the wrong one. **Player ids are kept**: every `actorId`, every
+  `audience`, every checkpoint's cast is keyed on them, so reissuing them would import a
+  season whose days are about nobody.
+- **Strict about the season, lenient about the days** — `usableSeasons`' reading.
+  `readSeasonFile` refuses a file by `format` and `version` with a message saying what was
+  wrong, and refuses a season with no cast; a day it cannot read is dropped and **counted**,
+  a day whose log is unreadable arrives without it and is counted separately. All of it is
+  reported on screen: days in, days dropped, the new name. A silent success is how 6.3's
+  problem started.
+- **The one thing here that cannot be checked headlessly is the download itself.**
+  Everything else is pure and goes through `memoryStore()`; `downloadSeason` is an object
+  URL on a temporary `<a download>` and was verified by hand in a real browser.
+  `JSON.stringify` on the biggest season the app can hold — 30.2MB — takes **58ms**, so it
+  does not freeze the page and there is no worker.
+
 **IndexedDB cannot be exercised headlessly here, so there is a seventh page.** Neither
 IndexedDB nor OPFS nor the Cache API answers a single request in `--headless=new
 --dump-dom` Chrome on this machine — `open()` fires neither `onsuccess` nor `onerror` under
 every flag combination tried — which is why `STORE_OPEN_TIMEOUT_MS` exists at all.
 `tests/live-store.html` is **not** in `run-tests.sh`; open it in a real browser after
-touching `storage/state.js` or the persistence half of `store.js`. It puts a 30MB day
-through a real IndexedDB and back (113ms to write, 171ms through `store.js`) and runs the
-import. It reports through its `<title>`, on the page, and by asking the dev server for
-`/LIVE-RESULT/…` so a headful run can be read out of the access log.
+touching `storage/state.js`, `storage/transfer.js` or the persistence half of `store.js`. It
+puts a 30MB day through a real IndexedDB and back (90ms to write, 175ms through `store.js`),
+runs the import, and since 6.7 times the file round trip (30.2MB out in 58ms, parsed back in
+23ms, imported in 22ms). It reports through its `<title>`, on the page, and by asking the dev
+server for `/LIVE-RESULT/…` so a headful run can be read out of the access log.
+
+**`performance.now()` is the reason those numbers live there rather than in the suite.** It
+runs on Chrome's *virtual* clock under `--virtual-time-budget`, so a `JSON.stringify` of
+thirty megabytes reports **0ms** in a headless dump however long it really takes. A timing
+printed into a check label there is a lie, not a measurement.
 
 **A day can be taken back, and that is the inverse of a day rather than a delete button**
 (6.1). `removeLastDay(seasonId, dayNumber)` in `store.js` is the single gate; nothing else
@@ -2128,7 +2174,7 @@ reason, as `createAgents({retryDelayMs})`.
 
 Milestone 1 is finished, and so are milestone 2 points **1–42**, **49** and **50**, plus
 all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI tweaks), and
-`## 6` (Improve the management) points **1–4**.
+`## 6` (Improve the management) points **1–4** and **7**.
 (This paragraph was two half-merged copies of itself for three iterations; it is one again.)
 **`PROJECT.md` keeps
 growing** — points have been added mid-iteration four times now, 30+ arrived while
@@ -2347,6 +2393,25 @@ covered by a documented iteration is marked `[ITERATION n]` immediately and that
   frog near an edge is clipped. Measured across a whole day; pre-existing, and the act
   variant does not add to it. Fitting the viewBox to bubble extents would rezoom every
   scene that has ever had a wide line in it.
+- **An import is one season, and it always makes a new one** (6.7). There is no "update the
+  season this file came from", because knowing which season that is means trusting the id in
+  the file, and acting on that trust means overwriting days — the one thing this feature must
+  never be able to do. Merging two copies afterwards is `removeLastDay` and a re-import, by
+  hand. There is also no whole-archive export: a single file of every season is tens of
+  megabytes and is not something anybody wants back.
+- **A season file carries the day logs whole, prompts included** (6.7). It is exactly what
+  the folder writes, so a ten-player season is tens of megabytes and there is no pruning
+  option. `JSON.stringify` on the largest one measured 58ms, so it does not freeze the page
+  — but a *worker* is the lever if a season ever gets big enough that it does.
+- **Nothing verifies a file against the season it came from** (6.7). An import that lands a
+  season whose `player.id`s collide with another season's is harmless (ids are scoped by
+  `getSeason`), but a hand-edited file whose log names players its cast does not have will
+  import happily and render as `Player {seat}` gaps. The guard is the format stamp and the
+  cast check, which is the same depth `usableSeasons` goes to.
+- **The download itself has no automated check** (6.7). `downloadSeason` is an object URL on
+  a temporary `<a download>` and headless Chrome will not save a file; the Blob's *contents*
+  are asserted through the pure functions and the round trip through `memoryStore()`, and
+  the click was verified by hand in a real browser.
 - **A store that has been reloaded from the folder leaves orphan records behind.**
   `reloadFolder()` discards seasons the folder does not have, and the index it rewrites stops
   listing them — which is the only thing `readAll` follows, so they are invisible — but their

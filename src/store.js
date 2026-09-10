@@ -22,6 +22,7 @@ import { winner as winnerOf } from './sim/rules.js';
 import { filesSupported, pickFolder, restoreFolder, forgetFolder } from './storage/files.js';
 import { readAll, writeSeason, writeIndex, removeSeason, removeDay } from './storage/vault.js';
 import { idbStore, importLegacyState } from './storage/state.js';
+import { readSeasonFile, uniqueName } from './storage/transfer.js';
 
 const EMPTY_STATE = { version: 1, seasons: [] };
 
@@ -558,6 +559,70 @@ export function configDraftFrom(season) {
       modelId: player.modelId,
       modelName: player.modelName ?? player.modelId,
     })),
+  };
+}
+
+// --- a season in a file (6.7) -----------------------------------------------
+//
+// The export half is pure and lives in `storage/transfer.js`. This is the half
+// that can lose data, and the rule that stops it is one sentence:
+//
+// **An import never overwrites anything.** It always creates a new season, with
+// a new id, even when the file was written by this browser five minutes ago;
+// where the name collides the new one is suffixed. That is the whole safety
+// argument for the feature — there is no confirmation to get wrong and no way
+// to lose a day to a mis-click, so there is no confirmation at all. The seasons
+// page says it in one line, because somebody who expects a merge would
+// otherwise find two copies and delete the wrong one.
+//
+// Player ids are kept exactly as they were, and that is not laziness: every log
+// entry's `actorId` and `audience`, every checkpoint's cast and every note is
+// keyed on them, so reissuing them would import a season whose days are about
+// nobody. Ids only have to be unique within a season, which `getSeason` scopes.
+
+/**
+ * Imports a season from the text of an exported file.
+ *
+ * Refuses a file that is not ours by its `format` and `version` stamp, and says
+ * what was wrong; tolerates a day it cannot read, drops it, and counts it. The
+ * result is meant to be shown: how many days came in, how many were dropped,
+ * and what the season ended up being called.
+ *
+ * @returns {{ok: true, season, days: number, dropped: number, withoutLog: number,
+ *   renamed: boolean, reopened: boolean} | {ok: false, reason: string}}
+ */
+export function importSeasonFile(text) {
+  const read = readSeasonFile(text);
+  if (!read.ok) return read;
+
+  const name = uniqueName(read.season.name, state.seasons.map((season) => season.name));
+  // A season always has a day 1 (`createSeason`), so a file whose days were all
+  // unreadable becomes a configured season rather than one with nothing in it.
+  const reopened = read.days.length === 0;
+  // Three fields are replaced and everything else is carried through untouched:
+  // the id has to be new, the name may have had to be suffixed, and the day
+  // list is rebuilt from the days that actually survived rather than from the
+  // numbers the file's config claimed. **Spread first and override** rather
+  // than destructuring the three out — overriding a key keeps its position, so
+  // the season that arrives has the same shape as the one that left and the two
+  // can be compared as files.
+  const season = {
+    ...read.season,
+    id: newId('season'),
+    name,
+    days: reopened ? [makeDay(1)] : read.days,
+  };
+
+  state.seasons.push(season);
+  persist({ seasonId: season.id, index: true });
+  return {
+    ok: true,
+    season,
+    days: read.days.length,
+    dropped: read.dropped,
+    withoutLog: read.withoutLog,
+    renamed: name !== String(read.season.name ?? '').trim(),
+    reopened,
   };
 }
 

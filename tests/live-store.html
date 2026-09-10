@@ -29,8 +29,14 @@
 // line — which the dev server writes to its own access log.
 import { ready, useStateStore, createSeason, getSeasons, saveDayProgress, savePlayers,
   flushSaves, saveStatus, deleteSeason, removeLastDay } from '../src/store.js';
+import { importSeasonFile, getSeason } from '../src/store.js';
 import { idbStore, importLegacyState } from '../src/storage/state.js';
 import { readAll, writeSeason, writeIndex, seasonPath, logPath } from '../src/storage/vault.js';
+// 6.7 is timed here for the same reason 6.3's capacity is: a headless dump
+// cannot answer it. `performance.now()` runs on Chrome's *virtual* clock under
+// `--virtual-time-budget`, so a `JSON.stringify` of thirty megabytes reports
+// 0ms there however long it really takes.
+import { seasonFileText, seasonFileName, readSeasonFile } from '../src/storage/transfer.js';
 
 const out = [];
 const check = (label, ok) => out.push((ok ? 'PASS ' : 'FAIL ') + label);
@@ -129,6 +135,53 @@ try {
   await flushSaves();
   check('removing the day works over the real store', gone.ok === true && gone.reopened === true);
   check('and its log record is gone', (await idbStore(STORE_DB).read(logPath(season.id, 1))) === null);
+
+  // --- a season in a file, at full size (6.7) ---------------------------
+  // The export is `JSON.stringify` on the main thread with no worker behind
+  // it, so how long it takes on the biggest season the app can hold is a
+  // number worth having rather than a guess. The import is the same string
+  // going the other way.
+  {
+    const fat = createSeason({
+      name: 'Exported', molly: { modelId: 'fake/molly' }, editor: { enabled: false },
+      players: Array.from({ length: 10 }, (_, i) => ({ modelId: 'fake/p' + i })),
+    });
+    const lines = bigEntries();
+    saveDayProgress(fat.id, 1, {
+      status: 'generated', scenes: [{ id: 'sc1', phaseId: 'arrival', beats: [] }],
+      log: { entries: lines, notes: {}, occupancy: {}, items: {}, step: 0, nextId: lines.length + 1 },
+      checkpoint: null,
+    });
+
+    started = performance.now();
+    const text = seasonFileText(getSeason(fat.id));
+    const outMs = Math.round(performance.now() - started);
+    const fatMb = text.length / 1024 / 1024;
+
+    started = performance.now();
+    const parsed = readSeasonFile(text);
+    const readMs = Math.round(performance.now() - started);
+    check(`A ${fatMb.toFixed(1)}MB SEASON EXPORTS IN ${outMs}ms AND PARSES BACK IN ${readMs}ms`,
+      parsed.ok === true && parsed.days[0].log.entries.length === lines.length);
+
+    started = performance.now();
+    const brought = importSeasonFile(text);
+    const inMs = Math.round(performance.now() - started);
+    check(`and importing it into the live store takes ${inMs}ms`,
+      brought.ok === true && brought.days === 1
+      && getSeason(brought.season.id).days[0].log.entries.at(-1).detail.prompt === filler);
+    check('the imported season is a new one, named apart from the original',
+      brought.season.id !== fat.id && brought.season.name === 'Exported (2)');
+    check('it is written to the real store like any other season',
+      await flushSaves().then(() => idbStore(STORE_DB).read(logPath(brought.season.id, 1)))
+        .then((record) => record?.entries.length === lines.length));
+    check('the file names itself after the season and the day',
+      /^exported-\d{4}-\d{2}-\d{2}\.season\.json$/.test(seasonFileName(getSeason(fat.id))));
+
+    deleteSeason(brought.season.id);
+    deleteSeason(fat.id);
+    await flushSaves();
+  }
 
   deleteSeason(season.id);
   await flushSaves();

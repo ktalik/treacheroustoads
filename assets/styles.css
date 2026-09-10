@@ -132,7 +132,17 @@ input[type="text"]:focus { outline: none; border-color: var(--accent-dim); box-s
 /* ---------- seasons ---------- */
 
 .season-grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(430px, 1fr)); }
-.season-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; margin-bottom: .9rem; }
+/* The head wraps, and it has to since 6.7 put a third button on the row: at
+   430px of card and this type scale, Copy + Export + Delete leave the title
+   about a hundred pixels and "Game of 10 Players" came out three lines tall,
+   which only showed in a screenshot. The row gives way, never the name —
+   `flex: 1 1 12rem` is the floor the title refuses to go below, and the actions
+   drop underneath it instead. */
+.season-card-head {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  flex-wrap: wrap; gap: .6rem 1rem; margin-bottom: .9rem;
+}
+.season-card-head > div:first-child { flex: 1 1 12rem; min-width: 0; }
 .season-card h2 a:hover { color: var(--accent); }
 
 .day-strip { display: flex; flex-wrap: wrap; gap: .4rem; }
@@ -155,6 +165,23 @@ input[type="text"]:focus { outline: none; border-color: var(--accent-dim); box-s
 }
 .storage-bar.is-connected { border-style: solid; border-color: var(--accent-dim); color: var(--text); }
 .storage-bar strong { color: var(--accent); }
+
+/* Loading a season back from a file (6.7). Its own row under the storage bar,
+   because it is the same question — where your data lives — and because the
+   sentence about never overwriting has to sit next to the button. */
+.transfer-bar { margin-top: .5rem; }
+.transfer-bar > .muted { flex: 1 1 18rem; }
+/* The real file input is driven by the button beside it: a bare `<input
+   type=file>` renders as a browser control that cannot be styled and reads as
+   nothing to do with the row it is in. */
+.import-field { display: none; }
+
+/* How an import went, said out loud (6.7): a silent success is how the day
+   that started 6.3 went missing. Dismissible, unlike `.save-fault` — it is
+   news, not a fault to deal with. */
+.import-result { margin-bottom: .9rem; border-color: var(--accent-dim); }
+.import-result.is-bad { border-color: var(--danger); background: rgba(229, 115, 106, .08); }
+.import-result p { margin: 0 0 .5rem; font-size: .9rem; overflow-wrap: anywhere; }
 
 .day-list { display: grid; gap: .5rem; }
 .day-row {

@@ -220,6 +220,9 @@ Message
 2. [DONE] When creating a season, add a field for setting the total number of players. When changing the number of players, provide a quick calculation what will be the estimated number of episodes, assuming: 2 Toads are selected day 1, and every day one Frog is removed, and the Toads win.
 3. [DONE] Do not store seasons and day logs in localStorage - a single 5MB key is not enough. One day of a 10 player season is already about 3MB on its own, and a failed write is only a console line, so a day can be lost without anything saying so. Move persistence to a store with no such limit, and bring the existing seasons across.
 4. [DONE] Removing a day must be hard to do by accident. It sits next to "Start day N" behind one confirm, and I cleared day 1 of "Game of 10 Players" with it - the log was gone and the players lost their chosen names. Move it away from the primary action and make confirming it a deliberate act.
+5. [ITERATION 41] IndexedDB storage is "best-effort" by default, so the browser may evict it under disk pressure. Ask for persistent storage, so the seasons are not something the browser can decide to throw away.
+6. [ITERATION 41] Nothing says how full the store is. Show the space used against what the browser allows, and warn before it runs out - the same silence that lost a day, only further away.
+7. [DONE] Export a season to a file, and load one back. The folder feature needs the File System Access API, which Firefox does not have, so a Firefox user has no second copy of anything.
 
 ## 7. Interview
 

@@ -31,15 +31,21 @@ reach them.
 ## The seventh page, which is not in the suite
 
 `live-store.html` is **not run by `run-tests.sh`**. Open it in a real browser
-(<http://127.0.0.1:8777/tests/live-store.html>) after touching `src/storage/state.js` or the
-persistence half of `src/store.js`.
+(<http://127.0.0.1:8777/tests/live-store.html>) after touching `src/storage/state.js`,
+`src/storage/transfer.js` or the persistence half of `src/store.js`.
 
 IndexedDB — and OPFS, and the Cache API, everything behind the quota manager — never answers
 a single request in the headless Chrome the suite is dumped from: `indexedDB.open()` fires
 neither `onsuccess` nor `onerror`, ever, under every flag combination tried. That is why
 `STORE_OPEN_TIMEOUT_MS` exists, and it is why the suite can prove the pipeline but not the
 capacity. This page checks the half a headless run cannot: a 30MB day into a real IndexedDB
-and back out unchanged, and the one-time import off `localStorage`. It says PASS or FAIL in
+and back out unchanged, and the one-time import off `localStorage`.
+
+Since 6.7 it also **times the season-file round trip**, and for a related reason:
+`performance.now()` runs on Chrome's *virtual* clock under `--virtual-time-budget`, so a
+`JSON.stringify` of thirty megabytes reports 0ms in a headless dump however long it really
+takes. A timing quoted from the suite would be a lie; this page measures it against a real
+clock. It says PASS or FAIL in
 its `<title>` and on the page, and also asks the dev server for `/LIVE-RESULT/…` so the run
 can be read out of the access log when there is no way to see the window.
 
