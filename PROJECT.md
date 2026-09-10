@@ -200,7 +200,7 @@ Message
 
 ## 5. Improving the experience
 
-1. [ITERATION 44] Make an animated title screen for each of the sections: Arrival by boats, Molly's intro, Morning chats, etc. For each screen, show Molly at the bottom of the screen, and prompt her to say something catchy and nonchalant about the phase starting. 
+1. [DONE] Make an animated title screen for each of the sections: Arrival by boats, Molly's intro, Morning chats, etc. For each screen, show Molly at the bottom of the screen, and prompt her to say something catchy and nonchalant about the phase starting. 
 2. In the "what are you thinking/feeling" prompt, ask the models to reply with one very short sentence.
 3. The "head opening" in the robe graphic makes the entire picture look as a space rocket. Make it more robe-shape head opening, and draw eyeballs (with black pupils inside), so that it has a nice comic style.
 4. After Molly selects the first Toads on the Round Table, make her saying a clear statement that she choose "2 or 3 of you as the Toads.", also adding a short explanation that the team of Toads, in order to win the game, has to hide their identity, and pretend to be in the team of Frogs. For the team of Frogs to win, they need to correctly eliminate all Toads during Round Table meetings. The first voting will be the next night. - Make it a static text that could be repeated every episode, like hard rules.

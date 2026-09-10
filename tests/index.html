@@ -26,6 +26,8 @@ import { loadModels, shortModelName, MAX_SHORT_MODEL } from '../src/openrouter.j
 import { chartFor, chartPanel, barPct, MIN_BAR_PCT } from '../src/world/chart.js';
 import { thoughtsFor, thoughtCard, pickHalf, innerTitle, askedTitle, lineScroll,
   CARD_FROG_W, CARD_FROG_H } from '../src/world/thoughts.js';
+import { titleFor, titlePanel, isPhaseHeader,
+  TITLE_HOST_W, TITLE_HOST_H } from '../src/world/title.js';
 import { colorForSeat, PLAYER_COLORS, HOST_COLOR, SPOTLIGHT_COLOR } from '../src/world/palette.js';
 import { getLocation, boatRooms, placeOccupants, BOAT_CAPACITY, BOAT_W, BOAT_H, LOCATIONS, OBJECT_KINDS,
   objectsOf, wallsOf, findObject, describeObjects } from '../src/world/locations.js';
@@ -3889,6 +3891,126 @@ check('nothing to shorten reads as nothing',
         const top = lineScroll({ ...box, wordTop, wordHeight: 36 });
         return top >= 0 && top <= box.scrollHeight - box.clientHeight;
       }));
+  }
+}
+
+// --- a title card for every phase (5.1) ---------------------------------
+{
+  const PHASES = {
+    'morning-chats': { id: 'morning-chats', time: '09:15', title: 'Morning chats' },
+    'toads-meeting': { id: 'toads-meeting', time: '19:00', title: 'The Toads Meeting' },
+  };
+  const titleCtx = {
+    phaseOf: (id) => PHASES[id] ?? null,
+    locationNameOf: (id) => (id === 'castle-hall' ? 'The Castle' : id),
+  };
+  /** The header the engine writes at the top of a phase (1.15). */
+  const header = (id, phaseId, extra = {}) => ({
+    id, roomId: 'hall', kind: 'system', phaseId, time: PHASES[phaseId].time,
+    text: `${PHASES[phaseId].time} — ${PHASES[phaseId].title}, The Castle`,
+    audience: ['a', 'b'],
+    detail: { location: 'castle-hall', walls: ['the north wall'], objects: ['a table (furniture)'], ...extra },
+  });
+  const said = (id, phaseId) => ({
+    id, roomId: 'hall', kind: 'say', actorId: 'a', phaseId, text: 'Something.', audience: ['a'],
+  });
+
+  const withLine = [header('h1', 'morning-chats', { title: 'And round it comes again.' }), said('h2', 'morning-chats')];
+  const card = titleFor(withLine, 'h1', titleCtx);
+  check('a phase header carries a title card', Boolean(card));
+  check('the card names the hour, the phase and the room',
+    card.time === '09:15' && card.title === 'Morning chats' && card.location === 'The Castle');
+  check('Molly’s line comes off detail, never off the header’s own text',
+    card.line === 'And round it comes again.'
+    && !withLine[0].text.includes('And round it comes again.'));
+  check('the card keys off the header it rides', card.key === 'title:h1');
+  check('no other line in the phase carries one', !titleFor(withLine, 'h2', titleCtx));
+
+  // The case every day already on disk is in: a header written before this
+  // iteration existed. The card is still drawn, from the schedule and the log.
+  const old = [header('o1', 'morning-chats')];
+  const oldCard = titleFor(old, 'o1', titleCtx);
+  check('a header with no line still makes a card, without one',
+    Boolean(oldCard) && oldCard.line === null
+    && oldCard.title === 'Morning chats' && oldCard.location === 'The Castle');
+
+  check('an empty line is the same as no line at all',
+    titleFor([header('b1', 'morning-chats', { title: '   ' })], 'b1', titleCtx).line === null);
+  check('a phase the schedule no longer has gets no card', (() => {
+    const gone = [{ ...header('g1', 'morning-chats'), phaseId: 'breakfast' }];
+    return !titleFor(gone, 'g1', titleCtx);
+  })());
+  check('an entry from an invisible room never carries a card', (() => {
+    const hidden = [{ ...header('i1', 'morning-chats'), roomId: 'mollys-mind' }];
+    return !titleFor(hidden, 'i1', titleCtx);
+  })());
+  check('an empty log and an unknown id both answer with no card',
+    !titleFor([], 'nope', titleCtx) && !titleFor(null, null, titleCtx));
+  check('a line that merely looks like a header is not one', (() => {
+    // The header is recognised by the shape of its payload — location, walls
+    // and objects together — rather than by its sentence, so a `say` with a
+    // location on it, or a system line missing half the triple, is not one.
+    const near = [
+      { ...said('n1', 'morning-chats'), detail: { location: 'castle-hall', walls: [], objects: [] } },
+      { ...header('n2', 'morning-chats'), detail: { location: 'castle-hall' } },
+    ];
+    return !titleFor(near, 'n1', titleCtx) && !titleFor(near, 'n2', titleCtx)
+      && !isPhaseHeader(near[0]) && !isPhaseHeader(near[1]);
+  })());
+  check('the ending screen writes no header, so it has no card',
+    // It is skipped in `runDay` by id, and `tests/sim.html` asserts that on a
+    // whole generated day; here it is the predicate that says why.
+    !isPhaseHeader({ id: 'e1', roomId: 'the-spiral-stair', kind: 'system',
+      phaseId: 'ending', text: 'Molly climbs.', detail: { ending: { day: 2 } } }));
+
+  // The card itself.
+  {
+    const node = titlePanel(card);
+    check('the card is one layer holding one box and one Molly',
+      node.classList.contains('title-layer')
+      && node.querySelectorAll('.title-card').length === 1
+      && node.querySelectorAll('.title-host').length === 1);
+    check('the hour, the phase and the room are all on it',
+      node.querySelector('.title-kicker').textContent === '09:15'
+      && node.querySelector('.title-name').textContent === 'Morning chats'
+      && node.querySelector('.title-where').textContent === 'The Castle');
+    check('Molly’s line is on it, verbatim',
+      node.querySelector('.title-line').textContent === card.line);
+    check('the frog on it is Molly’s, and is the one the stage draws',
+      node.querySelectorAll('.title-host-svg .iso-frog.is-host').length === 1
+      && node.querySelector('.iso-frog').innerHTML
+        === frog(0, 0, { host: true, color: HOST_COLOR }).innerHTML);
+    check('a card with no line has no box for one',
+      !titlePanel(oldCard).querySelector('.title-line')
+      && titlePanel(oldCard).querySelectorAll('.iso-frog').length === 1);
+    check('a render that did not move the playhead draws it settled',
+      !node.classList.contains('is-settled')
+      && titlePanel(card, { animate: false }).classList.contains('is-settled'));
+    check('no data means no layer at all', titlePanel(null) === null);
+    check('her frame is taken from the same budgets the stage uses, at her own scale',
+      TITLE_HOST_W > 2 * FROG_REACH * frogScale({ host: true })
+      && TITLE_HOST_H > FROG_RISE * frogScale({ host: true })
+      // She is drawn at 1.62 against a player's 1.45, so her frame is the
+      // larger of the two — taking the card's would clip her.
+      && TITLE_HOST_H > CARD_FROG_H);
+    check('the layer is hidden from a screen reader, like every other overlay',
+      node.getAttribute('aria-hidden') === 'true');
+  }
+
+  // It composes with the robes rather than competing with them (the whole
+  // reason this is not a sixth entry on the ceremony registry). The Toads
+  // Meeting's header carries *both* markers, and each is read by its own module
+  // without knowing about the other.
+  {
+    const both = [header('t1', 'toads-meeting', { robes: 'before', title: 'Seven, and the door is shut.' })];
+    const titled = titleFor(both, 't1', titleCtx);
+    const robed = robesFor(both, 't1');
+    check('the Toads Meeting’s header carries a title card and the hooded still at once',
+      Boolean(titled) && titled.title === 'The Toads Meeting'
+      && Boolean(robed) && robed.hooded === true && robed.animating === false);
+    check('neither marker disturbs the other',
+      titled.line === 'Seven, and the door is shut.'
+      && ceremonyFor(both, 't1')?.ceremony.id === 'robes');
   }
 }
 

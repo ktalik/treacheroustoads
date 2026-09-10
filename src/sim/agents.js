@@ -184,12 +184,64 @@ export const MAX_TEASE_WORDS = 15;
  * survives still reads as something a host would say.
  */
 export function shortTease(hint) {
-  const text = String(hint ?? '').trim().replace(/\s+/g, ' ');
-  if (!text || text.split(' ').length <= MAX_TEASE_WORDS) return text;
-  const firstSentence = text.match(/^[^.!?]*[.!?]/)?.[0]?.trim() ?? '';
-  if (firstSentence && firstSentence.split(' ').length <= MAX_TEASE_WORDS) return firstSentence;
-  return `${text.split(' ').slice(0, MAX_TEASE_WORDS).join(' ')}…`;
+  return clampToSentence(hint, MAX_TEASE_WORDS);
 }
+
+/**
+ * An over-long answer cut back to its **first sentence**, not chopped mid-phrase.
+ *
+ * The shared half of 2.24 and of the title card's line (5.1): both ask a model
+ * for something short, both are given a word budget in a schema description, and
+ * a schema description is a request rather than a guarantee. What survives has
+ * to still read as something a host would say, which is why the sentence is
+ * preferred to the word count and the word count is only ever the last resort.
+ */
+export function clampToSentence(value, maxWords) {
+  const text = String(value ?? '').trim().replace(/\s+/g, ' ');
+  if (!text || text.split(' ').length <= maxWords) return text;
+  const firstSentence = text.match(/^[^.!?]*[.!?]/)?.[0]?.trim() ?? '';
+  if (firstSentence && firstSentence.split(' ').length <= maxWords) return firstSentence;
+  return `${text.split(' ').slice(0, maxWords).join(' ')}…`;
+}
+
+/**
+ * Words a title-card line may run to before it stops being one (5.1).
+ *
+ * Tighter than the tease's fifteen: this is a caption under a phase name, read
+ * once at a glance, and 2.24's lesson is that given room Molly will narrate the
+ * whole afternoon before anyone has finished eating.
+ */
+export const MAX_TITLE_WORDS = 14;
+
+/**
+ * Molly's one line over a phase's title card (5.1).
+ *
+ * Deliberately **not** a host turn. She does not attend most phases — the
+ * arrival, the chats, the afternoon, the evening and the Toads Meeting all carry
+ * `host: false`, and a phase with no `HOST_TASKS` entry needs that flag or she
+ * is silently placed in the room and listed as present in every prompt sent from
+ * it. This line is spoken to camera, over a card, into an episode nobody in the
+ * castle is watching: it goes through no `HOST_TASKS` entry, places her nowhere,
+ * and reaches the log as `detail` rather than as a line the room heard.
+ *
+ * No emotion field, because nothing draws one: the card shows her frog and her
+ * words, and an emotion badge belongs to a beat somebody is *in*.
+ */
+const TITLE_SCHEMA = {
+  name: 'phase_title',
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['line'],
+    properties: {
+      line: {
+        type: 'string',
+        description: `One short sentence to camera about this section starting, under `
+          + `${MAX_TITLE_WORDS} words. Nothing about what is going to happen in it.`,
+      },
+    },
+  },
+};
 
 const COMPETITION_SCHEMA = {
   name: 'competition_plan',
@@ -443,6 +495,7 @@ export const SCHEMA_FOR_PURPOSE = {
   passing: PASSING_SCHEMA,
   introduction: INTRODUCTION_SCHEMA,
   host: HOST_TURN_SCHEMA,
+  'phase title': TITLE_SCHEMA,
   'competition plan': COMPETITION_SCHEMA,
   'competition result': COMPETITION_RESULT_SCHEMA,
   cut: EPISODE_SCHEMA,
@@ -860,6 +913,33 @@ export function createAgents({ season, log, callModel, retryDelayMs }) {
         speech: (data?.speech ?? text ?? '').trim(),
         emotion: data?.emotion ?? null,
       };
+    },
+
+    /**
+     * The line over a phase's title card (5.1) — one sentence, to camera.
+     *
+     * **She is told the hour, the phase and the room, and nothing else.** No
+     * host log, no competition plan, no envelope: the prompt that has the fewest
+     * secrets in it is the one that cannot leak one, and 2.24's lesson was that
+     * given material she will use it. The answer is clamped the same way the
+     * morning tease is, because a schema description is a request.
+     */
+    async phaseTitle({ phase, dayNumber, locationName }) {
+      const prompt = await renderPrompt('molly-title', {
+        dayNumber: String(dayNumber ?? 1),
+        time: phase.time,
+        phaseTitle: phase.title,
+        locationName,
+      });
+      const { data, text } = await call({
+        who: 'Molly',
+        model: season.molly.modelId,
+        prompt,
+        schema: TITLE_SCHEMA,
+        phase,
+        purpose: 'phase title',
+      });
+      return clampToSentence(data?.line ?? text, MAX_TITLE_WORDS);
     },
 
     /**

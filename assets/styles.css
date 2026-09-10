@@ -1262,6 +1262,83 @@ body:has(.player-page) { height: 100dvh; overflow: hidden; }
    move the playhead draws the finished card and nothing moves. */
 .thought-layer.is-settled, .thought-layer.is-settled * { animation: none; }
 
+/* ---------- the phase title card (5.1) ---------- */
+
+/* HTML over the frame, not SVG inside it — the third module to make that call,
+   for the reason written at the top of `chart.js`. Geometry in px and %, only
+   the type in rem: the type scale is 156%, so a rem-sized layer would be half
+   again as wide as it reads.
+
+   z-index 2, level with the chart and *under* the thought card. The two can
+   never be up together — a card needs an actor or a floor-end marker and a
+   header has neither — but ordering them by what they are worth is what stops
+   the question ever mattering.
+
+   It veils the whole frame, and that is what a title *screen* is. The room
+   underneath stays legible through it, so the empty chamber of the Toads
+   Meeting's header (section 3 bug 4) still reads as an empty chamber and the
+   hall still reads as a hall full of frogs — but for the four seconds a phase
+   opens with, the words are the picture. */
+.title-layer {
+  position: absolute; inset: 0; z-index: 2;
+  pointer-events: none;
+  /* Darkest top and bottom, where the words and Molly are, and lightest through
+     the middle band, which is where the cast stands in every room. */
+  background: linear-gradient(
+    180deg,
+    rgba(4, 11, 9, .94) 0%, rgba(4, 11, 9, .74) 34%,
+    rgba(4, 11, 9, .74) 52%, rgba(4, 11, 9, .97) 100%);
+  animation: title-veil .4s ease-out both;
+}
+/* The upper third: a header, not a caption. Absolutely placed rather than laid
+   out by the layer, so nothing about the scene underneath can move it. */
+.title-card {
+  position: absolute; left: 0; right: 0; top: 12%;
+  display: grid; gap: 4px; justify-items: center; text-align: center;
+  padding: 0 1.5rem;
+  animation: title-in .5s cubic-bezier(.2, .9, .3, 1) both;
+}
+.title-kicker {
+  font-size: .68rem; letter-spacing: .34em; text-transform: uppercase;
+  color: var(--accent);
+}
+.title-name {
+  margin: 0; font-size: 2.1rem; line-height: 1.1; font-weight: 600; letter-spacing: .01em;
+  color: #f2fbf6;
+  text-shadow: 0 2px 20px rgba(2, 8, 7, .95);
+}
+.title-where {
+  font-size: .78rem; letter-spacing: .14em; text-transform: uppercase;
+  color: #b9d2c8;
+  text-shadow: 0 1px 12px rgba(2, 8, 7, .95);
+}
+/* Molly at the bottom of the screen, as the point asks. Her line sits *beside*
+   her rather than over her: a box above her head would be a speech bubble, and
+   this is not a moment in the room — she is talking to the camera.
+
+   In **px**, never rem: the type scale is 156%, so the `3.6rem` this was first
+   written as came out at 90px and put her a third of the way up the frame,
+   standing on the cast's name tags. Only the type in here is in rem.
+
+   It does overlap the caption, and that costs nothing: the caption says the
+   room, the hour and the phase, and the card above says all three in much
+   larger type. */
+.title-host {
+  position: absolute; left: 1rem; right: 1rem; bottom: 14px;
+  display: flex; align-items: center; justify-content: center; gap: 16px;
+  animation: title-molly .6s ease-out .18s both;
+}
+.title-host-art { flex: 0 0 auto; line-height: 0; }
+.title-host-svg { display: block; height: 108px; width: auto; }
+.title-line {
+  margin: 0; max-width: 40ch;
+  font-size: 1.02rem; line-height: 1.45; font-style: italic; color: #f2fbf6;
+  text-shadow: 0 1px 3px rgba(2, 8, 7, 1), 0 2px 16px rgba(2, 8, 7, .98);
+}
+/* Same contract as the chart's, the thought card's and the ending's: a render
+   that did not move the playhead draws the finished card and nothing moves. */
+.title-layer.is-settled, .title-layer.is-settled * { animation: none; }
+
 /* ---------- the ending card (2.40) ---------- */
 
 /* HTML over the frame, not SVG inside it — the same call the chart and the
@@ -1313,6 +1390,16 @@ body:has(.player-page) { height: 100dvh; overflow: hidden; }
 @keyframes ending-in {
   from { opacity: 0; transform: translateY(calc(-50% + 18px)); }
   to { opacity: 1; transform: translateY(-50%); }
+}
+
+@keyframes title-veil { from { opacity: 0; } to { opacity: 1; } }
+@keyframes title-in {
+  from { opacity: 0; transform: translateY(-14px) scale(.97); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes title-molly {
+  from { opacity: 0; transform: translateY(16px); }
+  to { opacity: 1; transform: none; }
 }
 
 @keyframes thought-veil { from { opacity: 0; } to { opacity: 1; } }
