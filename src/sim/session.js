@@ -9,6 +9,7 @@ import { createAgents } from './agents.js';
 import { restoreDay, logFromStored } from './checkpoint.js';
 import {
   runDay, DEFAULT_ACTIONS_PER_PHASE, HOST_TASKS, RESULT_PHASE, ENDING_PHASE, overnightPhaseId,
+  legSizes, legBudgets,
 } from './engine.js';
 import { fakeModel } from './fakeModel.js';
 import { chat } from '../llm.js';
@@ -47,14 +48,14 @@ export function estimateCalls({ season, day, actionsPerPhase = DEFAULT_ACTIONS_P
   let min = 0;
   let exact = true;
   const editor = hasEditor(season);
-  /** Both ends of one phase's floor loop, for a room holding `present` people. */
-  const floorCost = (present) => {
-    if (present <= 0 || actionsPerPhase <= 0) return { min: 0, max: 0 };
+  /** Both ends of one **leg's** floor loop, for `present` people and `budget` actions. */
+  const floorCost = (present, budget) => {
+    if (present <= 0 || budget <= 0) return { min: 0, max: 0 };
     // Each round costs one metaprompt per person; each action costs one turn.
-    const mostPerRound = Math.min(present, actionsPerPhase);
+    const mostPerRound = Math.min(present, budget);
     return {
-      min: Math.ceil(actionsPerPhase / mostPerRound) * present + actionsPerPhase,
-      max: actionsPerPhase * present + actionsPerPhase,
+      min: Math.ceil(budget / mostPerRound) * present + budget,
+      max: budget * present + budget,
     };
   };
 
@@ -102,15 +103,25 @@ export function estimateCalls({ season, day, actionsPerPhase = DEFAULT_ACTIONS_P
     const present = phase.id === ENDING_PHASE
       ? 0
       : (phase.id === 'toads-meeting' ? toads : alive);
-    const floor = floorCost(present);
-    calls += floor.max;
-    min += floor.min;
+    // One loop **per leg** since 5.9, and the arrival is where that shows: the
+    // boats are played one after another, so a round asks one boat rather than
+    // the whole river, and the budget is split between them. `legSizes` and
+    // `legBudgets` are the engine's own, so the two cannot drift.
+    const legs = legSizes(phase, present);
+    const budgets = legBudgets(actionsPerPhase, legs);
+    for (const [legIndex, legPresent] of legs.entries()) {
+      const floor = floorCost(legPresent, budgets[legIndex]);
+      calls += floor.max;
+      min += floor.min;
 
-    // And its two reflections (2.49): the player who wanted the floor most and
-    // the one who wanted it least, asked how they feel. One call, not two, when
-    // there is only one person in the phase to ask — they are both ends of the
-    // same distribution. A phase that never runs a round asks nobody.
-    if (floor.max > 0) both(Math.min(2, present));
+      // And each leg's two reflections (2.49): the player who wanted the floor
+      // most and the one who wanted it least, asked how they feel. One call, not
+      // two, when there is only one person in the leg to ask — they are both
+      // ends of the same distribution. A leg that never runs a round asks
+      // nobody. Per leg rather than per phase since 5.9, which is what makes
+      // each boat close on its own two thoughts instead of the river's.
+      if (floor.max > 0) both(Math.min(2, legPresent));
+    }
 
     // The ceremonies.
     if (phase.id === 'toad-selection') {
@@ -159,7 +170,7 @@ export function createSession({
   const log = rewinding ? logFromStored(day.log) : createLog();
   const restored = rewinding
     ? restoreDay({ season, day, log, scenes, checkpoint })
-    : { scenes: [], phaseIndex: 0, actionsDone: 0 };
+    : { scenes: [], phaseIndex: 0, actionsDone: 0, legIndex: 0 };
 
   const controller = new AbortController();
 
@@ -196,6 +207,8 @@ export function createSession({
     startPhase: restored.phaseIndex,
     startScenes: restored.scenes.length,
     startAction: restored.actionsDone,
+    // Which leg of that phase (5.9) — 0 for every phase but the arrival.
+    startLeg: restored.legIndex,
     // Shots the resumed phase already kept, so the cut numbers past them.
     startShots: restored.scenes.filter(
       (scene) => scene.phaseId === phasesForDay(day.number)[restored.phaseIndex]?.id,

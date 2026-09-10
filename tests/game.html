@@ -617,6 +617,98 @@ check('a scene never mixes two rooms', uncutScenes.every((s) => {
 }));
 check('the boats become separate shots',
   new Set(uncutScenes.filter((s) => s.roomId.startsWith('boat-')).map((s) => s.roomId)).size === 2);
+
+// --- 5.9: one boat at a time ---------------------------------------------
+//
+// The arrival used to run every boat in one floor loop, so `chooseFloor`'s
+// one-voice-per-room rule gave a line to each boat every round and `uncutCut`
+// cut between them — introduce, introduce, back to the first for small talk.
+// These four say the phase has a different *shape* now, on a day the engine
+// really produced rather than on a hand-built log.
+{
+  const river = uncutLog.entries.filter((e) => e.phaseId === 'arrival' && e.roomId.startsWith('boat-'));
+  const order = river.map((e) => e.roomId);
+  check('every boat is played through before the next one starts', (() => {
+    const seen = [];
+    for (const id of order) if (seen.at(-1) !== id) seen.push(id);
+    return seen.length === new Set(seen).size && seen.length > 1;
+  })());
+  check('a boat introduces itself and only then makes small talk', (() => {
+    for (const id of new Set(order)) {
+      const here = river.filter((e) => e.roomId === id);
+      const last = here.findLastIndex((e) => e.detail?.profession);
+      const first = here.findIndex((e) => e.actorId && !e.detail?.profession);
+      if (last < 0) return false;
+      if (first >= 0 && first < last) return false;
+    }
+    return true;
+  })());
+  check('each boat gets a closing line of its own, in its own room', (() => {
+    const closings = river.filter((e) => e.detail?.floorEnd);
+    return closings.length === new Set(order).size
+      && new Set(closings.map((e) => e.roomId)).size === closings.length;
+  })());
+  // The budget is a total for the phase and the legs divide it (2.5, 5.9), so
+  // an arrival must not cost more than the 8 this run was given.
+  check('the boats share one phase’s budget rather than taking one each', (() => {
+    const acted = river.filter((e) => e.actorId && !e.detail?.profession
+      && ['say', 'act', 'move', 'idle'].includes(e.kind));
+    return acted.length <= 8;
+  })());
+  // And the shots follow: one per boat, in boat order, rather than one per
+  // round of talk.
+  check('the arrival cuts once per boat, in order', (() => {
+    const shots = uncutScenes.filter((s) => s.roomId.startsWith('boat-'));
+    return shots.length === new Set(order).size
+      && shots.map((s) => s.roomId).join() === [...new Set(order)].join();
+  })());
+}
+
+// 5.9 again, with a river the two-boat case cannot speak for: five boats of
+// five is a legal cast, and the loop is a loop over rooms rather than a special
+// case for two. Only the arrival is generated — the run stops on that phase's
+// own checkpoint — because the point is the shape of one phase.
+{
+  resetFakeModel();
+  const fleetSeason = {
+    id: 'fleet', name: 'Fleet', molly: { modelId: 'fake/molly' }, editor: { enabled: false },
+    players: Array.from({ length: 25 }, (_, i) => ({
+      id: 'f' + i, seat: i + 1, name: null, color: colorForSeat(i + 1), modelId: 'fake/f' + i,
+    })),
+  };
+  const fleetLog = createLog();
+  const fleetAgents = createAgents({ season: fleetSeason, log: fleetLog, callModel: fakeModel });
+  const fleetShots = [];
+  for await (const event of runDay({
+    season: fleetSeason, day: { number: 1, status: 'pending', scenes: [] },
+    log: fleetLog, agents: fleetAgents, actionsPerPhase: 10,
+  })) {
+    if (event.type === 'scenes') fleetShots.push(...event.scenes);
+    if (event.type === 'checkpoint' && event.scope === 'phase') break;
+  }
+  const fleet = fleetLog.entries.filter((e) => e.roomId.startsWith('boat-'));
+  const fleetOrder = [];
+  for (const entry of fleet) if (fleetOrder.at(-1) !== entry.roomId) fleetOrder.push(entry.roomId);
+  check('twenty-five players arrive in five boats',
+    new Set(fleet.map((e) => e.roomId)).size === 5);
+  check('five boats are played one after another, none revisited',
+    fleetOrder.length === 5 && fleetOrder.join() === 'boat-1,boat-2,boat-3,boat-4,boat-5');
+  check('all twenty-five introduce themselves, once each', (() => {
+    const intros = fleet.filter((e) => e.detail?.profession);
+    return intros.length === 25 && new Set(intros.map((e) => e.actorId)).size === 25;
+  })());
+  // Ten actions across five boats is two each, so a boat can still act — the
+  // budget being a total is exactly what makes a big cast cheap here.
+  check('five boats still share the one budget', (() => {
+    const acted = fleet.filter((e) => e.actorId && !e.detail?.profession
+      && ['say', 'act', 'move', 'idle'].includes(e.kind));
+    return acted.length > 0 && acted.length <= 10;
+  })());
+  check('every boat gets its own shot', (() => {
+    const shots = fleetShots.filter((s) => s.roomId.startsWith('boat-'));
+    return shots.length === 5 && shots.map((s) => s.roomId).join() === fleetOrder.join();
+  })());
+}
 check('beats keep their order', uncutScenes.every((s) => {
   const idx = s.logIds.map((id) => uncutLog.entries.findIndex((e) => e.id === id));
   return idx.every((v, i) => i === 0 || v > idx[i - 1]);

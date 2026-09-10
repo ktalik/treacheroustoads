@@ -23,7 +23,7 @@ import { removalWarning, removalPhrase, phraseMatches } from '../src/views/seaso
 import { estimateNote, MAX_SEATS } from '../src/views/seasonForm.js';
 import { phasesForDay } from '../src/schedule.js';
 import { loadModels, shortModelName, MAX_SHORT_MODEL } from '../src/openrouter.js';
-import { chartFor, chartPanel, barPct, MIN_BAR_PCT } from '../src/world/chart.js';
+import { chartFor, chartPanel, chartIcon, barPct, MIN_BAR_PCT, CHART_ICON_SIZE } from '../src/world/chart.js';
 import { thoughtsFor, thoughtCard, pickHalf, innerTitle, askedTitle, lineScroll,
   CARD_FROG_W, CARD_FROG_H } from '../src/world/thoughts.js';
 import { titleFor, titlePanel, isPhaseHeader,
@@ -71,7 +71,8 @@ import { readErrorBody, OpenRouterError, InvalidJsonError, isRetryable, withRetr
 import { chooseFloor, normalizeIntent, MAX_URGENCY } from '../src/sim/intent.js';
 // The schedule and the host tasks have to agree about who attends what (2.28).
 import { HOST_TASKS, toBeat, floorRounds, urgencyTotals, reflectionBands,
-  endingText, ENDING_PHASE, overnightPhaseId } from '../src/sim/engine.js';
+  endingText, ENDING_PHASE, overnightPhaseId,
+  legsOf, legBudgets, legSizes, roomsForPhase } from '../src/sim/engine.js';
 import { shortFeeling, MAX_FEELING_WORDS, ROLE_BRIEFS } from '../src/sim/agents.js';
 import { TOAD_RULES } from '../src/sim/ceremonies.js';
 import { applyDefaults, resolveModel, DEFAULT_CREW_MODEL, DEFAULT_CAST_MODELS } from '../src/defaults.js';
@@ -3611,6 +3612,43 @@ check('nothing to shorten reads as nothing',
   check('a chart that is not a fresh beat is settled, not replayed',
     chartPanel(floor, { animate: false }).classList.contains('is-settled')
     && !chartPanel(floor, { animate: true }).classList.contains('is-settled'));
+
+  // --- the two icons (5.7) ----------------------------------------------
+  // Markup and geometry here; anything that reads computed style is in
+  // `tests/ui.html`, because this page carries no app stylesheet.
+  {
+    const ballotPanel = chartPanel(chartFor(votes, 'v3', ctx));
+    const icons = [panel, ballotPanel].map((node) => node.querySelector('.stage-chart-icon'));
+    check('both charts carry an icon', icons.every(Boolean));
+    check('the icon is an svg, not a character', icons.every((node) => node.tagName === 'svg'));
+    check('the icons are strokes, not fills — the house idiom',
+      icons.every((node) => node.getAttribute('fill') === 'none'
+        && node.getAttribute('stroke') === 'currentColor'
+        && node.querySelectorAll('path').length > 0
+        && [...node.querySelectorAll('path')].every((p) => !p.getAttribute('fill'))));
+    check('the two are different pictures',
+      icons[0].innerHTML !== icons[1].innerHTML);
+    check('every icon path stays inside its own viewBox', (() => {
+      const inside = (node) => [...node.querySelectorAll('path')]
+        .flatMap((p) => p.getAttribute('d').match(/-?\d+(\.\d+)?/g).map(Number))
+        .every((n) => n >= -CHART_ICON_SIZE && n <= CHART_ICON_SIZE);
+      return icons.every(inside);
+    })());
+    // "Above the title", which in the DOM is "before it, in a head of its own".
+    // Whether it really renders above is a layout question, so ui.html asks it.
+    check('the icon comes before the title, in the head', (() => {
+      const head = ballotPanel.querySelector('.stage-chart-head');
+      return head.firstElementChild.classList.contains('stage-chart-icon')
+        && head.lastElementChild.classList.contains('stage-chart-titles')
+        && head.querySelector('.stage-chart-titles > .stage-chart-title');
+    })());
+    check('a kind with no icon draws none rather than throwing',
+      chartIcon('nothing-like-this') === null);
+    // The panel still carries its kind, which is what puts the tally in the
+    // other corner (5.7).
+    check('each panel says which chart it is',
+      panel.classList.contains('is-floor') && ballotPanel.classList.contains('is-ballot'));
+  }
 }
 
 // --- thinking out loud (2.41, 2.42, 2.49) -------------------------------
@@ -4145,6 +4183,92 @@ check('nothing to shorten reads as nothing',
   })());
   check('a phase with no rounds asks nobody',
     !reflectionBands(urgencyTotals(floorRounds(log, 'evening')), 'evening:1').length);
+
+  // 5.9 — a leg's rounds are its own, so the boats close on their own two
+  // thoughts rather than on the river's. Narrowed twice, and both matter: by
+  // round, so a leg only sees its own; and by *row*, because an arrival
+  // generated before 5.9 has one round holding every boat's passengers.
+  {
+    const mixed = {
+      entries: [{
+        id: 'm1', phaseId: 'arrival', roomId: 'the-floor', kind: 'plan', text: 'Round',
+        audience: [],
+        detail: { floor: [...rows([['a', 80], ['b', 10]], 'boat-1'), ...rows([['c', 99]], 'boat-2')] },
+      }],
+    };
+    const one = new Set(['boat-1']);
+    check('a round belongs to the leg its rows were asked in',
+      floorRounds(mixed, 'arrival', one).length === 1
+      && floorRounds(mixed, 'arrival', new Set(['boat-3'])).length === 0);
+    const narrowed = urgencyTotals(floorRounds(mixed, 'arrival', one), one);
+    check('one boat’s totals hold only that boat’s passengers',
+      narrowed.size === 2 && narrowed.get('a') === 80 && !narrowed.has('c'));
+    check('no filter still totals the whole phase, which every other caller wants',
+      urgencyTotals(floorRounds(mixed, 'arrival')).size === 3);
+  }
+}
+
+// --- a phase, leg by leg (5.9) ------------------------------------------
+{
+  const room = (id) => ({ id, name: id });
+  check('an ordinary phase is one leg holding all of its rooms', (() => {
+    const rooms = [room('hall'), room('nook')];
+    const legs = legsOf({ rooms: ['hall', 'nook'] }, rooms);
+    return legs.length === 1 && legs[0] === rooms;
+  })());
+  check('the boats are one leg each, in order', (() => {
+    const rooms = [room('boat-1'), room('boat-2'), room('boat-3')];
+    const legs = legsOf({ rooms: 'boats' }, rooms);
+    return legs.length === 3 && legs.every((leg) => leg.length === 1)
+      && legs.map((leg) => leg[0].id).join() === 'boat-1,boat-2,boat-3';
+  })());
+  // The budget is a **total** for the phase (2.5), so the legs divide it. Giving
+  // each boat the whole thing would cost an arrival as many actions as the river
+  // has boats.
+  check('the legs’ shares add back up to the whole budget, whatever the cast', (() => {
+    for (const sizes of [[5], [5, 1], [5, 5], [5, 5, 2], [5, 5, 5, 5, 5], [3, 0, 4]]) {
+      for (let total = 0; total <= 13; total += 1) {
+        const shares = legBudgets(total, sizes);
+        if (shares.length !== sizes.length) return false;
+        if (shares.reduce((sum, n) => sum + n, 0) !== total) return false;
+        if (shares.some((n) => n < 0)) return false;
+        // An empty leg is given nothing to spend.
+        if (sizes.some((n, i) => n === 0 && shares[i] !== 0)) return false;
+      }
+    }
+    return true;
+  })());
+  check('one leg gets the whole budget, which is every phase but the arrival',
+    legBudgets(10, [6]).join() === '10');
+  check('two full boats split ten five and five',
+    legBudgets(10, [5, 5]).join() === '5,5');
+  // The reason this is by passenger and not by boat: an even split hands half a
+  // phase to a lone frog on a river, which is five beats of talking to himself.
+  check('a boat of five and a boat of one split ten eight and two',
+    legBudgets(10, [5, 1]).join() === '8,2');
+  check('a budget too small to reach every boat leaves one silent rather than '
+    + 'overspending', legBudgets(2, [5, 5, 5]).join() === '1,1,0');
+  check('nothing to spend is nothing for anybody', legBudgets(0, [5, 5]).join() === '0,0');
+  check('a phase with nobody in it spends nothing', legBudgets(10, [0]).join() === '0');
+  // The estimate charges the arrival one loop per boat, so it has to know how
+  // many boats there are and how full each is — the engine's own arithmetic,
+  // not a second copy of it.
+  check('a five-player cast is one boat', legSizes({ rooms: 'boats' }, 5).join() === '5');
+  check('a six-player cast is a full boat and a lone passenger',
+    legSizes({ rooms: 'boats' }, 6).join() === '5,1');
+  check('twenty-five players are five boats of five',
+    legSizes({ rooms: 'boats' }, 25).join() === '5,5,5,5,5');
+  check('every other phase is one leg holding the whole cast',
+    legSizes({ rooms: ['hall'] }, 9).join() === '9');
+  check('the leg sizes are exactly what `roomsForPhase` seats', (() => {
+    for (const count of [1, 5, 6, 11, 21]) {
+      const players = Array.from({ length: count }, (_, i) => ({ id: 'p' + i, seat: i + 1 }));
+      const seated = roomsForPhase({ rooms: 'boats', id: 'arrival' }, players)
+        .map((one) => one.players.length);
+      if (seated.join() !== legSizes({ rooms: 'boats' }, count).join()) return false;
+    }
+    return true;
+  })());
 }
 
 // --- a failure, whole (2.7) ---------------------------------------------

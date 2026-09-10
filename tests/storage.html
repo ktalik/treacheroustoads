@@ -418,6 +418,69 @@ check('the day still has its Toads and its envelope',
   redo.players.filter((p) => p.role === 'Toad').length === 2
   && Boolean(redoDay.overnight?.targetId));
 
+// --- rewinding into the boats (5.9) --------------------------------------
+//
+// The arrival is the one phase with several rooms, so it is where a mid-phase
+// resume was least well covered — and since 5.9 it is the one phase whose floor
+// loop runs in *legs*, so a checkpoint there names a boat as well as an action
+// count. Two rewinds, one into each boat, because they fail differently: land
+// in boat one and boat two must still be played whole; land in boat two and
+// boat one must not be replayed at all.
+for (const boat of ['boat-1', 'boat-2']) {
+  resetFakeModel();
+  const river = makeSeason(`River-${boat}`);
+  river.editor = { enabled: false };
+  const riverDay = river.days[0];
+  const whole = await generate(river, riverDay, {});
+
+  const inBoat = whole.log.entries.filter((e) => e.phaseId === 'arrival' && e.roomId === boat
+    && e.actorId && !e.detail?.profession);
+  check(`${boat} said something worth rewinding into`, inBoat.length > 0);
+  const aim = inBoat[Math.floor(inBoat.length / 2)];
+  const point = checkpointForEntry(whole.checkpoints, aim.id);
+  check(`a line inside ${boat} has a restart point`, Boolean(point));
+  check(`the restart point knows which boat it is in`,
+    typeof point.legIndex === 'number' && point.legIndex === Number(boat.slice(-1)) - 1);
+
+  riverDay.status = 'generated';
+  riverDay.scenes = whole.scenes;
+  riverDay.checkpoint = whole.checkpoint;
+  riverDay.log = {
+    entries: whole.log.entries, notes: whole.log.notes, occupancy: whole.log.occupancy,
+    items: whole.log.items, step: whole.log.step, nextId: whole.log.nextId,
+  };
+  const again = createSession({
+    season: river, day: riverDay, dryRun: true, actionsPerPhase: 8,
+    from: point, scenes: whole.scenes,
+  });
+  await again.run();
+  check(`regenerating from inside ${boat} finishes the day`, again.finished && !again.error);
+
+  const said = again.log.entries.filter((e) => e.phaseId === 'arrival' && e.roomId.startsWith('boat-'));
+  check(`nobody in the river introduces themselves twice after a ${boat} rewind`, (() => {
+    const intros = said.filter((e) => e.detail?.profession);
+    return intros.length > 0 && new Set(intros.map((e) => e.actorId)).size === intros.length;
+  })());
+  check(`every passenger still introduced themselves after a ${boat} rewind`,
+    said.filter((e) => e.detail?.profession).length === river.players.length);
+  check(`the boats are still played one at a time after a ${boat} rewind`, (() => {
+    const seen = [];
+    for (const entry of said) if (seen.at(-1) !== entry.roomId) seen.push(entry.roomId);
+    return seen.length === new Set(seen).size && seen.length > 1;
+  })());
+  check(`each boat still closes exactly once after a ${boat} rewind`, (() => {
+    const closings = said.filter((e) => e.detail?.floorEnd);
+    return closings.length === new Set(said.map((e) => e.roomId)).size
+      && new Set(closings.map((e) => e.roomId)).size === closings.length;
+  })());
+  // The half of the phase the rewind was not asked about must come back byte
+  // for byte — that is what "regenerate from *this line*" promises.
+  const keptRiver = whole.log.entries.filter((e) => entryNumber(e.id) < point.nextId);
+  check(`everything above the ${boat} line is kept exactly`,
+    again.log.entries.slice(0, keptRiver.length)
+      .every((e, i) => e.id === keptRiver[i].id && e.text === keptRiver[i].text));
+}
+
 // --- taking a day back (6.1) --------------------------------------------
 // Removing a day is the *inverse of a day*, not a delete button: a day writes
 // roles, removals, The Pond Shield, the chosen names, the competition list and

@@ -1055,12 +1055,20 @@ body:has(.player-page) { height: 100dvh; overflow: hidden; }
    viewBox is scaled by the room, and these names have to stay small and
    legible whatever the camera is doing. Absolutely positioned, so a chart can
    never push the stage on a fixed-height page. Sizes in px, type in rem. */
-/* The **bottom** right corner, not the top one. A speech bubble is always drawn
-   above its frog and the cast stands in the middle of the floor, so the top
-   third of the frame belongs to the bubbles — a chart up there is run into by
-   anybody speaking from the right of the room. The bottom-right corner is empty
-   in every room, because the floor is a centred diamond; the caption already
-   uses the bottom-left one for the same reason. */
+/* The **bottom** right corner for the floor chart, not the top one. A speech
+   bubble is always drawn above its frog and the cast stands in the middle of
+   the floor, so the top third of the frame belongs to the bubbles — a chart up
+   there is run into by anybody speaking from the right of the room. The
+   bottom-right corner is empty in every room, because the floor is a centred
+   diamond; the caption already uses the bottom-left one for the same reason.
+
+   **That rule is about the floor chart, and 5.7 measured where it holds.** The
+   ballot is up in one room only, during one ceremony, and the Round Table's own
+   bubbles were walked beat by beat at 1536x760: over the whole reveal no
+   bubble's right edge passes 69% of the frame — except Molly's, who stands at
+   the ring's `gapTop` and whose box reaches 72%. The chart's left edge is at
+   76%. So the top-right corner of *this* room is free, at this width, and the
+   width is what may not grow: see `.stage-chart.is-ballot`. */
 .stage-chart {
   position: absolute; bottom: 10px; right: 12px; z-index: 2;
   width: 244px; max-width: 34%;
@@ -1071,13 +1079,58 @@ body:has(.player-page) { height: 100dvh; overflow: hidden; }
   pointer-events: none;
   animation: chart-in .26s ease-out both;
 }
-.stage-chart-head {
-  display: flex; align-items: baseline; justify-content: space-between; gap: .4rem;
-  margin-bottom: 5px;
+/* The tally goes **top** right and grows downward (5.7), so it is plainly a
+   different object from the round of intents rather than the same panel in the
+   same corner with different words in it — and so a tally that is two votes
+   long stays where a tally that is nine votes long starts, which is the
+   direction an accumulating count should grow in.
+
+   Bigger, and the growth is deliberately **inside** the panel: taller bars,
+   larger names and a larger count. The panel's own 244px is a measured ceiling
+   rather than taste — Molly's bubble at the ring's gap reaches to within a
+   pixel of its left edge (see above), so every pixel of extra width is a pixel
+   taken out of what she says. */
+.stage-chart.is-ballot {
+  top: 12px; bottom: auto;
+  padding: 9px 11px 9px;
+  border-color: rgba(122, 168, 150, .45);
 }
+.stage-chart.is-ballot .stage-chart-rows { gap: 3px; }
+/* A much wider name column, because the type in it grew: at 88px "Fennel" came
+   out as "Fen…" and at 100px "Bramble" as "Bram…", which is worse than the
+   smaller name they replaced. Measured rather than guessed — the longest name
+   this game has produced wants 103px of the 116, and the winner's `▸` marker
+   eats the rest. The track gives up the difference, because a tally's bars are
+   read against each other rather than against a scale, and the count is printed
+   beside every one of them anyway. */
+.stage-chart.is-ballot .stage-chart-row { grid-template-columns: 116px minmax(0, 1fr) 22px; }
+.stage-chart.is-ballot .stage-chart-name { font-size: .78rem; }
+.stage-chart.is-ballot .stage-chart-value { font-size: .76rem; }
+.stage-chart.is-ballot .stage-chart-track { height: 13px; border-radius: 7px; }
+.stage-chart.is-ballot .stage-chart-fill { border-radius: 7px; }
+.stage-chart.is-ballot .stage-chart-title { font-size: .72rem; color: var(--text); }
+.stage-chart.is-ballot .stage-chart-icon { width: 26px; height: 26px; }
+/* The icon rides above the title (5.7), so the head is a column with the title
+   row inside it rather than one flex row. Left-aligned with the title beneath
+   it: centred over a left-aligned heading it reads as a stray mark. */
+.stage-chart-head { display: grid; gap: 3px; margin-bottom: 5px; }
+.stage-chart-titles {
+  display: flex; align-items: baseline; justify-content: space-between; gap: .4rem;
+}
+.stage-chart-icon {
+  display: block; width: 20px; height: 20px;
+  color: var(--text-muted); opacity: .9;
+}
+/* `line-height: 1.2`, not the body's 1.6. A heading of one uppercase line does
+   not want ten pixels of leading it cannot use, and the icon above it (5.7) is
+   paid for out of exactly that: with the tighter line the head is 4px taller
+   than the one-row head it replaced, not 27. The panel already reaches the
+   frame's top edge at six rows, so anything added to its head has to be funded
+   rather than simply spent — the same rule the speech bubble's headroom is
+   under. */
 .stage-chart-title, .stage-chart-count {
   font-size: .64rem; letter-spacing: .06em; text-transform: uppercase;
-  color: var(--text-muted); white-space: nowrap;
+  color: var(--text-muted); white-space: nowrap; line-height: 1.2;
 }
 .stage-chart-count { opacity: .72; font-size: .6rem; }
 .stage-chart-rows { display: grid; gap: 2px; }
@@ -1121,7 +1174,17 @@ body:has(.player-page) { height: 100dvh; overflow: hidden; }
   animation: chart-win .55s ease-out both;
   animation-delay: calc(var(--row, 0) * 55ms + .42s);
 }
-.stage-chart-note { margin-top: 6px; font-size: .68rem; color: #cadfd6; }
+/* Two lines at most. A tie between eight candidates names all eight and ran to
+   three lines, which is 27px the rows could have had — and the note is the one
+   part of the panel that only repeats what the bars already say, so it is the
+   right thing to give way. Clamped rather than truncated in JS: the sentence is
+   built from player names and where it has to break depends on how wide they
+   are. */
+.stage-chart-note {
+  margin-top: 6px; font-size: .68rem; color: #cadfd6; line-height: 1.45;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden;
+}
 
 /* A render that did not move the playhead draws the finished chart and nothing
    moves — same contract as `.iso-emotion-pop.is-settled`. */
