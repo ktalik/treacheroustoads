@@ -27,6 +27,11 @@ sealed envelope in her hand and a card inviting the next episode (2.40). She wea
 with her **hood back and her own head in it** in both of the last two (section 3 bug 5),
 which is the one thing a robe in this castle is allowed to show.
 
+**And the game now says its own rules out loud** (5.4): the choosing ends with Molly stating
+them to the room, in five authored lines that name nobody and give no count. See "Game rules"
+below — it is the second piece of authored text in the codebase and the reasoning behind it is
+sharper than the ending card's.
+
 A new day carries `status: 'pending'` and no scenes until it is generated. A day that
 stopped part-way carries a `checkpoint` and can be carried on rather than re-run. The
 **last** day can also be taken back (6.1) — which undoes everything it did to the season,
@@ -1794,6 +1799,32 @@ start on the first cut scenes while generation continues.
 - Prompts are Markdown in `prompts/`, filled with `{{placeholder}}`. `fill()` throws on a
   missing key — a silently empty prompt section is worse than a crash.
 
+**A removal is a departure, and every player is told so in the same words** (5.8).
+`REMOVAL_NOTE` in `agents.js` is one paragraph on **both** entries of `ROLE_BRIEFS`: nobody is
+killed and nobody is harmed, the Toads meet in secret each evening and settle on one Frog,
+that player leaves the castle in the morning, the Round Table does the same by vote in the
+afternoon, and it is talked about as leaving. It goes on the *brief* rather than into the four
+prompts that use it (the turn, the metaprompt, the vote, the reflection), so the two roles
+cannot drift apart and a fifth call site gets it free.
+
+Nothing in this codebase has ever said "kill" — that was checked before the point was built,
+and the grep came back empty — so this is about being **explicit**, not about removing violent
+language: the shape of the thing is a night, a secret meeting and a name, and a model given
+nothing will reach for the language it has read a thousand times. `tests/sim.html` holds the
+line from the other side: across every prompt of two whole generated days, the only
+occurrences of the word are the **three authored** ones — two in the brief, and one in Molly's
+own statement at the choosing, which the room heard and which is therefore in every player's
+log from that evening onwards. Add a fourth and that check fails, which is the point of it.
+
+**"How do you feel?" gets one very short sentence, and the clamp is what makes that true**
+(5.2). Both calls that ask it — 2.49's reflection at the end of a phase and 2.50's feeling as
+Molly passes — say so in the prompt, say so in the schema description, and are then held to it
+by `shortFeeling()`, which is `clampToSentence` with `MAX_FEELING_WORDS` (16). Same mechanism
+as `shortTease` (2.24) and the title line (5.1), for the same reason: a prompt is a request.
+**One constant for both**, because it is one question asked twice; the argument that 2.50's
+words are never drawn is an argument for not clamping it at all rather than for clamping it
+differently. The `emotion` beside it is never touched.
+
 ### Who acts next (2.5)
 
 `src/sim/intent.js` is the conversational algorithm, and it is pure — no log, no model, no
@@ -1867,6 +1898,11 @@ denominator again and the cheapest kind: +9 on day 1 and +8 on every day after, 
 whether or not the phase runs a loop. 2.38 and 2.50 are the only per-*day* costs, and both
 fall on day 1 alone: one
 first-night reaction per Toad, and one "how do you feel?" per living player at the choosing.
+**Section 5's points 2, 4, 6 and 8 moved the count by nothing at all** — they are words, not
+calls: authored text, a longer host task and a longer role brief. `tests/estimate.html`
+asserts the choosing's own phase still costs exactly `3 + players`, because "this could have
+been a model call" is the obvious way to have written 5.4 and the assertion is what says it
+was not.
 
 ### The title-bar popups
 
@@ -2124,6 +2160,16 @@ mid-phrase, so what survives still reads as something a host would say. Day 1's
 introduction additionally opens the season — what is at stake, and why they should want to
 play.
 
+**She now says there is a competition today before she is mysterious about it** (5.6), and
+that is additive to 2.24 rather than a softening of it. The task is "say two things and
+nothing else": one plain sentence that there is a competition today — *no name for it, no
+time, no hint of what it involves* — and then the teasing words, as they are, and then stop.
+The plain sentence is the one fact about the day they are allowed to be sure of; everything
+after it is still the tease and nothing else, still clamped, and the morning is still handed
+neither the title, the plan nor the equipment. `tests/sim.html` asserts the order in the real
+prompt and, separately, that every one of 2.24's constraints is still in it — the pair is the
+check, because either alone can pass while the other rots.
+
 Since 3.7 that morning is **one** meeting rather than two, and the task was merged rather
 than concatenated: she comes to a table that is already eating, says good morning, asks how
 they are, opens the envelope (folded in as a fact, above) and ends on the tease. The old
@@ -2212,6 +2258,32 @@ conditions) and `src/sim/ceremonies.js` the three moments that change who is pla
 
   The visible walk line is a beat like any other, so **an editor may cut it** — with no
   editor (the default) `uncutCut` keeps it and the ceremony always plays, faces included.
+
+  **Then she states the rules, and that text is authored** (5.4). `TOAD_RULES` in
+  `ceremonies.js` is five fixed lines appended as `host` entries — she has chosen two or three
+  of them, the Toads win by passing for Frogs, the Frogs win by voting the Toads out, a removal
+  is a departure and not a killing, and the first vote is tomorrow. `endingText()` is the
+  precedent and the second half of its reasoning is what decides this one: **Molly has just
+  this second decided who the Toads are**, so a generated speech here would be a prompt with
+  the answer in it, asking a model not to say a name. A constant has nothing to leak.
+
+  Three things about it are rules rather than wording, and the tests state all three:
+
+  - **It names nobody**, gives **no count** — "two or three of you" is the point's own phrasing
+    and is a secrecy property; `toadCountFor` knows which, and the room is not told — and it
+    costs **no call**, which `tests/estimate.html` asserts rather than assumes.
+  - **It goes after the line that opens everyone's eyes.** Inside that window it would be a
+    beat the *circuit* plays across, since `choosingFor` reads exactly `detail.eyes: 'closed'`
+    to `'open'` and `beatDuration` holds that beat open for two laps. `tests/sim.html` pins the
+    first rules line to `openAt + 1`.
+  - **It is covered by the choosing's own leak checks, not by checks of its own.**
+    `tests/sim.html`'s ceremony window was widened to the last entry carrying `detail.rules`,
+    so "nothing the room can see, in the whole ceremony, names a Toad" covers it unchanged. A
+    check written specially for these lines could have been written more leniently than the one
+    beside it — which is the whole argument for widening the window instead.
+
+  It is **day 1 only** and it is written at generation time, so a day 1 already on disk has no
+  statement in it and nothing in the file could stand in for one.
 - **From day 2** the Round Table takes secret ballots (written to `mollys-mind`), reads
   them out in order as room speech, and removes the plurality. The departing player may
   lie about their role at the exit door; Molly's correction is final.
@@ -2364,12 +2436,12 @@ reason, as `createAgents({retryDelayMs})`.
 ### Still to build
 
 Milestone 1 is finished, and so are milestone 2 points **1–42**, **49** and **50**, plus
-all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI tweaks), and
-`## 6` (Improve the management) points **1–7**.
 all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI tweaks),
-`## 5` (Improving the experience) point **1**, and
-`## 6` (Improve the management) points **1–4**.
-(This paragraph was two half-merged copies of itself for three iterations; it is one again.)
+`## 5` (Improving the experience) points **1, 2, 4, 6** and **8**, and
+`## 6` (Improve the management) points **1–7**.
+(This paragraph was two half-merged copies of itself for four iterations. It is one again —
+and it went back to being two the moment it was last claimed fixed, so check it, do not
+trust it.)
 **`PROJECT.md` keeps
 growing** — points have been added mid-iteration four times now, 30+ arrived while
 iteration 17 was running, and section 4 gained a **new point 12** after iteration 34 landed,
@@ -2378,6 +2450,27 @@ left, and quote a point's text rather than its number. A point
 covered by a documented iteration is marked `[ITERATION n]` immediately and that marker is
 **replaced** by `[DONE]` when the work lands.
 
+- **Nothing measures whether the rules were understood** (5.4). They are said, they are in
+  every personal log from that evening, and the removal half is repeated privately in every
+  brief — but whether a model plays differently for having been told is prose. Same standing
+  gap as "nothing measures whether Molly kept the morning short" (2.24).
+- **An editor can cut the rules statement, and a half-cut one is worse than none** (5.4). Five
+  visible beats like any others; with no editor — the default — `uncutCut` keeps them all, and
+  with one a model may drop some, which says the rules *wrong* rather than not at all. Same
+  standing limitation as every ceremony line, one step worse for the reason section 3 bug 4's
+  is.
+- **A day 1 already on disk has no rules statement** (5.4), and unlike section 3 bug 4 there is
+  no earlier line meaning the same thing to fall back to. Regenerating the day is the only fix.
+- **The statement is day 1 only** (5.4), which is what "after Molly selects the first Toads"
+  asks for. The point also says "repeated every episode", which is read as *the same words
+  every season* — which is what a static text is. Read the other way it would be a phase that
+  recites the rules every morning, which nobody asked for.
+- **`shortFeeling` cannot make a model say something short** (5.2), only stop it saying
+  something long: a single 40-word sentence loses everything after the first full stop. The
+  right failure, but still a sentence a viewer half sees on a card. And the clamp deliberately
+  does **not** apply to `because`, the metaprompt's private reason, which is the third thing
+  that ends up on an inner-thought card — that is a different question with a different job,
+  and a budget there wants its own number and its own argument.
 - **A title card cannot be turned off** (5.1). Nine of them a day at 5.2 seconds is about
   forty-five seconds of episode, on top of 2.41's cards. There is no preference for it, for
   the same reason there is none for the thought cards: that is the owner's decision, and the

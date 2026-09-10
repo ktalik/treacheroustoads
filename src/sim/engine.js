@@ -1107,10 +1107,16 @@ function hostTaskFor(phase, day, names = {}, overnight = null) {
   if (phase.id === 'molly-greeting' || phase.id === 'molly-introduction') {
     return plan.hint
       ? `${task}\n\nToday's tease, in full: "${plan.hint}"\n\n`
-        + 'Say it and stop. Do not explain it, expand it, add a second hint, or say anything '
-        + 'about what the game involves, where it happens, or what they will have to do. '
-        + 'One mysterious line is the whole of it — the mystery is the point, and you enjoy '
-        + 'leaving them with it.'
+        // Two sentences, in this order, and then silence (5.6 on top of 2.24).
+        // The plain one is a *fact* — there is a competition today — and it is
+        // the one thing about it they are allowed to be sure of; the tease is
+        // still the entire subject of everything after it.
+        + 'Say two things and nothing else. First, plainly, that there is a competition today: '
+        + 'one short sentence, no name for it, no time, no hint of what it involves. Then the '
+        + 'teasing words above, as they are. Then stop. Do not explain the tease, expand it, add '
+        + 'a second hint, or say anything about what the game involves, where it happens, or '
+        + 'what they will have to do. One plain sentence and one mysterious line is the whole of '
+        + 'it — the mystery is the point, and you enjoy leaving them with it.'
       : task;
   }
   if (phase.id === 'competition') {

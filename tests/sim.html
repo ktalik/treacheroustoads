@@ -1,7 +1,9 @@
 <!doctype html><meta charset="utf-8"><title>TreacherousToads sim</title><body><pre id="out">running…</pre><script type="module">
 import { createLog, personalLog, visibleLog, getNotes, NOTES_LIMIT, isInvisible, hostLog, editorLog,
   formatForPrompt, seedItems, itemsIn, carriedBy } from '../src/sim/logs.js';
-import { createAgents, actionSchema, SCHEMA_FOR_PURPOSE, shortTease, MAX_TEASE_WORDS } from '../src/sim/agents.js';
+import { createAgents, actionSchema, SCHEMA_FOR_PURPOSE, shortTease, MAX_TEASE_WORDS,
+  MAX_FEELING_WORDS } from '../src/sim/agents.js';
+import { TOAD_RULES } from '../src/sim/ceremonies.js';
 import { runDay, roomsForPhase, applyAction, toScenes, HOST_TASKS } from '../src/sim/engine.js';
 import { EMOTIONS } from '../src/emotions.js';
 import { fakeModel, resetFakeModel } from '../src/sim/fakeModel.js';
@@ -656,7 +658,29 @@ check('the morning host prompt carries the tease and the order to stop there', (
     && e.phaseId === 'molly-introduction');
   return !!said
     && /Today's tease, in full/.test(said.detail.prompt)
-    && /Say it and stop/.test(said.detail.prompt);
+    && /Then stop\./.test(said.detail.prompt);
+})());
+// 5.6, on top of 2.24 rather than instead of it: she now says plainly that
+// there is a competition today, and *then* the mystery. The plain sentence is
+// the one fact about it they are allowed; everything after it is still the
+// tease and nothing else.
+check('she is told to say there is a competition today, before the tease', (() => {
+  const morning = ['molly-introduction', 'molly-greeting'].map((id) => log.entries.find(
+    (e) => e.roomId === 'call-log' && e.detail?.purpose === 'host' && e.phaseId === id));
+  return morning.some(Boolean) && morning.filter(Boolean).every((said) => {
+    const prompt = said.detail.prompt;
+    const plainly = prompt.indexOf('there is a competition today');
+    const tease = prompt.indexOf('Then the teasing words above');
+    return plainly > 0 && tease > plainly;
+  });
+})());
+check('and 2.24 is not reopened: the tease is still the whole of the rest', (() => {
+  const said = log.entries.find((e) => e.roomId === 'call-log'
+    && e.detail?.purpose === 'host'
+    && e.phaseId === 'molly-introduction');
+  return /no name for it, no time, no hint of what it involves/.test(said.detail.prompt)
+    && /Do not explain the tease, expand it, add/.test(said.detail.prompt)
+    && !/On the field:/.test(said.detail.prompt);
 })());
 check('and it is not handed the plan, the title or the equipment', (() => {
   const said = log.entries.find((e) => e.roomId === 'call-log'
@@ -1149,7 +1173,13 @@ for (const [label, payload] of badAnswers) {
     const toads = leakSeason.players.filter((p) => p.role === TOAD);
     const shutAt = leakLog1.entries.findIndex((e) => e.detail?.eyes === 'closed');
     const openAt = leakLog1.entries.findIndex((e) => e.detail?.eyes === 'open');
-    const ceremony = leakLog1.entries.slice(shutAt, openAt + 1);
+    // 5.4 lengthened the ceremony by four lines, and they are inside this
+    // window deliberately: the statement is the most dangerous sentence in the
+    // game to get wrong, so it is covered by the checks that already exist
+    // rather than by a check of its own that could be written more leniently.
+    const rulesAt = leakLog1.entries.reduce(
+      (last, entry, at) => (entry.detail?.rules ? at : last), openAt);
+    const ceremony = leakLog1.entries.slice(shutAt, rulesAt + 1);
     const mentions = (thing) => toads.some((toad) =>
       String(thing).includes(toad.id) || (names[toad.id] && String(thing).includes(names[toad.id])));
     // Everything a player could *read* off an entry. Deliberately not the
@@ -1192,6 +1222,27 @@ for (const [label, payload] of badAnswers) {
         .every((thing) => !mentions(thing)));
     check('and the audience of a touch is nobody at all',
       ceremony.filter((e) => e.detail?.touched).every((e) => (e.audience ?? []).length === 0));
+
+    // --- and then she states the rules, once, as authored text (5.4) ----
+    const rules = leakLog1.entries.filter((e) => e.detail?.rules === 'toads');
+    check(`the rules are stated once, in the room, and only on day 1 (${rules.length})`,
+      rules.length === TOAD_RULES.length
+      && rules.every((e) => !isInvisible(e.roomId) && e.actorId === 'molly')
+      && rules.map((e) => e.text).join('|') === TOAD_RULES.join('|')
+      && !leakLog2.entries.some((e) => e.detail?.rules));
+    // Inside the eyes-shut window it would be a beat the circuit plays across:
+    // `choosingFor` reads exactly that window, and the walk is held open for
+    // two laps of it.
+    check('they come after the eyes open, not inside the window the walk plays across',
+      rules.length > 0 && leakLog1.entries.indexOf(rules[0]) === openAt + 1
+      && rules.every((e) => leakLog1.entries.indexOf(e) > openAt));
+    check('every player heard them', rules.every((e) =>
+      leakSeason.players.every((player) => (e.audience ?? []).includes(player.id))));
+    // The check that matters. It is the same predicate the whole ceremony is
+    // held to above, restated here so the block cannot pass by the window
+    // having been mis-sliced.
+    check('and not one word of them names a Toad',
+      rules.length > 0 && rules.every((entry) => !mentionsEntry(entry)));
   }
 
   // --- the night, and what it does not say either (2.37, 2.38, 2.39) ----
@@ -1352,6 +1403,15 @@ for (const [label, payload] of badAnswers) {
       && thoughts.every((entry) => carries(entry.text))
       && rounds.length >= 8
       && rounds.every((entry) => entry.detail.floor.every((row) => carries(row.because))));
+    // 5.2: one very short sentence, and the clamp is what makes that true of
+    // the log rather than of the prompt. The stand-in reflection is
+    // deliberately longer than the budget, so this is the clamp firing on every
+    // day the suite generates — the passing feeling is already short and comes
+    // through untouched, which is the other half of the same rule.
+    check(`every private thought is one short sentence (${
+      Math.max(...thoughts.map((entry) => entry.text.split(' ').length))} words at worst)`,
+      thoughts.length >= 8
+      && thoughts.every((entry) => entry.text.split(' ').length <= MAX_FEELING_WORDS));
     check('a reflection was asked at both ends of the phase, for both days',
       new Set(reflections.map((entry) => entry.detail?.thought?.band)).size === 2
       && reflections.every((entry) => Number.isFinite(entry.detail?.thought?.total))
@@ -1469,6 +1529,46 @@ for (const [label, payload] of badAnswers) {
     // line the room can see.
     check('the walk line still names nobody, and now carries no feeling either',
       !passings.some((one) => leakLog1.entries[walkAt].text.includes(one.text)));
+  }
+
+  // --- both sides are told what a removal is (5.8) ----------------------
+  //
+  // The sentence lives on `ROLE_BRIEFS`, so the claim worth checking is not
+  // that the constant contains it — `tests/index.html` does that — but that it
+  // actually reaches the prompts of both roles, on a day where the roles exist.
+  {
+    const prompts = leakLog2.entries.filter((entry) => entry.roomId === 'call-log'
+      && ['turn', 'intent', 'vote', 'reflection'].includes(entry.detail?.purpose)
+      && typeof entry.detail?.prompt === 'string');
+    const briefed = prompts.filter((entry) => /secret role/.test(entry.detail.prompt));
+    const sides = (side) => briefed.filter((entry) =>
+      new RegExp(`Your secret role: \\*\\*${side}\\*\\*`).test(entry.detail.prompt));
+    check(`both roles were asked something on day 2 (${sides('Frog').length}F/${sides('Toad').length}T)`,
+      sides('Frog').length > 0 && sides('Toad').length > 0
+      && sides('Frog').length + sides('Toad').length === briefed.length);
+    check('and every one of those prompts says a removal is not a killing',
+      briefed.length > 0 && briefed.every((entry) =>
+        /Nobody is killed in this game and nobody is harmed/.test(entry.detail.prompt)
+        && /leaves the castle and is out of the game/.test(entry.detail.prompt)));
+    // The word itself had never appeared in a prompt before this and must not
+    // start now: the point is about being explicit that a removal is *not* a
+    // killing, so the brief's own two uses of the word are the only two the
+    // game is allowed to send.
+    // There are exactly three of them, and they are all authored: two in the
+    // brief and one in Molly's own statement at the choosing (5.4), which the
+    // room heard and which is therefore in every player's log from that
+    // evening onwards. Strike those three out and no prompt in either whole day
+    // says it at all.
+    const authored = [
+      'Nobody is killed in this game and nobody is harmed',
+      'never as killing or dying',
+      'Nobody is killed here and nobody is harmed',
+    ];
+    check('the only prompt in the game that says "kill" is the one saying it is not one',
+      sent.every((payload) => {
+        const rest = authored.reduce((text, phrase) => text.split(phrase).join(' '), String(payload));
+        return !/kill|murder/i.test(rest);
+      }));
   }
 }
 

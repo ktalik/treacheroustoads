@@ -14,6 +14,50 @@ function pickRandom(items) {
 }
 
 /**
+ * The rules, said once a season in Molly's own voice, immediately after the
+ * choosing (`PROJECT.md` 5.4).
+ *
+ * **Authored, not asked for**, and for the same two reasons `endingText()`
+ * (2.40) is: the point asks in so many words for "a static text that could be
+ * repeated every episode, like hard rules", and a rule that came back slightly
+ * different every season would not be one. The second reason is sharper. Molly
+ * has just this second decided who the Toads are and she is the only person in
+ * the castle who knows; a generated speech *here* is the worst place in the
+ * whole game to be trusting a model not to say a name, because a schema
+ * description is a request and this prompt would have the answer in it.
+ *
+ * Three things it must never do, and being a fixed string is what guarantees
+ * all three:
+ *
+ * - **It names nobody.** No player, no id, no chosen name.
+ * - **It gives no count.** "Two or three of you" is the point's own phrasing and
+ *   it is a secrecy property, not a stylistic one: how many Toads there are is a
+ *   fact about a nine-player cast versus a six-player one, and the room is not
+ *   told which. `toadCountFor` knows; this text does not ask it.
+ * - **It says what a removal is** (5.8, from the other side). The players' own
+ *   briefs say it in `ROLE_BRIEFS`; this is the room being told the same thing
+ *   out loud, once, by the host, on the night it starts mattering.
+ *
+ * One line per beat, because each is a bubble the karaoke reads out and a
+ * paragraph of five rules is one very long line rather than a statement. That
+ * also puts a ceiling on the whole thing: a beat lasts as long as its words
+ * take and has no upper cap (2.8), so this is about a hundred words on purpose
+ * — the point asks for "a short explanation", and the first draft ran to a
+ * minute and a half of one frog talking.
+ */
+export const TOAD_RULES = [
+  'Two or three of you are Toads now. I will not say which, and I will not say how many — '
+  + 'that part is the game.',
+  'Toads: you win by not being found. Pass for a Frog until there are as many of you left '
+  + 'as there are of them.',
+  'Frogs: you win by voting the Toads out at this table, one name at a time, until none '
+  + 'are left.',
+  'Nobody is killed here and nobody is harmed. A name is read out and that player leaves '
+  + 'the castle — this table in the afternoon, the Toads in their meeting at night.',
+  'The first vote is tomorrow. Sleep well.',
+];
+
+/**
  * Day 1 only: eyes closed, Molly walks the table and touches two or three
  * shoulders (PROJECT.md 1.23). No vote, and nobody leaves.
  */
@@ -109,9 +153,23 @@ export async function* runToadSelection({ season, log, agents, phase, room, abor
   append(log, {
     roomId: room.id, kind: 'host', actorId: 'molly', actorName: 'Molly',
     phaseId: phase.id, time: phase.time,
-    text: 'Open your eyes. Some of you are not what you were a minute ago. Sleep well.',
+    text: 'Open your eyes. Some of you are not what you were a minute ago.',
     detail: { eyes: 'open' },
   });
+  // The rules, said out loud to a room that can see her again (5.4).
+  //
+  // **After the eyes open, and that is not a detail.** `choosingFor` reads the
+  // window between `eyes: 'closed'` and `eyes: 'open'` to decide which beat the
+  // circuit plays across; a line inside it would be a beat Molly walks through
+  // rather than a beat she speaks.
+  for (const line of TOAD_RULES) {
+    append(log, {
+      roomId: room.id, kind: 'host', actorId: 'molly', actorName: 'Molly',
+      phaseId: phase.id, time: phase.time,
+      text: line,
+      detail: { rules: 'toads' },
+    });
+  }
   yield* drainEntries();
   yield { type: 'roles', toads: chosen };
 }

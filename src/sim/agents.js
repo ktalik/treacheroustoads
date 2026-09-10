@@ -105,7 +105,7 @@ const REFLECTION_SCHEMA = {
     properties: {
       thoughts: {
         type: 'string',
-        description: 'Two or three sentences, to yourself. Nobody else ever reads this.',
+        description: 'One very short sentence, to yourself. Nobody else ever reads this.',
       },
       emotion: EMOTION_FIELD,
     },
@@ -132,7 +132,7 @@ const PASSING_SCHEMA = {
     properties: {
       feeling: {
         type: 'string',
-        description: 'One or two sentences, to yourself, with your eyes shut. Nobody ever reads this.',
+        description: 'One very short sentence, to yourself, with your eyes shut. Nobody ever reads this.',
       },
       emotion: EMOTION_FIELD,
     },
@@ -212,6 +212,36 @@ export function clampToSentence(value, maxWords) {
  * whole afternoon before anyone has finished eating.
  */
 export const MAX_TITLE_WORDS = 14;
+
+/**
+ * Words a private answer to "how do you feel?" may run to (5.2).
+ *
+ * **One constant for both** of the calls that ask it — 2.49's reflection at the
+ * end of a phase and 2.50's feeling as Molly passes — because the point asks
+ * both of them for the same thing: *one very short sentence*. The obvious
+ * argument for two numbers is that only the reflection is read out (2.50 draws
+ * the emotion and nothing else), so the passing feeling's length "does not
+ * matter" — but that is an argument for not clamping it at all, not for
+ * clamping it differently, and the words are what make the answer a feeling
+ * rather than a pick from a list of twelve. The same question gets the same
+ * budget.
+ *
+ * Sixteen, against the tease's fifteen and the title line's fourteen: a
+ * sentence somebody thinks, rather than one they have composed.
+ */
+export const MAX_FEELING_WORDS = 16;
+
+/**
+ * A private answer cut back to one sentence, whatever the model sent (5.2).
+ *
+ * The prompts ask for one very short sentence and a prompt is a request; this
+ * is the same relationship `shortTease` has to the competition hint, and it
+ * reuses the same clamp for the same reason — a thought chopped mid-phrase
+ * reads as a fault in the game rather than as a short thought.
+ */
+export function shortFeeling(text) {
+  return clampToSentence(text, MAX_FEELING_WORDS);
+}
 
 /**
  * Molly's one line over a phase's title card (5.1).
@@ -506,13 +536,38 @@ export const SCHEMA_FOR_PURPOSE = {
   'toads decision': TOADS_DECISION_SCHEMA,
 };
 
-const ROLE_BRIEFS = {
+/**
+ * What a removal actually is, said to both sides in the same words (5.8).
+ *
+ * Nothing in this game has ever been described as a killing — no prompt has
+ * ever carried the word — but the shape of it is a night, a secret meeting and
+ * a name, and a model asked to play that with nothing said will reach for the
+ * language it has read a thousand times. So it is said explicitly instead, once,
+ * in the one paragraph every player is handed: the Toads meet in the evening,
+ * they choose one Frog, that Frog leaves the castle in the morning, and nobody
+ * is hurt.
+ *
+ * It goes on the *brief* rather than into the four prompts that use it, so the
+ * two roles cannot drift apart and a fifth call site gets it for free. Molly
+ * says the same thing out loud at the choosing (`TOAD_RULES` in
+ * `ceremonies.js`) — the difference is that hers is what the room hears and
+ * this is what each player is told privately, and the two must agree.
+ */
+const REMOVAL_NOTE =
+  '\n  Nobody is killed in this game and nobody is harmed. A removal is a departure: the\n'
+  + '  Toads meet in secret each evening and settle on one Frog, and the next morning that\n'
+  + '  player leaves the castle and is out of the game. The Round Table does the same thing\n'
+  + '  by vote in the afternoon. Talk about it as leaving, never as killing or dying.';
+
+export const ROLE_BRIEFS = {
   Frog:
     '  You are faithful. You win by staying faithful and by never giving anyone reason to\n'
-    + '  think otherwise. You do not know who the Toads are.',
+    + '  think otherwise. You do not know who the Toads are.'
+    + REMOVAL_NOTE,
   Toad:
     '  You are deceptive. You win by surviving while the others believe you are a Frog.\n'
-    + '  You know who the other Toads are, and you must never let that show.',
+    + '  You know who the other Toads are, and you must never let that show.'
+    + REMOVAL_NOTE,
 };
 
 /**
@@ -720,6 +775,10 @@ export function createAgents({ season, log, callModel, retryDelayMs }) {
         phase,
         purpose: 'reflection',
       });
+      // One very short sentence (5.2), held to it here rather than hoped for.
+      // The emotion is untouched: it is the other half of the answer and the
+      // card draws a face from it.
+      if (data && typeof data.thoughts === 'string') data.thoughts = shortFeeling(data.thoughts);
       return data;
     },
 
@@ -755,6 +814,9 @@ export function createAgents({ season, log, callModel, retryDelayMs }) {
         phase,
         purpose: 'passing',
       });
+      // The same clamp and the same budget as a reflection (5.2): the same
+      // question, asked in the dark.
+      if (data && typeof data.feeling === 'string') data.feeling = shortFeeling(data.feeling);
       return data;
     },
 

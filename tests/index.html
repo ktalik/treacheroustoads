@@ -72,6 +72,8 @@ import { chooseFloor, normalizeIntent, MAX_URGENCY } from '../src/sim/intent.js'
 // The schedule and the host tasks have to agree about who attends what (2.28).
 import { HOST_TASKS, toBeat, floorRounds, urgencyTotals, reflectionBands,
   endingText, ENDING_PHASE, overnightPhaseId } from '../src/sim/engine.js';
+import { shortFeeling, MAX_FEELING_WORDS, ROLE_BRIEFS } from '../src/sim/agents.js';
+import { TOAD_RULES } from '../src/sim/ceremonies.js';
 import { applyDefaults, resolveModel, DEFAULT_CREW_MODEL, DEFAULT_CAST_MODELS } from '../src/defaults.js';
 
 // These run against the real store, and since 6.3 that is IndexedDB. So the
@@ -859,6 +861,69 @@ check('no ending text can be mistaken for a phase header',
   [null, TOAD, FROG].every((won) => !/ — /.test(endingText({ day: { number: 2 }, winner: won }).text)));
 check('the ending phase is the one the engine knows by name',
   ENDING_PHASE === 'ending' && phasesForDay(1).at(-1).id === ENDING_PHASE);
+
+// --- the rules, said once, as static text (5.4) --------------------------
+// The second piece of authored text in the game, and for a sharper reason than
+// the ending's: Molly has just decided who the Toads are, and asking a model to
+// explain the rules at that exact moment is asking it, with the answer in its
+// prompt, not to say a name.
+check('the rules are a fixed text, not a template',
+  Array.isArray(TOAD_RULES) && TOAD_RULES.length >= 3
+  && TOAD_RULES.every((line) => typeof line === 'string' && line.length > 20));
+check('the rules say all four things the point asks for', (() => {
+  const all = TOAD_RULES.join(' ');
+  return /two or three of you are toads/i.test(all)          // she chose 2 or 3
+    && /pass for a frog|not being found/i.test(all)          // Toads hide
+    && /frogs: you win by voting the toads out/i.test(all)   // Frogs vote them out
+    && /the first vote is tomorrow/i.test(all);              // and when
+})());
+// The count is the game. "Two or three" is the point's own phrasing and it is a
+// secrecy property: `toadCountFor` knows whether this cast has two or three,
+// and the room is deliberately not told which.
+check('the rules never give the number of Toads',
+  TOAD_RULES.every((line) => !/\d/.test(line) && !/\b(two|three) Toads\b/i.test(line)));
+check('nor could they ever name a player',
+  TOAD_RULES.every((line) => !/\b(Player|seat|P\d)\b/.test(line)));
+// 5.8 from the room's side: what the briefs tell each player privately, Molly
+// says out loud once, and the two have to agree.
+check('the rules say what a removal actually is',
+  /nobody is killed here and nobody is harmed/i.test(TOAD_RULES.join(' '))
+  && /that player leaves the castle/i.test(TOAD_RULES.join(' ')));
+
+// --- what a removal is, told to both sides in the same words (5.8) -------
+check('both role briefs say a removal is not a killing',
+  [ROLE_BRIEFS.Frog, ROLE_BRIEFS.Toad].every((brief) =>
+    /nobody is killed in this game/i.test(brief)
+    && /leaves the castle and is out of the game/i.test(brief)
+    && /never as killing or dying/i.test(brief)));
+check('and they say it in exactly the same words', (() => {
+  // One shared paragraph, not two that can drift: the tail of both briefs is
+  // byte-identical from the sentence that starts it.
+  const tail = (brief) => brief.slice(brief.indexOf('Nobody is killed'));
+  return tail(ROLE_BRIEFS.Frog) === tail(ROLE_BRIEFS.Toad) && tail(ROLE_BRIEFS.Frog).length > 100;
+})());
+check('each brief still says what its own side is',
+  /faithful/i.test(ROLE_BRIEFS.Frog) && /deceptive/i.test(ROLE_BRIEFS.Toad));
+
+// --- one very short sentence (5.2) ---------------------------------------
+// The same clamp as the competition tease, with a budget of its own: a prompt
+// asks for one sentence and a prompt is a request.
+check('a short feeling is left exactly as it was',
+  shortFeeling('  I do not   trust Hazel. ') === 'I do not trust Hazel.');
+check('a rambling feeling falls back to its first sentence', (() => {
+  const cut = shortFeeling('I do not trust Hazel. She spent the whole morning agreeing with '
+    + 'everybody, and nobody agrees with everybody unless they are counting something.');
+  return cut === 'I do not trust Hazel.' && cut.split(' ').length <= MAX_FEELING_WORDS;
+})());
+check('a long feeling with no full stop is cut, and says it was', (() => {
+  const cut = shortFeeling('one two three four five six seven eight nine ten eleven twelve '
+    + 'thirteen fourteen fifteen sixteen seventeen eighteen');
+  return cut.split(' ').length === MAX_FEELING_WORDS && cut.endsWith('…');
+})());
+check('a missing feeling is an empty string, not a crash',
+  shortFeeling(null) === '' && shortFeeling(undefined) === '');
+check('the budget is one number for both questions, and it is short',
+  MAX_FEELING_WORDS > 0 && MAX_FEELING_WORDS <= 20);
 
 // --- the night is opened before the day starts (3.1) ---------------------
 // "The decision is revealed the next day at breakfast" (PROJECT.md). It used to

@@ -32,14 +32,16 @@ the day — the thing you would only say if the room could not hear it.
 
 How do you feel, and what do you think?
 
-- Two or three sentences, in your own voice, as a thought and not as a speech. Nobody is
-  being addressed and nothing here is heard by anyone.
-- Say the thing you are actually turning over: a name you do not trust, a mistake you
-  think you made, what you are going to do about it.
-- Be specific about people and about what happened. "Everyone is being strange" is not a
-  thought, it is a shrug.
-- Do not summarise the rules of the game or narrate what everybody already saw.
+- **One very short sentence.** Not two, not a paragraph — the one thing you are actually
+  turning over, in your own voice, as a thought and not as a speech. Nobody is being
+  addressed and nothing here is heard by anyone.
+- Be specific about people and about what happened: a name you do not trust, a mistake you
+  think you made, the one thing you are going to do about it. "Everyone is being strange"
+  is not a thought, it is a shrug.
+- Do not summarise the rules of the game or narrate what everybody already saw. There is
+  no room for it, and it is not what was asked.
 - `emotion` is the face you would be wearing if anyone were looking.
 
 This is private. It is never read out, never shown to another player, and never reaches
 anyone else's prompt — so there is nothing to be careful about and no reason to be coy.
+Being brief here is not being careful; say the sharp thing, and say it in one line.

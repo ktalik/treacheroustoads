@@ -210,6 +210,30 @@ check('the floor of the range rises with the budget too',
     tail.calls === 2 && tail.min === 2);
 }
 
+// 5.4: the rules Molly states after the choosing are **authored text**, so they
+// cost nothing. Worth asserting rather than assuming — the obvious way to write
+// that point was a model call, and a call here would be both money and a leak.
+// Measured on the real engine with the floor loop switched off, so what is left
+// in that phase is exactly its title line, Molly's host turn, her pick, and one
+// "how do you feel?" per player.
+{
+  for (const players of [5, 7]) {
+    resetFakeModel();
+    const cast = makeSeason(players);
+    cast.editor = { enabled: false, modelId: '' };
+    const day1 = { number: 1, status: 'pending', scenes: [] };
+    const log = createLog();
+    const agents = createAgents({ season: cast, log, callModel: fakeModel });
+    for await (const _ of runDay({ season: cast, day: day1, log, agents, actionsPerPhase: 0 })) { /* drain */ }
+    const calls = log.entries.filter(
+      (entry) => entry.roomId === 'call-log' && entry.phaseId === 'toad-selection').length;
+    const rules = log.entries.filter((entry) => entry.detail?.rules === 'toads');
+    check(`the choosing states the rules and spends nothing on them `
+      + `(${players}p: ${calls} calls, ${rules.length} lines)`,
+      rules.length >= 3 && calls === 3 + players);
+  }
+}
+
 check('the metaprompt is most of the ceiling', (() => {
   const wide = estimateCalls({ season: s, day: d, actionsPerPhase: 10 });
   return wide.calls > wide.min * 2;
