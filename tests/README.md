@@ -39,7 +39,15 @@ a single request in the headless Chrome the suite is dumped from: `indexedDB.ope
 neither `onsuccess` nor `onerror`, ever, under every flag combination tried. That is why
 `STORE_OPEN_TIMEOUT_MS` exists, and it is why the suite can prove the pipeline but not the
 capacity. This page checks the half a headless run cannot: a 30MB day into a real IndexedDB
-and back out unchanged, and the one-time import off `localStorage`. It says PASS or FAIL in
+and back out unchanged, and the one-time import off `localStorage`.
+
+Since 6.5/6.6 it also **reports** what the real browser answers for
+`navigator.storage.persist()` and `estimate()`, with the numbers in the check labels. Those
+are the one part of this page that is not an assertion: the suite stubs the storage manager
+because a real `estimate()` answers with whichever machine is running it, and there is
+nothing deterministic to check. `navigator.storage` is, oddly, the one thing behind the quota
+manager that *does* answer headlessly — it is stubbed for determinism, not because it hangs.
+It says PASS or FAIL in
 its `<title>` and on the page, and also asks the dev server for `/LIVE-RESULT/…` so the run
 can be read out of the access log when there is no way to see the window.
 

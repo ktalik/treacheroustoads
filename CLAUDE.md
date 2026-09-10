@@ -1465,6 +1465,38 @@ through a real IndexedDB and back (113ms to write, 171ms through `store.js`) and
 import. It reports through its `<title>`, on the page, and by asking the dev server for
 `/LIVE-RESULT/…` so a headful run can be read out of the access log.
 
+**How full the store is, and whether the browser may take it** (6.5, 6.6). Two questions
+put to `navigator.storage` through `store.js`, and the register they are answered in is the
+whole point: **a refused persistence request is information, not a fault.** Chrome usually
+grants silently, Firefox prompts, Safari has its own rules — all three answers are normal,
+and a store that is 60% full has failed at nothing. Nothing in this section touches
+`setFault`, so 6.3's non-dismissible `.save-fault` card can never be raised by it; the
+seasons page says it in one `.storage-room` line under the storage bar, and
+`tests/storage.html` asserts `saveStatus().ok` through every shape of refusal.
+
+- **Asked once, at boot, never in a loop.** `requestPersistence()` is memoised and
+  `askPersistence()` calls `persisted()` first, so an origin that is already persistent
+  never asks again — in Firefox a second *call* is a second prompt. Nothing awaits it and it
+  gets **no deadline**: a user thinking about a permission is not a timeout. It sits at the
+  bottom of its section for the same temporal-dead-zone reason `boot()` does.
+- **The estimate is read, never polled.** `persist()` in `store.js` only marks it stale — a
+  generating day does that hundreds of times and reads nothing — and `refreshStorage()` is
+  called when the seasons page draws. It reports whether the numbers *moved*, which is what
+  lets the view re-render on a new reading without the render after it reading again.
+- **`quota` is an approximation that moves with free disk**, so `describeStorage()` rounds
+  hard, hedges every figure with "about", and there is deliberately **no bar or gauge** —
+  a graphic would claim a precision the browser has not given. `STORAGE_WARN_AT` (0.8) is
+  the one place the threshold lives, and past it the line says what to *do* (a folder, or
+  remove a season) in gold rather than in `--danger`, which is spoken for.
+- **Guarded at every edge.** `navigator.storage` can be absent and both calls can reject;
+  `askPersistence`/`readEstimate` return an answer in every case and never throw. `toBytes`
+  refuses `Number(null) === 0`, so a browser that reported nothing is never read as having
+  reported nought bytes.
+- **`useStorageManager(store)` is `useStateStore`'s twin**, and the suite stubs through it —
+  not because the real API hangs (it is, oddly, the one thing behind the quota manager that
+  *does* answer headlessly) but because a real `estimate()` answers with whichever machine
+  is running it. `tests/live-store.html` asks the real one and prints what it said.
+
 **A day can be taken back, and that is the inverse of a day rather than a delete button**
 (6.1). `removeLastDay(seasonId, dayNumber)` in `store.js` is the single gate; nothing else
 may remove a day.
@@ -2128,7 +2160,7 @@ reason, as `createAgents({retryDelayMs})`.
 
 Milestone 1 is finished, and so are milestone 2 points **1–42**, **49** and **50**, plus
 all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI tweaks), and
-`## 6` (Improve the management) points **1–4**.
+`## 6` (Improve the management) points **1–6**.
 (This paragraph was two half-merged copies of itself for three iterations; it is one again.)
 **`PROJECT.md` keeps
 growing** — points have been added mid-iteration four times now, 30+ arrived while
@@ -2353,10 +2385,23 @@ covered by a documented iteration is marked `[ITERATION n]` immediately and that
   records stay in IndexedDB taking up room. Sweeping keys the index does not name would be
   the fix, and it has to be a sweep rather than a removal at drop time, because "the folder
   does not have it" is not the same as "delete it".
-- **Nothing tells the user their store is filling up.** IndexedDB's quota is a share of free
-  disk rather than 5MB, so it is far away — but when it is reached the write fails, and the
-  only thing that happens is the fault banner. `navigator.storage.estimate()` could say so
-  before rather than after, and `persist()` could ask for persistent storage.
+- **Chrome refused persistent storage, and the app cannot argue** (6.5). `persist()` returns
+  false in a fresh profile: Chrome grants it on *site engagement* — bookmarked, high
+  engagement, installed, or notifications allowed — and a dev-server origin visited a handful
+  of times has none. So the honest state on this machine is "best-effort, and the line says
+  so"; a folder on disk is the copy the browser cannot touch, which is what the wording
+  points at. Asking again would be the loop 6.5 forbids, so nothing retries.
+- **The estimate does not know a folder is connected** (6.6). It reports the browser's own
+  store, which is right — that is the store with a quota — but a user mirroring everything to
+  disk reads the same warning as one who is not, and their exposure is quite different. The
+  advice names the folder as the fix, which is the most that can be said without
+  `describeStorage` taking a second argument about a thing it has no business knowing.
+- **Only the seasons page says how full the store is** (6.6). The day view has no line, so
+  a run that fills the last of the quota over three hours of generating says nothing until
+  the write actually fails and 6.3's card appears — which is the "after, not before" this
+  point exists to fix, still true for the one screen where it costs most. Putting the line
+  on the day view would be a fourth thing on a control bar that is a fixed 66px and does not
+  wrap; putting it in the fault card would make a warning look like a failure.
 - **`day.checkpoints` grows with the day.** One snapshot per action, each carrying the
   cast, occupancy, notes and items — a few KB each, a couple of hundred KB over a day.
   Written only at phase boundaries, so the write *frequency* is unchanged, but the day

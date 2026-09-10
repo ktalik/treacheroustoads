@@ -23,6 +23,7 @@ import {
   createSeason, getSeason, saveDayProgress, saveOutcome, addNextDay, removeLastDay,
   deleteSeason, useFolderStore, folderStatus,
   useStateStore, flushSaves, saveStatus, retrySave, STORE_OPEN_TIMEOUT_MS,
+  useStorageManager, requestPersistence, persistenceStatus, refreshStorage, storageReport,
 } from '../src/store.js';
 import { createLog } from '../src/sim/logs.js';
 import { createAgents } from '../src/sim/agents.js';
@@ -751,6 +752,110 @@ check('deleting the whole season still takes its folder with it',
   // Put a working store back, so the tally below is written by a healthy one.
   await useStateStore(memoryStore('after'));
   check('a working store afterwards is clean again', saveStatus().ok === true);
+}
+
+// --- asking the browser how much room is left (6.5, 6.6) -------------------
+//
+// `store.js`'s side of it, over a stubbed `StorageManager`. The suite must not
+// touch the real one: it answers with this machine's own free disk, so nothing
+// about it is a check. `tests/live-store.html` is where the real browser is
+// asked, and the record says what it said.
+//
+// The property that binds every case below is the last one: **none of this may
+// raise a save fault.** 6.3's card is not dismissible because a failed write
+// costs a day; a refused permission and a 60%-full store have failed at
+// nothing.
+{
+  const managerThat = (over = {}) => ({
+    persisted: async () => false,
+    persist: async () => true,
+    estimate: async () => ({ usage: 1_000_000, quota: 1_000_000_000 }),
+    ...over,
+  });
+
+  useStorageManager(null);
+  check('a browser with no storage manager is an answer, not a crash',
+    (await requestPersistence()).state === 'unsupported');
+  check('and it reports as unsupported rather than as unknown',
+    persistenceStatus().state === 'unsupported');
+  await refreshStorage();
+  check('an estimate nobody can give still comes back read, and says nothing is known',
+    storageReport().read === true && storageReport().space.known === false);
+
+  useStorageManager(managerThat());
+  const granted = await requestPersistence();
+  check('a granted request is remembered', granted.state === 'persistent' && granted.asked === true);
+  check('and the page is told the seasons will be kept',
+    storageReport().persistence.persistent === true);
+
+  useStorageManager(managerThat({ persist: async () => false }));
+  check('a refused request is information, not an error',
+    (await requestPersistence()).state === 'best-effort');
+  check('a refusal is not a save fault', saveStatus().ok === true);
+
+  {
+    let asks = 0;
+    useStorageManager(managerThat({ persisted: async () => true, persist: async () => { asks += 1; return true; } }));
+    await requestPersistence();
+    await requestPersistence();
+    await requestPersistence();
+    check('an origin that is already persistent is never asked again (6.5)',
+      asks === 0 && persistenceStatus().state === 'persistent');
+  }
+
+  {
+    let asks = 0;
+    useStorageManager(managerThat({ persist: async () => { asks += 1; return false; } }));
+    await Promise.all([requestPersistence(), requestPersistence(), requestPersistence()]);
+    await requestPersistence();
+    check('and a browser that says no is asked exactly once, never in a loop', asks === 1);
+  }
+
+  useStorageManager(managerThat({ persist: async () => { throw new Error('nope'); } }));
+  check('a persist() that rejects is caught and named',
+    (await requestPersistence()).state === 'error');
+  check('a rejected request is not a save fault either', saveStatus().ok === true);
+
+  useStorageManager(managerThat({ estimate: async () => { throw new Error('no estimate here'); } }));
+  const rejected = await refreshStorage();
+  check('an estimate() that rejects does not throw into the caller', rejected.estimate.ok === false);
+  check('and the page says the browser did not say, rather than showing a zero',
+    storageReport().space.known === false && /does not say/.test(storageReport().space.text));
+  check('a failed estimate is not a save fault', saveStatus().ok === true);
+
+  {
+    let reads = 0;
+    useStorageManager(managerThat({ estimate: async () => { reads += 1; return { usage: 2e6, quota: 1e9 }; } }));
+    await refreshStorage();
+    check('the first read is taken', reads === 1 && storageReport().usage === 2e6);
+    await refreshStorage();
+    await refreshStorage();
+    check('and nothing re-reads it while nothing has been written (6.6: no polling)', reads === 1);
+    check('a repeat read reports nothing changed, so a view has no reason to re-render',
+      (await refreshStorage()).changed === false);
+
+    const stale = createSeason({
+      name: 'Room', molly: { modelId: 'fake/molly' }, editor: { enabled: false },
+      players: Array.from({ length: 5 }, (_, i) => ({ modelId: 'fake/p' + i })),
+    });
+    await refreshStorage();
+    check('a write is what makes it worth asking again', reads === 2);
+    deleteSeason(stale.id);
+    await flushSaves();
+  }
+
+  {
+    useStorageManager(managerThat({ estimate: async () => ({ usage: 9.1e9, quota: 1e10 }) }));
+    await refreshStorage();
+    const report = storageReport();
+    check('a store past the threshold warns, and says what to do',
+      report.space.warn === true && /folder on disk/.test(report.space.advice));
+    check('and warning about a full store is still not a save fault (6.6)',
+      saveStatus().ok === true);
+  }
+
+  // Back to a browser that answers plainly, so nothing below inherits a stub.
+  useStorageManager(managerThat());
 }
 
 check('the old localStorage key was never touched, whatever happened above',

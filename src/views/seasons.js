@@ -3,7 +3,7 @@
 
 import { el } from '../dom.js';
 import { getSeasons, deleteSeason, folderStatus, connectFolder, reloadFolder, disconnectFolder,
-  saveStatus, retrySave } from '../store.js';
+  saveStatus, retrySave, storageReport, refreshStorage, requestPersistence } from '../store.js';
 import { navigate } from '../router.js';
 
 function dayChip(season, day) {
@@ -157,6 +157,45 @@ function storageBar(rerender) {
   );
 }
 
+/**
+ * How full the browser's store is, and whether the browser has agreed to keep
+ * it (6.5, 6.6) — the same silence that lost a day, only further away.
+ *
+ * It is deliberately in the storage bar's own quiet register and **not** a
+ * `.save-fault` card: a store that is 60% full has failed at nothing, and the
+ * loud, non-dismissible one is reserved for a write that really did fail.
+ *
+ * Both answers arrive asynchronously and neither is polled. The estimate is
+ * read when this page draws and only when something has been written since
+ * (`refreshStorage` decides), and a reading that moved the numbers re-renders
+ * once — by which time the cache is fresh, so the next draw reads nothing.
+ * `requestPersistence()` is memoised in the store and was already fired at
+ * boot; calling it here waits on that one request rather than making a second.
+ */
+function storageRoom(rerender) {
+  const report = storageReport();
+  refreshStorage().then((result) => { if (result.changed) rerender(); });
+  if (report.persistenceState === 'unknown') {
+    requestPersistence().then((answer) => { if (answer.state !== 'unknown') rerender(); });
+  }
+
+  const lines = [];
+  // An estimate that came back without numbers says so; one that has not come
+  // back at all says nothing, because a page must not report an answer it does
+  // not have.
+  if (report.read) lines.push(report.space.text);
+  if (report.persistence) lines.push(report.persistence.text);
+  if (!lines.length) return null;
+
+  const warn = Boolean(report.space?.warn);
+  return el(
+    'p',
+    { class: `storage-room small${warn ? ' is-warn' : ''}` },
+    lines.join(' '),
+    warn ? el('strong', {}, ` ${report.space.advice}`) : null,
+  );
+}
+
 export function seasonsView({ rerender }) {
   const seasons = getSeasons();
 
@@ -195,6 +234,7 @@ export function seasonsView({ rerender }) {
       ),
       saveFault(rerender),
       storageBar(rerender),
+      storageRoom(rerender),
     );
   }
 
@@ -205,5 +245,6 @@ export function seasonsView({ rerender }) {
     el('div', { class: 'season-grid' }, seasons.map((season) => seasonCard(season, rerender))),
     saveFault(rerender),
     storageBar(rerender),
+    storageRoom(rerender),
   );
 }

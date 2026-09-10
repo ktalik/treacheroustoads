@@ -156,6 +156,19 @@ input[type="text"]:focus { outline: none; border-color: var(--accent-dim); box-s
 .storage-bar.is-connected { border-style: solid; border-color: var(--accent-dim); color: var(--text); }
 .storage-bar strong { color: var(--accent); }
 
+/* How full the store is, and whether the browser has agreed to keep it (6.5,
+   6.6). A line under the storage bar, in its own quiet register: a store that
+   is 60% full has failed at nothing, so it must not look like `.save-fault`.
+   Deliberately no bar or gauge either — `quota` is an approximation that moves
+   with free disk, and a graphic would claim a precision it has not got. */
+.storage-room {
+  margin: .45rem 0 0; padding: 0 .2rem; color: var(--text-muted); line-height: 1.5;
+}
+/* Gold, not `--danger`: this is "do something about it soon", and red is
+   already spoken for by the card that means a day is not being saved. */
+.storage-room.is-warn { color: var(--text); }
+.storage-room.is-warn strong { color: var(--gold); font-weight: 600; }
+
 .day-list { display: grid; gap: .5rem; }
 .day-row {
   display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: .75rem;

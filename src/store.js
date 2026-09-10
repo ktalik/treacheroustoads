@@ -21,7 +21,8 @@ import { colorForSeat } from './world/palette.js';
 import { winner as winnerOf } from './sim/rules.js';
 import { filesSupported, pickFolder, restoreFolder, forgetFolder } from './storage/files.js';
 import { readAll, writeSeason, writeIndex, removeSeason, removeDay } from './storage/vault.js';
-import { idbStore, importLegacyState } from './storage/state.js';
+import { idbStore, importLegacyState, askPersistence, readEstimate,
+  describeStorage, describePersistence } from './storage/state.js';
 
 const EMPTY_STATE = { version: 1, seasons: [] };
 
@@ -43,6 +44,13 @@ function persist({
   seasonId = null, dayNumber = null, removedId = null, removedDay = null, index = false,
 } = {}) {
   for (const mirror of mirrors()) mirror.mark({ seasonId, dayNumber, removedId, removedDay, index });
+  // Something has been written, so the last storage estimate is out of date
+  // (6.6). This is a flag, never a read: a generating day marks it hundreds of
+  // times and `estimate()` is only ever called when a page asks to draw it.
+  // (`markStorageStale` is a hoisted declaration whose body reads a `let`
+  // further down the file — safe because `persist()` cannot run during module
+  // evaluation, which is the same temporal-dead-zone rule `boot()` obeys.)
+  markStorageStale();
   notify();
 }
 
@@ -370,6 +378,135 @@ export async function useStateStore(store) {
 // The boot goes last in this section, after every binding it reads. See
 // `STORE_OPEN_TIMEOUT_MS` above for what a call placed earlier costs.
 const booted = boot();
+
+// --- how much room is left (6.5, 6.6) ---------------------------------------
+//
+// Two questions about the browser's own store, asked through the one file that
+// reaches both stores. Neither is a fault: `persist()` being refused, and a
+// store being 60% full, are *information*. 6.3's `.save-fault` card is for a
+// write that has actually failed and must not be raised from here — nothing in
+// this section touches `setFault`, and `tests/storage.html` asserts it.
+//
+// The same temporal-dead-zone rule as `boot()` applies: the two calls that
+// start this off are at the bottom of the section, below every `let` they read.
+
+/**
+ * The `StorageManager` these questions are put to.
+ *
+ * `useStorageManager` is this section's `useStateStore`: the tests hand it a
+ * stub, because everything behind the quota manager hangs in the headless
+ * Chrome the suite is dumped from — the same trap as IndexedDB itself (6.3).
+ * `tests/live-store.html` is where the real one is exercised.
+ */
+let storageManager = globalThis.navigator?.storage ?? null;
+
+let persistence = { state: 'unknown', asked: false, error: null };
+/** The one in-flight (or settled) request, so the ask happens exactly once. */
+let persistenceAsk = null;
+/**
+ * Bumped by every ask, checked after it: a request still outstanding when a
+ * test swaps the manager — or one a Firefox user has left sitting in a prompt
+ * — must not land on top of a newer answer. Same guard as `storeGeneration`.
+ */
+let persistenceGeneration = 0;
+
+/** The last `{ok, usage, quota, error}`, or null before anything was read. */
+let storageEstimate = null;
+let estimateStale = true;
+let estimating = null;
+
+function markStorageStale() {
+  estimateStale = true;
+}
+
+export function useStorageManager(manager) {
+  storageManager = manager ?? null;
+  persistenceGeneration += 1;
+  persistence = { state: 'unknown', asked: false, error: null };
+  persistenceAsk = null;
+  storageEstimate = null;
+  estimateStale = true;
+  estimating = null;
+  return storageManager;
+}
+
+/**
+ * Asks the browser to keep the seasons — **once**, at boot, and never again.
+ *
+ * Memoised on purpose: `askPersistence` already skips the request for an
+ * origin that is persistent, but a second *call* would still be a second
+ * prompt in Firefox for anyone who said no. Nothing awaits this, so a prompt
+ * left open costs the app nothing and gets no deadline: a user thinking about
+ * a permission is not a timeout.
+ */
+export function requestPersistence() {
+  if (persistenceAsk) return persistenceAsk;
+  const mine = ++persistenceGeneration;
+  persistenceAsk = askPersistence(storageManager).then((answer) => {
+    if (mine !== persistenceGeneration) return persistence;
+    persistence = answer;
+    notify();
+    return answer;
+  });
+  return persistenceAsk;
+}
+
+/** What the browser said, synchronously. `state` is `'unknown'` until it has. */
+export function persistenceStatus() {
+  return persistence;
+}
+
+/**
+ * Reads the estimate if anything has been written since the last one, and says
+ * whether the numbers actually moved — which is what lets a view re-render on
+ * a new reading without re-reading on the render that follows.
+ *
+ * **Never polled.** It is called when the seasons page draws, and a write only
+ * marks it stale; the number moves in megabytes over hours, and an estimate
+ * ticking under a running episode would be noise.
+ */
+export async function refreshStorage() {
+  if (storageEstimate && !estimateStale) return { changed: false, estimate: storageEstimate };
+  if (estimating) return estimating;
+  estimateStale = false;
+  const before = storageEstimate;
+  estimating = withDeadline(
+    readEstimate(storageManager), STORE_OPEN_TIMEOUT_MS,
+    `this browser did not report its storage use within ${STORE_OPEN_TIMEOUT_MS}ms`,
+  )
+    // A question about the store must never break the store, so even the
+    // deadline lands as an answer rather than as a rejection at the caller.
+    .catch((err) => ({ ok: false, usage: null, quota: null, error: err?.message || String(err) }))
+    .then((answer) => {
+      storageEstimate = answer;
+      estimating = null;
+      return {
+        changed: !before || before.usage !== answer.usage || before.quota !== answer.quota,
+        estimate: answer,
+      };
+    });
+  return estimating;
+}
+
+/**
+ * Everything a page needs to say how the seasons are being kept, as sentences
+ * rather than numbers. `read` is false until an estimate has come back, so a
+ * page can say nothing rather than guess.
+ */
+export function storageReport() {
+  return {
+    read: storageEstimate !== null,
+    usage: storageEstimate?.usage ?? null,
+    quota: storageEstimate?.quota ?? null,
+    error: storageEstimate?.error ?? null,
+    space: storageEstimate ? describeStorage(storageEstimate.usage, storageEstimate.quota) : null,
+    persistence: describePersistence(persistence),
+    persistenceState: persistence.state,
+  };
+}
+
+// Asked once, here, for the same reason `boot()` sits where it does.
+requestPersistence();
 
 export function folderStatus() {
   return {

@@ -32,6 +32,182 @@ export function idbSupported() {
   return typeof globalThis.indexedDB === 'object' && globalThis.indexedDB !== null;
 }
 
+// --- how much room is left, and whether the browser may take it (6.5, 6.6) ---
+//
+// IndexedDB is "best-effort" by default: the browser is allowed to evict the
+// whole origin under disk pressure. `navigator.storage.persist()` asks for an
+// exemption, and `navigator.storage.estimate()` says how much of the allowance
+// is gone. Both live behind the quota manager, so both are guarded the same
+// way — absent in older browsers and in some contexts, and able to reject.
+//
+// **A refused request is information, not a fault.** Chrome usually grants
+// silently, Firefox prompts and Safari decides on its own rules; all three
+// answers are normal and none of them means anything is broken. 6.3's
+// `.save-fault` card is for a write that actually failed, and is deliberately
+// not dismissible because losing it costs a day. Nothing here may borrow it: a
+// store that is 60% full has failed at nothing.
+
+/**
+ * Where "there is plenty of room" turns into "do something about it".
+ *
+ * The quota is a browser's current opinion and moves with free disk, so this
+ * is not a cliff edge and there is no sense in setting it close to one. Four
+ * fifths is where the remaining fifth of an *approximate* number stops being
+ * comfortably more than the ~30MB a single big day can take, which is the unit
+ * that matters here.
+ */
+export const STORAGE_WARN_AT = 0.8;
+
+/**
+ * Bytes, rounded hard. Decimal units, because that is what a browser's own
+ * quota reporting means by MB — and there is no point being precise about a
+ * number the browser has already coarsened.
+ */
+/**
+ * A byte count, or NaN for anything that is not one. `Number(null)` is 0 and
+ * `Number('')` is 0, and a browser that did not report a figure must not be
+ * read as having reported nought bytes.
+ */
+function toBytes(value) {
+  return typeof value === 'number' ? value : NaN;
+}
+
+export function formatBytes(bytes) {
+  const size = toBytes(bytes);
+  if (!Number.isFinite(size) || size < 0) return null;
+  if (size < 1e6) return 'less than 1 MB';
+  if (size < 1e9) return `${Math.round(size / 1e6)} MB`;
+  if (size < 1e10) return `${(size / 1e9).toFixed(1)} GB`;
+  return `${Math.round(size / 1e9)} GB`;
+}
+
+/**
+ * A hedged figure. Every number here is an approximation the browser has
+ * already coarsened, so each one is wrapped in "about" — except the smallest
+ * bucket, which is its own hedge: "about less than 1 MB" is how a real browser
+ * first read this sentence back, and it is nonsense.
+ */
+function approxBytes(bytes) {
+  const said = formatBytes(bytes);
+  return said === 'less than 1 MB' ? said : `about ${said}`;
+}
+
+/** A share of the quota, rounded to whole percent and never to a fake zero. */
+function formatShare(fraction) {
+  if (fraction < 0.005) return 'under 1%';
+  return `${Math.round(fraction * 100)}%`;
+}
+
+function sentenceCase(text) {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/**
+ * How full the browser's store is, as a sentence.
+ *
+ * Pure, so the wording is checked as a string rather than by looking at a page
+ * — the same reason `estimateNote()` and `removalWarning()` are. Note that
+ * every number in it is hedged with "about": `quota` is an approximation that
+ * moves with free disk, and drawing a precise-looking gauge on it would claim
+ * an accuracy the browser has not given.
+ *
+ * @returns {{known: boolean, fraction: ?number, warn: boolean, text: string,
+ *   advice: ?string}}
+ */
+export function describeStorage(usage, quota, { warnAt = STORAGE_WARN_AT } = {}) {
+  const used = toBytes(usage);
+  const room = toBytes(quota);
+  if (!Number.isFinite(used) || !Number.isFinite(room) || used < 0 || room <= 0) {
+    return {
+      known: false,
+      fraction: null,
+      warn: false,
+      text: 'This browser does not say how much room the seasons have.',
+      advice: null,
+    };
+  }
+  const fraction = used / room;
+  const warn = fraction >= warnAt;
+  return {
+    known: true,
+    fraction,
+    warn,
+    text: `${sentenceCase(approxBytes(used))} of ${approxBytes(room)} used in this browser`
+      + ` — ${formatShare(fraction)}.`,
+    advice: warn
+      ? 'Save the seasons to a folder on disk, or remove one you have finished with,'
+        + ' before the browser runs out of room.'
+      : null,
+  };
+}
+
+/**
+ * What the browser said when asked to keep the seasons, as a sentence — or
+ * null while nothing has been asked yet, because a page must not report an
+ * answer it does not have.
+ */
+export function describePersistence({ state } = {}) {
+  switch (state) {
+    case 'persistent':
+      return { persistent: true, text: 'The browser has agreed to keep them: they will not be cleared to make room.' };
+    case 'best-effort':
+      return { persistent: false, text: 'The browser has not made them persistent, so it may clear them to make room. A folder on disk is the copy it cannot touch.' };
+    case 'unsupported':
+      return { persistent: false, text: 'This browser does not offer persistent storage, so it may clear them to make room.' };
+    case 'error':
+      return { persistent: false, text: 'The browser would not say whether it will keep them.' };
+    default:
+      return null;
+  }
+}
+
+/**
+ * Asks, once, that this origin's storage be exempt from automatic eviction.
+ *
+ * `persisted()` comes first, so an origin that is already persistent never
+ * asks again — Firefox turns the request into a prompt, and prompting somebody
+ * on every page load for something they have already granted is the loop this
+ * is written to avoid.
+ *
+ * Never throws: a manager that is absent, or a `persist()` that rejects, is an
+ * answer about the browser rather than a failure of the app.
+ *
+ * @returns {Promise<{state: 'persistent'|'best-effort'|'unsupported'|'error',
+ *   asked: boolean, error: ?string}>}
+ */
+export async function askPersistence(manager) {
+  if (!manager || typeof manager.persist !== 'function') {
+    return { state: 'unsupported', asked: false, error: null };
+  }
+  try {
+    if (typeof manager.persisted === 'function' && await manager.persisted()) {
+      return { state: 'persistent', asked: false, error: null };
+    }
+    const granted = await manager.persist();
+    return { state: granted ? 'persistent' : 'best-effort', asked: true, error: null };
+  } catch (err) {
+    return { state: 'error', asked: true, error: err?.message || String(err) };
+  }
+}
+
+/**
+ * `navigator.storage.estimate()`, guarded. Both fields are approximations the
+ * browser deliberately coarsens, and either may be missing.
+ *
+ * @returns {Promise<{ok: boolean, usage: ?number, quota: ?number, error: ?string}>}
+ */
+export async function readEstimate(manager) {
+  if (!manager || typeof manager.estimate !== 'function') {
+    return { ok: false, usage: null, quota: null, error: 'this browser does not report storage use' };
+  }
+  try {
+    const answer = (await manager.estimate()) ?? {};
+    return { ok: true, usage: answer.usage ?? null, quota: answer.quota ?? null, error: null };
+  } catch (err) {
+    return { ok: false, usage: null, quota: null, error: err?.message || String(err) };
+  }
+}
+
 function openDb(name) {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(name, DB_VERSION);

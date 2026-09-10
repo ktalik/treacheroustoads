@@ -29,7 +29,8 @@
 // line — which the dev server writes to its own access log.
 import { ready, useStateStore, createSeason, getSeasons, saveDayProgress, savePlayers,
   flushSaves, saveStatus, deleteSeason, removeLastDay } from '../src/store.js';
-import { idbStore, importLegacyState } from '../src/storage/state.js';
+import { idbStore, importLegacyState, askPersistence, readEstimate, describeStorage,
+  STORAGE_WARN_AT } from '../src/storage/state.js';
 import { readAll, writeSeason, writeIndex, seasonPath, logPath } from '../src/storage/vault.js';
 
 const out = [];
@@ -135,6 +136,32 @@ try {
   check('deleting the season empties the store', (await readAll(idbStore(STORE_DB))).length === 0);
   check('saveStatus stayed clean throughout', saveStatus().ok === true);
   await indexedDB.deleteDatabase(STORE_DB);
+
+  // --- what the real browser says about room and eviction (6.5, 6.6) ----
+  //
+  // The suite stubs the storage manager, because the real one answers with
+  // this machine's own free disk and nothing about that is a check. These
+  // lines are the other half: they *report* rather than assert a number, so
+  // the iteration record can say what a real browser actually answered.
+  {
+    const manager = navigator.storage;
+    check('THIS BROWSER HAS A STORAGE MANAGER', Boolean(manager));
+    const before = await manager.persisted();
+    const answer = await askPersistence(manager);
+    const after = await manager.persisted();
+    check(`REAL persisted() BEFORE: ${before} — askPersistence: ${answer.state}`
+      + ` (asked: ${answer.asked}) — persisted() AFTER: ${after}`,
+      ['persistent', 'best-effort'].includes(answer.state));
+    check('an already-persistent origin is not asked again (6.5)',
+      before === true ? answer.asked === false : true);
+
+    const got = await readEstimate(manager);
+    const said = describeStorage(got.usage, got.quota);
+    check(`REAL estimate(): usage ${got.usage}, quota ${got.quota}`, got.ok === true);
+    check(`REAL WORDING: “${said.text}”`, said.known === true);
+    check(`the real store is ${said.warn ? 'PAST' : 'under'} the ${STORAGE_WARN_AT * 100}% mark`, true);
+    check('and asking all of that raised no save fault', saveStatus().ok === true);
+  }
 } catch (err) {
   check('the whole check threw: ' + err, false);
 }

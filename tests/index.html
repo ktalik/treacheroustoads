@@ -15,7 +15,8 @@ import { validateSeasonConfig, createSeason, getSeasons, getSeason, deleteSeason
   ready, useStateStore, flushSaves, saveStatus, STORE_OPEN_TIMEOUT_MS } from '../src/store.js';
 import { memoryStore } from '../src/storage/files.js';
 import { seasonPath } from '../src/storage/vault.js';
-import { usableSeasons, importLegacyState, LEGACY_KEY } from '../src/storage/state.js';
+import { usableSeasons, importLegacyState, LEGACY_KEY, formatBytes, describeStorage,
+  describePersistence, askPersistence, readEstimate, STORAGE_WARN_AT } from '../src/storage/state.js';
 import { removalWarning, removalPhrase, phraseMatches } from '../src/views/season.js';
 import { estimateNote, MAX_SEATS } from '../src/views/seasonForm.js';
 import { phasesForDay } from '../src/schedule.js';
@@ -336,6 +337,93 @@ check('nothing usable comes out of nonsense',
   usableSeasons('{oops') === null && usableSeasons('[]') === null && usableSeasons('null') === null);
 check('the import leaves the localStorage copy exactly where it was',
   localStorage.getItem(LEGACY_KEY) === legacyBefore);
+
+// --- how much room is left, as arithmetic and as wording (6.5, 6.6) ------
+// Pure, so the sentence a user reads is checked as a string rather than by
+// looking at a page — the same reason `estimateNote()` and `removalWarning()`
+// are. The guarded halves that touch `navigator.storage` are driven through
+// `store.js` in `tests/storage.html`; the real browser's own answers are in
+// `tests/live-store.html`, because there is nothing deterministic about them.
+check('bytes are rounded hard, in the decimal units a quota is quoted in',
+  formatBytes(0) === 'less than 1 MB' && formatBytes(999999) === 'less than 1 MB'
+  && formatBytes(42_000_000) === '42 MB' && formatBytes(2_500_000_000) === '2.5 GB'
+  && formatBytes(11_800_000_000) === '12 GB');
+// `Number(null)` is 0 and `Number('')` is 0: a browser that reported nothing
+// must never be read as having reported nought bytes.
+check('nonsense measures no bytes at all',
+  formatBytes(null) === null && formatBytes(undefined) === null && formatBytes('') === null
+  && formatBytes(-1) === null && formatBytes(NaN) === null && formatBytes(Infinity) === null);
+check('a missing usage beside a real quota is unknown, not empty',
+  describeStorage(null, 1e10).known === false && describeStorage(0, 1e10).known === true);
+
+{
+  const roomy = describeStorage(42_000_000, 12_000_000_000);
+  check('a nearly empty store says about how much of about how much',
+    roomy.known && !roomy.warn && roomy.advice === null
+    && roomy.text === 'About 42 MB of about 12 GB used in this browser — under 1%.');
+  check('every number a user reads is hedged, because the quota is an approximation',
+    (roomy.text.match(/about/gi) ?? []).length === 2);
+  check('a share under a percent is never rounded to a fake zero',
+    /under 1%/.test(roomy.text) && !/0%/.test(roomy.text));
+  // A real browser read this sentence back as "About less than 1 MB of about
+  // 11 GB", which is nonsense: the smallest bucket is already its own hedge.
+  check('the smallest bucket is not hedged twice',
+    describeStorage(27_747, 10_737_445_987).text
+      === 'Less than 1 MB of about 11 GB used in this browser — under 1%.'
+    && !/about less than/i.test(describeStorage(500, 1e9).text));
+  check('a real share is whole percent',
+    /— 43%\.$/.test(describeStorage(4_300_000_000, 10_000_000_000).text));
+}
+
+check('a store with no numbers behind it says so rather than guessing', (() => {
+  const shapes = [
+    describeStorage(null, null), describeStorage(12, undefined),
+    describeStorage(0, 0), describeStorage(NaN, 1e9), describeStorage(-5, 1e9),
+  ];
+  return shapes.every((got) => !got.known && !got.warn && got.fraction === null
+    && got.advice === null && /does not say/.test(got.text));
+})());
+
+check('the warning is the threshold constant, not a number written twice', (() => {
+  const quota = 1e10;
+  const under = describeStorage(quota * (STORAGE_WARN_AT - 0.01), quota);
+  const on = describeStorage(quota * STORAGE_WARN_AT, quota);
+  return !under.warn && on.warn;
+})());
+check('the threshold can be moved without touching the wording',
+  describeStorage(5e9, 1e10, { warnAt: 0.4 }).warn === true
+  && describeStorage(5e9, 1e10, { warnAt: 0.9 }).warn === false);
+check('a full store says what to do about it, not only that a number is large', (() => {
+  const full = describeStorage(9_500_000_000, 1e10);
+  return full.warn && /folder on disk/.test(full.advice) && /remove one/.test(full.advice);
+})());
+check('past the quota is reported honestly rather than clamped',
+  describeStorage(1.2e10, 1e10).warn === true
+  && /120%/.test(describeStorage(1.2e10, 1e10).text));
+
+check('nothing is claimed about persistence until the browser has answered',
+  describePersistence({ state: 'unknown' }) === null && describePersistence({}) === null
+  && describePersistence() === null);
+check('every answer the browser can give has a sentence', (() => {
+  const states = ['persistent', 'best-effort', 'unsupported', 'error'];
+  const said = states.map((state) => describePersistence({ state }));
+  return said.every((got) => got && typeof got.text === 'string' && got.text.length > 20)
+    && new Set(said.map((got) => got.text)).size === states.length;
+})());
+check('only a granted request says the seasons are safe',
+  describePersistence({ state: 'persistent' }).persistent === true
+  && ['best-effort', 'unsupported', 'error']
+    .every((state) => describePersistence({ state }).persistent === false));
+check('a refusal reads as information, not as a fault', (() => {
+  const refused = describePersistence({ state: 'best-effort' }).text;
+  return !/error|fail|lost|not being saved|wrong/i.test(refused) && /folder on disk/.test(refused);
+})());
+
+// The two guarded readers, with no manager at all — the browser that has none.
+check('asking a browser with no storage manager is an answer, never a throw',
+  (await askPersistence(null)).state === 'unsupported'
+  && (await askPersistence({})).state === 'unsupported'
+  && (await readEstimate(null)).ok === false);
 
 // --- taking a day back (6.1) --------------------------------------------
 // The gate itself, as arithmetic. The whole property — that the season really

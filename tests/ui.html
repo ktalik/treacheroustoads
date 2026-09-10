@@ -3,11 +3,12 @@
 <body><pre id="out">running…</pre><div id="host"></div><div id="host2"></div><div id="host3"></div><div id="host4"></div>
 <script type="module">
 import { createSeason, getSeason, getDay, saveDayProgress, getPref, setPref, deleteSeason,
-  useStateStore, flushSaves, saveStatus } from '../src/store.js';
+  useStateStore, flushSaves, saveStatus, useStorageManager } from '../src/store.js';
 import { memoryStore } from '../src/storage/files.js';
 import { dayView, fitFontSize, MIN_TRANSPORT_FONT_PX, sliderToSpeed, speedToSlider, describeSpeed,
   bubbleKind, wordDurations, beatMs, cardMs, CARD_TAIL_MS, debugReport } from '../src/views/day.js';
 import { seasonFormView } from '../src/views/seasonForm.js';
+import { seasonsView } from '../src/views/seasons.js';
 import { seasonView } from '../src/views/season.js';
 import { thoughtCard } from '../src/world/thoughts.js';
 import { speechBubble } from '../src/world/iso.js';
@@ -3592,6 +3593,88 @@ check('the copy screen creates rather than edits',
 
   host7.remove();
   deleteSeason(sized.id);
+}
+
+// 17. The seasons page says how much room is left (6.5, 6.6).
+//
+// The storage manager is stubbed for the same reason the season store is: the
+// real one answers with this machine's free disk, which is not a check. What
+// this page is for is the coupling the pure functions cannot show — that the
+// line reaches the DOM, that it is *not* the `.save-fault` card, and that a
+// full store does not become one.
+{
+  const host9 = document.createElement('div');
+  document.body.append(host9);
+  const manager = (over = {}) => ({
+    persisted: async () => false,
+    persist: async () => true,
+    estimate: async () => ({ usage: 42_000_000, quota: 12_000_000_000 }),
+    ...over,
+  });
+  // Rendering is what asks, and an answer that moved the numbers re-renders
+  // once — so the page draws itself the way the app does.
+  const draw = () => {
+    host9.textContent = '';
+    host9.append(seasonsView({ rerender: draw }));
+  };
+
+  useStorageManager(manager());
+  draw();
+  await sleep(30);
+  const room = host9.querySelector('.storage-room');
+  check('the seasons page says how full the browser is (6.6)', Boolean(room));
+  check('with about how much of about how much, and a share',
+    /About 42 MB of about 12 GB used in this browser — under 1%\./.test(room.textContent));
+  check('and whether the browser has agreed to keep the seasons (6.5)',
+    /will not be cleared/.test(room.textContent));
+  check('it is a line in the storage bar’s register, never the save-fault card',
+    !host9.querySelector('.save-fault') && !room.classList.contains('save-fault')
+    && !room.classList.contains('is-warn'));
+  check('and no gauge is drawn on an approximate number',
+    !room.querySelector('progress, meter, .bar, svg'));
+
+  useStorageManager(manager({ persist: async () => false }));
+  draw();
+  await sleep(30);
+  check('a browser that will not make them persistent says so quietly',
+    /may clear them/.test(host9.querySelector('.storage-room').textContent)
+    && !host9.querySelector('.save-fault'));
+
+  useStorageManager(manager({ estimate: async () => ({ usage: 9.4e9, quota: 1e10 }) }));
+  draw();
+  await sleep(30);
+  const full = host9.querySelector('.storage-room');
+  check('a store past the threshold is marked as a warning',
+    full.classList.contains('is-warn') && /94%/.test(full.textContent));
+  check('and the warning says what to do about it',
+    /folder on disk/.test(full.querySelector('strong').textContent));
+  check('a full store is still not a failed save (6.6)',
+    !host9.querySelector('.save-fault') && saveStatus().ok === true);
+
+  useStorageManager(manager({ estimate: async () => { throw new Error('no'); } }));
+  draw();
+  await sleep(30);
+  check('a browser that will not answer says so rather than showing a zero',
+    /does not say how much room/.test(host9.querySelector('.storage-room').textContent));
+
+  // One render must not turn into a loop of them: the reading is cached, and
+  // only a reading that moved the numbers asks for another frame.
+  useStorageManager(manager());
+  let renders = 0;
+  const counted = () => {
+    renders += 1;
+    host9.textContent = '';
+    host9.append(seasonsView({ rerender: counted }));
+  };
+  counted();
+  await sleep(80);
+  const settled = renders;
+  await sleep(80);
+  check('asking how full the store is settles rather than re-rendering for ever',
+    renders === settled && settled <= 8);
+
+  useStorageManager(null);
+  host9.remove();
 }
 
 const failures = out.filter((l) => l.startsWith('FAIL')).length;
