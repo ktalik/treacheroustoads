@@ -244,7 +244,7 @@ Message
 
 Silence is kind of popular, even if there are 10 players
 
-1. [ITERATION 56] When nobody really wants to talk or act (in "who acts next"), present the status (of nobody wanting to act or speak) to everyone and poll the intent again. One last time for them to respond to the silence. Visually, show a small label above the "who acts next" chart, so that the viewer knows that nobody wanted to act, and the players are asked again.
+1. When nobody really wants to talk or act (in "who acts next"), present the status (of nobody wanting to act or speak) to everyone and poll the intent again. One last time for them to respond to the silence. Visually, show a small label above the "who acts next" chart, so that the viewer knows that nobody wanted to act, and the players are asked again.
 
 ## 10. Another fixes
 
@@ -254,3 +254,37 @@ Silence is kind of popular, even if there are 10 players
    3. Molly comments, or ask question.
   The point 3. is problematic when Molly asks a question and player is not allowed to answer. Let them answer and then continue the Molly's second question.
 2. In "Asked the player with the lowest/highest intent..." make the word "lowest intent" and "highest intent" bold and white. Make the entire text bigger, too.
+
+## 11. Preset configurations
+
+Let's make two preset configurations for episodes - available in the UI during creating a new season.
+
+First: Cheap default test
+
+Molly: OpenAI GPT-5.6 Luna
+Players: 10
+1. DeepSeek V4 Flash 0731
+2. GPT-5.6 Luna
+3. Z.ai GLM 5.3 Flash
+4. Claude Haiku 4.5
+5. Gemini 3.7 Flash
+6. Kimi K2.7 Code
+7. Grok 4.6
+8. Muse Spark 1.3 Contributor
+9. Qwen3.7 Flash
+10. MiniMax M3
+
+Second: Target config (production)
+
+Molly: GPT-5.6 Luna
+Players: 10
+1. DeepSeek V4 Pro 0423
+2. GPT-5.6 Sol
+3. GLM 5.3
+4. Claude Sonnet 5
+5. Gemini 3.7
+6. Nemotron 3 Ultra
+7. Kimi K3
+8. Ox Alpha
+9. Laguna S 2.1
+10. MiniMax M3
