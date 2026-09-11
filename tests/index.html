@@ -79,8 +79,9 @@ import { chooseFloor, normalizeIntent, MAX_URGENCY } from '../src/sim/intent.js'
 import { HOST_TASKS, toBeat, floorRounds, urgencyTotals, reflectionBands,
   endingText, ENDING_PHASE, INTERVIEW_PHASE, overnightPhaseId,
   legsOf, legBudgets, legSizes, roomsForPhase } from '../src/sim/engine.js';
-import { shortFeeling, MAX_FEELING_WORDS, ROLE_BRIEFS,
+import { ROLE_BRIEFS, MAX_TEASE_WORDS, shortTease,
   MAX_INTERVIEW_COMMENT_WORDS } from '../src/sim/agents.js';
+import * as agentsModule from '../src/sim/agents.js';
 import { TOAD_RULES, INTERVIEW_QUESTIONS, MAX_INTERVIEW_SPEECHES,
   interviewOver, interviewCost } from '../src/sim/ceremonies.js';
 import { applyDefaults, resolveModel, defaultCastModel, DEFAULT_CREW_MODEL,
@@ -1009,7 +1010,7 @@ check('and the cost follows the script if the script ever changes',
   interviewCost({ questions: 3, maxSpeeches: 4 }).min === 5
   && interviewCost({ questions: 3, maxSpeeches: 4 }).max === 7);
 check('Molly’s comment is clamped to one sentence, generously',
-  MAX_INTERVIEW_COMMENT_WORDS > MAX_FEELING_WORDS);
+  MAX_INTERVIEW_COMMENT_WORDS > MAX_TEASE_WORDS);
 
 // --- her chamber, built for two (section 7 point 1) ----------------------
 // The first location in the castle that is not a ring, a row or a bench. The
@@ -1119,25 +1120,22 @@ check('and they say it in exactly the same words', (() => {
 check('each brief still says what its own side is',
   /faithful/i.test(ROLE_BRIEFS.Frog) && /deceptive/i.test(ROLE_BRIEFS.Toad));
 
-// --- one very short sentence (5.2) ---------------------------------------
-// The same clamp as the competition tease, with a budget of its own: a prompt
-// asks for one sentence and a prompt is a request.
-check('a short feeling is left exactly as it was',
-  shortFeeling('  I do not   trust Hazel. ') === 'I do not trust Hazel.');
-check('a rambling feeling falls back to its first sentence', (() => {
-  const cut = shortFeeling('I do not trust Hazel. She spent the whole morning agreeing with '
-    + 'everybody, and nobody agrees with everybody unless they are counting something.');
-  return cut === 'I do not trust Hazel.' && cut.split(' ').length <= MAX_FEELING_WORDS;
+// --- one very short sentence (5.2, revised) ------------------------------
+// There is no clamp here any more, and its absence is the thing worth
+// asserting. `shortFeeling()` put both private answers through
+// `clampToSentence`, whose last rung chops at the word budget and appends an
+// ellipsis — which is what a model answering in one long sentence actually got,
+// rather than the intended fall back to a first sentence. The prompt is the
+// whole mechanism now, so what the code must not do is edit the answer.
+check('agents.js exports no feeling clamp', (() => {
+  const gone = ['shortFeeling', 'MAX_FEELING_WORDS'];
+  return gone.every((name) => !(name in agentsModule));
 })());
-check('a long feeling with no full stop is cut, and says it was', (() => {
-  const cut = shortFeeling('one two three four five six seven eight nine ten eleven twelve '
-    + 'thirteen fourteen fifteen sixteen seventeen eighteen');
-  return cut.split(' ').length === MAX_FEELING_WORDS && cut.endsWith('…');
-})());
-check('a missing feeling is an empty string, not a crash',
-  shortFeeling(null) === '' && shortFeeling(undefined) === '');
-check('the budget is one number for both questions, and it is short',
-  MAX_FEELING_WORDS > 0 && MAX_FEELING_WORDS <= 20);
+// Molly is spoken aloud and keeps hers: a host who will not stop talking is a
+// different problem, and `clampToSentence` is still the answer to it.
+check('but Molly’s tease is still clamped, and still to a sentence',
+  shortTease('Bring rope. It is going to be a long morning of it, and you will '
+    + 'want gloves as well as hands.') === 'Bring rope.');
 
 // --- the night is opened before the day starts (3.1) ---------------------
 // "The decision is revealed the next day at breakfast" (PROJECT.md). It used to

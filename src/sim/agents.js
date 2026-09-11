@@ -109,7 +109,9 @@ const REFLECTION_SCHEMA = {
     properties: {
       thoughts: {
         type: 'string',
-        description: 'One very short sentence, to yourself. Nobody else ever reads this.',
+        description: 'One very short sentence — one thought, under twenty words, ending in a '
+          + 'full stop. Not two sentences and not a paragraph. To yourself; nobody else ever '
+          + 'reads this.',
       },
       emotion: EMOTION_FIELD,
     },
@@ -136,7 +138,9 @@ const PASSING_SCHEMA = {
     properties: {
       feeling: {
         type: 'string',
-        description: 'One very short sentence, to yourself, with your eyes shut. Nobody ever reads this.',
+        description: 'One very short sentence — one thought, under twenty words, ending in a '
+          + 'full stop. Not two sentences and not a paragraph. To yourself, with your eyes '
+          + 'shut; nobody ever reads this.',
       },
       emotion: EMOTION_FIELD,
     },
@@ -290,34 +294,32 @@ export function clampToSentence(value, maxWords) {
 export const MAX_TITLE_WORDS = 14;
 
 /**
- * Words a private answer to "how do you feel?" may run to (5.2).
+ * Nothing clamps a private answer any more (5.2, revised).
  *
- * **One constant for both** of the calls that ask it — 2.49's reflection at the
- * end of a phase and 2.50's feeling as Molly passes — because the point asks
- * both of them for the same thing: *one very short sentence*. The obvious
- * argument for two numbers is that only the reflection is read out (2.50 draws
- * the emotion and nothing else), so the passing feeling's length "does not
- * matter" — but that is an argument for not clamping it at all, not for
- * clamping it differently, and the words are what make the answer a feeling
- * rather than a pick from a list of twelve. The same question gets the same
- * budget.
+ * There used to be a `MAX_FEELING_WORDS` of 16 and a `shortFeeling()` that put
+ * every reflection and every passing feeling through `clampToSentence`. It was
+ * removed because of what the last rung of that clamp does: a model whose
+ * *first sentence* already runs past the budget falls through to
+ * `text.split(' ').slice(0, maxWords)` and reaches the card chopped mid-phrase
+ * with an ellipsis on the end — the exact failure the clamp was introduced to
+ * prevent, hit by any player who answers in one long flowing sentence rather
+ * than in two short ones. It fired often enough to be the normal case, not the
+ * edge one.
  *
- * Sixteen, against the tease's fifteen and the title line's fourteen: a
- * sentence somebody thinks, rather than one they have composed.
+ * So the prompt is the whole mechanism now. Both `prompts/player-reflection.md`
+ * and `prompts/player-passing.md` ask for one very short sentence in bold, give
+ * a number to aim under, and say what the answer is *for*; the schema
+ * descriptions say it again. A prompt is still only a request — but a request
+ * that is sometimes ignored produces a long thought, which reads as a player
+ * with a lot on their mind, and the card scrolls. A clamp that is sometimes
+ * wrong produces "I do not trust Hazel, and the thing that keeps coming…",
+ * which reads as the game being broken. Of the two, the long thought is the one
+ * a viewer forgives.
+ *
+ * `clampToSentence` itself stays: `shortTease` (2.24) and `MAX_TITLE_WORDS`
+ * (5.1) are Molly's, they are *spoken aloud*, and a host who will not stop
+ * talking is a different problem with a different answer.
  */
-export const MAX_FEELING_WORDS = 16;
-
-/**
- * A private answer cut back to one sentence, whatever the model sent (5.2).
- *
- * The prompts ask for one very short sentence and a prompt is a request; this
- * is the same relationship `shortTease` has to the competition hint, and it
- * reuses the same clamp for the same reason — a thought chopped mid-phrase
- * reads as a fault in the game rather than as a short thought.
- */
-export function shortFeeling(text) {
-  return clampToSentence(text, MAX_FEELING_WORDS);
-}
 
 /**
  * Molly's one line over a phase's title card (5.1).
@@ -862,10 +864,10 @@ export function createAgents({ season, log, callModel, retryDelayMs }) {
         phase,
         purpose: 'reflection',
       });
-      // One very short sentence (5.2), held to it here rather than hoped for.
-      // The emotion is untouched: it is the other half of the answer and the
-      // card draws a face from it.
-      if (data && typeof data.thoughts === 'string') data.thoughts = shortFeeling(data.thoughts);
+      // Whatever they said, whole. The prompt asks for one very short sentence
+      // and that is the only thing asking — see the note above where the clamp
+      // used to be. A long thought is a player with a lot on their mind; a
+      // clamped one was a player cut off mid-phrase.
       return data;
     },
 
@@ -901,9 +903,8 @@ export function createAgents({ season, log, callModel, retryDelayMs }) {
         phase,
         purpose: 'passing',
       });
-      // The same clamp and the same budget as a reflection (5.2): the same
-      // question, asked in the dark.
-      if (data && typeof data.feeling === 'string') data.feeling = shortFeeling(data.feeling);
+      // Unclamped, exactly like a reflection (5.2): the same question, asked in
+      // the dark, and answered at whatever length it is answered at.
       return data;
     },
 

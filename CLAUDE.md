@@ -2272,14 +2272,27 @@ with no authored phrases struck out first. It used to need an exception list of 
 sentences that said "nobody is killed", and an exception list is a place a fourth use can
 hide.
 
-**"How do you feel?" gets one very short sentence, and the clamp is what makes that true**
-(5.2). Both calls that ask it — 2.49's reflection at the end of a phase and 2.50's feeling as
-Molly passes — say so in the prompt, say so in the schema description, and are then held to it
-by `shortFeeling()`, which is `clampToSentence` with `MAX_FEELING_WORDS` (16). Same mechanism
-as `shortTease` (2.24) and the title line (5.1), for the same reason: a prompt is a request.
-**One constant for both**, because it is one question asked twice; the argument that 2.50's
-words are never drawn is an argument for not clamping it at all rather than for clamping it
-differently. The `emotion` beside it is never touched.
+**"How do you feel?" asks for one very short sentence, and asking is the whole mechanism**
+(5.2, revised). Both calls — 2.49's reflection at the end of a phase and 2.50's feeling as
+Molly passes — say so in bold in the prompt, give a number to aim under, say that nothing
+trims the answer, and say it again in the schema description. Nothing enforces it in code.
+
+**There was a clamp and it was removed, because of how `clampToSentence` ends.** Its last
+rung is `text.split(' ').slice(0, maxWords)` with an ellipsis appended, reached whenever the
+answer's *first sentence* is itself over budget — so a player who replied in one long flowing
+sentence, which is most of them, got chopped mid-phrase on the card. The intended behaviour
+(fall back to a whole first sentence) only ever fired for an answer that opened with a short
+one. A long thought reads as a player with a lot on their mind and the card scrolls; a clamped
+one reads as the game being broken.
+
+So the rule here is narrow: **do not add a word budget to a private thought.** If the answers
+come back too long, lengthen the argument in the prompt rather than cutting the result. The
+two clamps that remain are Molly's — `shortTease` (2.24) and `MAX_TITLE_WORDS` (5.1) — and
+they survive on a distinction worth keeping: those lines are *spoken aloud* to the room, where
+a host who will not stop talking is a real problem, and they are hers rather than a player's.
+`clampToSentence` itself is unchanged and still has the same last rung, so anything new
+pointed at it inherits the same failure. The `emotion` beside a feeling was never touched by
+any of this.
 
 ### Who acts next (2.5)
 
@@ -3123,12 +3136,12 @@ check it by eye after every merge rather than trusting a grep.
   asks for. The point also says "repeated every episode", which is read as *the same words
   every season* — which is what a static text is. Read the other way it would be a phase that
   recites the rules every morning, which nobody asked for.
-- **`shortFeeling` cannot make a model say something short** (5.2), only stop it saying
-  something long: a single 40-word sentence loses everything after the first full stop. The
-  right failure, but still a sentence a viewer half sees on a card. And the clamp deliberately
-  does **not** apply to `because`, the metaprompt's private reason, which is the third thing
-  that ends up on an inner-thought card — that is a different question with a different job,
-  and a budget there wants its own number and its own argument.
+- **Nothing makes a model say something short** (5.2, revised). The clamp that used to try
+  was removed for cutting mid-phrase more often than it fell back to a sentence, so a
+  reflection is now exactly as long as the model made it and the card scrolls. Unmeasured:
+  whether the strengthened prompt actually shortens the answers, which only a live run can
+  say. `because` — the metaprompt's private reason, the third thing that reaches an
+  inner-thought card — was never clamped and still is not.
 - **A title card cannot be turned off** (5.1). Nine of them a day at 5.2 seconds is about
   forty-five seconds of episode, on top of the three reasoning cards each floor loop plays
   (5.10). There is no preference for it, for

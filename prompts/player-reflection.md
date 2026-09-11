@@ -32,9 +32,13 @@ the day — the thing you would only say if the room could not hear it.
 
 How do you feel, and what do you think?
 
-- **One very short sentence.** Not two, not a paragraph — the one thing you are actually
-  turning over, in your own voice, as a thought and not as a speech. Nobody is being
-  addressed and nothing here is heard by anyone.
+- **One very short sentence. Aim under twenty words.** One sentence, ending in one full
+  stop — not two, not a paragraph. The one thing you are actually turning over, in your own
+  voice, as a thought and not as a speech. Nobody is being addressed and nothing here is
+  heard by anyone.
+- **Nothing trims this for you.** What you write is what appears, whole, on a card with
+  your name on it. Two sentences will both be there; a paragraph will be there in full. So
+  write the one sentence rather than writing more and hoping the rest is dropped.
 - Be specific about people and about what happened: a name you do not trust, a mistake you
   think you made, the one thing you are going to do about it. "Everyone is being strange"
   is not a thought, it is a shrug.

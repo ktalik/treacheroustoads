@@ -1,8 +1,8 @@
 <!doctype html><meta charset="utf-8"><title>TreacherousToads sim</title><body><pre id="out">running…</pre><script type="module">
 import { createLog, personalLog, visibleLog, getNotes, NOTES_LIMIT, isInvisible, hostLog, editorLog,
   formatForPrompt, seedItems, itemsIn, carriedBy } from '../src/sim/logs.js';
-import { createAgents, actionSchema, SCHEMA_FOR_PURPOSE, shortTease, MAX_TEASE_WORDS,
-  MAX_FEELING_WORDS } from '../src/sim/agents.js';
+import { createAgents, actionSchema, SCHEMA_FOR_PURPOSE, shortTease,
+  MAX_TEASE_WORDS } from '../src/sim/agents.js';
 import { TOAD_RULES } from '../src/sim/ceremonies.js';
 import { runDay, roomsForPhase, applyAction, toScenes, HOST_TASKS } from '../src/sim/engine.js';
 import { EMOTIONS } from '../src/emotions.js';
@@ -1528,15 +1528,18 @@ for (const [label, payload] of badAnswers) {
       && thoughts.every((entry) => carries(entry.text))
       && rounds.length >= 8
       && rounds.every((entry) => entry.detail.floor.every((row) => carries(row.because))));
-    // 5.2: one very short sentence, and the clamp is what makes that true of
-    // the log rather than of the prompt. The stand-in reflection is
-    // deliberately longer than the budget, so this is the clamp firing on every
-    // day the suite generates — the passing feeling is already short and comes
-    // through untouched, which is the other half of the same rule.
-    check(`every private thought is one short sentence (${
-      Math.max(...thoughts.map((entry) => entry.text.split(' ').length))} words at worst)`,
+    // 5.2, revised: the prompt asks for one very short sentence and nothing
+    // enforces it, so what the log must prove is the opposite property — that
+    // whatever was said arrives *whole*. The stand-in reflection is deliberately
+    // two sentences and longer than the old sixteen-word budget, so under the
+    // clamp this check failed on every day the suite generates; its second
+    // sentence surviving is the clamp being gone rather than merely unexercised.
+    check(`every private thought reaches the log whole (${
+      Math.max(...thoughts.map((entry) => entry.text.split(' ').length))} words at most)`,
       thoughts.length >= 8
-      && thoughts.every((entry) => entry.text.split(' ').length <= MAX_FEELING_WORDS));
+      && thoughts.every((entry) => !entry.text.endsWith('…')));
+    check('including the tail of a two-sentence reflection',
+      thoughts.some((entry) => entry.text.includes('whether it matters yet.')));
     check('a reflection was asked at both ends of the phase, for both days',
       new Set(reflections.map((entry) => entry.detail?.thought?.band)).size === 2
       && reflections.every((entry) => Number.isFinite(entry.detail?.thought?.total))

@@ -32,9 +32,11 @@ behind the chairs. She is coming round the table. She is passing close behind yo
 
 How do you feel?
 
-- **One very short sentence.** One second, one thought, in your own voice — a thought and
-  not a speech. Your eyes are shut and your mouth is closed; nobody hears this and nobody
-  ever will.
+- **One very short sentence. Aim under twenty words.** One second, one thought, ending in
+  one full stop — in your own voice, a thought and not a speech. Your eyes are shut and your
+  mouth is closed; nobody hears this and nobody ever will.
+- **Nothing trims this for you.** What you write is what is kept, whole. One second is one
+  sentence, so write that one rather than writing more and hoping the rest is dropped.
 - It is the feeling of the moment, not a summary of your day: the dark, the waiting, the
   footsteps, who is sitting either side of you, whether you want her to stop or to keep
   going.
