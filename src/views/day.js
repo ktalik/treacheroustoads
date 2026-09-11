@@ -14,7 +14,7 @@ import { openPopup } from '../components/popup.js';
 import { phasesForDay } from '../schedule.js';
 import { buildScene, renderScene } from '../world/stage.js';
 import { findObject, getLocation, BOAT_CAPACITY } from '../world/locations.js';
-import { speechBubble, emotionBubble, speechWords } from '../world/iso.js';
+import { speechBubble, emotionBubble, speechWords, toPrefix } from '../world/iso.js';
 import { chartFor, chartPanel } from '../world/chart.js';
 import { ceremonyFor, ceremonyMs } from '../world/ceremony.js';
 import { thoughtsFor, thoughtCard } from '../world/thoughts.js';
@@ -1803,6 +1803,13 @@ export function dayView({ params }) {
           text: beat.text,
           color: actor.color,
           to: beat.toId ? nameOf(beat.toId) : null,
+          // …and the frame round it, in their colour (section 8 point 2). Read
+          // off the **season's seat**, never off `built.occupants`: a line can
+          // be addressed to somebody the shot does not draw, and a frame that
+          // vanished in that case would read as a rendering fault. 2.33's
+          // `seatColorOf` is already exactly that lookup, Molly's `HOST_COLOR`
+          // included — she has no seat and she can be spoken to.
+          toColor: beat.toId ? seatColorOf(beat.toId) : null,
           emotion: beat.emotion,
           // Always the current word, playing or not: pausing mid-sentence must
           // leave the highlight — and the scrolled window — where it was (2.8).
@@ -2528,7 +2535,7 @@ export function dayView({ params }) {
     // that actually misbehaved. A bad line shows as a bad line, nothing more.
     const body = typeof entry.text === 'string' ? entry.text : `(no text — ${typeof entry.text})`;
     const full = entry.kind === 'say' && entry.toId
-      ? `→ ${nameOf(entry.toId)}: ${body}`
+      ? `${toPrefix(nameOf(entry.toId))} ${body}`
       : body;
     const long = full.length > SHORT_TEXT;
     const expandable = Boolean(entry.detail) || long;
@@ -2851,6 +2858,21 @@ export function dayView({ params }) {
     restoreTimelineScroll();
     followThought();
     fitRoster();
+    frameAddressee();
+  }
+
+  /**
+   * Draws the frame round the addressee's name (section 8 point 2).
+   *
+   * The fourth thing at this tail and the same shape as the other three. The
+   * frame is measured off the glyphs it goes round — see `frameTo` in `iso.js`
+   * for why it cannot be computed from `CHAR_W` — and `renderScene` builds the
+   * stage off-document, where every bbox is zeroes. The karaoke's own repaints
+   * happen mounted and re-measure themselves, so this is only ever the first
+   * frame of a beat.
+   */
+  function frameAddressee() {
+    root.querySelector('.iso-bubble')?.fit?.();
   }
 
   /**

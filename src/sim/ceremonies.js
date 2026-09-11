@@ -57,6 +57,70 @@ export const TOAD_RULES = [
   'The first vote is tomorrow. Sleep well.',
 ];
 
+/**
+ * The rules, said to the room the moment they are all in it (section 8 pt 3).
+ *
+ * > "The players are told the rules too late… for the whole of day 1 (the
+ * > arrival, the competition, the Round Table with no vote, the Interviews)
+ * > nobody has been told how the game works. Tell them the rules at the start,
+ * > when they arrive at the castle, so they play day 1 knowing what they are
+ * > playing."
+ *
+ * **Where "at the castle" is.** Not the arrival: Molly is not in a boat (2.6,
+ * `host: false`) and there is no room on the river where the whole cast is
+ * together. `molly-introduction` at nine is the first moment the players and
+ * the host are in one place, and it is the phase whose whole job is already
+ * "welcomes everyone and introduces the game".
+ *
+ * **Authored, and 5.4's argument is reused whole**, plus one of its own.
+ * `TOAD_RULES` is fixed text because a rule that came back different every
+ * season would not be one; the same holds here, and half the value of stating
+ * the rules is that every player of every season is told exactly the same
+ * thing, so what they do with it is about them. Molly's own task still opens
+ * the season in her own words — what is at stake, why they should want to play
+ * — and that has been standing in for the rules all along, which is the bug.
+ *
+ * Four things it must not do, all of them guaranteed by being a string:
+ *
+ * - **It names nobody**, and at nine in the morning on day 1 there is nobody to
+ *   name: roles are dealt that evening, so `player.role` is `undefined` for the
+ *   whole cast while this is said. That is 2.50's property, a phase earlier.
+ * - **It gives no count.** "Two or three of you" is `TOAD_RULES`' own phrasing
+ *   and the same secrecy property: `toadCountFor` knows which, the room is not
+ *   told, and a nine-player cast is told what a six-player one is told.
+ * - **It says what a removal is, never what it is not** (5.8). Every one of
+ *   these lines enters every player's personal log and therefore every later
+ *   prompt of the day, and `tests/sim.html` asserts that **no violent word
+ *   appears in any prompt of two whole generated days, with no exception list**
+ *   — so one careless word here fails that check, which is the check working.
+ * - **It does not contradict `TOAD_RULES`**, which is why the two live in one
+ *   file. The overlap is deliberate and the difference is the moment: this is
+ *   the game that is starting, that is the Toads having just been chosen.
+ *
+ * One line per beat, like `TOAD_RULES`, because each is a bubble the karaoke
+ * reads out. Seven of them against the choosing's five: this has the shape of
+ * the day to describe as well as the two win conditions.
+ */
+export const WELCOME_RULES = [
+  'Now, the rules, so that nobody has to guess at them. Today every one of you is a Frog. '
+  + 'This evening I will choose two or three of you to be Toads, and only they will ever '
+  + 'know which.',
+  'Toads win by passing for Frogs, and they go on until there are as many of them left as '
+  + 'there are Frogs. Frogs win by voting the Toads out, one name at a time, until there '
+  + 'are none left.',
+  'Every day has the same shape. A competition in the morning, which you play together and '
+  + 'win together, and whatever it is worth goes into the prize.',
+  'Then the Round Table in the afternoon. You talk for as long as you like, and then each '
+  + 'of you writes one name down in private.',
+  'The name with the most votes is read out, and that player tells the room what they were '
+  + 'on their way to the door. I have the last word on that.',
+  'And every night the Toads meet on their own and settle on one Frog. That name goes into '
+  + 'an envelope, and I open it at breakfast.',
+  'Either way it is a departure. You pack, you say goodbye, and you go home safe and well; '
+  + 'what you lose is the game. Today is the one exception — no vote today, and the first '
+  + 'one is tomorrow.',
+];
+
 // --- the Interviews (section 7 point 1) --------------------------------------
 //
 // Day 1, after the afternoon: Molly invites every player through to her chamber

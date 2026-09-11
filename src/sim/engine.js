@@ -25,7 +25,7 @@ import {
 } from './logs.js';
 import { getLocation, boatRooms, objectsOf, wallsOf, BOAT_CAPACITY } from '../world/locations.js';
 import { equipmentFor } from '../world/items.js';
-import { phasesForDay } from '../schedule.js';
+import { phasesForDay, phaseActions } from '../schedule.js';
 import { normalizeEmotion, emotionLine } from '../emotions.js';
 import {
   applyToadsChoice, remove, winner, livingPlayers, livingToads, hasEditor,
@@ -34,6 +34,7 @@ import {
 import { snapshotDay } from './checkpoint.js';
 import {
   runToadSelection, runRoundTable, runToadsArrival, runToadsMeeting, runInterviews,
+  WELCOME_RULES,
 } from './ceremonies.js';
 import { chooseFloor, seededShuffle, hashSeed } from './intent.js';
 
@@ -522,6 +523,41 @@ export async function* runDay({
       yield* drainEntries();
     }
 
+    // …and then, on day 1 only, she states the rules (section 8 point 3).
+    //
+    // **After her welcome rather than before it.** She has just said hello to a
+    // room that walked in off a river, and a host who recites the rulebook
+    // before greeting anybody is not a host. Her own task sends her into the
+    // season — what is at stake, why they should want to play — and ends on the
+    // competition tease (2.24, 5.6); this is the briefing that follows it, in
+    // words that are the same every season.
+    //
+    // **No `day.number` test, because the phase id is one.** `molly-
+    // introduction` is in `FIRST_DAY_PHASES` and nowhere else, so "day 1 only"
+    // is already what this says. A second condition meaning the same thing is a
+    // second place to be wrong when the schedule moves.
+    //
+    // Appended, not generated: see `WELCOME_RULES`. The lines land in
+    // `rooms[0]` with the whole cast in it, so `append` captures the room as
+    // their audience and `formatForPrompt` carries them into every prompt built
+    // from nine o'clock onwards — which is the whole of the point, and needs no
+    // `roleBrief` change, no placeholder and no prompt file.
+    if (!resumingMidPhase && phase.id === 'molly-introduction') {
+      for (const line of WELCOME_RULES) {
+        append(log, {
+          roomId: rooms[0].id,
+          kind: 'host',
+          actorId: 'molly',
+          actorName: 'Molly',
+          phaseId: phase.id,
+          time: phase.time,
+          text: line,
+          detail: { rules: 'welcome' },
+        });
+      }
+      yield* drainEntries();
+    }
+
     // The phase, one leg at a time (5.9). Every phase but the arrival is a
     // single leg holding all of its rooms, so everything below reads exactly as
     // it always did; the boats are five legs of one room each, played through
@@ -536,8 +572,12 @@ export async function* runDay({
     // is its host turn and the ceremony in the epilogue below.
     const legs = phase.floor === false ? [] : legsOf(phase, rooms);
     // Each leg's share of the phase's actions, by how many people are in it.
+    //
+    // `phaseActions` rather than `actionsPerPhase` since section 8 point 1: the
+    // competition is worth three of anybody else's budget, and the scale is on
+    // the phase so `estimateCalls` reads the same number off the same field.
     const budgets = legBudgets(
-      actionsPerPhase,
+      phaseActions(phase, actionsPerPhase),
       legs.map((leg) => leg.reduce((sum, one) => sum + one.players.length, 0)),
     );
     for (const [legIndex, legRooms] of legs.entries()) {
@@ -1201,7 +1241,13 @@ export const HOST_TASKS = {
   'molly-introduction':
     'Welcome everyone to the castle and set the game up. They have just stepped off the boats. '
     + 'This is the opening of the whole season, so send them into it: tell them what is at stake '
-    + 'and make them want to play. Then, at the very end, drop today’s competition tease — the '
+    + 'and make them want to play. '
+    // Section 8 point 3. The rules are appended straight after this turn, in
+    // fixed words (`WELCOME_RULES`), so a welcome that explains them as well
+    // says everything twice — and says it in a version nobody wrote down.
+    + 'Do not explain how the game works: the rules are stated to the room the moment you '
+    + 'stop talking, in words that are already written for you. '
+    + 'Then, at the very end, drop today’s competition tease — the '
     + 'teasing words alone, and nothing more about it.',
   // **One morning task, because there is one morning meeting** (3.7). This used
   // to be the second of two: `HOST_TASKS.breakfast` had her say good morning as

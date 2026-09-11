@@ -21,7 +21,7 @@ import { usableSeasons, importLegacyState, LEGACY_KEY, formatBytes, describeStor
   describePersistence, askPersistence, readEstimate, STORAGE_WARN_AT } from '../src/storage/state.js';
 import { removalWarning, removalPhrase, phraseMatches, renameCheck } from '../src/views/season.js';
 import { estimateNote, MAX_SEATS } from '../src/views/seasonForm.js';
-import { phasesForDay } from '../src/schedule.js';
+import { phasesForDay, phaseActions } from '../src/schedule.js';
 import { loadModels, shortModelName, MAX_SHORT_MODEL } from '../src/openrouter.js';
 import { chartFor, chartPanel, chartIcon, barPct, MIN_BAR_PCT, CHART_ICON_SIZE } from '../src/world/chart.js';
 import { thoughtsFor, thoughtCard, innerTitle, askedTitle, lineScroll,
@@ -37,7 +37,7 @@ import { getLocation, fitLocation, boatRooms, boatNumberOf, boatName,
   LOCATIONS, OBJECT_KINDS, hallPlan, hallSides, hallAnchors, HALL_PER_SIDE,
   objectsOf, wallsOf, findObject, describeObjects } from '../src/world/locations.js';
 import { buildScene, renderScene, moveOccupant } from '../src/world/stage.js';
-import { project, depth, emotionFace, emotionBubble, speechBubble, speechWordCount, speechWords, BUBBLE_HEADROOM, BUBBLE_MAX_LINES,
+import { project, depth, emotionFace, emotionBubble, speechBubble, speechWordCount, speechWords, toPrefix, BUBBLE_HEADROOM, BUBBLE_MAX_LINES,
   hasItemGlyph, item as itemGlyph, wall, wallDepth, boat, frog, frogLabel, hasAppearanceShapes, frogScale,
   FROG_REACH, FROG_RISE, TILE_HALF_W, BUBBLE_TAB_H, BUBBLE_TAB_BASELINE,
   BUBBLE_PAD_TOP, BUBBLE_PAD_BOTTOM, EMOTION_BADGE_R,
@@ -82,7 +82,7 @@ import { HOST_TASKS, toBeat, floorRounds, urgencyTotals, reflectionBands,
 import { ROLE_BRIEFS, MAX_TEASE_WORDS, shortTease,
   MAX_INTERVIEW_COMMENT_WORDS } from '../src/sim/agents.js';
 import * as agentsModule from '../src/sim/agents.js';
-import { TOAD_RULES, INTERVIEW_QUESTIONS, MAX_INTERVIEW_SPEECHES,
+import { TOAD_RULES, WELCOME_RULES, INTERVIEW_QUESTIONS, MAX_INTERVIEW_SPEECHES,
   interviewOver, interviewCost } from '../src/sim/ceremonies.js';
 import { applyDefaults, resolveModel, defaultCastModel, DEFAULT_CREW_MODEL,
   DEFAULT_CAST_MODELS } from '../src/defaults.js';
@@ -849,6 +849,37 @@ check('Molly is there to introduce the game once they land',
 check('Molly still hosts the greeting',
   phasesForDay(2).find((p) => p.id === 'molly-greeting').host !== false);
 
+// --- the competition is worth three phases of anybody else (section 8 pt 1) ---
+// `phaseActions` is the one multiplication in the codebase, and the reason it
+// is a function rather than a `* 3` at each call site is that there are two
+// call sites in two files — `runDay` and `estimateCalls` — and them disagreeing
+// is the dialog quoting a third of what the day costs.
+{
+  const competition = phasesForDay(2).find((p) => p.id === 'competition');
+  check('the competition gets three times the configured budget',
+    phaseActions(competition, 10) === 30 && phaseActions(competition, 4) === 12);
+  // The point's own example, in its own words.
+  check('ten beats a phase makes a competition of thirty',
+    phaseActions(competition, 10) === 30);
+  // Every other phase is untouched, on both days — a scale that leaked onto the
+  // result phase or the Round Table would triple a phase nobody asked about.
+  const scaled = [1, 2].flatMap((n) => phasesForDay(n))
+    .filter((phase) => phaseActions(phase, 10) !== 10);
+  check(`exactly one phase in the schedule is scaled (${[...new Set(scaled.map((p) => p.id))].join(', ')})`,
+    new Set(scaled.map((p) => p.id)).size === 1 && scaled[0].id === 'competition');
+  // Nothing is rounded and nothing is capped: 40 is what the field allows and
+  // 120 is what somebody typing 40 asked for.
+  check('a budget of forty buys a competition of a hundred and twenty',
+    phaseActions(competition, 40) === 120);
+  check('a budget of nought stays nought', phaseActions(competition, 0) === 0);
+  // The scale says nothing about whether a phase runs a loop at all; that is
+  // `floor: false`, which both callers test before they get here.
+  const interview = phasesForDay(1).find((p) => p.id === 'interview');
+  check('the Interviews carry no scale and are still not a floor loop',
+    interview.actionScale === undefined && interview.floor === false
+    && phaseActions(interview, 10) === 10);
+}
+
 // --- the ending screen (2.40) -------------------------------------------
 // The stair is the one entry in `locations.js` that is not a room: no floor, no
 // walls, nothing standing in it and nobody standing on it. Each of those is a
@@ -941,6 +972,50 @@ check('the rules say what a removal actually is',
 // reaching for the language of killing is the thing 5.8 is actually about.
 check('and Molly never raises the idea of harm to say it is absent',
   TOAD_RULES.every((line) => !/kill|harm|die|dead|hurt/i.test(line)));
+
+// --- and the same rules, said up front, at the castle (section 8 pt 3) ---
+// 5.4's block is about the Toads having just been chosen. This one is about
+// the game that is starting, and it is the answer to "for the whole of day 1
+// nobody has been told how the game works".
+check('the welcome rules are a fixed text too',
+  Array.isArray(WELCOME_RULES) && WELCOME_RULES.length >= 5
+  && WELCOME_RULES.every((line) => typeof line === 'string' && line.length > 20));
+check('they say how the game is played, before a word of it is played', (() => {
+  const all = WELCOME_RULES.join(' ');
+  return /two or three of you/i.test(all)               // some of them become Toads
+    && /pass(ing)? for frogs/i.test(all)                // and how the Toads win
+    && /voting the toads out/i.test(all)                // and how the Frogs win
+    && /round table/i.test(all)                         // where the vote happens
+    && /competition/i.test(all)                         // and what the mornings are
+    && /envelope/i.test(all)                            // and what the nights are
+    && /no vote today/i.test(all);                      // and that today is not like them
+})());
+// Every property 5.4's block is held to, held to here as well — these lines
+// reach every player's log and therefore every prompt of day 1, which is more
+// exposure than the choosing's five get, not less.
+check('the welcome rules never give the number of Toads',
+  WELCOME_RULES.every((line) => !/\d/.test(line) && !/\b(two|three) Toads\b/i.test(line)));
+check('nor could they ever name a player',
+  WELCOME_RULES.every((line) => !/\b(Player|seat|P\d)\b/.test(line)));
+check('they say what a removal is',
+  /you go home safe and well/i.test(WELCOME_RULES.join(' '))
+  && /what you lose is the game/i.test(WELCOME_RULES.join(' ')));
+// 5.8's rule, and the regex is `tests/sim.html`'s own: every one of these
+// sentences ends up in a prompt, and that page asserts no prompt of two whole
+// days contains a violent word with no exception list. Saying it here as well
+// is what makes the failure land on the line that caused it.
+check('and never raise the idea of harm in order to deny it',
+  WELCOME_RULES.every((line) => !/kill|murder|harm|dying|dead|die|hurt/i.test(line)));
+// They must not contradict the choosing's block, which is why they live in one
+// file: both describe the same two win conditions and the same two removals.
+check('the two blocks of rules agree about how each side wins', (() => {
+  const welcome = WELCOME_RULES.join(' ').toLowerCase();
+  const toads = TOAD_RULES.join(' ').toLowerCase();
+  const bothSay = (re) => re.test(welcome) && re.test(toads);
+  return bothSay(/as many of them left as there are frogs|as many of you left/)
+    && bothSay(/voting the toads out|by voting the toads out/)
+    && bothSay(/leaves the castle|go home safe and well|that player leaves/);
+})());
 
 // --- the Interviews (section 7 point 1) ----------------------------------
 // A new phase has broken this project twice in silence — 2.31 inserted one and
@@ -3525,6 +3600,64 @@ check('addressing someone does not mark the prefix as a sentence end',
   speechWords('Yes.', { to: 'Hazel' }).slice(0, 2).every((w) => !w.endsSentence));
 check('addressing someone adds the prefix to the count',
   speechWordCount('Yes.', { to: 'Hazel' }) === 3);
+
+// --- the addressee's run, and the frame round it (section 8 point 2) ------
+// The frame itself is a *layout* claim and lives in `tests/ui.html`: it is
+// measured off the glyphs it goes round, and this page renders detached where
+// every bbox is zeroes. What belongs here is the markup that makes measuring
+// possible, and the guarantee that the box did not grow to hold it.
+check('the prefix is spelled in one place', toPrefix('Hazel') === '→ Hazel:');
+check('and the bubble and the karaoke split it the same way', (() => {
+  const words = speechWords('Yes.', { to: 'Hazel' });
+  return `${words[0].text} ${words[1].text}` === toPrefix('Hazel');
+})());
+check('the words that name the addressee are marked, and only those', (() => {
+  const node = speechBubble(2, 2, {
+    text: 'One two three four.', color: '#fff', to: 'Hazel', toColor: '#e0a44a', word: 0,
+  });
+  const marked = [...node.querySelectorAll('.iso-bubble-word[data-to]')];
+  const all = [...node.querySelectorAll('.iso-bubble-word')];
+  return marked.map((one) => one.textContent).join(' ') === '→ Hazel:'
+    && marked.length === 2 && all.length === 6;
+})());
+// A name that is more than one word is why `toWords` is counted rather than
+// assumed to be two — and a seat with no chosen name is exactly that case:
+// `→ Player 3:` is three words, and that is what the day player passes until
+// somebody introduces themselves.
+check('a two-word name is marked whole', (() => {
+  const node = speechBubble(2, 2, {
+    text: 'Yes.', color: '#fff', to: 'Player 3', toColor: '#e0a44a', word: 0,
+  });
+  return [...node.querySelectorAll('.iso-bubble-word[data-to]')]
+    .map((one) => one.textContent).join(' ') === '→ Player 3:';
+})());
+check('an unaddressed line marks nothing', speechBubble(2, 2, {
+  text: 'One two three.', color: '#fff', word: 0,
+}).querySelectorAll('.iso-bubble-word[data-to]').length === 0);
+// The claim the whole design rests on: the frame is drawn behind text that is
+// already placed, so it cannot cost a unit of BUBBLE_HEADROOM — 4.12 spent the
+// last of the slack and the bottom edge is solved against the badge (4.3).
+check('framing the addressee changes neither the box nor the tab', (() => {
+  const args = {
+    text: 'One two three four five six seven eight.', color: '#fff', to: 'Hazel', word: 0,
+    speaker: { name: 'Bramble', model: 'gpt-5' },
+  };
+  const bare = speechBubble(2, 2, args);
+  const framed = speechBubble(2, 2, { ...args, toColor: '#e0a44a' });
+  const path = (node, sel) => node.querySelector(sel).getAttribute('d');
+  return path(bare, '.iso-bubble-box') === path(framed, '.iso-bubble-box')
+    && path(bare, '.iso-bubble-tab') === path(framed, '.iso-bubble-tab');
+})());
+check('and the karaoke still lights the same number of words', (() => {
+  const args = { text: 'One two three.', color: '#fff', to: 'Hazel', word: 0 };
+  return speechBubble(2, 2, args).wordCount
+    === speechBubble(2, 2, { ...args, toColor: '#e0a44a' }).wordCount;
+})());
+// A colour with nothing to frame, and a frame with no colour, both draw
+// nothing rather than a black rect on a dark stage.
+check('no frame without a target colour', speechBubble(2, 2, {
+  text: 'Yes.', color: '#fff', to: 'Hazel', word: 0,
+}).querySelectorAll('.iso-bubble-to-frame').length === 0);
 
 check('the window never grows past BUBBLE_MAX_LINES, however long the speech', (() => {
   for (let i = 0; i < speechWordCount(LONG_LINE, {}); i += 1) {

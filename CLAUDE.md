@@ -59,6 +59,20 @@ yields. And the **season can be renamed** (7.2), from a field on the season page
 confirmation and no typed phrase: it is the opposite kind of control from 6.4's day removal and
 is meant to look like it.
 
+**The rules are said when they arrive, not at the choosing** (section 8 point 3).
+`WELCOME_RULES` in `ceremonies.js` is seven authored lines Molly states straight after her
+welcome on day 1, so the whole of day 1 is played by people who know how the game works.
+5.4's block at the choosing is unchanged and is about the Toads *having just been chosen*.
+See "Game rules" below.
+
+**The competition is worth three phases of anybody else** (section 8 point 1). `actionScale`
+is a field on the phase in `schedule.js`, `phaseActions(phase, actionsPerPhase)` is the only
+multiplication there is, and the engine and the estimate both read it — see "Cost".
+
+**And a line addressed to somebody frames their name in their own colour** (section 8 point
+2): the `→ Corvin:` run gets a chip behind it, measured off the glyphs rather than counted in
+characters. See "The addressee's name is framed, and it had to be measured".
+
 A new day carries `status: 'pending'` and no scenes until it is generated. A day that
 stopped part-way carries a `checkpoint` and can be carried on rather than re-run. The
 **last** day can also be taken back (6.1) — which undoes everything it did to the season,
@@ -622,6 +636,56 @@ The speaker's name in their own seat colour, then `shortModelName(player.modelId
   model has never moved.
 - The emotion badge still rides the box's *bottom*-left corner, and the act variant (2.29)
   gets a tab too — dotted, like its box.
+
+### The addressee's name is framed, and it had to be measured (section 8 point 2)
+
+A line aimed at somebody reads `→ Corvin: …`, and that run now sits in a chip in **the
+target's** seat colour — a stroked rounded rect with the same colour behind it at
+`fill-opacity: .16`. `speechBubble({to, toColor})`; omit `toColor` and the run is drawn
+exactly as it always was.
+
+- **It is measured off the glyphs, never counted in characters, and that is the whole of the
+  design.** The arithmetic version was written first and cannot work. A line is one
+  `<text x="0" text-anchor="middle">`, so the browser centres it on its *rendered* width —
+  `CHAR_W` is 11.1 and a real bold 18px line measures about 8 units a character, so a frame
+  placed from `-line.length * CHAR_W / 2` starts a couple of characters left of the text and
+  is a third too wide. And the error is content-dependent: a line of `i`s and a line of `W`s
+  centre in different places, so no single per-glyph constant fixes both the origin and the
+  width. `frameTo()` takes `getBBox()` on the words it marked and there is no constant at all.
+- **So it needs a layout, and `day.js` has the place for one.** `renderScene` builds
+  detached, where every bbox is zeroes; the bubble node carries a `fit()` and
+  `frameAddressee()` sits at the tail of `render()` beside `followThought()` and
+  `fitRoster()` — **the fourth thing at that tail, same shape, same reason.** The karaoke's
+  own `bubble.update(word)` runs mounted and re-measures itself, so a scroll needs nothing.
+  Detached, the frame is simply absent (which is what `tests/index.html` sees, so markup goes
+  there and every measurement goes in `tests/ui.html`).
+- **It costs no headroom, and could not have been allowed to.** The rect is drawn behind
+  glyphs that are already placed, so the box's path is byte-identical with and without it —
+  asserted on both pages. `BUBBLE_HEADROOM` sets every scene's zoom, 4.12 spent the last of
+  the slack, and `BUBBLE_PAD_BOTTOM` is solved against the emotion badge (4.3).
+- **`BUBBLE_TO_PAD_X` is 2.5 because of the space after the colon.** A space of this face at
+  18px advances about 4.7 units and the frame is measured to the run's *ink*, so at 4 either
+  side the frame's right edge landed on the first glyph of the next word — measured at
+  **-0.0 units of gap**, and the sentence read as starting inside the chip. 2.5 leaves about
+  1.7. `tests/ui.html` prints that gap in its own label.
+- **The words are marked, not tinted.** Painting them in the target's colour was the obvious
+  other half and it fights the karaoke: a word is `--word-unsaid` before it is spoken,
+  `--text` after and white while (2.17, 5.11), and a word wearing a seat colour instead is a
+  word the reader cannot tell has been said. The **chip** carries the colour; the words stay
+  part of the sentence. A hairline outline alone is almost nothing at the size a bubble is
+  drawn, which is what the wash is for.
+- **`data-to` carries the wrapped line, and there is one rect per line.** The run can in
+  principle straddle the wrap (it takes a name of about 32 characters, since `wrap` breaks on
+  whole words and the prefix is always at the start of the line), and a run scrolled out of
+  the two-line window has no glyphs drawn and so gets no rect at all — which falls out of
+  `paint` only drawing the visible lines rather than needing a rule.
+- **How many words the run is is counted, never assumed to be two.** `toPrefix(to)` is the
+  one place the prefix is spelled — `speechBubble`, `speechWords` and the log row all go
+  through it — and `→ Player 2:` is **three** words, which is what the day player passes for
+  every seat until somebody introduces themselves.
+- **The colour comes from the season's seat, not from the stage.** `seatColorOf` (2.33) is
+  already that lookup, `HOST_COLOR` for Molly included: she has no seat and she can be spoken
+  to, and a line addressed to somebody the shot does not draw still has a colour.
 
 ### The badge stopped biting the last line (4.3)
 
@@ -2315,6 +2379,17 @@ Four things this rests on:
   starves a multi-room phase — the tests use 8, not 1. `tests/ui.html` generates at **4**,
   set through the dialog's own field (2.45): it is what a generated day costs *the view*
   that made that page slow, and a smaller day still runs every check.
+- **…and it is not the same number in every phase since section 8 point 1.** The competition
+  gets **three times** it, and the scale is `actionScale: 3` on that phase in `schedule.js`
+  with `phaseActions(phase, actionsPerPhase)` the one place it is applied. It is data on the
+  phase for the same reason `floor: false` is (7.1): the budget reaches the loop through
+  **two** independent call sites — `runDay` in `engine.js` and `estimateCalls` in
+  `session.js` — and a `* 3` written at one of them is a silent disagreement about money.
+  Scaled in the engine alone the generate dialog quotes a third of what the competition
+  costs; scaled in the estimate alone the bracket stops bracketing anything. Nothing is
+  rounded and nothing is capped: the field allows 40 and 40 × 3 = 120 is what somebody
+  typing 40 asked for. `competition-result` is deliberately **not** scaled — the point names
+  "Competition", and the result is its own phase with its own loop (2.31).
 - **A round where nobody wants the floor ends the phase.** That is the anti-babbling
   mechanism, not an edge case: a quiet phase is meant to be quiet and to cost one round.
   Since 5.9 it ends the **leg** — see below; for eight phases out of nine those are the
@@ -2388,12 +2463,28 @@ can reach; see "Who acts next, and the vote, are drawn as charts" above. Anythin
 nothing starts feeding `entry.detail` into a prompt.
 
 **Cost.** Metaprompting everybody every round is expensive: 6 players at 10 actions/phase
-measured **426 calls for day 1** (399 before the Interviews; 400 before 5.9; 391 before 5.1's title card; 390 before 2.40's ending
+measured **506 calls for day 1** (426 before the competition was tripled; 399 before the Interviews; 400 before 5.9; 391 before 5.1's title card; 390 before 2.40's ending
 screen; 384 before 2.50's round
 of feelings at the choosing; 355
 before 2.38's first-night reactions and 2.49's two reflections a phase; 313 before the result
 phase was added in 2.31; ~96 under the old step loop), and `estimateCalls` brackets it at
-**278..666** (257..633 before the Interviews; 256..650 before 5.9; 247..641 before 5.1).
+**316..806** (278..666 before the competition was tripled; 257..633 before the Interviews; 256..650 before 5.9; 247..641 before 5.1).
+
+**Tripling the competition is the largest single increase anyone has made, and it is the
+only thing on this list that scales with the budget** (section 8 point 1). Measured at 10
+actions a phase, no editor: day 1 went **415 → 495** at six players and **520 → 620** at
+ten; with an editor, 426 → 506 and 531 → 631. The competition's own share went **44 → 124**
+at six and **54 → 154** at ten — five floor rounds became fifteen, four became twelve, and
+the visible beats in it went 19 → 46 and 18 → 41. The bracket went 267..655 → **305..795**
+at six with no editor and 276..984 → **316..1204** at ten. Day 2 is the same phase and the
+same +80/+100.
+
+**Every other phase of day 1 moved by nothing, and that is measured rather than
+guaranteed.** `fakeModel`'s `player_intent` counter is one cycle for the whole day, so
+sixty extra intent calls *do* shift it — the later phases came out identical at six players
+and at ten, which is luck rather than structure. Day 2 wobbles for a different reason
+entirely: its cast is set by a day 1 that uses `Math.random` in the ceremonies, so a day-2
+total is not reproducible run to run. Only day-1 counts are.
 
 **The Interviews are the most expensive single point in the file, and the first phase whose
 own cost is a range** (section 7 point 1). Per living player: `2 × answers - 1` — the two
@@ -2807,6 +2898,46 @@ the one that changes nothing and is the longest phase in the day:
   the first version of this put a model id straight into the next prompt of the same
   conversation. `tests/sim.html`'s sentinel run caught it before a new check had been written.
 
+- **The welcome rules** (section 8 point 3) — day 1, `molly-introduction` at nine, straight
+  after Molly's own welcome. `WELCOME_RULES` in `ceremonies.js` is seven authored `host`
+  lines carrying `detail: { rules: 'welcome' }`, appended by `runDay` in the same opening
+  region as her competition plan and under the same `!resumingMidPhase` guard.
+
+  **"At the castle" is the introduction, not the arrival.** Molly is not in a boat (2.6,
+  `host: false`) and there is no room on the river holding the cast and the host at once, so
+  nine o'clock is the first moment they are all in one place. The boats are still small talk
+  between people who have not been told anything, and that is what the point asks for.
+
+  **Authored, and 5.4's argument is reused whole**: a rule that came back different every
+  season would not be one, and half the value of stating the rules is that every player of
+  every season is told exactly the same thing. It has one of its own too — at nine on day 1
+  `player.role` is `undefined` for the whole cast, so unlike the choosing there is nothing to
+  leak, which is why this text may be as long as it is. **It costs no calls**, and
+  `tests/estimate.html` asserts the introduction still costs exactly three (its title line,
+  her competition plan, her host turn) on the real engine and in the estimate.
+
+  Four things about it are rules rather than wording:
+
+  - **It names nobody and gives no count.** "Two or three of you" is `TOAD_RULES`' own
+    phrasing and the same secrecy property.
+  - **It says what a removal is, never what it is not** (5.8). Every one of these lines
+    enters every player's personal log and therefore every prompt of the day —
+    `tests/sim.html` asserts **no violent word in any prompt of two whole days, with no
+    exception list**, so one careless word here fails that check. `tests/index.html` says it
+    again on the constant, so the failure lands on the line that caused it.
+  - **It must not contradict `TOAD_RULES`**, which is why the two live in one file, and a
+    check walks both for the same two win conditions and the same two removals.
+  - **It goes *after* her welcome, and her task was changed to make room for it.**
+    `HOST_TASKS['molly-introduction']` now says "do not explain how the game works: the rules
+    are stated to the room the moment you stop talking" — without that she explains them
+    herself, in her own version, and the room hears everything twice. Her turn still ends on
+    2.24's tease.
+
+  **`detail.rules` is no longer a single-valued field**, and one check had to learn it:
+  `tests/sim.html` took the choosing's ceremony window as "up to the last entry carrying
+  `detail.rules`", which was right only while the choosing's block was the only one. It is
+  `=== 'toads'` now.
+
 The three that change who is playing:
 
 - **Day 1 has no vote** (point 23). Molly touches 2 or 3 shoulders at the Round Table; the
@@ -3044,7 +3175,9 @@ reason, as `createAgents({retryDelayMs})`.
 Milestone 1 is finished, and so are milestone 2 points **1–42**, **49** and **50**, plus
 all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI tweaks),
 **all of `## 5`** (Improving the experience),
-`## 6` (Improve the management) points **1–7**, and **all of `## 7`** (Interview).
+`## 6` (Improve the management) points **1–7**, **all of `## 7`** (Interview) and **all of
+`## 8`** (Another round of small fixes). `## 9` (Attempt to resolve silence) and `## 10`
+(Another fixes) are open.
 **`PROJECT.md` keeps growing** — points have been added mid-iteration four times now, 30+ arrived while
 iteration 17 was running, and section 4 gained a **new point 12** after iteration 34 landed,
 which pushed "sad looks like angry" to 13 — so re-read it before assuming there is nothing
@@ -3057,6 +3190,49 @@ each of the last four merges that touched it, and twice it was declared fixed wh
 still doubled. A merge joins the two lists cleanly, so no conflict marker ever appears —
 check it by eye after every merge rather than trusting a grep.
 
+- **The competition is now the most expensive phase in the game** (section 8 point 1), and at
+  ten players it is 154 of day 1's 620 calls — a quarter of the day, on one phase. That is
+  what the point asks for and it is a *multiplier*, so the lever is the number in the field:
+  a user who wants the old competition types 3 or 4 rather than 10. Nothing warns that the
+  competition is charged three times; the generate dialog quotes the day as one bracket.
+- **Tripling the budget triples the beats as well as the calls** (section 8 point 1). A
+  six-player competition went from 19 visible beats to 46, which at the karaoke's pace is
+  several minutes of one field. Whether a competition that long is *better* is a viewing
+  question nobody has answered — the point is about how much happens on the field, and the
+  speed slider scales the watching half of it.
+- **Nothing measures whether Molly kept the rules out of her welcome** (section 8 point 3).
+  Her task says not to explain the game and the seven lines say it for her, but whether the
+  generated welcome still walks through the rules in its own words is prose — the same
+  standing gap as 2.24, 5.1 and 7.1. And, 5.4's again: nothing measures whether a player
+  played day 1 differently for having been told.
+- **A day 1 already on disk has no welcome rules** (section 8 point 3), and nothing in the
+  file could stand in for them — the same standing position as 5.4's statement and 7.1's
+  Interviews. Regenerating the day is the only fix.
+- **An editor can cut the welcome rules, and a half-cut set is worse than none** (section 8
+  point 3). Seven visible beats like any others; with no editor — the default — `uncutCut`
+  keeps them all. Same limitation as 5.4's five.
+- **The welcome rules do not mention The Pond Shield** (section 8 point 3). It is a real rule
+  and it was left out deliberately: Molly announces it at the competition when it is in play,
+  the finder is told what it does when they find it, and putting it in the opening briefing
+  would have every player hunting for something that may not be there. Konrad's call if it
+  should be in.
+- **Seven more lines enter every prompt of day 1** (section 8 point 3), about 190 words of
+  them, on top of `closeFloor`'s nameless line per phase. Day logs are day-scoped, so this is
+  day 1 only — which is exactly where the point wants it — but it is the largest single block
+  of authored text any prompt in the game carries.
+- **The addressee's frame never appears on a detached stage** (section 8 point 2). It is
+  measured, so it needs a layout: the phase preview, `tests/index.html` and anything else
+  that renders a scene without mounting it draws the run unframed. Right for all of those,
+  and it does mean the frame is the one thing on this stage that cannot be checked from
+  markup alone.
+- **The run can in principle straddle the wrap, and nothing has ever drawn it** (section 8
+  point 2). `wrap` breaks on whole words and the prefix is always at the start of a line, so
+  it takes a chosen name of about 32 characters to split `→ Name:` across two lines. The code
+  draws one rect per line for it; no test can produce the case with a realistic name.
+- **The log row's `→ Corvin:` is not coloured** (section 8 point 2). The point names the
+  message bubble and that is what changed; the log row now goes through the same `toPrefix`
+  so the two cannot come to disagree about the wording, but the prefix there is still plain
+  text. Colouring it is one line and one argument.
 - **The Interviews are the longest phase in the day by a factor of five** (section 7 point 1),
   and at ten players they are **half of day 1** — 616s of 20.6 minutes, against 110s for the
   next longest. Two questions, up to three speeches and every player is the point's own shape,

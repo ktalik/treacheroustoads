@@ -1114,6 +1114,13 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
     // the bold line (4.8) and the badge clearance under it (4.3).
     { ...base, id: 'f2', kind: 'say', actorId: seats[0].id, actorName: 'Bramble', emotion: 'suspicious', text: 'Hold the far end, would you? I have the knot.' },
     { ...base, id: 'f3', kind: 'host', actorId: 'molly', actorName: 'Molly', text: 'Two minutes left, my dears.' },
+    // A line aimed at somebody (section 8 point 2), long enough to wrap so the
+    // frame is measured on a line that is not the only line in the box.
+    {
+      ...base, id: 'f4', kind: 'say', actorId: seats[0].id, actorName: 'Bramble',
+      toId: seats[1].id,
+      text: 'You were the last one holding that rope and I would like to hear about it.',
+    },
     { ...base, id: 'v1', kind: 'say', actorId: seats[0].id, actorName: 'Bramble', text: 'Reed.', detail: { vote: true, targetId: seats[1].id } },
     { ...base, id: 'v2', kind: 'say', actorId: seats[1].id, actorName: 'Reed', text: 'Bramble.', detail: { vote: true, targetId: seats[0].id } },
     { ...base, id: 'v3', kind: 'say', actorId: seats[2].id, actorName: 'Pip', text: 'Reed.', detail: { vote: true, targetId: seats[1].id } },
@@ -1131,7 +1138,7 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
       focusIds: [], caption: 'Competition', uncut: true,
       logIds: onCamera.map((e) => e.id),
       beats: onCamera.map((e) => ({
-        id: e.id, actorId: e.actorId, actorName: e.actorName, toId: null, emotion: e.emotion,
+        id: e.id, actorId: e.actorId, actorName: e.actorName, toId: e.toId, emotion: e.emotion,
         objectIds: [], kind: e.kind, text: e.text, audience: e.audience,
       })),
     }],
@@ -1250,6 +1257,96 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
       long.remove();
       return fits;
     })());
+  }
+
+  // --- the addressee's name is framed in their colour (section 8 pt 2) ------
+  //
+  // Every one of these is a *layout* claim, which is why they are here and not
+  // in `tests/index.html`: the frame is measured off the glyphs it goes round
+  // (`frameTo` in `iso.js`), and a detached SVG has no glyphs to measure.
+  {
+    const unaddressed = showHost.querySelectorAll('.iso-bubble-to-frame').length;
+    check('an unaddressed line is framed nowhere', unaddressed === 0);
+
+    await jumpTo('f4');
+    const bubble = showHost.querySelector('.iso-bubble');
+    const frames = [...showHost.querySelectorAll('.iso-bubble-to-frame')];
+    const marked = [...showHost.querySelectorAll('.iso-bubble-word[data-to]')];
+    check(`an addressed line frames the run that names them `
+      + `(${frames.length} frames, ${marked.length} words)`,
+      frames.length === 1 && marked.length === 3);
+    check('the frame is drawn in the *target’s* colour, not the speaker’s',
+      frames[0]?.getAttribute('stroke') === seats[1].color
+      && frames[0]?.getAttribute('stroke') !== seats[0].color);
+    // These players never introduced themselves, so the prefix falls back to
+    // the seat — `→ Player 2:`, which is **three** words, not two. That is why
+    // `speechBubble` counts the run's words off `toPrefix(to)` instead of
+    // assuming the arrow and one name: a chosen name is a model's own and can
+    // be more than one word too.
+    check('the marked run really is the prefix, whatever it spells',
+      marked.map((one) => one.textContent).join(' ') === `→ ${seats[1].name ?? `Player ${seats[1].seat}`}:`);
+    // The check the whole design turns on. A frame placed from `CHAR_W` is a
+    // third too wide and starts a couple of characters left of the text, and it
+    // looks it; measured, it contains the run and nothing else — so it is held
+    // to containing every marked glyph and to being no wider than the run plus
+    // its own padding twice over.
+    check('the frame contains the run it is drawn round, and only that', (() => {
+      const box = frames[0].getBBox();
+      const ink = marked.reduce((acc, one) => {
+        const b = one.getBBox();
+        return {
+          x0: Math.min(acc.x0, b.x), x1: Math.max(acc.x1, b.x + b.width),
+          y0: Math.min(acc.y0, b.y), y1: Math.max(acc.y1, b.y + b.height),
+        };
+      }, { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity });
+      const contains = box.x <= ink.x0 && box.x + box.width >= ink.x1
+        && box.y <= ink.y0 && box.y + box.height >= ink.y1;
+      // 5 units of slack is `BUBBLE_TO_PAD_X` twice. Anything looser is the
+      // arithmetic version, which measures about 30 units wide of the run.
+      return contains && box.width <= (ink.x1 - ink.x0) + 5.5;
+    })());
+    // It must not push the next word out of the sentence, and it must not reach
+    // the box's own outline: the run sits inside a line of speech.
+    const nextWord = [...showHost.querySelectorAll('.iso-bubble-word')]
+      .find((one) => !one.hasAttribute('data-to'))?.getBBox();
+    const frameBox = frames[0].getBBox();
+    const outline = showHost.querySelector('.iso-bubble-box').getBBox();
+    check(`the frame stays inside the box and clear of the word after it `
+      + `(${(nextWord.x - (frameBox.x + frameBox.width)).toFixed(1)} units of gap)`,
+      frameBox.x > outline.x && frameBox.x + frameBox.width < outline.x + outline.width
+      && frameBox.y > outline.y && frameBox.x + frameBox.width <= nextWord.x);
+    // And it costs nothing. The box is drawn from the same path it would have
+    // been drawn from without a colour to frame with — `BUBBLE_HEADROOM` sets
+    // every scene's zoom and there is nothing left to pay with (4.12).
+    check('the frame costs the box no width and no headroom', (() => {
+      const args = {
+        text: 'You were the last one holding that rope.',
+        color: seats[0].color, to: 'Reed', word: 0,
+        speaker: { name: 'Bramble', model: 'gpt-5' },
+      };
+      const bare = speechBubble(2, 2, args);
+      const framed = speechBubble(2, 2, { ...args, toColor: seats[1].color });
+      return bare.querySelector('.iso-bubble-box').getAttribute('d')
+        === framed.querySelector('.iso-bubble-box').getAttribute('d')
+        && bare.querySelector('.iso-bubble-tab').getAttribute('d')
+        === framed.querySelector('.iso-bubble-tab').getAttribute('d');
+    })());
+    // The two-line window scrolls (2.8), and a run scrolled out of it has no
+    // glyphs on screen — so there is nothing to frame, and the frame must be
+    // absent rather than drawn at the wrong place. Driven through the real
+    // bubble's own repaint, which is what the karaoke does five times a second.
+    check('a run scrolled out of the window is framed nowhere', (() => {
+      bubble.update(bubble.wordCount - 1);
+      const gone = showHost.querySelectorAll('.iso-bubble-to-frame').length === 0
+        && showHost.querySelectorAll('.iso-bubble-word[data-to]').length === 0;
+      bubble.update(1);
+      const back = showHost.querySelectorAll('.iso-bubble-to-frame').length === 1;
+      return gone && back;
+    })());
+    // Put the playhead back where the block above left it: every check after
+    // this one reads whatever bubble is on screen, and `f2` is the beat with a
+    // face on it that 4.3's badge clearance is measured against.
+    await jumpTo('f2');
   }
 
   // 4.8 — every word in the box is bold, not only the lit one, so lighting a

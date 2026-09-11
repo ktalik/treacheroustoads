@@ -14,7 +14,7 @@ import {
 import { interviewCost } from './ceremonies.js';
 import { fakeModel } from './fakeModel.js';
 import { chat } from '../llm.js';
-import { phasesForDay } from '../schedule.js';
+import { phasesForDay, phaseActions } from '../schedule.js';
 import { toadCountFor, livingPlayers, livingToads, hasEditor } from './rules.js';
 
 /**
@@ -112,8 +112,13 @@ export function estimateCalls({ season, day, actionsPerPhase = DEFAULT_ACTIONS_P
     // boats are played one after another, so a round asks one boat rather than
     // the whole river, and the budget is split between them. `legSizes` and
     // `legBudgets` are the engine's own, so the two cannot drift.
+    // And the phase's own budget, which is the user's number everywhere but the
+    // competition — three times it there (section 8 point 1). `phaseActions` is
+    // the engine's own, read off the same field on the same phase, so the two
+    // cannot come apart: a scale applied here and not there would quote a day
+    // that costs three times the competition it was quoted for.
     const legs = legSizes(phase, present);
-    const budgets = legBudgets(actionsPerPhase, legs);
+    const budgets = legBudgets(phaseActions(phase, actionsPerPhase), legs);
     for (const [legIndex, legPresent] of legs.entries()) {
       const floor = floorCost(legPresent, budgets[legIndex]);
       calls += floor.max;

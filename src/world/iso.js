@@ -1130,6 +1130,30 @@ const HEADER_CHAR_W = 13.2;
 const HEADER_BOLD_CHAR_W = 9.9;
 
 /**
+ * The frame round the `→ Corvin:` run (section 8 point 2), in the **target's**
+ * seat colour.
+ *
+ * Padding either side of the run and the corner radius, in user units. The box
+ * cannot grow to make room for any of it: `BUBBLE_HEADROOM` sets every scene's
+ * zoom, 4.12 spent the last of the slack, and the bottom edge is solved against
+ * the emotion badge (4.3). So the frame is drawn *behind* text that is already
+ * placed, and costs nothing at all.
+ *
+ * **The horizontal padding is bounded by the space after the colon, and it is
+ * not a matter of taste.** A word of this face at 18px advances a space of
+ * about 4.7 units, and the frame is measured to the run's ink — so at 4 either
+ * side the frame's right edge landed exactly on the first glyph of the next
+ * word, measured at **-0.0 units of gap**, and the sentence read as starting
+ * inside the chip. 2.5 leaves about 1.7, which is the most there is to have
+ * while the run stays part of the line it is in. `tests/ui.html` prints that
+ * gap in its own label, so the next person to reach for a rounder number sees
+ * what it costs.
+ */
+const BUBBLE_TO_PAD_X = 2.5;
+const BUBBLE_TO_PAD_Y = 2.5;
+const BUBBLE_TO_R = 3.5;
+
+/**
  * @param {number} x
  * @param {number} y
  * @param {object} options
@@ -1137,19 +1161,26 @@ const HEADER_BOLD_CHAR_W = 9.9;
  *   beat where the frog *did* something rather than said it (2.29). Same box,
  *   same karaoke, but dotted, italic, and flanked by chevrons so a narrated
  *   line is never mistaken for a line somebody spoke.
+ * @param {?string} [options.toColor] the seat colour of the player this line is
+ *   addressed to (section 8 point 2). The `→ Corvin:` run is drawn in it and
+ *   framed with it; without it the run is drawn exactly as it always was.
  * @param {?{name: string, model: ?string}} [options.speaker] the name tab
  *   (2.32, moved out of the box in 4.4): who is talking, in their own colour,
  *   and the shortened model behind them in bold parentheses. Omitted entirely
  *   when not given, which is what keeps a bare bubble the size it always was.
  */
 export function speechBubble(x, y, {
-  text, color, to = null, maxChars = 34, emotion = null, word = null, animate = true,
-  variant = 'speech', speaker = null,
+  text, color, to = null, toColor = null, maxChars = 34, emotion = null, word = null,
+  animate = true, variant = 'speech', speaker = null,
 } = {}) {
   const { sx, sy } = project(x, y);
   const act = variant === 'act';
-  const lines = wrap(to ? `→ ${to}: ${text}` : text, maxChars);
+  const lines = wrap(to ? `${toPrefix(to)} ${text}` : text, maxChars);
   const words = wordsOf(lines);
+  // How many of those words are the addressee's (section 8 point 2). Counted
+  // off the same string the prefix is composed from rather than assumed to be
+  // two, because a chosen name is a model's own and could be more than one word.
+  const toWords = to ? toPrefix(to).split(' ').filter(Boolean).length : 0;
   // Tuned to the 18px bubble text in styles.css — change both together.
   const lineHeight = 24;
   const padX = 17;
@@ -1188,6 +1219,11 @@ export function speechBubble(x, y, {
   const top = sy - 58 - height;
 
   const lineGroup = s('g', { class: 'iso-bubble-lines' });
+  // The frame round the addressee's name (section 8 point 2). Its own group,
+  // drawn *before* `lineGroup` so it sits behind the words, and refilled by
+  // `frameTo()` below rather than by `paint` — see the comment there for why it
+  // is measured and not computed.
+  const toGroup = s('g', { class: 'iso-bubble-to' });
 
   /**
    * Draws the window as it stands at `at` — the index of the word currently
@@ -1216,12 +1252,26 @@ export function speechBubble(x, y, {
         // A space of its own between words: `text-anchor: middle` centres the
         // whole line, so the gaps have to be real characters, not spacing.
         if (row.childNodes.length) row.append(document.createTextNode(' '));
+        // The addressee's own words, marked so `frameTo()` can find them.
+        // `data-to` carries the wrapped line they landed on, because the run
+        // can straddle the wrap and each line it occupies gets a frame of its
+        // own.
+        //
+        // **Marked, not tinted.** Painting the two words in the target's colour
+        // was the obvious other half of this and it fights the karaoke: a word
+        // is `--word-unsaid` before it is spoken, `--text` after and white
+        // while (2.17, 5.11), and a word wearing a seat colour instead is a
+        // word the reader cannot tell has been said. The frame is what carries
+        // the colour; the words stay part of the sentence.
+        const isTo = toWords > 0 && one.index < toWords;
         row.append(s(
           'tspan',
           {
             class: 'iso-bubble-word'
               + (at === null || one.index < spoken ? ' is-said' : '')
-              + (at !== null && one.index === spoken ? ' is-now' : ''),
+              + (at !== null && one.index === spoken ? ' is-now' : '')
+              + (isTo ? ' is-to' : ''),
+            ...(isTo ? { 'data-to': String(index) } : {}),
             // No inline fill on the current word (2.17): it used to take the
             // speaker's colour, which against near-white text reads as *darker*
             // — the opposite of a highlight. The stylesheet makes it white.
@@ -1231,7 +1281,70 @@ export function speechBubble(x, y, {
       }
       lineGroup.append(row);
     }
+    frameTo();
   }
+
+  /**
+   * Draws the frame round whatever of the `→ Corvin:` run is on screen — **by
+   * measuring the glyphs, never by counting characters** (section 8 point 2).
+   *
+   * The arithmetic version was written first and cannot work, and the reason is
+   * worth keeping. A line is one `<text x="0" text-anchor="middle">`: the
+   * browser centres it on its *rendered* width, which depends on every
+   * character in it. `CHAR_W` is 11.1 and is deliberately generous — a real
+   * bold 18px line measures about 8 units a character — so a frame placed from
+   * `-line.length * CHAR_W / 2` starts a couple of characters left of the text
+   * and is a third too wide. Worse, the error is content-dependent: a line of
+   * `i`s and a line of `W`s centre in different places, so no single per-glyph
+   * constant fixes both the width and the origin.
+   *
+   * So it is `getBBox()` on the marked words, which is exact and needs no
+   * constant at all. The price is that it only answers **once the stage is in
+   * the document** — `renderScene` builds detached, where a bbox is zeroes —
+   * which is `followWord`'s and `fitRoster`'s situation exactly: the node
+   * carries a `fit()` and `day.js` calls it at the tail of `render()`. The
+   * karaoke's own repaints already run mounted, so they need nothing.
+   *
+   * A run scrolled out of the two-line window has no words drawn and so gets no
+   * frame, which falls out of `paint` only drawing the visible lines.
+   */
+  function frameTo() {
+    while (toGroup.firstChild) toGroup.removeChild(toGroup.firstChild);
+    if (!toWords || !toColor) return;
+    /** @type {Map<string, {x0: number, y0: number, x1: number, y1: number}>} */
+    const byLine = new Map();
+    for (const span of lineGroup.querySelectorAll('[data-to]')) {
+      let box;
+      try { box = span.getBBox(); } catch { return; }
+      // Detached, or a line that has not been laid out: nothing to frame, and
+      // a zero-width rect on the left edge of the box would be worse than none.
+      if (!box || box.width <= 0 || box.height <= 0) continue;
+      const key = span.getAttribute('data-to');
+      const seen = byLine.get(key);
+      const one = { x0: box.x, y0: box.y, x1: box.x + box.width, y1: box.y + box.height };
+      byLine.set(key, seen ? {
+        x0: Math.min(seen.x0, one.x0), y0: Math.min(seen.y0, one.y0),
+        x1: Math.max(seen.x1, one.x1), y1: Math.max(seen.y1, one.y1),
+      } : one);
+    }
+    for (const box of byLine.values()) {
+      toGroup.append(s('rect', {
+        class: 'iso-bubble-to-frame',
+        stroke: toColor,
+        // The same colour behind it at a low `fill-opacity` (the stylesheet's).
+        // A hairline outline in a seat colour is almost nothing at the size a
+        // bubble is drawn; the wash is what actually says whose name this is,
+        // and it stays well clear of the text's own contrast.
+        fill: toColor,
+        x: (box.x0 - BUBBLE_TO_PAD_X).toFixed(1),
+        y: (box.y0 - BUBBLE_TO_PAD_Y).toFixed(1),
+        width: (box.x1 - box.x0 + BUBBLE_TO_PAD_X * 2).toFixed(1),
+        height: (box.y1 - box.y0 + BUBBLE_TO_PAD_Y * 2).toFixed(1),
+        rx: BUBBLE_TO_R,
+      }));
+    }
+  }
+
   paint(word);
 
   // The brackets a stage direction is written between (2.29). Drawn rather than
@@ -1296,6 +1409,7 @@ export function speechBubble(x, y, {
         header.model ? s('tspan', { class: 'iso-bubble-model' }, ` (${header.model})`) : null,
       )
       : null,
+    toGroup,
     lineGroup,
     (() => {
       const face = emotionFace(emotion, { color, r: EMOTION_BADGE_R });
@@ -1323,8 +1437,27 @@ export function speechBubble(x, y, {
    * would otherwise replay on every word.
    */
   bubble.update = paint;
+  // The one layout read this box needs, and it can only be taken once the stage
+  // is mounted — `renderScene` builds detached, where every bbox is zeroes. Same
+  // shape and same reason as `thoughts.js`'s `follow()` and `roster.js`'s
+  // `fit()`; `day.js` calls all three at the tail of `render()`.
+  bubble.fit = frameTo;
   bubble.wordCount = words.length;
   return bubble;
+}
+
+/**
+ * The `→ Corvin:` run, spelled in one place.
+ *
+ * It used to be written out twice — once in `speechBubble` and once in
+ * `speechWords` — and those two have to agree about how a line splits or the
+ * karaoke and the drawing disagree about how many words there are (2.29's
+ * lesson: the line went out fully lit and was gone in `MIN_BEAT_MS`). Since
+ * section 8 point 2 a third caller counts its words to know how much of the
+ * line to frame, which made one place to spell it worth having.
+ */
+export function toPrefix(to) {
+  return `→ ${to}:`;
 }
 
 /** How many words a line of speech will be lit one at a time (2.8). */
@@ -1341,7 +1474,7 @@ export function speechWordCount(text, { to = null, maxChars = 34 } = {}) {
  * long anything is, and re-splitting in the view would drift from the wrap.
  */
 export function speechWords(text, { to = null, maxChars = 34 } = {}) {
-  return wordsOf(wrap(to ? `→ ${to}: ${text}` : text, maxChars));
+  return wordsOf(wrap(to ? `${toPrefix(to)} ${text}` : text, maxChars));
 }
 
 function longest(lines) {
