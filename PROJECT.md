@@ -244,7 +244,7 @@ Message
 
 Silence is kind of popular, even if there are 10 players
 
-1. When nobody really wants to talk or act (in "who acts next"), present the status (of nobody wanting to act or speak) to everyone and poll the intent again. One last time for them to respond to the silence. Visually, show a small label above the "who acts next" chart, so that the viewer knows that nobody wanted to act, and the players are asked again.
+1. [ITERATION 56] When nobody really wants to talk or act (in "who acts next"), present the status (of nobody wanting to act or speak) to everyone and poll the intent again. One last time for them to respond to the silence. Visually, show a small label above the "who acts next" chart, so that the viewer knows that nobody wanted to act, and the players are asked again.
 
 ## 10. Another fixes
 
@@ -253,3 +253,4 @@ Silence is kind of popular, even if there are 10 players
    2. The player answers
    3. Molly comments, or ask question.
   The point 3. is problematic when Molly asks a question and player is not allowed to answer. Let them answer and then continue the Molly's second question.
+2. In "Asked the player with the lowest/highest intent..." make the word "lowest intent" and "highest intent" bold and white. Make the entire text bigger, too.
