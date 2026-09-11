@@ -94,8 +94,9 @@ is going on, which has two consequences worth holding on to: a half-finished edi
 browser (a `store.js` mid-migration once showed him an empty seasons list and he reasonably
 thought a day was gone), and a suite run against the wrong port silently tests somebody
 else's checkout. Do anything structural — persistence, boot, `store.js` — in a `git worktree`
-on a port of its own (`TT_PORT`), and check the port serves *your* tree before trusting a
-result: `curl` for a file only you have.
+on a port of its own (`TT_PORT`). **`run-tests.sh` now proves that for you and refuses to run
+when the port is serving somebody else's tree**, so checking it is the guard's job rather than
+a habit to remember — see below.
 
 There is a PyCharm run configuration for exactly this — **Serve TreacherousToads (8777)**
 in `.idea/runConfigurations/` — so the server can be started from the toolbar. It runs
@@ -154,6 +155,23 @@ is work. The `vt` column in the output is what each page actually spent.
 `TT_PORT` exists for one reason: `py -m http.server` serves **one** directory, so a worktree
 can only be tested on a port of its own while the main checkout is the thing on 8777.
 Running the suite against the wrong checkout is a silent way to test somebody else's code.
+
+**So the script proves the port is serving its own checkout before it runs anything**, and
+exits if it is not. It writes a nonce file into its own root, fetches it back over HTTP,
+compares, and deletes it — and a nonce is the only honest probe: comparing `HEAD`, or fetching
+some file both trees happen to share, passes precisely when the two checkouts agree about the
+thing being compared and differ about the source under test, which is the case that bites. It
+is deliberately **not** a dotfile, because PyCharm's built-in server refuses those (that is why
+`.env` 404s under it) and a false alarm here would be worse than the bug. A port answering
+nothing and a port answering from the wrong directory are told apart and say different things;
+any HTTP status counts as a server, 404 included, because a wrong tree replying "not found" is
+still a wrong tree.
+
+It exists because iteration 55 ran the suite against **8777 — the main checkout — four times
+from a worktree and got four greens with two real failures hiding behind them. The tell was a
+check count that did not move after checks were added, which is also this file's symptom for a
+stale Chrome cache, so it was diagnosed as that first. Both of those cost real time and neither
+had to.
 
 To look at anything else without a browser window, render it headlessly and read the DOM:
 
@@ -3176,8 +3194,8 @@ Milestone 1 is finished, and so are milestone 2 points **1–42**, **49** and **
 all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI tweaks),
 **all of `## 5`** (Improving the experience),
 `## 6` (Improve the management) points **1–7**, **all of `## 7`** (Interview) and **all of
-`## 8`** (Another round of small fixes). `## 9` (Attempt to resolve silence) and `## 10`
-(Another fixes) are open.
+`## 8`** (Another round of small fixes). `## 9` (Attempt to resolve silence), `## 10`
+(Another fixes) and `## 11` (Preset configurations) are open.
 **`PROJECT.md` keeps growing** — points have been added mid-iteration four times now, 30+ arrived while
 iteration 17 was running, and section 4 gained a **new point 12** after iteration 34 landed,
 which pushed "sad looks like angry" to 13 — so re-read it before assuming there is nothing

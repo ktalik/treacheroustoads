@@ -43,10 +43,68 @@ sh "$(dirname "$0")/clean-chrome.sh" >/dev/null 2>&1
 # way a slow run actually ends. EXIT alone does not fire for a signal in every
 # shell, so the signals are named too. Nothing can be done about SIGKILL; that
 # is what the sweep above is for.
-cleanup() { rm -rf $TMP_PROFILES 2>/dev/null; rm -f $TMP_ERRS 2>/dev/null; }
+cleanup() {
+  rm -rf $TMP_PROFILES 2>/dev/null
+  rm -f $TMP_ERRS 2>/dev/null
+  [ -n "$TMP_NONCE" ] && rm -f "$TMP_NONCE" 2>/dev/null
+  return 0
+}
 TMP_PROFILES=""
 TMP_ERRS=""
+TMP_NONCE=""
 trap 'cleanup' EXIT INT TERM HUP
+
+# --- the port has to serve *this* checkout -----------------------------------
+#
+# `py -m http.server` binds one directory, and this script defaults to 8777 —
+# which is the *main* checkout, the one the owner plays the game on. So a run
+# launched from a worktree without TT_PORT tests somebody else's code and
+# reports it as your result. That is not hypothetical: iteration 55 did it four
+# times and two real failures hid behind the greens. The tell — a check count
+# that does not move after checks are added — is also CLAUDE.md's symptom for a
+# stale Chrome cache, so it was misdiagnosed as one first.
+#
+# A nonce file is the only honest probe. Comparing HEAD, or fetching a file both
+# trees happen to share, passes whenever the two checkouts agree about the one
+# thing being compared and differ about the source under test, which is exactly
+# the case that bites. Not a dotfile: PyCharm's built-in server refuses those
+# (that is why `.env` 404s under it), and a false alarm here would be worse than
+# the bug.
+ROOT=$(cd "$(dirname "$0")" && pwd)
+NONCE="tt-port-check-$$.txt"
+TMP_NONCE="$ROOT/$NONCE"
+printf 'tt-%s
+' "$$" > "$TMP_NONCE"
+served=$(curl -fsS --max-time 5 "http://127.0.0.1:$PORT/$NONCE" 2>/dev/null)
+rm -f "$TMP_NONCE"
+TMP_NONCE=""
+if [ "$served" != "tt-$$" ]; then
+  # A port that answers *anything* has a server on it serving the wrong
+  # directory; a port that answers nothing has no server at all. They need
+  # different things done about them, so they are told apart here rather than
+  # left to six identical DID NOT LOAD lines. Any HTTP status counts, 404
+  # included — `-f` is deliberately absent, because a wrong tree replying "not
+  # found" for our nonce is still a wrong tree and not an absent server.
+  # curl writes 000 when it never got a reply at all, which is the whole of the
+  # distinction being drawn here.
+  code=$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}'     "http://127.0.0.1:$PORT/" 2>/dev/null)
+  if [ -n "$code" ] && [ "$code" != "000" ]; then
+    printf 'port %s is serving a different checkout, not %s
+' "$PORT" "$ROOT" >&2
+    printf 'serve this one and pass its port:
+' >&2
+    printf '    py -m http.server <port> --bind 127.0.0.1   # from %s
+' "$ROOT" >&2
+    printf '    TT_PORT=<port> sh run-tests.sh
+' >&2
+  else
+    printf 'nothing is serving http://127.0.0.1:%s
+' "$PORT" >&2
+    printf '    py -m http.server %s --bind 127.0.0.1   # from %s
+' "$PORT" "$ROOT" >&2
+  fi
+  exit 1
+fi
 
 for page in $PAGES; do
   # Everything here carries $$, because two agents run this suite at the same
