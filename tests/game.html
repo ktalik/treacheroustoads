@@ -566,9 +566,12 @@ check('somebody acted in a round without holding the floor',
   log.entries.some((e) => e.roomId === 'call-log' && e.detail?.purpose === 'turn'
     && /Someone else is speaking this beat/.test(e.detail.prompt)));
 
-// A silent room must end the phase, not be padded out with filler (2.5). The
+// A silent room must still end the phase rather than being padded out with
+// filler (2.5) — but since section 9 it takes **two** silent rounds, with the
+// room told in between that it went quiet and asked once more. The
+// anti-babbling rule is delayed by exactly one round, never removed. The
 // stand-in never goes fully quiet by chance, so this drives it deliberately.
-check('a round where nobody wants the floor ends the phase', await (async () => {
+const silence = await (async () => {
   const silentSeason = {
     id: 'q', name: 'Quiet', molly: { modelId: 'fake/molly' }, editor: { enabled: false },
     players: Array.from({ length: 5 }, (_, i) => ({
@@ -590,14 +593,33 @@ check('a round where nobody wants the floor ends the phase', await (async () => 
   const day = { number: 2, status: 'pending', scenes: [] };
   for await (const _ of runDay({ season: silentSeason, day, log: silentLog, agents: silentAgents, actionsPerPhase: 10 })) { /* drain */ }
 
-  const phases = phasesForDay(2).length;
-  return turnCalls === 0
-    // Exactly one round of asking per phase, never ten.
-    && intentCalls <= phases * silentSeason.players.length
-    && silentLog.entries.some((e) => /the moment passes/.test(e.text))
-    && silentLog.entries.filter((e) => e.roomId === 'the-floor')
-      .every((e) => /nobody wants the floor/.test(e.text));
-})());
+  return {
+    turnCalls,
+    intentCalls,
+    phases: phasesForDay(2).length,
+    cast: silentSeason.players.length,
+    log: silentLog,
+    rounds: silentLog.entries.filter((e) => e.roomId === 'the-floor'),
+    legs: silentLog.entries.filter((e) => e.detail?.floorEnd),
+    told: silentLog.entries.filter((e) => e.detail?.silence),
+  };
+})();
+check('a silent day never spends a single turn', silence.turnCalls === 0);
+check(`two rounds of asking per leg and then the leg is over, never ten `
+  + `(${silence.rounds.length} rounds over ${silence.legs.length} legs)`,
+  silence.legs.length > 0 && silence.rounds.length === silence.legs.length * 2
+  && silence.intentCalls <= silence.phases * silence.cast * 2);
+check('every round of such a day really did come back empty',
+  silence.rounds.length > 0
+  && silence.rounds.every((e) => /nobody wants the floor/.test(e.text)));
+check('the first of each pair is marked as asking again, the second is not',
+  silence.rounds.filter((e) => e.detail?.askAgain).length === silence.legs.length);
+check('the room is told about the silence once per leg (section 9)',
+  silence.told.length === silence.legs.length
+  && silence.told.every((e) => e.audience.length > 0 && !e.actorId));
+check('and the leg still closes on the line that says the moment passed',
+  silence.log.entries.some((e) => /the moment passes/.test(e.text))
+  && silence.legs.every((e) => e.detail.quiet === true));
 
 // --- the Video Editor is optional ---------------------------------------
 check('an editor with a model is on', hasEditor({ editor: { enabled: true, modelId: 'x' } }));

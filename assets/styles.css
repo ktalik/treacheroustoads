@@ -1166,6 +1166,22 @@ body:has(.player-page) { height: 100dvh; overflow: hidden; }
 .stage-chart.is-ballot .stage-chart-fill { border-radius: 7px; }
 .stage-chart.is-ballot .stage-chart-title { font-size: .72rem; color: var(--text); }
 .stage-chart.is-ballot .stage-chart-icon { width: 26px; height: 26px; }
+/* The label over an empty round that is being asked again (section 9). Above
+   the head rather than in it, which is what the point asks for — and above the
+   icon, so the panel reads top to bottom as "this happened" then "this is the
+   round".
+
+   Gold rather than `--danger`: nobody has failed, the room simply has nothing
+   to say, and the same distinction 6.6's storage line draws applies here. Small
+   and clamped to two lines like `.stage-chart-note`, because the floor chart is
+   bottom-anchored and everything added to its head is height taken out of the
+   band the speech bubbles live in. */
+.stage-chart-kicker {
+  margin-bottom: 6px; font-size: .62rem; line-height: 1.3;
+  letter-spacing: .02em; color: var(--gold);
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden;
+}
 /* The icon rides above the title (5.7), so the head is a column with the title
    row inside it rather than one flex row. Left-aligned with the title beneath
    it: centred over a left-aligned heading it reads as a stray mark. */

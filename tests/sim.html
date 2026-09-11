@@ -4,9 +4,10 @@ import { createLog, personalLog, visibleLog, getNotes, NOTES_LIMIT, isInvisible,
 import { createAgents, actionSchema, SCHEMA_FOR_PURPOSE, shortTease,
   MAX_TEASE_WORDS } from '../src/sim/agents.js';
 import { TOAD_RULES } from '../src/sim/ceremonies.js';
-import { runDay, roomsForPhase, applyAction, toScenes, HOST_TASKS } from '../src/sim/engine.js';
+import { runDay, roomsForPhase, applyAction, toScenes, HOST_TASKS,
+  SILENCE_NOTE } from '../src/sim/engine.js';
 import { EMOTIONS } from '../src/emotions.js';
-import { fakeModel, resetFakeModel } from '../src/sim/fakeModel.js';
+import { fakeModel, resetFakeModel, setFakeSilence } from '../src/sim/fakeModel.js';
 import { colorForSeat } from '../src/world/palette.js';
 import { chat, schemaViolations, InvalidJsonError, CALL_ATTEMPTS,
   withRetry, resetLlmMemory, escalationFor, MAX_ESCALATION } from '../src/llm.js';
@@ -166,6 +167,91 @@ check('boat 2 members are absent from boat 1 talk', (() => {
     log.entries.filter((e) => e.roomId === 'the-floor').every((e) => e.audience.length === 0));
   check('no personal log contains a round',
     season.players.every((p) => personalLog(log, p.id).every((e) => e.roomId !== 'the-floor')));
+}
+
+// --- one more chance to break the silence (section 9) --------------------
+//
+// The path this point is entirely about is unreachable in a scripted day on its
+// own: `INTENT_URGENCIES` has one zero in eight, so a whole round of stand-in
+// answers can never come back empty. `setFakeSilence` is the instrument — the
+// same shape as `setFakePace`, **null by default**, and null means the branch is
+// never reached at all, so nothing else in the suite changes pace or count. The
+// rule itself is arithmetic and is checked in `tests/index.html`; this is the
+// engine really walking it.
+{
+  // The control, and it is the half most easily forgotten: with the knob off, a
+  // scripted day is exactly the day it has always been.
+  check('with the knob off a scripted day never falls silent at all',
+    log.entries.filter((e) => e.detail?.silence).length === 0
+    && log.entries.filter((e) => e.roomId === 'the-floor' && e.detail?.askAgain).length === 0);
+
+  const castOf = (n) => ({
+    id: 's9', name: 'Quiet', molly: { modelId: 'stub/model' },
+    editor: { enabled: false, modelId: null },
+    players: Array.from({ length: n }, (_, i) => ({
+      id: 'z' + i, seat: i + 1, name: null, color: colorForSeat(i + 1), modelId: 'stub/model',
+    })),
+  });
+  const playDay = async (silence, players = 5, actionsPerPhase = 10) => {
+    resetFakeModel();
+    setFakeSilence(silence);
+    const s = castOf(players);
+    const d = { number: 1, status: 'pending', scenes: [] };
+    const l = createLog();
+    const a = createAgents({ season: s, log: l, callModel: fakeModel });
+    for await (const _ of runDay({ season: s, day: d, log: l, agents: a, actionsPerPhase })) { /* drain */ }
+    resetFakeModel();
+    return { log: l, season: s };
+  };
+
+  // Nobody has anything to say, all day. Every leg's loop is then exactly two
+  // rounds: one empty round answered by telling the room and asking once more,
+  // and a second empty one that ends the leg. The anti-babbling rule is delayed
+  // by exactly one round, never removed.
+  const mute = await playDay(() => true);
+  const rounds = mute.log.entries.filter((e) => e.roomId === 'the-floor');
+  const told = mute.log.entries.filter((e) => e.detail?.silence);
+  const closers = mute.log.entries.filter((e) => e.detail?.floorEnd);
+  check(`a silent leg is asked twice and then stops (${rounds.length} rounds over ${closers.length} legs)`,
+    closers.length > 0 && rounds.length === closers.length * 2);
+  check('the first round of each pair is the one that asks again, the second is not',
+    rounds.filter((e) => e.detail.askAgain).length === closers.length
+    && rounds.every((e, i) => Boolean(e.detail.askAgain) === (i % 2 === 0)));
+  check(`the room is told once per leg and told nothing else (${told.length} lines)`,
+    told.length === closers.length && told.every((e) => e.text === SILENCE_NOTE));
+  check('every leg still closes on the quiet line',
+    closers.length > 0 && closers.every((e) => e.detail.quiet === true));
+  // The announcement is the whole mechanism: a second poll of the same players
+  // with the same personal logs is the same question, so what makes the second
+  // answer able to differ is that the silence is now a fact in every one of
+  // those logs. That means it has to be **visible** — the one line in this
+  // iteration that is not in an invisible room.
+  check('the announcement is a visible line, not a note to the machinery',
+    told.length > 0 && told.every((e) => e.audience.length > 0 && !isInvisible(e.roomId)));
+  check('and it reaches the personal log of everybody who was standing there',
+    told.length > 0 && told.every((e) => e.audience
+      .filter((id) => id !== 'molly')
+      .every((id) => personalLog(mute.log, id).some((seen) => seen.id === e.id))));
+  // Nameless and countless, like `closeFloor`'s own line and the arrival's
+  // footsteps: it is the price this point pays into every later prompt.
+  check('the announcement names nobody and gives no count',
+    told.every((e) => !e.actorId && !e.actorName && !/\d/.test(e.text)
+      && !mute.season.players.some((p) => p.name && e.text.includes(p.name))));
+
+  // "One last time for them to respond to the silence." A leg that falls
+  // silent, is asked again, gets an answer, and falls silent again later is
+  // **not** asked a second time — which is the decision the estimate's ceiling
+  // is costed on. The first round of the day is driven quiet and a later one is
+  // too, with the rounds in between left alone.
+  const once = await playDay((n) => n < 5 || n >= 15);
+  const boat = once.log.entries.filter((e) => e.roomId === 'the-floor' && e.phaseId === 'arrival');
+  const empty = boat.filter((e) => e.detail.acting.length === 0);
+  check(`the arrival fell silent, was answered, and fell silent again `
+    + `(${boat.length} rounds, ${empty.length} of them empty)`,
+    empty.length === 2 && boat.length > empty.length
+    && boat[0].detail.askAgain === true && !boat.at(-1).detail.askAgain);
+  check('and the room was told once, not twice',
+    once.log.entries.filter((e) => e.detail?.silence && e.phaseId === 'arrival').length === 1);
 }
 
 check('notes are recorded', season.players.some((p) => getNotes(log, p.id).length > 0));

@@ -35,7 +35,9 @@ import { snapshotDay } from './checkpoint.js';
 import {
   runToadSelection, runRoundTable, runToadsArrival, runToadsMeeting, runInterviews,
 } from './ceremonies.js';
-import { chooseFloor, seededShuffle, hashSeed } from './intent.js';
+import {
+  chooseFloor, seededShuffle, hashSeed, roundOutcome, ROUND_ASK_AGAIN, ROUND_OVER,
+} from './intent.js';
 
 /**
  * Actions in one phase (2.5) — pairs of (player, action), counted across every
@@ -43,6 +45,23 @@ import { chooseFloor, seededShuffle, hashSeed } from './intent.js';
  * nothing from this budget and ends the phase instead.
  */
 export const DEFAULT_ACTIONS_PER_PHASE = 10;
+
+/**
+ * What the room is told when a round comes back empty (`PROJECT.md` section 9).
+ *
+ * The silence is **presented to everyone** and then the intent is polled once
+ * more, and this line is the whole of the first half: a second poll of the same
+ * players with the same personal logs is the same question, so what makes the
+ * second answer able to differ is that the silence is now a fact in every one
+ * of their logs.
+ *
+ * It names nobody and gives no count, exactly like `closeFloor`'s own line and
+ * the arrival's footsteps, and it is an invitation rather than a stage
+ * direction: what the room is told is that it went quiet, not that a poll is
+ * being re-run. Nothing in the castle knows there is a poll.
+ */
+export const SILENCE_NOTE = 'The room goes quiet: nobody speaks, and nobody moves. '
+  + 'The silence stretches out, waiting for anyone who wants to break it.';
 
 /** The one phase where the field is covered in things to handle (1.17). */
 export const ITEM_PHASE = 'competition';
@@ -597,9 +616,21 @@ export async function* runDay({
       // want to act and how badly; `chooseFloor` decides who actually does. The
       // leg runs until its share of the budget is spent, or until a round comes
       // back with nobody wanting anything — silence ends it, it does not get
-      // padded out with filler.
+      // padded out with filler. Since section 9 the *first* silence buys one
+      // more round rather than ending the leg on the spot; the second one ends
+      // it, so the anti-babbling rule is delayed by exactly one round and never
+      // removed.
       const budget = budgets[legIndex];
       let actions = resumingMidLeg ? startAction : 0;
+      // Whether this leg has already had its one extra round, **read back off
+      // the log** rather than started at false — the same rule `urgencyTotals`
+      // keeps, and here it is what makes a mid-leg resume remember. The
+      // announcement is written into this leg's own rooms, and no room belongs
+      // to two legs (the boats are one room each, every other phase is one
+      // leg), so its presence there is an exact test.
+      const legRoomIds = new Set(legRooms.map((room) => room.id));
+      let askedAgain = log.entries.some((entry) => entry.phaseId === phase.id
+        && entry.detail?.silence && legRoomIds.has(entry.roomId));
       while (actions < budget) {
         abortIfNeeded();
         log.step += 1;
@@ -629,6 +660,13 @@ export async function* runDay({
         })));
 
         const floor = chooseFloor(intents, { seed: log.step * 7919, limit: budget - actions });
+
+        // What this round leaves the leg to do (section 9). Decided *before*
+        // the round is written down, because the round itself carries the
+        // answer: the chart's label hangs on `detail.askAgain`, and a marker
+        // added to the entry afterwards would be a second place the two could
+        // disagree.
+        const outcome = roundOutcome({ took: floor.length, askedAgain });
 
         // The round on the record, where no player can read it (2.5).
         append(log, {
@@ -664,15 +702,53 @@ export async function* runDay({
                 interjecting: Boolean(slot?.interjecting),
               };
             }),
+            // Only on the round that is answered by asking once more (section
+            // 9), so the label the chart draws over it — "nobody wanted the
+            // floor, and they are being asked again" — is true of exactly the
+            // round it is drawn over. The second empty round carries nothing,
+            // because after it nobody is asked anything.
+            ...(outcome === ROUND_ASK_AGAIN ? { askAgain: true } : {}),
           },
         });
         yield* drainEntries();
 
-        // A round nobody wanted ends the phase. The line that says so is written
-        // by `closeFloor` below rather than here, because the reflections of 2.49
-        // have to be on the record *before* it: that line is the beat the cards
-        // hang on, and a card may only ever look backwards.
-        if (!floor.length) break;
+        // A second round nobody wanted ends the leg. The line that says so is
+        // written by `closeFloor` below rather than here, because the
+        // reflections of 2.49 have to be on the record *before* it: that line
+        // is the beat the cards hang on, and a card may only ever look
+        // backwards.
+        if (outcome === ROUND_OVER) break;
+
+        // The first one does not (section 9). The room is told that it went
+        // quiet and the loop goes round again — one more round of intents, at
+        // the next `log.step`, with the silence now in everybody's log to answer
+        // to. It costs nothing from the budget, because no action was taken.
+        //
+        // **One line per room of the leg that still has somebody in it**, not
+        // one line into `rooms[0]` the way `closeFloor` writes its closing line.
+        // The two lines have different jobs: that one is a beat for the cards to
+        // hang on, this one is the material the second answer can differ about,
+        // and a frog who wandered off to the quiet corner and was never told
+        // would be asked exactly the same question twice. Outside the arrival a
+        // leg has at most two rooms and the second one is usually empty, so this
+        // is one line in almost every case.
+        if (outcome === ROUND_ASK_AGAIN) {
+          askedAgain = true;
+          const told = new Set(present.map((seat) => seat.room.id));
+          for (const room of legRooms) {
+            if (!told.has(room.id)) continue;
+            append(log, {
+              roomId: room.id,
+              kind: 'system',
+              phaseId: phase.id,
+              time: phase.time,
+              text: SILENCE_NOTE,
+              detail: { silence: true },
+            });
+          }
+          yield* drainEntries();
+          continue;
+        }
 
         // Highest urgency first, one at a time, so each player hears the one
         // before — and so the episode gets each line the moment it exists (2.3).

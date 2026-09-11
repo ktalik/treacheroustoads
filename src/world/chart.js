@@ -103,6 +103,17 @@ export const MIN_BAR_PCT = 2.5;
 export const MAX_CHART_ROWS = 9;
 
 /**
+ * The label over a round that came back empty and was answered by asking once
+ * more (`PROJECT.md` section 9).
+ *
+ * Both halves of the point's sentence, in that order: nobody wanted the floor,
+ * and the players are being asked again. It is deliberately shorter than the
+ * note underneath the bars — the panel is 244px wide and 5.7's measurement of
+ * what may be added to its head still stands.
+ */
+export const SILENCE_KICKER = 'Nobody wanted the floor — asking once more';
+
+/**
  * Chart data -> a node for the stage overlay.
  *
  * HTML rather than SVG on purpose: this rides *over* the scene, not inside it.
@@ -131,6 +142,17 @@ export function chartPanel(data, { animate = true } = {}) {
       // reader following the day log would only hear the same thing twice.
       'aria-hidden': 'true',
     },
+    // The one thing that is drawn **above** the chart rather than in it
+    // (`PROJECT.md` section 9): this round came back empty and the room is
+    // being asked once more. Only the floor chart ever has one, and only on the
+    // round the engine answered that way — the second empty round of a pair
+    // carries no marker, because after it nobody is asked anything.
+    //
+    // No animation of its own. The panel's own `chart-in` carries it, which is
+    // what keeps it inside `chartedKey`'s once-per-round rule without a second
+    // thing to keep in sync — and 5.13's lesson is that a rule added under
+    // `.is-settled` is one specificity accident away from animating anyway.
+    data.kicker ? el('div', { class: 'stage-chart-kicker' }, data.kicker) : null,
     // The icon sits *above* the title (5.7), and the title keeps its own row:
     // two halves on one line rather than one long one, because "Who acts next ·
     // round 7" wrapped to two lines in a 240px panel, and a heading that
@@ -276,6 +298,12 @@ function floorChart(here, round, { nameOf, colorOf }) {
     hold: false,
     title: 'Who acts next',
     subtitle: round.step ? `round ${round.step}` : '',
+    // Section 9. Read off the round's own marker rather than re-derived from
+    // the bars: "every row is quiet" is true of *both* empty rounds of a pair
+    // and the label is only true of the first, so the engine's flag is the only
+    // thing that can tell them apart. A round recorded before section 9 carries
+    // no flag and gets no label, which is right — nobody was asked again.
+    kicker: round.detail?.askAgain ? SILENCE_KICKER : '',
     note,
     max: MAX_URGENCY,
     bars,

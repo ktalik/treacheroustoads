@@ -56,7 +56,15 @@ export function estimateCalls({ season, day, actionsPerPhase = DEFAULT_ACTIONS_P
     const mostPerRound = Math.min(present, budget);
     return {
       min: Math.ceil(budget / mostPerRound) * present + budget,
-      max: budget * present + budget,
+      // `budget + 1` rounds, not `budget` (section 9). Every round of the loop
+      // either hands out at least one action — and there are at most `budget` of
+      // those — or comes back empty; and since section 9 exactly **one** empty
+      // round in a leg is answered by asking once more instead of ending it. So
+      // the extra round is worth one metaprompt each and no extra turn, and the
+      // ceiling moves by `present` per leg and by nothing else. The floor does
+      // not move at all: it assumes every round fills the budget, which is the
+      // path on which the leg never falls silent and pays nothing for this.
+      max: (budget + 1) * present + budget,
     };
   };
 
