@@ -51,9 +51,33 @@ export function setFakePace(ms) {
   paceMs = Math.max(0, Number(ms) || 0);
 }
 
+/**
+ * Which metaprompts come back with nothing to say (`PROJECT.md` section 9).
+ *
+ * `INTENT_URGENCIES` has one zero in eight, chosen so a round reliably contains
+ * a clear winner, an exact tie and somebody quiet — which also means a whole
+ * round of stand-in answers **can never come back empty**, so the one path
+ * section 9 is entirely about is unreachable in a dry run. Widening the cycle
+ * would move every call count in the suite, so instead this is a knob of
+ * exactly the shape `setFakePace` is: a predicate over the `player_intent`
+ * counter, **null by default**, and null means the branch below is never
+ * reached at all. Nothing in the suite changes pace or count while it is off.
+ *
+ * A predicate rather than a count, because the two things worth driving are
+ * "silent from here on" (does a second empty round end the leg?) and "silent for
+ * one round and then not" (does the leg get exactly one extra round, ever?), and
+ * one number cannot say both.
+ */
+let silentIntent = null;
+
+export function setFakeSilence(predicate) {
+  silentIntent = typeof predicate === 'function' ? predicate : null;
+}
+
 export function resetFakeModel() {
   counters.clear();
   setFakePace(0);
+  setFakeSilence(null);
 }
 
 /** Drop-in replacement for llm.chat with the same `{model, messages, schema}` shape. */
@@ -82,7 +106,9 @@ export async function fakeModel({ model, messages, schema }) {
     // people who want the floor, people who want it exactly as much as someone
     // else (the interjection rule), people doing something without speaking,
     // and people with nothing to say at all.
-    const urgency = INTENT_URGENCIES[n % INTENT_URGENCIES.length];
+    // Driven quiet on purpose (section 9), and only ever by a test that asked
+    // for it: `silentIntent` is null everywhere else, so this is not reached.
+    const urgency = silentIntent?.(n) ? 0 : INTENT_URGENCIES[n % INTENT_URGENCIES.length];
     if (urgency === 0) {
       return { text: '', data: { act: false, urgency: 0, intent: 'none', because: 'Listening.' }, model };
     }

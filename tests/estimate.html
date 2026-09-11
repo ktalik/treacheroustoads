@@ -13,10 +13,11 @@ import { createLog } from '../src/sim/logs.js';
 import { createAgents } from '../src/sim/agents.js';
 import { runDay } from '../src/sim/engine.js';
 import { estimateCalls } from '../src/sim/session.js';
-import { fakeModel, resetFakeModel } from '../src/sim/fakeModel.js';
+import { fakeModel, resetFakeModel, setFakeSilence } from '../src/sim/fakeModel.js';
+import { interviewCost } from '../src/sim/ceremonies.js';
 import { colorForSeat } from '../src/world/palette.js';
 import { livingToads, toadCountFor } from '../src/sim/rules.js';
-import { phasesForDay } from '../src/schedule.js';
+import { phasesForDay, phaseActions } from '../src/schedule.js';
 
 const out = [];
 // The title reports progress and the root element reports how much virtual time
@@ -208,6 +209,93 @@ check('the floor of the range rises with the budget too',
   });
   check(`the last three phases cost two title lines and nothing else (${tail.calls})`,
     tail.calls === 2 && tail.min === 2);
+}
+
+// Section 9: the second poll is the one thing in the file that can add a round
+// to a leg, and a day that really falls silent has to stay inside the ceiling
+// the user agreed to. A scripted day never goes quiet on its own, so this is
+// the one place in the suite that drives it — `setFakeSilence` is null
+// everywhere else and null means the branch is never reached.
+{
+  const drive = async (silence, players, actionsPerPhase) => {
+    resetFakeModel();
+    setFakeSilence(silence);
+    const cast = makeSeason(players);
+    cast.editor = { enabled: false, modelId: '' };
+    const day1 = { number: 1, status: 'pending', scenes: [] };
+    const estimate = estimateCalls({ season: cast, day: day1, actionsPerPhase });
+    const log = createLog();
+    const agents = createAgents({ season: cast, log, callModel: fakeModel });
+    for await (const _ of runDay({ season: cast, day: day1, log, agents, actionsPerPhase })) { /* drain */ }
+    resetFakeModel();
+    return {
+      ...estimate,
+      actual: log.entries.filter((entry) => entry.roomId === 'call-log').length,
+      told: log.entries.filter((entry) => entry.detail?.silence).length,
+    };
+  };
+
+  // Silent all day: every leg pays for its extra round, and the day still comes
+  // in under the ceiling — well under, because a silent leg spends no turns.
+  const mute = await drive(() => true, 6, 10);
+  check(`a day that falls silent in every leg stays under the ceiling `
+    + `(${mute.actual} of ${mute.min}..${mute.calls}, ${mute.told} legs told)`,
+    mute.told > 0 && mute.actual <= mute.calls);
+  // And silent, answered, silent again — the shape the extra round exists for,
+  // and the one the ceiling is costed on.
+  const broken = await drive((n) => n < 6 || n >= 18, 6, 10);
+  check(`a silence that somebody breaks still stays under the ceiling `
+    + `(${broken.actual} of ${broken.min}..${broken.calls}, ${broken.told} legs told)`,
+    broken.told > 0 && broken.actual <= broken.calls);
+  // The floor does not move. It assumes every round fills the phase's budget,
+  // which is the path on which a leg never falls silent — so the extra round is
+  // a ceiling cost only, and a user is not told to expect it on a day that will
+  // not have it. Measured at a budget of one, where the arithmetic is bare:
+  // `min` is one round plus one turn per leg, and `calls` is exactly one round
+  // per leg more than that.
+  {
+    const cast = makeSeason(6);
+    cast.editor = { enabled: false, modelId: '' };
+    const day1 = { number: 1, status: 'pending', scenes: [] };
+    const one = estimateCalls({ season: cast, day: day1, actionsPerPhase: 1 });
+    // A leg's share of the gap is one whole extra round of asking on the
+    // ceiling, which is `present` calls — but only while the floor's own round
+    // count is one. `min` assumes every round fills the budget, so it takes
+    // `ceil(budget / min(present, budget))` rounds, and at a budget above one
+    // that is still one round while `min` is one and the gap opens up by the
+    // difference. Hence the arithmetic rather than a flat `present` per leg:
+    //
+    //     gap = present * (budget + 1 - roundsAtTheFloor)
+    //
+    // **The competition is why this cannot be a literal** (section 8 point 1).
+    // It carries `actionScale: 3`, so at `actionsPerPhase: 1` its budget is
+    // three and its gap is three rounds rather than one — and a check that
+    // enumerated "seven phases of six" was true only while every phase was
+    // worth the same. It reads its budget through `phaseActions`, the same
+    // function the engine and the estimate both use, so a change to the scale
+    // moves the check with the code instead of breaking it.
+    const gap = (present, budget) => {
+      if (present <= 0 || budget <= 0) return 0;
+      const rounds = Math.ceil(budget / Math.min(present, budget));
+      return present * (budget + 1 - rounds);
+    };
+    const competition = phasesForDay(1).find((phase) => phase.id === 'competition');
+    // Six phases run a loop over the whole cast of six at a budget of one; the
+    // competition runs one over the same six at three; the arrival's first boat
+    // asks five and its second gets nought; the Toads are two. The Interviews
+    // are the only other range in the day and are nothing to do with this, so
+    // they are subtracted through the same function that priced them rather
+    // than as a remembered number.
+    const visit = interviewCost();
+    const expected = 6 * gap(6, 1)
+      + gap(6, phaseActions(competition, 1))
+      + gap(5, 1)
+      + gap(2, 1)
+      + 6 * (visit.max - visit.min);
+    check(`at a budget of one the gap is one round per leg, three for the `
+      + `competition (${one.calls - one.min})`,
+      one.calls - one.min === expected);
+  }
 }
 
 // 5.4: the rules Molly states after the choosing are **authored text**, so they

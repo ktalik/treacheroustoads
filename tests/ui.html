@@ -18,6 +18,8 @@ import { ROSTER_MIN_PX, ROSTER_MAX_PX } from '../src/world/roster.js';
 import { speechBubble, item as itemGlyph } from '../src/world/iso.js';
 import { ITEM_KINDS } from '../src/world/items.js';
 import { RING_R, RING_CY, RING_MIN_SCALE, RING_MAX_SCALE } from '../src/world/field.js';
+import { chartPanel, SILENCE_KICKER, MAX_CHART_ROWS } from '../src/world/chart.js';
+import { SILENCE_NOTE } from '../src/sim/engine.js';
 import { setFakePace, resetFakeModel } from '../src/sim/fakeModel.js';
 
 const out = [];
@@ -1101,9 +1103,23 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
   });
   const chartEntries = [
     { ...base, id: 'z1', kind: 'system', actorId: null, actorName: null, text: 'The competition begins.' },
+    // Section 9: a round nobody wanted, the line that tells the room so, and
+    // then a round somebody answers. Hand-built for 6d's reason — a stand-in
+    // model never goes quiet, and this is about what the *stage* draws.
+    {
+      ...base, id: 'q1', roomId: 'the-floor', kind: 'plan', actorId: null, actorName: 'The floor',
+      audience: [], text: 'Round 1: nobody wants the floor.', step: 1,
+      detail: {
+        asked: [], acting: [],
+        floor: [claim(seats[0].id, 0, 'none', false), claim(seats[1].id, 0, 'none', false),
+          claim(seats[2].id, 0, 'none', false)],
+        askAgain: true,
+      },
+    },
+    { ...base, id: 'q2', kind: 'system', actorId: null, actorName: null, text: SILENCE_NOTE, detail: { silence: true } },
     {
       ...base, id: 'f1', roomId: 'the-floor', kind: 'plan', actorId: null, actorName: 'The floor',
-      audience: [], text: 'Round 1', step: 1,
+      audience: [], text: 'Round 2', step: 2,
       detail: {
         asked: [], acting: [],
         floor: [claim(seats[0].id, 84, 'speak', true), claim(seats[1].id, 31, 'speak', false),
@@ -1451,6 +1467,83 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
   check('the icon takes the heading’s own colour rather than a colour of its own',
     getComputedStyle(floorChart.querySelector('.stage-chart-icon')).color
     === getComputedStyle(floorChart.querySelector('.stage-chart-title')).color);
+
+  // --- the label over a round that is being asked again (section 9) ------
+  //
+  // Markup and the lookup are in `tests/index.html`; what only a layout can
+  // answer is where it lands, how loud it is and whether a panel wearing one
+  // still fits the frame.
+  {
+    await jumpTo('q2');
+    const quietChart = showHost.querySelector('.stage-chart.is-floor');
+    const kicker = quietChart?.querySelector('.stage-chart-kicker');
+    check('the round nobody wanted carries its label on the line that tells the room',
+      !!kicker && kicker.textContent === SILENCE_KICKER);
+    check('the label is above the icon and the title, which is "above the chart"', (() => {
+      const box = kicker.getBoundingClientRect();
+      const icon = quietChart.querySelector('.stage-chart-icon').getBoundingClientRect();
+      return box.bottom <= icon.top + 1 && box.width > 40;
+    })());
+    // Gold, not `--danger`: nobody has failed, the room simply has nothing to
+    // say. The same distinction 6.6's storage line draws, and the check is the
+    // token rather than a literal hex.
+    check('it is gold rather than the danger colour', (() => {
+      const gold = getComputedStyle(document.documentElement).getPropertyValue('--gold').trim();
+      const danger = getComputedStyle(document.documentElement).getPropertyValue('--danger').trim();
+      const colour = getComputedStyle(kicker).color;
+      const probe = document.createElement('span');
+      probe.style.color = gold;
+      document.body.append(probe);
+      const want = getComputedStyle(probe).color;
+      probe.style.color = danger;
+      const notWant = getComputedStyle(probe).color;
+      probe.remove();
+      return colour === want && colour !== notWant;
+    })());
+    check('it is smaller than the note under the bars, so the bars stay the loudest thing',
+      parseFloat(getComputedStyle(kicker).fontSize)
+      < parseFloat(getComputedStyle(quietChart.querySelector('.stage-chart-note')).fontSize));
+    // Clamped like the note (5.7), because the floor chart is bottom-anchored
+    // and everything added to its head is height taken out of the band the
+    // speech bubbles live in.
+    check('it is clamped to two lines',
+      getComputedStyle(kicker).webkitLineClamp === '2');
+    // The one thing that must not have been broken: the panel's own
+    // once-per-round rule. The label is part of the panel, so a settled render
+    // has to leave it settled too.
+    check('a settled chart’s label is settled with it', (() => {
+      const settled = chartPanel({
+        kind: 'floor', key: 'k', title: 'Who acts next', subtitle: 'round 1',
+        kicker: SILENCE_KICKER, note: 'Nobody wants the floor, and the moment passes.',
+        max: 100, bars: [{ id: 'a', label: 'A', value: 0, valueLabel: 'quiet', color: '#fff', won: false, quiet: true }],
+      }, { animate: false });
+      showHost.append(settled);
+      const name = getComputedStyle(settled.querySelector('.stage-chart-kicker')).animationName;
+      settled.remove();
+      return name === 'none';
+    })());
+    // The floor chart is the one that can wear a label, and nine frogs in one
+    // room is a legal cast — so the worst case is nine rows, a label and a note
+    // together. It is bottom-anchored, so an overflow climbs into the speech
+    // bubbles rather than being clipped.
+    check('a nine-row chart wearing the label still fits the frame', (() => {
+      const frame = showHost.querySelector('.stage-frame');
+      const big = chartPanel({
+        kind: 'floor', key: 'k9', title: 'Who acts next', subtitle: 'round 12',
+        kicker: SILENCE_KICKER,
+        note: 'Nobody wants the floor, and the moment passes.',
+        max: 100,
+        bars: Array.from({ length: MAX_CHART_ROWS }, (_, i) => ({
+          id: 'p' + i, label: 'Larkspur', value: 0, valueLabel: 'quiet',
+          color: '#8ad9bd', won: false, quiet: true,
+        })),
+      }, { animate: false });
+      frame.append(big);
+      const fits = big.getBoundingClientRect().height <= frame.getBoundingClientRect().height;
+      big.remove();
+      return fits;
+    })());
+  }
 
   await jumpTo('f3');
   check('the chart stays up for the whole round, not just the winning line',

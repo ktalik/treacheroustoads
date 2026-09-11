@@ -22,6 +22,45 @@
 /** The most a player may claim. */
 export const MAX_URGENCY = 100;
 
+/** What a round of intents leaves the leg to do next (`PROJECT.md` section 9). */
+export const ROUND_ACT = 'act';
+export const ROUND_ASK_AGAIN = 'ask-again';
+export const ROUND_OVER = 'over';
+
+/**
+ * What happens after a round: somebody acts, the room is asked once more, or
+ * the leg is over (`PROJECT.md` section 9).
+ *
+ * A round nobody wanted used to end the leg on the spot — the anti-babbling
+ * rule, and it is still what ends every leg. What changed is that the first
+ * silence buys the room **one** more round: it is told that nobody spoke and
+ * nobody moved, and asked again. That is the whole mechanism, and it only works
+ * because the telling is a visible line: a second poll of the same players with
+ * the same personal logs would be the same question, and a model that answered
+ * "nothing to say" would answer it again. The new fact in their log is what the
+ * second answer can be different *about*.
+ *
+ * **`askedAgain` does not reset when somebody speaks**, and that is the reading
+ * of "one last time for them to respond to the silence": under a counter that
+ * reset, it would be one last time *this* time and again later, which is not
+ * what the sentence says. It also keeps the cost a number rather than a
+ * multiplier — at most one extra round of metaprompts per leg, which
+ * `estimateCalls` charges exactly. The engine reads the flag back off the log
+ * (the announcement it wrote), so a leg picked up from a mid-leg checkpoint
+ * remembers that it has already had its chance.
+ *
+ * Pure and exported, because the path itself is unreachable in a scripted day:
+ * `INTENT_URGENCIES` has one zero in eight, so a whole round of stand-in
+ * answers never comes back empty. This is where the rule is really checked.
+ *
+ * @param {{took: number, askedAgain: boolean}} round
+ * @returns {'act'|'ask-again'|'over'}
+ */
+export function roundOutcome({ took = 0, askedAgain = false } = {}) {
+  if (took > 0) return ROUND_ACT;
+  return askedAgain ? ROUND_OVER : ROUND_ASK_AGAIN;
+}
+
 /** A deterministic shuffle, so a re-run of the same day comes out the same. */
 export function seededShuffle(items, seed) {
   const out = [...items];

@@ -23,7 +23,8 @@ import { removalWarning, removalPhrase, phraseMatches, renameCheck } from '../sr
 import { estimateNote, MAX_SEATS } from '../src/views/seasonForm.js';
 import { phasesForDay, phaseActions } from '../src/schedule.js';
 import { loadModels, shortModelName, MAX_SHORT_MODEL } from '../src/openrouter.js';
-import { chartFor, chartPanel, chartIcon, barPct, MIN_BAR_PCT, CHART_ICON_SIZE } from '../src/world/chart.js';
+import { chartFor, chartPanel, chartIcon, barPct, MIN_BAR_PCT, CHART_ICON_SIZE,
+  SILENCE_KICKER } from '../src/world/chart.js';
 import { thoughtsFor, thoughtCard, innerTitle, askedTitle, lineScroll,
   roleAt, teamLabel, CARD_FROG_W, CARD_FROG_H } from '../src/world/thoughts.js';
 import { titleFor, titlePanel, isPhaseHeader, boatCardFor, boatPanel,
@@ -74,11 +75,12 @@ import { loadPrompt, fill, placeholdersIn, renderPrompt } from '../src/prompts.j
 import { readErrorBody, OpenRouterError, InvalidJsonError, isRetryable, withRetry, CALL_ATTEMPTS,
   extractJson, buildStructuredRequest, escalationFor, resetLlmMemory,
   MAX_ESCALATION, HOPELESS_AFTER } from '../src/llm.js';
-import { chooseFloor, normalizeIntent, MAX_URGENCY } from '../src/sim/intent.js';
+import { chooseFloor, normalizeIntent, MAX_URGENCY,
+  roundOutcome, ROUND_ACT, ROUND_ASK_AGAIN, ROUND_OVER } from '../src/sim/intent.js';
 // The schedule and the host tasks have to agree about who attends what (2.28).
 import { HOST_TASKS, toBeat, floorRounds, urgencyTotals, reflectionBands,
   endingText, ENDING_PHASE, INTERVIEW_PHASE, overnightPhaseId,
-  legsOf, legBudgets, legSizes, roomsForPhase } from '../src/sim/engine.js';
+  legsOf, legBudgets, legSizes, roomsForPhase, SILENCE_NOTE } from '../src/sim/engine.js';
 import { ROLE_BRIEFS, MAX_TEASE_WORDS, shortTease,
   MAX_INTERVIEW_COMMENT_WORDS } from '../src/sim/agents.js';
 import * as agentsModule from '../src/sim/agents.js';
@@ -4157,6 +4159,58 @@ check('nothing to shorten reads as nothing',
       && chart.bars.every((bar) => bar.quiet && !bar.won)
       && /Nobody wants the floor/.test(chart.note);
   })());
+  // --- the label over a round that is being asked again (section 9) ------
+  //
+  // Both empty rounds of a pair look identical in their bars — every row quiet,
+  // nobody marked — so the label cannot be re-derived from them and has to come
+  // off the engine's own marker. The pair is the check: the first one carries
+  // the label and the second one does not.
+  {
+    const asked = (id, step, again) => ({
+      id, step, phaseId: 'breakfast', roomId: 'the-floor', kind: 'plan', actorId: null,
+      text: 'Round', audience: [],
+      detail: {
+        floor: [claim('a', 0, 'none', false), claim('b', 0, 'none', false)],
+        ...(again ? { askAgain: true } : {}),
+      },
+    });
+    const told = (id) => ({
+      id, phaseId: 'breakfast', roomId: 'hall', kind: 'system', actorId: null,
+      audience: ['a', 'b'], text: SILENCE_NOTE, detail: { silence: true },
+    });
+    const silent = [asked('s1', 9, true), told('s2'), asked('s3', 10, false),
+      { id: 's4', phaseId: 'breakfast', roomId: 'hall', kind: 'system', actorId: null,
+        audience: ['a', 'b'], text: 'Nobody has anything they want to say, and the moment passes.',
+        detail: { floorEnd: true, quiet: true } }];
+
+    check('the round that is answered by asking again carries the label',
+      chartFor(silent, 's2', ctx).kicker === SILENCE_KICKER);
+    check('the label says both halves: nobody wanted it, and they are asked again',
+      /[Nn]obody wanted the floor/.test(SILENCE_KICKER) && /again|once more/.test(SILENCE_KICKER));
+    check('the second empty round carries no label — nobody is asked after it',
+      chartFor(silent, 's4', ctx).kicker === '');
+    check('a round where somebody acts never carries it',
+      (chartFor(entries, 'e2', ctx).kicker ?? '') === '');
+    // A round recorded before section 9 has no marker at all, which is the right
+    // answer rather than a missing one: nobody was asked again on that day.
+    check('a round logged before this iteration draws no label', (() => {
+      const old = [round('o1', 4, [claim('a', 0, 'none', false)]),
+        { id: 'o2', phaseId: 'breakfast', roomId: 'hall', kind: 'system', actorId: null,
+          audience: ['a'], text: 'Nobody has anything they want to say, and the moment passes.' }];
+      return chartFor(old, 'o2', ctx).kicker === '';
+    })());
+    check('the label is drawn above the chart, not inside its head', (() => {
+      const node = chartPanel(chartFor(silent, 's2', ctx));
+      const kicker = node.querySelector('.stage-chart-kicker');
+      return kicker && kicker.textContent === SILENCE_KICKER
+        && node.firstElementChild === kicker
+        && kicker.compareDocumentPosition(node.querySelector('.stage-chart-head'))
+          === Node.DOCUMENT_POSITION_FOLLOWING;
+    })());
+    check('a chart with no label draws no empty box for one',
+      chartPanel(chartFor(silent, 's4', ctx)).querySelector('.stage-chart-kicker') === null);
+  }
+
   check('a chart is up for a line that is not the winner’s, too', (() => {
     const withHost = [
       round('m1', 5, [claim('a', 84, 'speak', true)]),
@@ -5674,6 +5728,40 @@ check('the phase budget caps a round', (() => {
 })());
 check('a spent budget lets nobody act',
   chooseFloor([say('a', 90)], { limit: 0 }).length === 0);
+
+// --- one more chance to break the silence (section 9) ------------------
+//
+// This is where the point is really checked. A scripted day cannot reach the
+// path at all on its own — `INTENT_URGENCIES` has one zero in eight, so a whole
+// round of stand-in answers never comes back empty — so the rule lives in a
+// pure function and is asserted from a list of numbers here, and driven end to
+// end in `tests/sim.html` through `setFakeSilence`.
+check('a round that hands out the floor just carries on',
+  roundOutcome({ took: 1, askedAgain: false }) === ROUND_ACT
+  && roundOutcome({ took: 3, askedAgain: true }) === ROUND_ACT);
+check('the first empty round asks the room once more, it does not end the leg',
+  roundOutcome({ took: 0, askedAgain: false }) === ROUND_ASK_AGAIN);
+check('the second empty round is the end of the leg — the anti-babbling rule holds',
+  roundOutcome({ took: 0, askedAgain: true }) === ROUND_OVER);
+// "One last time for them to respond to the silence": the flag is not cleared
+// by somebody speaking, so a leg is asked again **once**, ever. That is both the
+// point's own wording and what makes the cost a number rather than a multiplier
+// — see `floorCost` in `session.js`.
+check('speaking in between does not buy a second chance',
+  roundOutcome({ took: 2, askedAgain: true }) === ROUND_ACT
+  && roundOutcome({ took: 0, askedAgain: true }) === ROUND_OVER);
+check('a missing round reads as silence, not as an error',
+  roundOutcome() === ROUND_ASK_AGAIN && roundOutcome({}) === ROUND_ASK_AGAIN);
+check('the three outcomes are three different answers',
+  new Set([ROUND_ACT, ROUND_ASK_AGAIN, ROUND_OVER]).size === 3);
+
+// The line the room is told, which is the whole mechanism: a second poll of the
+// same players with the same logs is the same question, so the silence has to
+// become a fact in every one of their logs first.
+check('the silence is announced in one short line that names nobody',
+  typeof SILENCE_NOTE === 'string' && SILENCE_NOTE.length > 40 && SILENCE_NOTE.length < 200
+  && !/\d/.test(SILENCE_NOTE)
+  && !/Bramble|Cinder|Molly|Toad|Frog/.test(SILENCE_NOTE));
 
 // --- prompts -----------------------------------------------------------
 const PROMPT_FILES = ['player-action', 'player-intent', 'player-introduction', 'molly-turn',

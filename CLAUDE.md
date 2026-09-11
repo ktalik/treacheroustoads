@@ -52,6 +52,13 @@ of them.
 floor and spoke in its first round, and the two who were asked how they feel as it ends. It
 used to show six. See "A frog thinks out loud, on a card".
 
+**And a room that falls silent is told so and asked once more** (section 9). A round nobody
+wanted no longer ends a leg on the spot: the first one buys one more round, the second one
+ends it, and the chart over the announcement says in gold that nobody wanted the floor and
+they are being asked again. See "One more chance to break the silence" — it is the first
+thing in the file whose cost a dry run cannot show, because a scripted round never comes back
+empty.
+
 **The top-left corner says who is who** (7.3): one line per player on the stage, their name in
 their seat colour and the model behind them beside it — read off the stage's own name tags, so
 a hooded Toad is on no roster. It shares that corner with the boat card and is the one that
@@ -759,7 +766,13 @@ Five rules:
 - **The empty round is charted like any other.** A round where nobody wants the floor is what
   *ends* a phase, and a row of zeroes is the only thing that explains that. Everyone keeps
   their row, marked `is-quiet`, with the word "quiet" instead of a 0, and a note saying so —
-  an empty chart with no sentence reads as one that failed to load.
+  an empty chart with no sentence reads as one that failed to load. Since section 9 the
+  **first** such round also wears `SILENCE_KICKER` above the panel, in gold, read off
+  `detail.askAgain` and never re-derived from the bars: both empty rounds of a pair look
+  identical in their own data and the label is true of only the first. It is the one thing
+  drawn above the icon; `.stage-chart-kicker` is clamped to two lines like the note, because
+  the floor chart is bottom-anchored and everything added to its head is height taken out of
+  the band the bubbles live in.
 - **It animates once per *round*, not once per render or once per beat.** Same trap as the
   emotion pop (2.21), but keyed on `chart.key` in `chartedKey`, because a continuous chart on
   a beat key would replay its bars on every line of the round. `is-settled` turns it off.
@@ -2408,16 +2421,60 @@ Four things this rests on:
   rounded and nothing is capped: the field allows 40 and 40 × 3 = 120 is what somebody
   typing 40 asked for. `competition-result` is deliberately **not** scaled — the point names
   "Competition", and the result is its own phase with its own loop (2.31).
-- **A round where nobody wants the floor ends the phase.** That is the anti-babbling
-  mechanism, not an edge case: a quiet phase is meant to be quiet and to cost one round.
-  Since 5.9 it ends the **leg** — see below; for eight phases out of nine those are the
-  same sentence.
+- **Two rounds where nobody wants the floor end the phase.** That is the anti-babbling
+  mechanism, not an edge case: a quiet phase is meant to be quiet and to cost one round —
+  since section 9, two. Since 5.9 it ends the **leg** — see below; for eight phases out of
+  nine those are the same sentence. See "One more chance to break the silence".
 - **`canTalk: false` is enforced twice.** `actionSchema({canTalk})` drops `talk` from the
   enum, and `applyAction` refuses it anyway — a JSON schema is a request, not a guarantee,
   and a provider ignoring the enum would put two voices in one room.
 - **A ceremony is not a round**, so the engine bumps `log.step` before dispatching one.
   Everybody speaks at the Round Table because Molly said so, and the floor is not
   answerable for those lines.
+
+### One more chance to break the silence (section 9)
+
+"Silence is kind of popular, even if there are 10 players." A round nobody wanted no longer
+ends a leg on the spot: the **first** one buys the room one more round, and the second one
+ends it. The anti-babbling rule is delayed by exactly one round, never removed.
+
+`roundOutcome({took, askedAgain})` in `intent.js` is the whole rule and returns `ROUND_ACT`,
+`ROUND_ASK_AGAIN` or `ROUND_OVER`. It is pure, like everything else in that file, and it has
+to be: the path is unreachable in a dry run, so this is where the rule is really checked.
+
+- **The announcement is the mechanism, not decoration.** A second poll of the same players
+  with the same personal logs is the same question, and a model that answered "nothing to
+  say" answers it again. What makes the second answer *able* to differ is that the silence is
+  now a fact in their logs. So `SILENCE_NOTE` is a visible `system` line, appended before the
+  re-poll, naming nobody and giving no count — the same rule as `closeFloor`'s own line and
+  the arrival's footsteps. It is an invitation, not a stage direction: nothing in the castle
+  knows there is a poll.
+- **One line per room of the leg that still has somebody in it**, not one into `rooms[0]` the
+  way `closeFloor` writes its closing line. The two lines have different jobs, and a frog who
+  wandered to the quiet corner and was never told would be asked exactly the same question
+  twice. In practice this is one line — the second room of a two-room leg starts empty — and
+  an all-silent six-player day 1 writes exactly ten, one per leg.
+- **`askedAgain` does not reset when somebody speaks**, and that is the reading of "one last
+  time for them to respond to the silence": under a resetting counter it would be one last
+  time *this* time and again later. It is also what keeps the cost a number rather than a
+  multiplier — see "Cost". Reversing it is one line here and a doubled ceiling in `floorCost`.
+- **It is read back off the log**, not started at `false`: the announcement this leg wrote, in
+  this leg's own rooms. No room belongs to two legs (the boats are one room each; every other
+  phase is one leg), so that is an exact test — and it is what makes a mid-leg resume remember
+  that it has already had its chance. Same rule as `urgencyTotals`.
+- **The re-poll is a new round number, and nothing had to be written for that.** `continue`
+  re-enters the `while`, which bumps `log.step` at the top like any other round — so the tie
+  seed differs, the chart's key differs and its subtitle is true.
+- **It consumes no action**, because no action was taken; the budget is untouched.
+- **`closeFloor`'s `quiet` still reads `rounds.at(-1)`.** That is now the *second* empty
+  round, which still means the leg ended in silence.
+- **The label is a marker, never re-derived.** `detail.askAgain: true` on the `the-floor`
+  entry of the round that was answered by asking again, written from the same `outcome` the
+  loop branches on and before the round is appended. Both empty rounds of a pair have every
+  row quiet and nobody marked, so they are indistinguishable from their own data and the
+  label is true of only the first. `chart.js` draws `SILENCE_KICKER` above the panel on it —
+  and the chart being continuous is what puts that panel on screen for exactly one beat, the
+  announcement, so it needs no freshness key of its own.
 
 ### A phase is legs, and the arrival is the one with more than one (5.9)
 
@@ -2486,23 +2543,46 @@ screen; 384 before 2.50's round
 of feelings at the choosing; 355
 before 2.38's first-night reactions and 2.49's two reflections a phase; 313 before the result
 phase was added in 2.31; ~96 under the old step loop), and `estimateCalls` brackets it at
-**316..806** (278..666 before the competition was tripled; 257..633 before the Interviews; 256..650 before 5.9; 247..641 before 5.1).
+**316..856** (278..666 before section 8 point 1 and section 9; 257..633 before the
+Interviews; 256..650 before 5.9; 247..641 before 5.1).
 
-**Tripling the competition is the largest single increase anyone has made, and it is the
-only thing on this list that scales with the budget** (section 8 point 1). Measured at 10
-actions a phase, no editor: day 1 went **415 → 495** at six players and **520 → 620** at
-ten; with an editor, 426 → 506 and 531 → 631. The competition's own share went **44 → 124**
-at six and **54 → 154** at ten — five floor rounds became fifteen, four became twelve, and
-the visible beats in it went 19 → 46 and 18 → 41. The bracket went 267..655 → **305..795**
-at six with no editor and 276..984 → **316..1204** at ten. Day 2 is the same phase and the
-same +80/+100.
+**Those two points landed in the same session and were measured on different trees, so the
+bracket above is neither one's number** — it was re-measured on the merged tree and is the
+only figure here that describes what the code actually does. Day 1 at 10 actions a phase:
+**506 / 316..856** at six players with an editor, 495 / 305..845 without, **631 / 327..1298**
+at ten with one, 620 / 316..1287 without. Any figure quoted in either iteration's own record
+is that iteration alone.
 
-**Every other phase of day 1 moved by nothing, and that is measured rather than
-guaranteed.** `fakeModel`'s `player_intent` counter is one cycle for the whole day, so
-sixty extra intent calls *do* shift it — the later phases came out identical at six players
-and at ten, which is luck rather than structure. Day 2 wobbles for a different reason
-entirely: its cast is set by a day 1 that uses `Math.random` in the ceremonies, so a day-2
-total is not reproducible run to run. Only day-1 counts are.
+**Tripling the competition is the largest single increase anyone has made, and the only
+thing on this list that scales with the budget** (section 8 point 1). At 10 actions a phase,
+no editor, day 1 went **415 -> 495** at six players and **520 -> 620** at ten. The
+competition's own share went **44 -> 124** at six and **54 -> 154** at ten: five floor rounds
+became fifteen, four became twelve, and the visible beats in it went 19 -> 46 and 18 -> 41.
+Day 2 is the same phase and the same +80/+100.
+
+**Section 9's second poll is the first cost in the file a dry run cannot show**, and the
+reason is written down two sections below: `INTENT_URGENCIES` has one zero in eight, so a
+scripted round never comes back empty and the new path is never entered. It changed no
+measured count at all. What it moved is the **ceiling**, by exactly one round of metaprompts
+per leg: +50 at six players and +83 at ten. The floor did not move, because `min` assumes
+every round fills the budget, which is the path on which a leg never falls silent.
+
+**That ceiling move is also the real cost.** Driven quiet with `setFakeSilence(() => true)`,
+a six-player day 1 runs ten legs and spends 5 + 1 + 6x7 + 2 = **50** extra calls, which is
+the same 50. And one more nameless visible line per silent leg enters every player's log and
+so every later prompt, up to ten a day at six players, on top of the ten `closeFloor` already
+pays.
+
+**Every other phase of day 1 moved by nothing, and that is measured rather than guaranteed.**
+`fakeModel`'s `player_intent` counter is one cycle for the whole day, so sixty extra intent
+calls *do* shift it; the later phases came out identical at six players and at ten, which is
+luck rather than structure.
+
+**Day 2's counts are not reproducible and never were.** `ceremonies.js` falls back to
+`Math.random()` when a model's answer names nobody legal, so who the Round Table removes
+varies run to run and every later count with it — a ten-player day 2 measured 418 and 412 on
+two consecutive runs of the same tree. Day 1 is deterministic. Treat any day-2 figure here as
+an example rather than a fact.
 
 **The Interviews are the most expensive single point in the file, and the first phase whose
 own cost is a range** (section 7 point 1). Per living player: `2 × answers - 1` — the two
@@ -3181,6 +3261,15 @@ Two rules that bite if forgotten:
 answers every schema; the UI exposes it as "dry run", and every test page uses it.
 The generate dialog shows the estimated call count before the user agrees.
 
+**Two knobs on `fakeModel` exist so a dry run can reach a state it otherwise cannot**, and
+both follow the same contract: **off by default, and off means the branch is never reached**,
+so nothing else in the suite changes pace or count. `resetFakeModel()` puts both back.
+`setFakeSilence(predicate)` is the second (section 9) — a predicate over the `player_intent`
+counter, so a whole round can be driven empty. A predicate rather than a count, because the
+two things worth driving are "silent from here on" and "silent for one round and then not",
+and one number cannot say both. Do **not** reach for `INTENT_URGENCIES` instead: a second zero
+in that cycle would move every call count in the suite.
+
 `setFakePace(ms)` is the one thing a dry run cannot do without: every stand-in answer
 otherwise resolves on a microtask, so a whole day generates inside a single task and
 **playback never once catches up with generation** — the state the player's sharpest bugs
@@ -3193,9 +3282,9 @@ reason, as `createAgents({retryDelayMs})`.
 Milestone 1 is finished, and so are milestone 2 points **1–42**, **49** and **50**, plus
 all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI tweaks),
 **all of `## 5`** (Improving the experience),
-`## 6` (Improve the management) points **1–7**, **all of `## 7`** (Interview) and **all of
-`## 8`** (Another round of small fixes). `## 9` (Attempt to resolve silence), `## 10`
-(Another fixes) and `## 11` (Preset configurations) are open.
+`## 6` (Improve the management) points **1–7**, **all of `## 7`** (Interview), **all of
+`## 8`** (Another round of small fixes) and **all of `## 9`** (Attempt to resolve silence).
+`## 10` (Another fixes) and `## 11` (Preset configurations) are open.
 **`PROJECT.md` keeps growing** — points have been added mid-iteration four times now, 30+ arrived while
 iteration 17 was running, and section 4 gained a **new point 12** after iteration 34 landed,
 which pushed "sad looks like angry" to 13 — so re-read it before assuming there is nothing
@@ -3509,12 +3598,41 @@ check it by eye after every merge rather than trusting a grep.
 - **The sealing does not name who writes** (2.39). The point does not say, and choosing a
   scribe by anything about a player would be reading a seat, so the sheet simply appears on
   the table with the writing going onto it.
-- **A scripted day never goes quiet**, which is why the quiet branch of the closing line is
-  exercised against hand-built logs in `tests/index.html` and through the real day view in
-  `tests/ui.html` rather than end to end. `INTENT_URGENCIES` is a cycle with one zero in
-  eight, so a whole round of stand-in answers cannot come back empty. The engine only asserts
-  that every closing line *says* how the loop ended. Adding a second zero to the cycle would
-  move every call count in the suite.
+- **A scripted day never goes quiet on its own.** `INTENT_URGENCIES` is a cycle with one zero
+  in eight, so a whole round of stand-in answers cannot come back empty, and adding a second
+  zero to the cycle would move every call count in the suite. Since section 9 there is an
+  instrument instead — `setFakeSilence(predicate)`, null by default — and four pages use it:
+  `sim.html` and `game.html` drive whole silent days, `estimate.html` checks a silent day
+  against the ceiling. What is still hand-built rather than generated is the *presentation*:
+  the quiet chart and the label live on fixtures in `tests/index.html` and `tests/ui.html`,
+  because those are claims about what the stage draws.
+- **A day already on disk has no second poll** (section 9). Its legs ended on their first
+  silence, and nothing in the log could stand in for a round that was never asked.
+  Regenerating the day is the only fix, exactly as after 3.1, 3.7, 5.9 and 7.1.
+- **An editor can cut the announcement** (section 9), which leaves the viewer watching two
+  identical empty charts with nothing between them and no label on either — the marker on the
+  first round survives, but the beat its chart was up for is gone. With no editor, the
+  default, `uncutCut` keeps it. Same standing limitation as every ceremony line.
+- **Nothing measures whether being told actually changes an answer** (section 9). That the
+  silence reaches every waiting player's personal log is asserted; whether a model that said
+  "nothing to say" says something else when asked again is prose, and only a live run can say.
+  Same standing gap as 2.24 and 5.4.
+- **A leg is asked again once, ever, not once per silence** (section 9). A phase that falls
+  quiet at round two, is answered, and falls quiet again at round seven ends there. That is
+  the reading of "one last time"; the alternative is one line in `engine.js` and a **doubled**
+  ceiling in `floorCost`, because a silence somebody breaks is the designed happy path rather
+  than a rare one.
+- **The announcement is the same sentence every time** (section 9). `SILENCE_NOTE` is a
+  constant, like `TOAD_RULES` and `endingText()` — a model call on a beat that exists to save
+  the phase would be a third thing to pay for, and there is nothing for it to be about. A room
+  that goes quiet three times in a day hears the same words three times.
+- **A round that gives the floor to somebody who then walks out counts as "somebody acted"**
+  (section 9). `roundOutcome` reads `floor.length`, not the actions that completed, and the
+  engine `continue`s past a player who left the room — so such a round resets nothing and ends
+  nothing, and the leg goes round again on the budget it has not spent. Pre-existing shape,
+  unchanged.
+- **The label cannot be turned off**, like the title card, the boat card, the roster and the
+  thought cards before it.
 - **A scripted round is not a real one, and card counts differ because of it** (5.10). The
   same cycle gave a ten-player round *two* floor winners where Konrad's real cast gave it
   four — so the bug he reported as six boxes measured as four on a dry run. The mechanism was
