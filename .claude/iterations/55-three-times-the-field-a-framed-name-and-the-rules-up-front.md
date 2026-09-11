@@ -18,332 +18,313 @@ and **3**.
 > they arrive at the castle, so they play day 1 knowing what they are playing. What Molly says
 > at the choosing is about the Toads having just been chosen and can stay as it is.
 
-Three unrelated points in one iteration because they are each small and they **overlap in two
-files** — 1 and 3 both touch `sim/engine.js` and `tests/estimate.html`. Splitting them across
-agents would guarantee a merge conflict in exactly the file that is hardest to merge by eye.
+Three unrelated points in one iteration because they are each small and they overlap in two
+files. Built in the order **1, 3, 2** — 1 and 3 are arithmetic and text, 2 is geometry and was
+the one that wanted a second attempt.
 
-**Do them in the order 1, 3, 2**, landing each green before starting the next. 1 and 3 are
-arithmetic and text; 2 is geometry and is the one that will want a screenshot and a second
-attempt.
+## Built
 
----
+```
+src/schedule.js         actionScale: 3 on the competition; phaseActions(phase, actions) —
+                        the one multiplication in the codebase
+src/sim/engine.js       both call sites of the budget go through it; WELCOME_RULES appended
+                        after the introduction's host turn; her task told not to explain
+                        the rules itself
+src/sim/session.js      estimateCalls reads the same field off the same phase
+src/sim/ceremonies.js   WELCOME_RULES — seven authored lines, beside TOAD_RULES
+src/world/iso.js        toPrefix(); speechBubble({toColor}); data-to on the run's words;
+                        frameTo() and bubble.fit(); BUBBLE_TO_PAD_X/Y, BUBBLE_TO_R
+src/views/day.js        toColor off seatColorOf; frameAddressee() at the tail of render();
+                        the log row's prefix routed through toPrefix
+assets/styles.css       .iso-bubble-to-frame
+tests/index.html        +21 — phaseActions as arithmetic, WELCOME_RULES as data, the run's
+                        markup and the box that did not grow
+tests/sim.html          +7  — the rules on a real day 1, and the ceremony window narrowed
+tests/game.html         +1  — the budget read off the schedule, and the competition's rounds
+tests/estimate.html     +7  — the correspondence, and the introduction's unchanged cost
+tests/ui.html           +8  — the frame, measured against the glyphs it goes round
+```
 
-## A note on this plan
-
-**Everything below that is not a file path or a quoted line of existing code is a hypothesis.**
-The plans written for the last twenty iterations have been wrong in one repeating way —
-confident arithmetic asserted from reading rather than from running — and each time the
-implementing agent caught it. Contradicting this plan is a **success**, not a deviation. Every
-number stated here is to be re-measured, and the record is to carry a "where the plan was
-wrong" section.
+Checks: **2157 → 2201**, all six green. `index` 941 → 962, `sim` 243 → 250, `ui` 621 → 629,
+`game` 124 → 125, `estimate` 38 → 45, `storage` 190 unchanged.
 
 ---
 
 ## Point 1 — the competition gets three times the budget
 
-### What is there now
-
-`actionsPerPhase` (default `DEFAULT_ACTIONS_PER_PHASE`) is a **total for the phase**, spent
-across every room in it, and it reaches the loop through exactly two call sites:
-
-- `src/sim/engine.js` — `runDay` builds `legs = legsOf(phase, rooms)` and then
-  `legBudgets(actionsPerPhase, legs.map(...))`.
-- `src/sim/session.js` — `estimateCalls` builds `legSizes(phase, present)` and then
-  `legBudgets(actionsPerPhase, legs)`.
-
-The comment at the second one states the rule this point has to obey:
-
-> Read off the schedule rather than tested by id, so the engine's `legs` and this cannot come
-> apart.
-
-That is `floor: false` (the Interviews), and it is the precedent: **a phase's beat behaviour is
-data on the phase in `schedule.js`, and both the engine and the estimate read the same field.**
-`CLAUDE.md` says it in so many words — "Add phase behaviour there, not inline in a view."
-
-### The shape to build
-
-Hypothesis, and the recommended one: a field on the competition's entry in `STANDARD_PHASES`
-— `actionScale: 3` — and one exported helper that is the only thing either caller uses:
+`actionScale: 3` is a field on the competition's entry in `STANDARD_PHASES`, and
+`phaseActions(phase, actionsPerPhase)` in `schedule.js` is the only place it is applied.
+Both callers use it:
 
 ```js
-export function actionsForPhase(phase, actionsPerPhase) { … }
+// engine.js, runDay
+const budgets = legBudgets(phaseActions(phase, actionsPerPhase), legs.map(…));
+// session.js, estimateCalls
+const budgets = legBudgets(phaseActions(phase, actionsPerPhase), legs);
 ```
 
-Two things to get right, both of them the reason for a helper rather than a multiply at each
-site:
+**A field on the phase rather than a `* 3` at each site, for `floor: false`'s reason** (7.1).
+The budget reaches the loop through two independent call sites in two files, and them
+disagreeing is silent and expensive: scaled in the engine alone the generate dialog quotes a
+third of what the competition costs, scaled in the estimate alone the bracket stops bracketing
+anything. It is the same class of bug as 3.1's `alive` — two parts of the system disagreeing
+about a number — and it is what this point was most likely to fail at.
 
-- **There must be exactly one multiplication in the codebase.** If `runDay` scales and
-  `estimateCalls` does not, the dialog under-quotes the competition by two thirds of a floor
-  loop and the day costs three times what the user agreed to. That is the same class of bug as
-  3.1's `alive` — two parts of the system disagreeing about a number — and it is the thing
-  this point is most likely to fail at.
-- **Rounding.** `actionsPerPhase` is an integer from a field with `min=1 max=40`, so `× 3` is
-  an integer and there is nothing to round. Do not add a cap: 40 × 3 = 120 is a legal, very
-  expensive competition, and it is what the user asked for by typing 40.
+No cap and no rounding. `actionsPerPhase` is an integer from a field with `min=1 max=40`, so
+`× 3` is an integer; 120 is a legal and very expensive competition and it is what somebody
+typing 40 asked for. `competition-result` is **not** scaled: the point names "Competition", and
+the result is its own phase with its own loop (2.31).
 
-**`competition-result` does not get it.** The point names "Competition"; the result is its own
-phase (2.31) with its own floor loop, and folding it in would triple a phase the point does not
-mention.
+### What it costs, measured
 
-### What this costs, and what must be re-measured
+At 10 actions a phase, day 1, on this tree:
 
-The competition's floor loop is the phase with the largest cast in the room, so tripling its
-budget is the single largest increase to a day's call count anyone has made. Everything below
-is a **guess to be replaced with a measurement**:
+| | before | after | competition's own share |
+|---|---|---|---|
+| 6 players, no editor | 415 | **495** | 44 → **124** |
+| 6 players, editor | 426 | **506** | 45 → **125** |
+| 10 players, no editor | 520 | **620** | 54 → **154** |
+| 10 players, editor | 531 | **631** | 55 → **155** |
 
-- A day-1 measured count at six players is **426** (`CLAUDE.md`, "Cost"). The competition's
-  share of that is not written down anywhere. Measure the before and after on the same tree
-  and put both in the record, with the bracket from `estimateCalls` beside them.
-- `tests/estimate.html` carries hard numbers and **will** fail. They are not to be "fixed" by
-  pasting in whatever the new run prints: work out what the new number should be from the
-  arithmetic, then check the run agrees. A test that is edited to match the code it is testing
-  is not a test.
-- `fakeModel`'s `INTENT_URGENCIES` cycle is consumed by every intent call, so **inserting
-  calls anywhere shifts the cycle** and changes how many rounds *every other phase* takes
-  (`CLAUDE.md`, "Cost"). Expect counts to move in phases this point never touched. That is
-  not a bug and it is not evidence of one.
+Brackets: 267..655 → **305..795** (6p, no editor); 278..666 → **316..806** (6p, editor);
+276..984 → **316..1204** (10p, no editor). The competition's floor rounds went **5 → 15** at
+six players and **4 → 12** at ten, and its visible beats **19 → 46** and **18 → 41**.
 
-### Checks to add
+Day 2 is the same phase and the same +80/+100.
 
-- `actionsForPhase` as arithmetic, pure: the competition triples, every other phase is
-  unchanged, and a phase with `floor: false` is unaffected (the Interviews buy nothing with it
-  either way).
-- The **correspondence**, which is the check that actually holds this point: a phase carrying
-  `actionScale` is scaled by both `runDay` and `estimateCalls`. State it as "the estimate's
-  budget for the competition equals the engine's", not as two separate literal numbers.
-- `tests/game.html` generates two whole days; assert the competition really does run more
-  rounds than it used to at the same `actionsPerPhase`, which is the observable the point asks
-  for.
+Two things about those numbers worth keeping:
+
+- **Every other phase of day 1 moved by nothing, and that is measured rather than
+  structural.** `fakeModel`'s `player_intent` counter is one cycle for the whole day, so sixty
+  extra intent calls do shift it; the later phases came out byte-identical at six players and
+  at ten anyway. Luck, not a guarantee — CLAUDE.md's warning stands.
+- **Day-2 totals are not reproducible at all**, which cost a false reading before it was
+  understood: day 2's cast is set by a day 1 whose ceremonies use `Math.random`, so two runs of
+  the same tree give different day-2 counts. Only day-1 counts are stable, and only day-1
+  counts are quoted above.
+
+### The checks
+
+`tests/estimate.html` carries the correspondence, and it is stated as an **identity** rather
+than as two literals:
+
+> the competition at B actions costs exactly what the **afternoon** at 3B costs, plus Molly's
+> one host turn — at both ends of the range.
+
+The afternoon is the competition with the scale taken off it: same cast, same single leg, one
+title line and two reflections each, and she hosts the one and not the other. A scale of 2, of
+4, or one applied to the wrong quantity all fail it; a number pasted in from a run cannot make
+it pass. Beside it, the phase's real spend on a generated day is asserted inside its own
+estimated bracket.
+
+`tests/index.html` holds `phaseActions` as arithmetic — the point's own example (10 → 30),
+40 → 120, 0 → 0, and **exactly one phase in the whole schedule is scaled**, which is the check
+that catches a scale leaking onto a phase nobody asked about.
+
+`tests/game.html`'s "a phase never spends more actions than it was given" used to be a bare
+`n <= 8`. It reads `phaseActions` off the schedule now — a literal is what has to move the
+moment any phase is worth more than another — and a new check says the competition really does
+run at least twice the rounds of any other phase in the day, which is the observable the point
+asks for.
 
 ---
 
 ## Point 3 — the rules are said when they arrive
 
-### Where, exactly
+`WELCOME_RULES` in `ceremonies.js`: seven authored `host` lines carrying
+`detail: { rules: 'welcome' }`, appended by `runDay` straight after the introduction's host
+turn, under the same `!resumingMidPhase` guard as her competition plan.
 
-Day 1's schedule (`FIRST_DAY_PHASES` in `src/schedule.js`) is:
+**"At the castle" is `molly-introduction`, not the arrival.** Molly is not in a boat (2.6,
+`host: false`) and there is no room on the river holding the cast and the host at once. Nine
+o'clock is the first moment they are all in one place, and it is already the phase whose job
+is "welcomes everyone and introduces the game".
 
-```
-arrival (08:00, the-river, five boats, host: false)
-molly-introduction (09:00, castle-hall)
-morning-chats → competition → competition-result → afternoon
-interview (14:00) → round-table/the choosing → evening → toads-meeting → ending
-```
+**Authored, and 5.4's argument reused whole**, plus one of its own: at nine on day 1
+`player.role` is `undefined` for the whole cast, so unlike the choosing there is nothing here
+to leak — which is why this text is allowed to be as long as it is. A rule that came back
+different every season would not be a rule, and half the value of stating them is that every
+player of every season hears exactly the same thing.
 
-"When they arrive at the castle" is **`molly-introduction`**, not the arrival: Molly is
-deliberately not in a boat (2.6, `host: false`), and there is no room on the river where the
-whole cast is together. The introduction is the first moment the cast and the host are in one
-room, and it already has a `HOST_TASKS` entry.
+**It costs no calls**, and `tests/estimate.html` asserts that rather than assuming it — on the
+real engine with the floor loop off (the introduction still costs three: its title line, her
+competition plan, her host turn) and in the estimate's own arithmetic. The measured day-1
+totals after point 3 are identical to the totals after point 1 alone.
 
-### The rules are authored text, not a prompt
+### Four properties, and the checks that hold them
 
-This is the point's sharpest constraint and it is **5.4's argument, reused whole**:
+- **Names nobody, gives no count.** "Two or three of you" is `TOAD_RULES`' own phrasing.
+- **Says what a removal is, never what it is not** (5.8). Every line enters every player's log
+  and therefore every prompt of the day, and `tests/sim.html` asserts *no violent word in any
+  prompt of two whole days, with no exception list*. `tests/index.html` says it again on the
+  constant itself, so a careless word fails on the line that caused it rather than three
+  hundred calls away.
+- **Does not contradict `TOAD_RULES`**, which is why the two live in one file. A check walks
+  both for the same two win conditions and the same two removals.
+- **Goes after her welcome**, and `HOST_TASKS['molly-introduction']` gained one sentence to
+  make that work: *"Do not explain how the game works: the rules are stated to the room the
+  moment you stop talking, in words that are already written for you."* Without it she
+  explains them herself, in her own version, and the room hears everything twice. Her turn
+  still ends on 2.24's tease. `tests/sim.html` asserts the block lands on the entry
+  immediately after her turn, and that nothing but the boats happens before it.
 
-> `TOAD_RULES` in `ceremonies.js` is five fixed lines… a generated speech here would be a
-> prompt with the answer in it, asking a model not to say a name. A constant has nothing to
-> leak.
+### One existing check had to be narrowed
 
-The same holds here for a different reason: a model asked to "explain the rules" will explain
-them differently every season, and half the value of stating them is that they are **the same
-rules every time**, so what a player does with them is about the player. Molly's introduction
-task already says "tell them what is at stake and make them want to play" — that is atmosphere,
-and it has been the only thing standing in for rules all along. Leave that task as it is and
-append fixed lines after her turn.
-
-So: a `WELCOME_RULES` (name it as you like) constant beside `TOAD_RULES` in
-`src/sim/ceremonies.js`, appended as `host` entries carrying `detail: { rules: 'welcome' }`,
-immediately after the introduction's host turn, **day 1 only**.
-
-### What the lines must and must not say
-
-- **They must not name a Toad count, and they must not name a player.** "Two or three of you
-  will be chosen" is the choosing's own phrasing and is safe — `toadCountFor` knows which and
-  the room is not told. Anything sharper is a leak.
-- **They must not say who the Toads are going to be**, obviously, and at 09:00 nobody knows —
-  `player.role` is `undefined` for the whole cast until the evening, which is the property that
-  makes this phase safe to write anything in at all.
-- **They must not contradict `TOAD_RULES`**, and the overlap has to be deliberate rather than
-  accidental. The choosing's five lines are about the Toads *having just been chosen*; these
-  are about the game that is starting. Say the shape of the day (the schedule is in
-  `PROJECT.md` and in `schedule.js`), that some of them will be made Toads this evening, how
-  each side wins, and what a removal is.
-- **The removal wording is `REMOVAL_NOTE`'s and 5.8's**, and this is not a style preference:
-  *say what a removal is, never what it is not.* Both this and Molly's statement at the
-  choosing once opened with "Nobody is killed… and nobody is harmed", and both were changed,
-  because **naming the danger in order to deny it is what puts the idea of it in the room**.
-  `tests/sim.html` asserts that **no violent word appears in any prompt of two whole generated
-  days, with no exception list**. New authored lines enter every player's personal log and
-  therefore every later prompt, so a single careless word in them **will** fail that check —
-  which is the check working, and the reason it was written without an exception list.
-
-### Why this needs no new prompt plumbing
-
-The lines are spoken in `castle-hall` with the whole cast present, so `append` captures the
-room as their audience, they land in every player's personal log, and `formatForPrompt` puts
-them into every prompt built from that moment on. **No `roleBrief` change, no new placeholder,
-no new prompt file.** If a check is wanted that the rules actually reach a player's prompt, it
-is a search of a generated day's prompts for a phrase from the constant — the same shape as the
-canary blocks already in `tests/sim.html`.
-
-The one thing this does **not** fix, and the record should say so: the **arrival** still runs
-before the introduction, so the boats are still small talk between people who have not been
-told anything. That is what "when they arrive at the castle" asks for and it is the right
-reading, but it is worth writing into `CLAUDE.md`'s "Still to build" as a known edge.
-
-### Cost
-
-**Zero calls.** Authored text costs nothing, and `tests/estimate.html` already asserts exactly
-that for the choosing — "`tests/estimate.html` asserts the choosing's own phase still costs
-exactly `3 + players`, because 'this could have been a model call' is the obvious way to have
-written 5.4 and the assertion is what says it was not." Write the same assertion for the
-introduction: its cost must be **unchanged** by this point.
-
-It does add visible beats to a phase, so `tests/game.html`'s beat counts may move.
-
-### Day-1-only, and days already on disk
-
-The lines are written at generation time, so **a day 1 already on disk has no welcome rules in
-it**, exactly as it has no rules statement (5.4) and no Interviews (7.1). Nothing in the file
-can stand in for them. Record it in "Still to build" beside the others rather than trying to
-synthesise it at render time.
+`tests/sim.html` took the choosing's ceremony window as "up to the last entry carrying
+`detail.rules`". That was right only while the choosing's block was the only one; it is
+`=== 'toads'` now. It happened to still pass — the welcome comes earlier in the day, so the
+reduce walked past it — but it was right by accident, which is the kind of thing that is wrong
+the next time the schedule moves.
 
 ---
 
-## Point 2 — the addressee gets a frame in their own colour
+## Point 2 — the addressee's name is framed in their colour
 
-### What is there now
+Konrad confirmed the reading mid-iteration: the frame goes round the `→ Corvin:` run itself,
+not round the whole bubble. Built as a stroked rounded rect in the **target's** seat colour
+with the same colour behind it at `fill-opacity: .16`, drawn behind the words.
 
-Two places compose the prefix, and they are **the same string in two files**:
+### The measurement is the whole design
 
-- `src/world/iso.js:1146` — `speechBubble({text, to, …})`, whose first act is
-  `const lines = wrap(to ? \`→ ${to}: ${text}\` : text, maxChars)`.
-- `src/world/iso.js:1343` — `speechWords(text, {to, maxChars})`, `wordsOf(wrap(to ? … ))`.
+The plan's hypothesis was that a frame sized from `CHAR_W` would come out visibly too wide.
+It is worse than that: **the arithmetic version cannot be made to work at all**, and the
+reason is the origin rather than the width.
 
-`speechWords` is described in `CLAUDE.md` as "the one place the player and the bubble agree on
-how the line splits; re-splitting in the view would drift from the wrap." **Those two must
-change together or the karaoke and the drawing disagree about how many words there are**, which
-is the failure mode 2.29 records: "When the bubble said yes and the pacing said no, the line
-went out fully lit and was gone in `MIN_BEAT_MS`."
+A line is one `<text x="0" text-anchor="middle">`, so the browser centres it on its *rendered*
+width. `CHAR_W` is 11.1 and a real bold 18px line of this face measures about 8 units a
+character, so a frame placed from `-line.length * CHAR_W / 2` starts a couple of characters
+left of the text **and** is a third too wide. Introducing a second, honest per-glyph constant
+does not fix it either: the font is proportional, so a 34-character line of `i`s and one of
+`W`s centre in different places, and the error in the origin is content-dependent and of the
+order of two characters — against a run that is only nine or ten characters long.
 
-The view reaches both through `src/views/day.js`:
+So `frameTo()` calls `getBBox()` on the words it marked, and there is no constant at all. The
+price is that it needs a layout, and `renderScene` builds detached where every bbox is zeroes.
+That is `followWord`'s and `fitRoster`'s situation exactly: the bubble node carries a `fit()`
+and `frameAddressee()` sits at the tail of `render()` beside the other two — **the fourth
+thing at that tail, same shape, same reason.** The karaoke's own `bubble.update(word)` runs
+mounted and re-measures itself, so a scroll needs nothing.
 
-- line ~590, `beatWordDurations` → `wordDurations(beat.text, {to: beat.toId ? nameOf(...) : null})`
-- line ~1805, the stage → `speechBubble(..., {to: beat.toId ? nameOf(...) : null, ...})`
+### It costs no headroom
 
-A third place composes the same prefix independently — the **log row**, `day.js:2531`:
-`entry.kind === 'say' && entry.toId ? \`→ ${nameOf(entry.toId)}: ${body}\` : body`.
+The rect goes behind glyphs that are already placed, so the box's path is byte-identical with
+and without a `toColor` — asserted on both pages. `BUBBLE_HEADROOM` sets every scene's zoom,
+4.12 spent the last of its slack, and `BUBBLE_PAD_BOTTOM` is solved against the emotion badge
+(4.3). Nothing in this point went near any of it.
 
-### The reading of the point, and it is an assumption
+### The two numbers that were not taste
 
-"Make it not only the text, but make it framed with the color related to that target player" is
-read as: **the `→ Corvin:` run stays where it is and gains a frame — a stroked, rounded box
-around it — drawn in the target player's seat colour, with the arrow and name in that colour
-too.** The rest of the bubble is untouched.
+- **`BUBBLE_TO_PAD_X = 2.5`, and 4 was measured wrong.** A space of this face at 18px advances
+  about 4.7 units and the frame is measured to the run's *ink*, so at 4 either side the
+  frame's right edge landed exactly on the first glyph of the next word: `tests/ui.html`
+  printed **-0.0 units of gap**, and in the screenshot the sentence read as starting inside
+  the chip. 2.5 leaves about 1.7, which is the most there is to have while the run stays part
+  of the line it is in. The check prints the gap in its own label so the next person to reach
+  for a rounder number sees what it costs.
+- **`fill-opacity: .16`.** A hairline outline in a seat colour is almost nothing at the size a
+  bubble is drawn; the wash is what actually says whose name this is, and .16 stays well under
+  the text's own contrast.
 
-The rejected reading is that the **whole bubble** takes the target's colour, which would fight
-the speaker's own colour (the tab, the emotion badge and the name are all the *speaker's*, and
-a seat colour is the one thing on this stage that says who somebody is). Say so in the record;
-if Konrad meant the other one it is a small change from here.
+### The words are marked, not tinted
 
-### Why it must stay inside the text flow
+The plan suggested drawing the arrow and the name in the target's colour as well. That was
+rejected on a rule already in the file: a word's fill **is** the karaoke — `--word-unsaid`
+before it is spoken, `--text` after, white while (2.17, 5.11) — and a word wearing a seat
+colour instead is a word the reader cannot tell has been said. The chip carries the colour and
+the words stay part of the sentence. A presentation-attribute `fill` on the tspan would not
+have worked anyway: `.iso-bubble-word` is a CSS rule and beats it.
 
-Two constraints from `CLAUDE.md` decide the layout, and together they rule out the obvious
-designs:
+### Three details the implementation turned up
 
-- **There is nothing left above the box.** The speaker's tab (2.32/4.4/4.12) is glued to the
-  top edge, and `BUBBLE_HEADROOM` "has nothing left to pay with": 4.12's four units "are not
-  funded at all", and "a third increase for this box has to come out of the frogs, the two-line
-  window or the badge, and that is a decision to put to Konrad with the number rather than to
-  take." **So do not add a second tab and do not grow the headroom.**
-- **The bottom edge is solved against the emotion badge** (4.3): `padBottom >= EMOTION_BADGE_R
-  - 5`, with four units of clearance over a measured descent. Nothing new goes there either.
+- **`toPrefix(to)` is now the one place the prefix is spelled.** It was written out twice
+  (`speechBubble` and `speechWords`, which must agree about how the line splits or 2.29's
+  failure comes back), and point 2 added a third caller that needs to know how many *words* it
+  is. The log row in `day.js` goes through it too — no visual change, one fewer place to
+  drift.
+- **The run is not two words.** `tests/ui.html` failed on `marked.length === 2` and reported
+  three: those seats have not introduced themselves, so the prefix is `→ Player 2:`. Counting
+  the run off `toPrefix(to)` rather than assuming an arrow and one name is what makes that
+  work, and it covers a chosen name with a space in it for free.
+- **A run scrolled out of the two-line window gets no frame**, and that needed no rule:
+  `paint` only draws the visible lines, so there are no marked words to measure. Driven
+  through the real `bubble.update()` in the check rather than asserted from the outside.
 
-That leaves the frame drawn **behind the prefix, inside the box that already exists** — which
-costs no headroom at all and is the reason to prefer it independently of taste.
+### The screenshot verdict
 
-### The two hard parts
-
-**(a) Where the prefix actually sits on screen.** The bubble lays its own text out by
-*measuring characters*: `CHAR_W` (11.1 units) is an approximation deliberately chosen to be
-generous ("a full 34-character line measures ~272 user units against the 411 it reserves"). A
-frame positioned from `CHAR_W × prefix.length` will therefore be **wider than the glyphs it is
-framing, by a lot** — possibly comically so. This is the single most likely way this point
-comes out ugly, and it is a hypothesis to test with a screenshot before building anything on
-it.
-
-`getBBox` is **not** available as an escape: `paintField` is documented as running "against a
-*detached* `svg`, where `getBBox` is zeroes", and the bubble is built the same way.
-
-Two options, and measuring is the way to choose between them:
-- Accept a loose frame and tune a per-character constant for this run alone (the same lever as
-  `HEADER_CHAR_W` and `HEADER_BOLD_CHAR_W`, which were each re-measured when their type
-  changed — that is the precedent and it is a good one).
-- Put the prefix in a `<tspan>` of its own and let the browser place it, drawing the frame from
-  the same arithmetic anyway. This does not solve the measurement problem; it only makes the
-  text right while the frame is still a guess.
-
-**(b) The prefix can wrap.** `wrap()` breaks at `maxChars` (34), so `→ Bramblethorn:` plus the
-first words of a line can put the name on line 1 and the colon on line 2 — and the two-line
-window scrolls, so the prefix can be **scrolled out of view entirely** while the frame is still
-being drawn. Decide and state the rule. The suggestion, to be checked against the real wrap:
-draw one rect per line the prefix spans, and draw nothing for a line not currently in the
-window. Do not "fix" it by forcing the prefix onto a line of its own — that changes the wrap
-for every addressed line in the game and therefore the beat's duration.
-
-### The karaoke, and the beat's length
-
-If the prefix stops being words in the stream, `wordDurations` returns two fewer words for
-every addressed line and `beatMs` therefore **holds the beat for less time**. If it stays in
-the stream, the karaoke lights "→" and "Corvin:" one at a time as if Molly were reading them
-aloud, which is what it does today.
-
-Recommendation, stated as a preference and not a fact: **leave the prefix in the word stream.**
-It is what happens now, it changes no timing, and the frame is then purely a decoration drawn
-behind words that are already being placed. A version where the prefix leaves the stream is a
-bigger change than the point asks for.
-
-### Where the colour comes from
-
-`palette.js`'s `colorForSeat(seat)`. Two cases that will be missed:
-
-- **The target may be Molly.** `engine.js:1361` allows any id in `names`, and `refreshNames`
-  sets `names.molly = 'Molly'`. She has no seat, so she has no seat colour — `HOST_COLOR` is
-  already outside the player palette (2.37's argument). Handle it; do not let it resolve to
-  `undefined` and draw a black frame.
-- **The target may not be on the stage.** The colour must come from the **season's seat**, not
-  from `built.occupants`, or a line addressed to somebody the shot does not draw loses its
-  frame. `day.js` already has `nameOf` and `modelOf`; a `colorOf` beside them is the shape.
-
-### The log row
-
-`day.js:2531` composes the same prefix as plain text in the log panel. The point says "the UI
-message bubble", so the bubble is the deliverable. Colouring the log row's prefix too is
-**optional** and worth one sentence in the record either way; if it is done, it must go through
-the same `colorOf` rather than a second lookup, and it must render identically in the Players
-popup, which shares `renderEntryRow`.
-
-### Checks
-
-- `tests/index.html` for markup and geometry (it carries **no app stylesheet**, so nothing
-  there may read computed style): the frame exists for an addressed line, does not for an
-  unaddressed one, and the colour attribute is the target's seat colour — including the Molly
-  case and the not-on-stage case.
-- `tests/ui.html` for anything computed: the frame's rect against the real laid-out glyphs, and
-  the **existing** assertion that a two-line bubble with a tab still lands exactly on
-  `BUBBLE_HEADROOM` must still pass untouched. If that check moves, the change has cost
-  headroom and is wrong.
-- A screenshot at 1536×760 of an addressed line, before and after. This is the only evidence
-  about whether it looks like a frame or like a box with a word rattling around in it.
+Taken at 1536×760 against a real six-player hall, at 1× and at 3.2×. The chip hugs the run
+exactly, the colour reads at real size (Corvin's orange against Hazel's green box, Willowmere's
+purple against Bramble's blue), and the word after the colon is clearly outside it. At 4 units
+of padding the right edge touched the next word and looked it; at 2.5 it does not. Good as it
+stands.
 
 ---
 
-## What must not break
+## Where the plan was wrong
 
-- **`BUBBLE_HEADROOM` does not move.** It sets every scene's zoom; six of ten day-1/day-2
-  scenes are bound by it.
-- **The suite stays green at 2157 checks or more**, all six pages. `sh run-tests.sh`.
-- **No live generation, ever.** `fakeModel` answers every schema; every test page uses it.
-- **No violent word in any prompt**, with no exception list (`tests/sim.html`). Point 3 is the
-  one most likely to trip this.
-- **`tests/estimate.html`'s numbers change for point 1 and must not change for point 3.**
-- **Nothing in `PROJECT.md` gets renumbered.** Mark `[DONE]` in place.
+- **"A frame positioned from `CHAR_W × prefix.length` will be wider than the glyphs it is
+  framing."** True, and an understatement — the width is the smaller half of the problem. The
+  *origin* is unknowable from character counts, because the line is centred on its rendered
+  width, and the error there is content-dependent. The plan offered "accept a loose frame and
+  tune a per-character constant for this run alone" as one of two options; there is no constant
+  that works. Measuring is not one option of two, it is the only one.
+- **"`getBBox` is not available as an escape."** Half right. It is unavailable *at build time*,
+  which the plan correctly identified — but the player already has a place where a layout read
+  happens after mount, and has had since 2.41 (`followThought`), 4.9 and 7.3 (`fitRoster`).
+  The plan did not connect those two facts, and connecting them is what made the point simple.
+- **"Leave the prefix in the word stream" and "the karaoke splits it into two words."** The
+  first was right and taken. The second is wrong in the common case: with no chosen name the
+  prefix is `→ Player 2:`, three words, which is what every seat is called until somebody
+  introduces themselves. A hard-coded 2 would have framed `→ Player` and left the `2:` outside
+  the chip.
+- **"`tests/estimate.html` carries hard numbers and will fail."** It did not. None of its
+  checks name a call count; they are all brackets and differences. What failed was a check
+  *this iteration wrote*, and for a reason the plan could not have guessed: `runDay` removes a
+  player at the Round Table, so an estimate taken after the run reads a cast one short and the
+  identity missed by a whole floor loop.
+- **"Per-boat, per-phase… expect counts to move in phases this point never touched."** They
+  did not move at all on day 1, at six players or at ten. The warning is still the right
+  standing advice — the cycle genuinely does shift — but this particular change did not show it.
+- **The plan did not mention the log row's `→ Corvin:` beyond calling it optional.** It was
+  left plain, but routed through `toPrefix` so the bubble and the log row cannot come to spell
+  the same thing differently.
+- **The plan proposed `actionsForPhase` as the helper name and put it nowhere in particular.**
+  It is `phaseActions` and it lives in `schedule.js`, beside the data it reads — which is what
+  "add phase behaviour there, not inline in a view" means, and what makes `floor: false` the
+  precedent rather than merely the analogy.
+- **One thing the plan got exactly right and is worth saying so:** the instruction to check
+  the port. Four suite runs in this iteration were green against **8777**, the owner's
+  checkout, because `run-tests.sh` defaults to it and `TT_PORT` was left off. Two real
+  failures were hiding behind those greens. The tell was that the check count did not move
+  after adding checks — which is also CLAUDE.md's symptom for a stale Chrome cache, and was
+  misread as that first.
+
+## Left out
+
+- **The competition is now the most expensive phase in the game.** At ten players it is 154 of
+  day 1's 620 calls. That is what the point asks for and it is a multiplier, so the lever is
+  the number in the field; nothing warns that this one phase is charged three times.
+- **Three times the budget is three times the beats**, not only three times the calls: a
+  six-player competition went from 19 visible beats to 46, several minutes of one field.
+  Whether that is better viewing is a question nobody has answered.
+- **A day 1 already on disk has no welcome rules**, and nothing in the file could stand in for
+  them — the same standing position as 5.4's statement and 7.1's Interviews. Regenerating is
+  the only fix.
+- **An editor can cut them**, and a half-cut set says the rules *wrong* rather than not at all.
+  Same limitation as 5.4's five lines.
+- **They do not mention The Pond Shield.** Deliberate: Molly announces it at the competition
+  when it is in play and the finder is told what it does, and putting it in the opening
+  briefing would have every player hunting for something that may not exist. Konrad's call.
+- **Seven more lines — about 190 words — enter every prompt of day 1.** Day logs are
+  day-scoped so it is day 1 only, which is where the point wants it, but it is the largest
+  block of authored text any prompt in this game carries.
+- **Nothing measures whether Molly kept the rules out of her own welcome.** The task forbids
+  it and the seven lines say it for her; whether the generated welcome still walks through the
+  game in its own words is prose. Same standing gap as 2.24, 5.1 and 7.1.
+- **The frame never appears on a detached stage** — the phase preview, `tests/index.html`,
+  anything that renders a scene without mounting it. Right in all of those, and it does mean
+  the frame is the one thing on this stage that cannot be checked from markup alone.
+- **The run straddling the wrap is drawn but untested.** `wrap` breaks on whole words and the
+  prefix is always at the start of a line, so it takes a chosen name of about 32 characters to
+  split `→ Name:` over two lines. One rect per line is written for it; no realistic name
+  reaches it.
+- **The log row's prefix is still plain text.**

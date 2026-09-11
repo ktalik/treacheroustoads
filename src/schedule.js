@@ -41,6 +41,18 @@ export const STANDARD_PHASES = [
   {
     id: 'competition',
     location: 'the-grounds',
+    // Three times whatever the user configured (section 8 point 1): "if number
+    // of beats by phase is 10, then Competition should have 30 automatically".
+    //
+    // It is a field on the phase for the same reason `floor: false` is one: the
+    // budget reaches the floor loop through **two** independent call sites —
+    // `runDay` in `sim/engine.js` and `estimateCalls` in `sim/session.js` — and
+    // a multiplication written at one of them is a silent disagreement about
+    // money. Scaled in the engine alone, the dialog under-quotes the
+    // competition by two thirds of a floor loop; scaled in the estimate alone,
+    // it over-quotes it and the bracket stops meaning anything. `phaseActions`
+    // below is the one multiplication there is, and both sites call it.
+    actionScale: 3,
     time: '10:00',
     title: 'Competition',
     summary:
@@ -221,4 +233,28 @@ export const FIRST_DAY_PHASES = [
 
 export function phasesForDay(dayNumber) {
   return dayNumber === 1 ? FIRST_DAY_PHASES : STANDARD_PHASES;
+}
+
+/**
+ * How many actions a phase's floor loop gets, for a configured `actionsPerPhase`
+ * (section 8 point 1).
+ *
+ * Almost every phase gets exactly what the user typed — `actionScale` is absent
+ * everywhere but the competition, which gets three times it. The scale is data
+ * on the phase and this is the only place it is applied, so the engine and the
+ * estimate cannot come to disagree about the size of the most expensive floor
+ * loop in the day.
+ *
+ * **No cap and no rounding.** `actionsPerPhase` is an integer from a field with
+ * `min=1 max=40`, so `× 3` is an integer; 40 × 3 = 120 is a legal and very
+ * expensive competition, and it is what somebody asked for by typing 40. The
+ * generate dialog quotes the cost before a penny is spent, which is where a
+ * number that large is supposed to be argued with.
+ *
+ * A phase with `floor: false` — the Interviews — has no loop to buy anything
+ * for, and this is not where that is decided: both callers test the flag
+ * themselves, before they get here.
+ */
+export function phaseActions(phase, actionsPerPhase) {
+  return actionsPerPhase * (phase?.actionScale ?? 1);
 }

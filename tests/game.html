@@ -18,7 +18,7 @@ import { tallyVotes, toadCountFor, applyToadsChoice, winner, livingPlayers, livi
 import { estimateCalls } from '../src/sim/session.js';
 import { isInvisible as invisible } from '../src/sim/logs.js';
 import { colorForSeat } from '../src/world/palette.js';
-import { phasesForDay } from '../src/schedule.js';
+import { phasesForDay, phaseActions } from '../src/schedule.js';
 import { chartFor } from '../src/world/chart.js';
 // The stage's own answer to "who is in this shot", so the consistency test
 // below asks the player exactly what the player asks itself (iteration 27).
@@ -545,20 +545,33 @@ check('a frog without the floor is never offered the word', (() => {
   // The ones told to hold their tongue must not have been given `talk` either.
   return muted.length > 0 && muted.every((e) => !/^- `talk`/m.test(e.detail.prompt));
 })());
+// A phase never spends more actions than it was given — and what it was given
+// is `phaseActions`, not the number the caller typed (section 8 point 1). This
+// used to be a bare `n <= 8`, which is the literal that has to move the moment
+// any phase is worth more than another; asking the schedule instead is what
+// makes it stay true for whatever the next scaled phase turns out to be.
 check('a phase never spends more actions than it was given', (() => {
-  const acted = new Map();
-  for (const entry of log.entries) {
-    if (!entry.actorId || entry.actorId === 'molly') continue;
-    if (!['say', 'move', 'emote', 'idle', 'act'].includes(entry.kind)) continue;
-    // A move writes two entries and the Shield writes an extra one; count the
-    // floor's own record instead, which is one line per round.
-    acted.set(entry.phaseId, acted.get(entry.phaseId) ?? 0);
-  }
   const spent = new Map();
   for (const row of log.entries.filter((e) => e.roomId === 'the-floor')) {
     spent.set(row.phaseId, (spent.get(row.phaseId) ?? 0) + (row.detail?.acting?.length ?? 0));
   }
-  return spent.size > 0 && [...spent.values()].every((n) => n <= 8);
+  const budgetOf = (phaseId) =>
+    phaseActions(phasesForDay(1).find((phase) => phase.id === phaseId), 8);
+  return spent.size > 0 && [...spent].every(([phaseId, n]) => n <= budgetOf(phaseId));
+})());
+// And the competition really does get three of them, which is the observable
+// the point asks for: the same cast in the same day at the same configured
+// budget, talking three times as long on the field as they do anywhere else.
+check('the competition runs far more rounds than any other phase', (() => {
+  const rounds = new Map();
+  for (const row of log.entries.filter((e) => e.roomId === 'the-floor')) {
+    rounds.set(row.phaseId, (rounds.get(row.phaseId) ?? 0) + 1);
+  }
+  const field = rounds.get('competition') ?? 0;
+  // The afternoon is the same room's worth of people with no scale on it, and
+  // the result phase is the same field a moment later. Both run the whole loop.
+  const others = [...rounds].filter(([id]) => id !== 'competition').map(([, n]) => n);
+  return field > 0 && others.length > 0 && field >= Math.max(...others) * 2;
 })());
 check('frogs do interject each other when they tie',
   log.entries.some((e) => e.roomId === 'the-floor' && /interrupting/.test(e.text)));

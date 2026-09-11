@@ -766,6 +766,19 @@ body.is-resizing .iso-stage, body.is-resizing .log-list { pointer-events: none; 
    4.8: the weight is set once on the box above and never changes. */
 .iso-bubble-word.is-now { fill: #fff; }
 
+/* The addressee's name is framed in their own colour (section 8 point 2). A
+   line aimed at somebody reads "→ Corvin: …", and that run is now a chip behind
+   the words rather than more text like the rest of the line.
+
+   Two rules it lives by. It costs **no headroom**: the rect is measured off
+   glyphs that are already placed, so the box is the size it always was —
+   BUBBLE_HEADROOM sets every scene's zoom and 4.12 spent the last of its slack.
+   And it does not tint the words: a word's fill is the karaoke (2.17, 5.11),
+   and a seat colour there would be a word the reader cannot tell has been said.
+   The wash is what carries the colour — a hairline outline is almost nothing at
+   the size a bubble is drawn — and .16 keeps it well under the text on top. */
+.iso-bubble-to-frame { fill-opacity: .16; stroke-width: 1.3; }
+
 /* An `act` beat gets a bubble too (2.29) — but it is narration, not speech, so
    it has to be unmistakable at a glance: a dotted box instead of a solid one,
    the words in italic, and a big chevron either side, the way a stage direction

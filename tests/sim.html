@@ -3,7 +3,7 @@ import { createLog, personalLog, visibleLog, getNotes, NOTES_LIMIT, isInvisible,
   formatForPrompt, seedItems, itemsIn, carriedBy } from '../src/sim/logs.js';
 import { createAgents, actionSchema, SCHEMA_FOR_PURPOSE, shortTease,
   MAX_TEASE_WORDS } from '../src/sim/agents.js';
-import { TOAD_RULES } from '../src/sim/ceremonies.js';
+import { TOAD_RULES, WELCOME_RULES } from '../src/sim/ceremonies.js';
 import { runDay, roomsForPhase, applyAction, toScenes, HOST_TASKS } from '../src/sim/engine.js';
 import { EMOTIONS } from '../src/emotions.js';
 import { fakeModel, resetFakeModel } from '../src/sim/fakeModel.js';
@@ -347,6 +347,48 @@ check('no passenger is told Molly is aboard', log.entries
   .every((e) => !/Molly \(id: molly\)/.test(e.detail.prompt)));
 check('she is still there once they land', log.entries.some(
   (e) => e.phaseId === 'molly-introduction' && e.actorId === 'molly'));
+
+// --- and she tells them the rules before they play a minute of it (8.3) ---
+// The point is about *when*, so every one of these is about ordering: the
+// block exists, it is in the hall with everybody in it, and it is behind the
+// day rather than in front of it by the time the first competition starts.
+{
+  const welcome = log.entries.filter((e) => e.detail?.rules === 'welcome');
+  check(`the rules are stated at the introduction, once, in Molly's voice (${welcome.length})`,
+    welcome.length === WELCOME_RULES.length
+    && welcome.every((e) => e.phaseId === 'molly-introduction' && e.actorId === 'molly'
+      && e.kind === 'host' && !isInvisible(e.roomId))
+    && welcome.map((e) => e.text).join('|') === WELCOME_RULES.join('|'));
+  check('every player in the castle heard them', welcome.length > 0 && welcome.every((e) =>
+    season.players.every((player) => (e.audience ?? []).includes(player.id))));
+  // After her own welcome, not before it — she says hello and sets the season
+  // up, and the briefing follows. Her task is told not to explain the rules
+  // itself, or the room is told everything twice in two different versions.
+  check('they follow her welcome rather than replacing it', (() => {
+    const hers = log.entries.findIndex(
+      (e) => e.phaseId === 'molly-introduction' && e.kind === 'host' && !e.detail?.rules);
+    return hers >= 0 && log.entries.indexOf(welcome[0]) === hers + 1;
+  })());
+  check('and her own task is told to leave the explaining to them',
+    /Do not explain how the game works/.test(HOST_TASKS['molly-introduction']));
+  // The whole of the point: everything the players do on day 1 happens after
+  // this. The arrival is the one thing before it, and that is what "when they
+  // arrive at the castle" means — there is no room on the river holding the
+  // cast and the host at once (2.6).
+  check('nothing but the boats happens before them', (() => {
+    const at = log.entries.indexOf(welcome[0]);
+    const earlier = log.entries.slice(0, at)
+      .filter((e) => !isInvisible(e.roomId) && e.phaseId !== 'arrival');
+    return at > 0 && earlier.every((e) => e.phaseId === 'molly-introduction');
+  })());
+  // And they are readable where it matters: in a prompt built after them.
+  check('they reach the prompts the rest of the day is played from', (() => {
+    const line = WELCOME_RULES[1].slice(0, 40);
+    const later = log.entries.filter((e) => e.roomId === 'call-log'
+      && e.detail?.purpose === 'intent' && e.phaseId === 'competition');
+    return later.length > 0 && later.every((e) => e.detail.prompt.includes(line));
+  })());
+}
 
 check('players moved between rooms', log.entries.some((e) => e.kind === 'move'));
 check('nobody moved out of a boat', (() => {
@@ -1269,8 +1311,13 @@ for (const [label, payload] of badAnswers) {
     // window deliberately: the statement is the most dangerous sentence in the
     // game to get wrong, so it is covered by the checks that already exist
     // rather than by a check of its own that could be written more leniently.
+    //
+    // By `=== 'toads'`, not by the field's presence: section 8 point 3 put a
+    // second block of authored rules into the day, at nine in the morning, and
+    // a window that ended at "the last line carrying `detail.rules`" would be
+    // right only for as long as the choosing's block is the later of the two.
     const rulesAt = leakLog1.entries.reduce(
-      (last, entry, at) => (entry.detail?.rules ? at : last), openAt);
+      (last, entry, at) => (entry.detail?.rules === 'toads' ? at : last), openAt);
     const ceremony = leakLog1.entries.slice(shutAt, rulesAt + 1);
     const mentions = (thing) => toads.some((toad) =>
       String(thing).includes(toad.id) || (names[toad.id] && String(thing).includes(names[toad.id])));
@@ -1321,7 +1368,14 @@ for (const [label, payload] of badAnswers) {
       rules.length === TOAD_RULES.length
       && rules.every((e) => !isInvisible(e.roomId) && e.actorId === 'molly')
       && rules.map((e) => e.text).join('|') === TOAD_RULES.join('|')
-      && !leakLog2.entries.some((e) => e.detail?.rules));
+      && !leakLog2.entries.some((e) => e.detail?.rules === 'toads'));
+    // Section 8 point 3's block is day 1's too, and by the same mechanism: the
+    // phase it hangs on is in `FIRST_DAY_PHASES` and nowhere else.
+    check('and the welcome rules are day 1 only as well', (() => {
+      const welcome = leakLog1.entries.filter((e) => e.detail?.rules === 'welcome');
+      return welcome.length === WELCOME_RULES.length
+        && !leakLog2.entries.some((e) => e.detail?.rules === 'welcome');
+    })());
     // Inside the eyes-shut window it would be a beat the circuit plays across:
     // `choosingFor` reads exactly that window, and the walk is held open for
     // two laps of it.

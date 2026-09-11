@@ -236,9 +236,9 @@ Message
 
 ## 8. Another round of small fixes
 
-1. [ITERATION 55] For "Competition", make it 3 times more allowed actions than configured by the TreacherousToads user. For example, if number of beats by phase is 10, then Competition should have 30 automatically.
-2. [ITERATION 55] When a player talks to another player, the UI message bubble shows it as text. For example talking to Corvin is shown as "-> Corvin:". Make it not only the text, but make it framed with the color related to that target player.
-3. [ITERATION 55] The players are told the rules too late. Molly states them at the choosing, on the evening of day 1, and the private role brief only exists once the roles are dealt - so for the whole of day 1 (the arrival, the competition, the Round Table with no vote, the Interviews) nobody has been told how the game works. Tell them the rules at the start, when they arrive at the castle, so they play day 1 knowing what they are playing. What Molly says at the choosing is about the Toads having just been chosen and can stay as it is.
+1. [DONE] For "Competition", make it 3 times more allowed actions than configured by the TreacherousToads user. For example, if number of beats by phase is 10, then Competition should have 30 automatically.
+2. [DONE] When a player talks to another player, the UI message bubble shows it as text. For example talking to Corvin is shown as "-> Corvin:". Make it not only the text, but make it framed with the color related to that target player.
+3. [DONE] The players are told the rules too late. Molly states them at the choosing, on the evening of day 1, and the private role brief only exists once the roles are dealt - so for the whole of day 1 (the arrival, the competition, the Round Table with no vote, the Interviews) nobody has been told how the game works. Tell them the rules at the start, when they arrive at the castle, so they play day 1 knowing what they are playing. What Molly says at the choosing is about the Toads having just been chosen and can stay as it is.
 
 ## 9. Attempt to resolve silence
 

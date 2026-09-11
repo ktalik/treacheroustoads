@@ -234,6 +234,45 @@ check('the floor of the range rises with the budget too',
   }
 }
 
+// Section 8 point 3: the rules Molly states when they arrive are **authored
+// text** as well, so day 1's introduction costs exactly what it always cost.
+// The same assertion 5.4 gets, and for the same reason: a model call is the
+// obvious way to have written "tell them the rules", and this is what says it
+// was not. Measured on the real engine with the floor loop off and no editor,
+// so what is left in that phase is its title line, Molly's competition plan and
+// her one host turn — three, exactly as before this point.
+{
+  for (const players of [5, 7]) {
+    resetFakeModel();
+    const cast = makeSeason(players);
+    cast.editor = { enabled: false, modelId: '' };
+    const day1 = { number: 1, status: 'pending', scenes: [] };
+    const log = createLog();
+    const agents = createAgents({ season: cast, log, callModel: fakeModel });
+    for await (const _ of runDay({ season: cast, day: day1, log, agents, actionsPerPhase: 0 })) { /* drain */ }
+    const calls = log.entries.filter(
+      (entry) => entry.roomId === 'call-log' && entry.phaseId === 'molly-introduction').length;
+    const rules = log.entries.filter((entry) => entry.detail?.rules === 'welcome');
+    check(`the introduction states the rules and spends nothing on them `
+      + `(${players}p: ${calls} calls, ${rules.length} lines)`,
+      rules.length >= 5 && calls === 3);
+  }
+  // And the estimate agrees, from the other side: its own figure for that phase
+  // is the same three, at both ends of the range.
+  const cast = makeSeason(6);
+  cast.editor = { enabled: false, modelId: '' };
+  const from = (id) => estimateCalls({
+    season: cast, day: { number: 1, status: 'pending', scenes: [] }, actionsPerPhase: 0,
+    fromPhase: phasesForDay(1).findIndex((phase) => phase.id === id),
+  });
+  const intro = {
+    min: from('molly-introduction').min - from('morning-chats').min,
+    max: from('molly-introduction').calls - from('morning-chats').calls,
+  };
+  check(`and the estimate charges the introduction the same three (${intro.min}..${intro.max})`,
+    intro.min === 3 && intro.max === 3);
+}
+
 // Section 7 point 1: the Interviews are the most expensive point in the file,
 // and the only phase whose *own* cost is a range. Measured two ways — the
 // estimate's arithmetic on its own, and a real dry-run day 1 counted off the
@@ -299,6 +338,70 @@ check('the floor of the range rises with the budget too',
     check(`and every one of ${players} players was seen`,
       log.entries.filter((entry) => entry.roomId === 'mollys-chamber' && entry.kind === 'say')
         .reduce((ids, entry) => ids.add(entry.actorId), new Set()).size === players);
+  }
+}
+
+// Section 8 point 1: the competition gets three times the configured budget,
+// and the thing that actually has to hold is the **correspondence** — the
+// engine and the estimate scaling it by the same number. They are two
+// independent readings of `phase.actionScale` in two files, and the failure is
+// silent: scaled in the engine alone the dialog quotes a third of what the
+// competition costs, scaled in the estimate alone the bracket stops bracketing
+// anything. So this is asserted as one number against the other rather than as
+// two literals that could be edited to agree.
+{
+  for (const [players, actions] of [[6, 10], [5, 4]]) {
+    resetFakeModel();
+    const cast = makeSeason(players);
+    cast.editor = { enabled: false, modelId: '' };
+    const day2 = { number: 2, status: 'pending', scenes: [] };
+    // The estimate's share of the competition alone, by difference: everything
+    // from the competition onwards, less everything from the result onwards.
+    const from = (id) => estimateCalls({
+      season: cast, day: day2, actionsPerPhase: actions,
+      fromPhase: phasesForDay(2).findIndex((phase) => phase.id === id),
+    });
+    const whole = from('competition');
+    const after = from('competition-result');
+    const want = { min: whole.min - after.min, max: whole.calls - after.calls };
+    // And the afternoon's own share, **before the day is run**: `runDay` takes a
+    // player out at the Round Table, and every figure here is a function of how
+    // many are alive. Taken after the run this reads a cast one short and the
+    // identity below misses by a whole floor loop, which is how it was caught.
+    const afternoon = (budget) => {
+      const at = (id) => estimateCalls({
+        season: cast, day: day2, actionsPerPhase: budget,
+        fromPhase: phasesForDay(2).findIndex((phase) => phase.id === id),
+      });
+      const all = at('afternoon');
+      const rest = at('round-table');
+      return { min: all.min - rest.min, max: all.calls - rest.calls };
+    };
+    const tripled = afternoon(actions * 3);
+    // And what the engine really spends there, on the same season at the same
+    // budget. `makeSeason` is fresh and `resetFakeModel` has just run, so this
+    // is the same tree the estimate was taken against.
+    const log = createLog();
+    const agents = createAgents({ season: cast, log, callModel: fakeModel });
+    for await (const _ of runDay({
+      season: cast, day: day2, log, agents, actionsPerPhase: actions,
+    })) { /* drain */ }
+    const spent = log.entries.filter(
+      (entry) => entry.roomId === 'call-log' && entry.phaseId === 'competition').length;
+    check(`the competition's real spend is inside its own estimate at ${players}p/${actions}a `
+      + `(${spent} of ${want.min}..${want.max})`,
+      spent >= want.min && spent <= want.max);
+    // And the scale is exactly three, stated as an identity rather than as a
+    // number. The **afternoon** is the competition with the scale taken off it:
+    // same cast, same single leg, one title line and two reflections each — the
+    // only difference is that Molly hosts the competition and not the
+    // afternoon. So a competition at B actions must cost precisely what an
+    // afternoon at 3B costs, plus her one host turn, at *both* ends of the
+    // range. A scale of 2, of 4, or one applied to the wrong quantity all fail
+    // this; a literal pasted in from a run cannot.
+    check(`the competition at ${actions} costs an afternoon at ${actions * 3} plus her host turn `
+      + `(${want.min}..${want.max} against ${tripled.min}..${tripled.max})`,
+      want.min === tripled.min + 1 && want.max === tripled.max + 1);
   }
 }
 
