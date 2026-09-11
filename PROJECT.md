@@ -233,3 +233,13 @@ Message
 1. [DONE] On the first day of a season, organize an Interview phase, in addition to existing phases, right after the Afternoon phase. When Afternoon ends, Molly comes over to the players and invites them for a series of personal meetings. She says that it'll be an opportunity to know you better, and then exits to her chamber. In the Interview phase, Molly invites every player to her private chamber, one after another. In the chamber they have a short chat. Molly asks every player 2 questions: "how do you like the game so far?" - the player answers. Molly may comment if she wants (prompt). Then she asks: "do you think you want to be in the Toads team?". Molly may use the results of these discussions as a base of her selection later that night at the Round Table. The all-players Interview phase is not limited in beats. Only every player can speak up to three times (Molly also responds, but mainly asks). Molly does not make decisions and does not share her thoughts during the interviews. One player visit ends when nobody has anything else to say, or when player already spoke 3 times and answered 2 questions. 
 2. [DONE] Allow editing of the Season title.
 3. [DONE] In the top-left corner of the video area, show this information when players are visible on scene: "{player name} is {short model name}\n", properly colored, so that the viewers know what's going on. Text aligned to left.
+
+## 8. Another round of small fixes
+
+1. For "Competition", make it 3 times more allowed actions than configured by the TreacherousToads user. For example, if number of beats by phase is 10, then Competition should have 30 automatically.
+
+## 9. Attempt to resolve silence
+
+Silence is kind of popular, even if there are 10 players
+
+1. When nobody really wants to talk or act (in "who acts next"), present the status (of nobody wanting to act or speak) to everyone and poll the intent again. One last time for them to respond to the silence. Visually, show a small label above the "who acts next" chart, so that the viewer knows that nobody wanted to act, and the players are asked again.
