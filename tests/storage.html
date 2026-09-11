@@ -24,10 +24,11 @@ import {
   deleteSeason, useFolderStore, folderStatus, importSeasonFile,
   useStateStore, flushSaves, saveStatus, retrySave, STORE_OPEN_TIMEOUT_MS,
   useStorageManager, requestPersistence, persistenceStatus, refreshStorage, storageReport,
+  updateSeason,
 } from '../src/store.js';
 // 6.7: a season in a file, which is the only second copy a browser without the
 // File System Access API can have.
-import { seasonFile, seasonFileText, readSeasonFile } from '../src/storage/transfer.js';
+import { seasonFile, seasonFileText, seasonFileName, readSeasonFile } from '../src/storage/transfer.js';
 import { createLog } from '../src/sim/logs.js';
 import { createAgents } from '../src/sim/agents.js';
 import { runDay } from '../src/sim/engine.js';
@@ -894,6 +895,42 @@ check('deleting the whole season still takes its folder with it',
   deleteSeason(travelled.id);
   deleteSeason(arrived.season.id);
   deleteSeason(salvaged.season.id);
+  await flushSaves();
+}
+
+// --- renaming a season (section 7 point 2) -------------------------------
+//
+// A rename is one string, but it is a string **three** things read: the index
+// both stores keep, the season's own record, and the name a file is written
+// under. Checked here rather than in `tests/ui.html` because what the view does
+// is open a field — what has to survive is the write.
+{
+  const renamed = createSeason({
+    name: 'Before', molly: { modelId: 'fake/molly' }, editor: { enabled: false },
+    players: Array.from({ length: 5 }, (_, i) => ({ modelId: 'fake/p' + i })),
+  });
+  await flushSaves();
+
+  updateSeason(renamed.id, { name: 'After' });
+  await flushSaves();
+
+  check('a rename reaches the season record in both stores',
+    await settled(async () =>
+      (await browserStore.read(seasonPath(renamed.id)))?.name === 'After'
+      && (await shelf.read(seasonPath(renamed.id)))?.name === 'After'));
+  check('and the index, which is what the seasons page lists', await settled(async () =>
+    (await browserStore.read(INDEX_FILE)).seasons.find((one) => one.id === renamed.id)?.name === 'After'));
+  check('a season read back off "disk" comes back renamed',
+    (await readAll(shelf)).find((one) => one.id === renamed.id)?.name === 'After');
+  check('nothing else about the season moved',
+    getSeason(renamed.id).players.length === 5 && getSeason(renamed.id).days.length === 1);
+  check('an export written afterwards carries the new name, and is filed under it', (() => {
+    const file = JSON.parse(seasonFileText(getSeason(renamed.id)));
+    return file.season.name === 'After'
+      && seasonFileName(getSeason(renamed.id), new Date('2026-09-11T00:00:00Z')) === 'after-2026-09-11.season.json';
+  })());
+
+  deleteSeason(renamed.id);
   await flushSaves();
 }
 

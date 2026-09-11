@@ -19,6 +19,7 @@ import { chartFor, chartPanel } from '../world/chart.js';
 import { ceremonyFor, ceremonyMs } from '../world/ceremony.js';
 import { thoughtsFor, thoughtCard } from '../world/thoughts.js';
 import { titleFor, titlePanel, boatCardFor, boatPanel } from '../world/title.js';
+import { rosterFrom, rosterPanel } from '../world/roster.js';
 import { HOST_COLOR } from '../world/palette.js';
 import { shortModelName } from '../openrouter.js';
 import { createSession, estimateCalls } from '../sim/session.js';
@@ -479,6 +480,13 @@ export function dayView({ params }) {
    * on every render would replay once a second while generating.
    */
   let thoughtedKey = null;
+  /**
+   * …and which cast the roster last animated for (section 7 point 3). Keyed on
+   * who is in it rather than on the playhead: it is continuous like the chart,
+   * so it rises when the camera moves to a different set of players and holds
+   * still for every line of a shot.
+   */
+  let rosteredKey = null;
   /** Steps the speech bubble's highlight from word to word (2.8). */
   let wordTimer = null;
   /**
@@ -1808,6 +1816,40 @@ export function dayView({ params }) {
       if (pop) svg.append(pop);
     }
 
+    // The two title layers, hoisted out of the tree below because the roster
+    // has to know whether either is up.
+    const title = titlePanel(titleCard(beat), { animate: freshBeat });
+    const boat = boatPanel(boatCard(beat), { animate: freshBeat });
+
+    // Who is on screen, and which model is playing them (section 7 point 3).
+    //
+    // **Read off the stage, after every ceremony has painted**, which is the
+    // whole of its anonymity guarantee: `paintRobes` takes a hooded figure's
+    // name out of the DOM entirely (2.37), so there is no label to read and the
+    // roster is silent about the arrival without knowing that the arrival
+    // exists. Anything derived from `built.occupants` instead would name three
+    // Toads a beat before the hoods come off.
+    //
+    // It gives way to all three overlays that own the frame for a beat, and each
+    // has its own reason:
+    //
+    //  - **a thought card** — the same rule the floor chart already follows: a
+    //    card is an interlude and is the whole frame while it is up;
+    //  - **a phase title card** (5.1) — for the four seconds a phase opens with,
+    //    the words are the picture, and a list showing through the veil argues
+    //    with that;
+    //  - **a boat card** (5.13) — which is the sharper one. That card was put in
+    //    the left band *because the band is empty*, measured bubble by bubble
+    //    across all ten cases of a boat shot. A permanent second layer in the
+    //    same band would make that measurement false, and the card is up for one
+    //    beat per boat where the roster is up all day, so the roster is what
+    //    yields.
+    const roster = card || title || boat
+      ? null
+      : rosterFrom(svg, { players: season.players, nameOf, modelOf, colorOf: seatColorOf });
+    const freshRoster = Boolean(roster) && roster.key !== rosteredKey;
+    rosteredKey = roster?.key ?? null;
+
     return el(
       'div',
       { class: 'stage-frame' + (state.playing ? ' is-playing' : '') },
@@ -1838,14 +1880,17 @@ export function dayView({ params }) {
       // "the playhead moved" is the whole of "this card is arriving". No ticker
       // — the entrance is CSS and `is-settled` turns it off on a render that did
       // not move the playhead (2.21, and the four animations caught after it).
-      titlePanel(titleCard(beat), { animate: freshBeat }),
+      title,
       // Which boat the camera has moved to (5.13), on the first beat of that
       // boat's leg. The same layer in a variant rather than a card of its own —
       // and it deliberately **composes** with the one above: boat one's first
       // beat *is* the arrival's header, so both are up together, in different
       // parts of the frame, saying different things. `freshBeat` for the same
       // reason the phase card uses it: a card is up for exactly one beat.
-      boatPanel(boatCard(beat), { animate: freshBeat }),
+      boat,
+      // Top-left, over the empty left band the boat card measured (5.13), and
+      // never at the same time as it.
+      rosterPanel(roster, { animate: freshRoster }),
       // The card is the whole frame while it is up (2.41). It carries its own
       // `update(word)`, so the karaoke drives it in place exactly as it drives
       // a bubble.
@@ -2798,6 +2843,21 @@ export function dayView({ params }) {
     restoreDetailScroll();
     restoreTimelineScroll();
     followThought();
+    fitRoster();
+  }
+
+  /**
+   * Sizes the roster to the band it has (section 7 point 3).
+   *
+   * The third thing at this tail and the same shape as the other two: the panel
+   * is built off-document, where there is no frame to measure and no caption to
+   * keep clear of, so its one layout read has to happen after `mount`. It is
+   * `fitTransportText`'s lever a panel over — what gives ground here is the type
+   * rather than the layout, because the number of rows is the size of the cast
+   * and is not negotiable.
+   */
+  function fitRoster() {
+    root.querySelector('.stage-roster')?.fit?.();
   }
 
   /**

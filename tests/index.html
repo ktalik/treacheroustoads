@@ -19,7 +19,7 @@ import { seasonFile, seasonFileText, seasonFileName, readSeasonFile, uniqueName,
   SEASON_FILE_FORMAT, SEASON_FILE_VERSION } from '../src/storage/transfer.js';
 import { usableSeasons, importLegacyState, LEGACY_KEY, formatBytes, describeStorage,
   describePersistence, askPersistence, readEstimate, STORAGE_WARN_AT } from '../src/storage/state.js';
-import { removalWarning, removalPhrase, phraseMatches } from '../src/views/season.js';
+import { removalWarning, removalPhrase, phraseMatches, renameCheck } from '../src/views/season.js';
 import { estimateNote, MAX_SEATS } from '../src/views/seasonForm.js';
 import { phasesForDay } from '../src/schedule.js';
 import { loadModels, shortModelName, MAX_SHORT_MODEL } from '../src/openrouter.js';
@@ -28,6 +28,8 @@ import { thoughtsFor, thoughtCard, innerTitle, askedTitle, lineScroll,
   roleAt, teamLabel, CARD_FROG_W, CARD_FROG_H } from '../src/world/thoughts.js';
 import { titleFor, titlePanel, isPhaseHeader, boatCardFor, boatPanel,
   TITLE_HOST_W, TITLE_HOST_H } from '../src/world/title.js';
+import { namedOccupants, rosterOf, rosterFrom, rosterPanel, rosterFontSize, rosterCapacity,
+  ROSTER_MAX_PX, ROSTER_MIN_PX, ROSTER_LINE } from '../src/world/roster.js';
 import { colorForSeat, PLAYER_COLORS, HOST_COLOR, SPOTLIGHT_COLOR,
   TEAM_COLORS, TEAM_INK } from '../src/world/palette.js';
 import { getLocation, fitLocation, boatRooms, boatNumberOf, boatName,
@@ -566,6 +568,31 @@ check('case and stray spaces are forgiven, the words are not',
   && phraseMatches({ number: 7 }, null) === false);
 check('the phrase for one day does not remove another',
   phraseMatches({ number: 7 }, 'remove day 6') === false);
+
+// Renaming a season (section 7 point 2). It is the opposite kind of control
+// from the one above and the checks say so: one rule, no phrase, no gate.
+{
+  const named = { name: 'Old', players: takebackLive.players, molly: takebackLive.molly, editor: takebackLive.editor };
+  check('a new name is accepted, trimmed, and says it changed', (() => {
+    const result = renameCheck(named, '  Newer  ');
+    return result.ok === true && result.name === 'Newer' && result.changed === true;
+  })());
+  check('the same name is accepted and says it did not',
+    renameCheck(named, 'Old').changed === false);
+  check('an empty name is refused in `validateSeasonConfig`’s own words', (() => {
+    const result = renameCheck(named, '   ');
+    return result.ok === false
+      && result.reason === validateSeasonConfig({ ...named, name: '' }).name;
+  })());
+  check('nothing at all is refused the same way',
+    renameCheck(named, null).ok === false && renameCheck(named, undefined).ok === false);
+  check('the rest of the season is not re-validated on the way through', (() => {
+    // A season already in play is being renamed, not reconfigured: a cast that
+    // would fail the configuration screen must not block a rename.
+    const broken = { ...named, players: [{ modelId: '' }] };
+    return renameCheck(broken, 'Fine').ok === true;
+  })());
+}
 deleteSeason(takeback.id);
 
 // --- a season in a file (6.7) -------------------------------------------
@@ -4755,6 +4782,148 @@ check('nothing to shorten reads as nothing',
       Boolean(phase) && phase.title === 'Arrival by boats'
       && Boolean(boat) && boat.name === 'Boat 1');
   }
+}
+
+// --- who is who, in the corner (section 7 point 3) ----------------------
+{
+  const chats = phasesForDay(1).find((p) => p.id === 'morning-chats');
+  const six = cast(6);
+  const MODELS = ['openai/gpt-5', 'anthropic/claude-sonnet-4.5', 'google/gemini-2.5-pro',
+    'x-ai/grok-4', 'mistralai/mistral-large-2411', 'meta-llama/llama-4-maverick'];
+  const rosterCtx = {
+    players: six,
+    nameOf: (id) => `Name ${id}`,
+    modelOf: (id) => shortModelName(MODELS[six.findIndex((one) => one.id === id)] ?? ''),
+    colorOf: (id) => six.find((one) => one.id === id)?.color ?? null,
+  };
+
+  const built = buildScene({ phase: chats, players: six });
+  const stage = renderScene(built);
+
+  check('the roster reads the names the stage drew, not its occupants', (() => {
+    const ids = namedOccupants(stage);
+    return ids.length === 6 && six.every((one) => ids.includes(one.id));
+  })());
+  check('an occupant with no name tag is not on it', (() => {
+    // Molly carries `name`, not `label`, so the stage writes an empty string for
+    // her. The panel excludes the host on its own terms as well — she is not a
+    // player — but the weaker test is the one that has to hold.
+    const hall = buildScene({ phase: phasesForDay(1).find((p) => p.id === 'molly-introduction'), players: six });
+    const node = renderScene(hall);
+    return hall.occupants.some((one) => one.kind === 'host')
+      && !namedOccupants(node).includes('molly');
+  })());
+  check('a stage with nobody on it names nobody', (() => {
+    const ending = buildScene({ phase: phasesForDay(1).at(-1), players: six });
+    return namedOccupants(renderScene(ending)).length === 0
+      && rosterFrom(renderScene(ending), rosterCtx) === null;
+  })());
+  check('nothing to read gives no roster at all',
+    namedOccupants(null).length === 0 && rosterOf([], rosterCtx) === null
+    && rosterOf(['nobody'], rosterCtx) === null);
+
+  // **The hooded arrival is the case this whole design exists for** (2.37).
+  // `paintRobes` takes a hooded figure's name out of the DOM, so a roster built
+  // from the labels cannot name one — with no clause about robes anywhere in it.
+  check('a hooded figure is on no roster', (() => {
+    const chamber = buildScene({
+      phase: phasesForDay(2).find((p) => p.id === 'toads-meeting'), players: six.slice(0, 3),
+    });
+    const node = renderScene(chamber);
+    const scene = robesScene(chamber, {});
+    paintRobes(node, robesFrame(0, scene));
+    const hooded = namedOccupants(node).length === 0 && rosterFrom(node, rosterCtx) === null;
+    // …and it comes back with the hoods, in the same breath as the names.
+    paintRobes(node, robesFrame(1, scene));
+    return hooded && namedOccupants(node).length === 3;
+  })());
+  check('the roster would have named them from the occupants', (() => {
+    // The check above is only worth something if the naive reading really does
+    // leak: the scene's occupants are three named Toads throughout.
+    const chamber = buildScene({
+      phase: phasesForDay(2).find((p) => p.id === 'toads-meeting'), players: six.slice(0, 3),
+    });
+    return chamber.occupants.filter((one) => one.kind === 'player').length === 3;
+  })());
+
+  const data = rosterFrom(stage, rosterCtx);
+  check('one row per player on the stage, in seat order',
+    data.rows.length === 6
+    && data.rows.map((row) => row.id).join(',') === six.map((one) => one.id).join(','));
+  check('a row is a name, a colour and a short model name',
+    data.rows[0].name === `Name ${six[0].id}`
+    && data.rows[0].color === six[0].color
+    && data.rows[0].model === 'gpt-5');
+  check('the key is the cast, so the panel animates when the camera moves',
+    data.key === `roster:${six.map((one) => one.id).join(',')}`
+    && rosterOf([six[0].id], rosterCtx).key !== data.key);
+  check('only the players who are actually on the stage', (() => {
+    const narrowed = rosterOf([six[1].id, six[3].id], rosterCtx);
+    return narrowed.rows.length === 2
+      && narrowed.rows.map((row) => row.id).join(',') === `${six[1].id},${six[3].id}`;
+  })());
+
+  // The panel.
+  {
+    const node = rosterPanel(data);
+    const rows = [...node.querySelectorAll('.stage-roster-row:not(.is-over)')];
+    check('the panel draws a row per name', rows.length === 6);
+    check('each row reads "{name} is {model}"',
+      rows[0].textContent === `Name ${six[0].id} is gpt-5`);
+    check('the name wears the seat colour and nothing else does', (() => {
+      // Through a probe rather than against the literal: the browser normalises
+      // a hex into `rgb(...)` on the way into `style`.
+      const probe = document.createElement('span');
+      probe.style.color = six[0].color;
+      return rows[0].querySelector('.stage-roster-name').style.color === probe.style.color
+        && probe.style.color !== ''
+        && rows[0].querySelector('.stage-roster-model').style.color === '';
+    })());
+    check('the count line is built but empty until something has been measured', (() => {
+      const over = node.querySelector('.stage-roster-row.is-over');
+      return Boolean(over) && over.hidden === true && over.textContent === '';
+    })());
+    check('a seat with no model says its name alone', (() => {
+      const bare = rosterPanel(rosterOf([six[0].id], { ...rosterCtx, modelOf: () => null }));
+      const row = bare.querySelector('.stage-roster-row:not(.is-over)');
+      return row.textContent === `Name ${six[0].id}`
+        && !row.querySelector('.stage-roster-model');
+    })());
+    check('a render that did not change the cast draws it settled',
+      !node.classList.contains('is-settled')
+      && rosterPanel(data, { animate: false }).classList.contains('is-settled'));
+    check('no data means no layer at all', rosterPanel(null) === null);
+    check('the layer is hidden from a screen reader, like every other overlay',
+      node.getAttribute('aria-hidden') === 'true');
+    check('it carries its own fit, the way a thought card carries its follow',
+      typeof node.fit === 'function');
+    check('fitting a panel with nothing laid out under it does nothing at all', (() => {
+      node.fit();
+      return !node.style.getPropertyValue('--roster-size');
+    })());
+  }
+
+  // The arithmetic. Twenty names do not fit the frame, so the type scales and
+  // then the list stops — both of which are numbers rather than layout.
+  check('a small cast is drawn at full size',
+    rosterFontSize(5, 200) === ROSTER_MAX_PX && rosterFontSize(0, 200) === ROSTER_MAX_PX);
+  check('a larger cast shrinks to fit the band it has',
+    Math.abs(rosterFontSize(10, 100) - 100 / (10 * ROSTER_LINE)) < 1e-9);
+  check('and never below the floor',
+    rosterFontSize(40, 100) === ROSTER_MIN_PX && rosterFontSize(20, 30) === ROSTER_MIN_PX);
+  check('the floor lists a cast of ten in full at the owner’s viewport',
+    // The band at 1536x718 measured 100px; this is the number the floor was set
+    // by, so if the floor ever moves the claim moves with it.
+    10 * ROSTER_MIN_PX * ROSTER_LINE <= 100);
+  check('a cast that fits keeps every name',
+    rosterCapacity(6, 100, 12).shown === 6 && rosterCapacity(8, 100, 12).lines === 8);
+  check('a cast that does not fit spends its last line on the count',
+    rosterCapacity(20, 100, 10).shown === 9 && rosterCapacity(20, 100, 10).lines === 10);
+  check('a band with room for one row still draws one',
+    rosterCapacity(20, 4, 10).lines === 1 && rosterCapacity(20, 4, 10).shown === 0);
+  check('a row a fraction over the band is not dropped for the fraction',
+    // The trap this slack exists for: ten rows of 10.05px in a 100px band.
+    rosterCapacity(10, 100, 10.05).shown === 10);
 }
 
 // --- who is asked how they feel (2.49) ----------------------------------

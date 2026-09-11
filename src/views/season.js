@@ -1,7 +1,7 @@
 // A single season: its cast, and the days that make it up.
 
 import { el } from '../dom.js';
-import { getSeason, addNextDay, removeLastDay } from '../store.js';
+import { getSeason, addNextDay, removeLastDay, updateSeason, validateSeasonConfig } from '../store.js';
 import { downloadSeason } from '../storage/transfer.js';
 import { navigate } from '../router.js';
 import { livingPlayers, livingToads, hasEditor } from '../sim/rules.js';
@@ -11,6 +11,36 @@ import { phasesForDay } from '../schedule.js';
 // Kept outside the view: a re-render rebuilds the node, and a local flag would
 // silently reset the toggle every time.
 const rolesShown = new Set();
+
+/**
+ * Which season's title is currently being edited (section 7 point 2).
+ *
+ * Outside the view for the same reason `rolesShown` is: this page re-renders
+ * itself on every change, and a flag kept inside the closure would close the
+ * field the moment anything asked for a redraw.
+ */
+const renaming = new Set();
+
+/**
+ * The name a rename would commit, or the reason it cannot.
+ *
+ * **It goes through `validateSeasonConfig`, and that is the point of it.** The
+ * rule about an empty season name already exists and already has a message the
+ * configuration screen shows; writing a second one here would be two places to
+ * keep in step for one sentence, and they would drift the first time the
+ * wording changed. The season's own configuration is spread in beside the new
+ * name so the call is the same shape the form makes, and only `errors.name` is
+ * read — a season already in play is not being re-validated, it is being
+ * renamed.
+ *
+ * Pure and exported so the rule is checkable without a field to type into.
+ */
+export function renameCheck(season, typed) {
+  const name = String(typed ?? '').trim();
+  const errors = validateSeasonConfig({ ...season, name });
+  if (errors.name) return { ok: false, reason: errors.name };
+  return { ok: true, name, changed: name !== season.name };
+}
 
 /**
  * Whether a day holds anything a removal would destroy (2.16's rule, applied
@@ -191,6 +221,113 @@ export function seasonView({ params, rerender }) {
     );
   };
 
+  /**
+   * The season's title, and the field it becomes (section 7 point 2).
+   *
+   * **Renaming is not destructive and must not feel like it.** There is no
+   * confirmation and no typed phrase — that machinery belongs to removing a day
+   * (6.4), and spending it here would teach the wrong thing about which
+   * controls on this page are dangerous. A rename writes one string; the ✕
+   * beside it is Escape.
+   *
+   * Enter and blur commit, Escape cancels. Three things make that work:
+   *
+   *  - **`settled` guards both ways out.** Removing a focused node is not
+   *    reliably a `blur`, and an Escape that re-renders removes the field — so
+   *    without the flag, cancelling could still be followed by a commit of the
+   *    text it had just thrown away.
+   *  - **Cancel prevents its own `mousedown`.** Otherwise pressing it blurs the
+   *    field first, which commits, and the button then has nothing to cancel.
+   *  - **An empty name does not close the field.** It says why and hands the
+   *    caret back, because closing would look like the rename had worked.
+   */
+  function titleBlock() {
+    if (!renaming.has(season.id)) {
+      return el(
+        'div',
+        { class: 'season-title' },
+        el('h1', {}, season.name),
+        el(
+          'button',
+          {
+            class: 'btn btn-ghost btn-sm season-rename',
+            title: 'Rename this season',
+            onclick: () => { renaming.add(season.id); rerender?.(); },
+          },
+          'Rename',
+        ),
+      );
+    }
+
+    let settled = false;
+    const message = el('p', { class: 'error season-rename-error', hidden: true });
+
+    const commit = () => {
+      if (settled) return;
+      const result = renameCheck(season, field.value);
+      if (!result.ok) {
+        message.textContent = result.reason;
+        message.hidden = false;
+        field.focus();
+        field.select();
+        return;
+      }
+      settled = true;
+      renaming.delete(season.id);
+      if (result.changed) updateSeason(season.id, { name: result.name });
+      rerender?.();
+    };
+
+    const cancel = () => {
+      if (settled) return;
+      settled = true;
+      renaming.delete(season.id);
+      rerender?.();
+    };
+
+    const field = el('input', {
+      type: 'text',
+      class: 'season-title-field',
+      value: season.name,
+      'aria-label': 'Season name',
+      autocomplete: 'off',
+      onkeydown: (event) => {
+        if (event.key === 'Enter') { event.preventDefault(); commit(); }
+        else if (event.key === 'Escape') { event.preventDefault(); cancel(); }
+      },
+      onblur: () => commit(),
+    });
+
+    const block = el(
+      'div',
+      { class: 'season-title is-editing' },
+      el(
+        'div',
+        { class: 'season-title-row' },
+        field,
+        // `mousedown` is where the field would lose focus, so both buttons take
+        // it away from the browser: the click then lands on a field that is
+        // still focused and still holds what was typed.
+        el('button', {
+          class: 'btn btn-primary btn-sm',
+          onmousedown: (event) => event.preventDefault(),
+          onclick: () => commit(),
+        }, 'Save'),
+        el('button', {
+          class: 'btn btn-ghost btn-sm',
+          onmousedown: (event) => event.preventDefault(),
+          onclick: () => cancel(),
+        }, 'Cancel'),
+      ),
+      message,
+    );
+    // The field is mounted by the router, so focusing it here would be focusing
+    // a node with no document. A microtask is enough — `el` has already built
+    // the tree by the time the view is appended.
+    queueMicrotask(() => { if (field.isConnected) { field.focus(); field.select(); } });
+    return block;
+  }
+
   const lastDay = season.days.at(-1) ?? null;
   const removable = Boolean(lastDay) && (season.days.length > 1 || dayHasContent(lastDay));
   // Off the primary row and inside a closed disclosure (6.4). Only ever the
@@ -233,7 +370,7 @@ export function seasonView({ params, rerender }) {
       el(
         'div',
         {},
-        el('h1', {}, season.name),
+        titleBlock(),
         el(
           'p',
           { class: 'muted' },

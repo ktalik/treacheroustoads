@@ -14,6 +14,7 @@ import { seasonView } from '../src/views/season.js';
 import { seasonsView, importSummary } from '../src/views/seasons.js';
 import { seasonFileText } from '../src/storage/transfer.js';
 import { thoughtCard } from '../src/world/thoughts.js';
+import { ROSTER_MIN_PX, ROSTER_MAX_PX } from '../src/world/roster.js';
 import { speechBubble, item as itemGlyph } from '../src/world/iso.js';
 import { ITEM_KINDS } from '../src/world/items.js';
 import { RING_R, RING_CY, RING_MIN_SCALE, RING_MAX_SCALE } from '../src/world/field.js';
@@ -2892,6 +2893,86 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
     })());
   }
 
+  // --- who is who, and the corner it shares (section 7 point 3) ---------
+  //
+  // The roster wants exactly the band 5.13 measured and put the boat card in,
+  // and that band was measured *empty*: a permanent second layer in it would
+  // make the measurement false. So the roster is the one that yields, and it is
+  // this stage — an arrival, where both would be up — that has to prove it.
+  await toRiver('b3');
+  {
+    const roster = riverHost.querySelector('.stage-roster');
+    check('a beat with no card up carries the roster', Boolean(roster));
+    check('it names the players this shot is staged for, and only them', (() => {
+      const rows = [...roster.querySelectorAll('.stage-roster-row:not(.is-over)')]
+        .filter((row) => !row.hidden);
+      const drawn = riverHost.querySelectorAll('.iso-frog[data-occupant]').length;
+      return rows.length === drawn && drawn === 5;
+    })());
+    check('a row says who, and on what — the model shortened, never the id', (() => {
+      const row = roster.querySelector('.stage-roster-row');
+      // These seats are `fake/p3`, so the vendor prefix must be gone.
+      return /^Player \d+ is p\d+$/.test(row.textContent)
+        && !/fake\//.test(row.textContent);
+    })());
+    check('the model is drawn in capitals without being stored that way', (() => {
+      const model = roster.querySelector('.stage-roster-model');
+      return getComputedStyle(model).textTransform === 'uppercase'
+        && /^p\d+$/.test(model.textContent);
+    })());
+    check('the first row is the first of this boat’s seats, in its own colour', (() => {
+      // Through a probe rather than against the literal: a hex written into
+      // `style` comes back normalised as `rgb(...)`.
+      const probe = document.createElement('span');
+      probe.style.color = aboard(2)[0].color;
+      return roster.querySelector('.stage-roster-name').style.color === probe.style.color
+        && probe.style.color !== '';
+    })());
+
+    const frame = riverHost.querySelector('.stage-frame').getBoundingClientRect();
+    const box = roster.getBoundingClientRect();
+    const caption = riverHost.querySelector('.stage-caption').getBoundingClientRect();
+    check(`the roster is in the stage frame’s top-left corner (${box.width.toFixed(0)}x${
+      box.height.toFixed(0)} at ${(box.left - frame.left).toFixed(0)},${
+      (box.top - frame.top).toFixed(0)})`,
+      box.left >= frame.left && box.top >= frame.top
+      && box.left - frame.left < 24 && box.top - frame.top < 24);
+    // The caption is the only thing on the stage that names the room, and it
+    // owns the corner underneath this one. A card may cover it for a beat; a
+    // panel that is up all day may not.
+    check('and it stops clear of the caption', box.bottom <= caption.top);
+    check('the type is sized to the band, between its floor and its full size', (() => {
+      const size = Number.parseFloat(
+        getComputedStyle(roster.querySelector('.stage-roster-row')).fontSize,
+      );
+      return size >= ROSTER_MIN_PX - 0.01 && size <= ROSTER_MAX_PX + 0.01;
+    })());
+  }
+
+  // The corner, decided. One beat per boat, and on it the card wins outright.
+  await toRiver('b2');
+  check('the roster gives the corner up to a boat card',
+    Boolean(riverHost.querySelector('.title-layer.is-boat'))
+    && !riverHost.querySelector('.stage-roster'));
+  await toRiver('b0');
+  check('…and to a phase title card, which is the picture for its own beat',
+    Boolean(riverHost.querySelector('.title-layer:not(.is-boat)'))
+    && !riverHost.querySelector('.stage-roster'));
+
+  // Once per *cast*, not once per render and not once per beat: the roster is
+  // continuous like the floor chart, so it must hold still while the camera
+  // stays in one room.
+  await toRiver('b3');
+  check('the roster animates when the camera moves to a new set of players',
+    !riverHost.querySelector('.stage-roster').classList.contains('is-settled'));
+  await toRiver('b3');
+  check('a re-render of the same shot does not replay its entrance', (() => {
+    const layer = riverHost.querySelector('.stage-roster');
+    return layer.classList.contains('is-settled')
+      && [layer, ...layer.querySelectorAll('*')]
+        .every((node) => getComputedStyle(node).animationName === 'none');
+  })());
+
   riverHost.remove();
   deleteSeason(river.id);
 }
@@ -3050,6 +3131,13 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
       return fill !== 'none' && alpha > 0.9;
     })());
     check('no name is on the stage while they are hooded', named().length === 0);
+    // **And the roster is silent, with no clause about robes in it** (section 7
+    // point 3). It reads the stage's *labels*, which `paintRobes` has emptied —
+    // so the case that would have undone 2.37 completely is answered by the
+    // panel not having anywhere to read a name from. A roster built from
+    // `built.occupants` would name all three.
+    check('and no roster names a hooded figure either',
+      !nightHost.querySelector('.stage-roster'));
   }
 
   // Hurried along with the playback slider, as the walk is.
@@ -4180,6 +4268,91 @@ check('the copy screen creates rather than edits',
   check('and the dialog for day 1 says the cast lose their names',
     /freshly configured/.test(gate3.textContent) && /names/.test(gate3.textContent));
   gate3.remove();
+
+  // --- renaming the season (section 7 point 2) --------------------------
+  //
+  // Deliberately checked on the same page as the removal above, because the
+  // contrast is the design: that one is off the primary row, behind a
+  // disclosure and a typed phrase; this one is a button beside the heading and
+  // commits on Enter. A rename writes one string and is undone by typing the
+  // old one back.
+  draw();
+  {
+    const rename = () => [...host6.querySelectorAll('button')].find((b) => b.textContent === 'Rename');
+    check('the season page offers a rename beside its title',
+      Boolean(rename()) && rename().closest('.season-title')?.querySelector('h1'));
+    check('and it does not look destructive', !rename().classList.contains('btn-danger'));
+
+    rename().click();
+    const field = host6.querySelector('.season-title-field');
+    check('the heading becomes a field holding the name it had',
+      Boolean(field) && field.value === getSeason(removal.id).name
+      && !host6.querySelector('.season-title h1'));
+    check('there is no confirmation and nothing to type but the name',
+      !document.querySelector('.modal-backdrop')
+      && !host6.querySelector('.confirm-phrase'));
+
+    // Escape leaves the old title, and writes nothing.
+    const before = getSeason(removal.id).name;
+    field.value = 'Thrown away';
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await sleep(10);
+    check('Escape cancels and leaves the old title',
+      getSeason(removal.id).name === before
+      && host6.querySelector('.season-title h1')?.textContent === before);
+
+    // An empty name is refused, and refusing does not close the field: closing
+    // would look exactly like the rename having worked.
+    rename().click();
+    const empty = host6.querySelector('.season-title-field');
+    empty.value = '   ';
+    empty.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await sleep(10);
+    check('an empty name is refused, in the configuration screen’s own words',
+      getSeason(removal.id).name === before
+      && Boolean(host6.querySelector('.season-title-field'))
+      && /Give the season a name/.test(host6.querySelector('.season-rename-error')?.textContent ?? ''));
+
+    // Enter commits, and the page redraws from the store rather than the field.
+    const live = host6.querySelector('.season-title-field');
+    live.value = '  Renamed Season  ';
+    live.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await sleep(10);
+    check('Enter commits the new name, trimmed',
+      getSeason(removal.id).name === 'Renamed Season'
+      && host6.querySelector('.season-title h1')?.textContent === 'Renamed Season'
+      && !host6.querySelector('.season-title-field'));
+    check('the rest of the season is untouched by a rename',
+      getSeason(removal.id).days.length === 1
+      && getSeason(removal.id).players.length === 5);
+
+    // Blur commits too, so a click somewhere else is not a silent discard.
+    rename().click();
+    const blurred = host6.querySelector('.season-title-field');
+    blurred.value = 'By Blur';
+    blurred.dispatchEvent(new Event('blur'));
+    await sleep(10);
+    check('and so does clicking away',
+      getSeason(removal.id).name === 'By Blur'
+      && host6.querySelector('.season-title h1')?.textContent === 'By Blur');
+
+    // Cancel takes its own mousedown away, or the field blurs first and the
+    // click has nothing left to cancel.
+    rename().click();
+    const cancelled = host6.querySelector('.season-title-field');
+    cancelled.value = 'Never';
+    const cancel = [...host6.querySelectorAll('.season-title button')]
+      .find((b) => b.textContent === 'Cancel');
+    check('Cancel keeps the field from blurring under it', (() => {
+      const event = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+      cancel.dispatchEvent(event);
+      return event.defaultPrevented === true;
+    })());
+    cancel.click();
+    await sleep(10);
+    check('and Cancel throws the typing away', getSeason(removal.id).name === 'By Blur');
+  }
+
   host6.remove();
   deleteSeason(removal.id);
 }

@@ -167,6 +167,32 @@ input[type="text"]:focus { outline: none; border-color: var(--accent-dim); box-s
 
 .season-card-actions { display: flex; gap: .4rem; align-items: flex-start; }
 
+/* The season's title, and the field it becomes (section 7 point 2).
+
+   The Rename button is deliberately an ordinary ghost button beside the
+   heading and nothing more: a rename writes one string and is undone by typing
+   the old name back, so it must not wear any of the marks this app reserves for
+   the things that cannot be undone — no `btn-danger`, no disclosure, no typed
+   phrase (6.4). It is plainly visible rather than revealed on hover: hiding a
+   safe control is the mirror of 6.4's mistake, and a control nobody can find is
+   not a gentler one. */
+.season-title { display: flex; align-items: baseline; gap: .6rem; flex-wrap: wrap; }
+/* While editing it is a block, not a row: the field and its two buttons are one
+   line and the refusal goes underneath them. As a wrapping flex row the message
+   took a share of the width and pushed Save and Cancel onto a line of their own
+   — seen in a screenshot, which is the only way it shows. */
+.season-title.is-editing { display: block; }
+.season-title-row { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
+/* Sized to the heading it stands in for, so committing is not a jump in type —
+   and narrow enough that Save and Cancel stay on the row beside it rather than
+   taking one of their own.
+
+   **`input.` rather than `.`**: the base rule is `input[type="text"]`, which is
+   an attribute selector and outranks a bare class however far down the file it
+   is written, so `width: 100%` kept winning and the buttons kept wrapping. */
+input.season-title-field { font-size: 1.5rem; width: min(18rem, 40vw); flex: 0 0 auto; }
+.season-rename-error { margin: .35rem 0 0; }
+
 /* Where the data is kept (1.10). */
 .storage-bar {
   display: flex; align-items: center; gap: .6rem; flex-wrap: wrap;
@@ -1211,6 +1237,62 @@ body:has(.player-page) { height: 100dvh; overflow: hidden; }
 /* A render that did not move the playhead draws the finished chart and nothing
    moves — same contract as `.iso-emotion-pop.is-settled`. */
 .stage-chart.is-settled, .stage-chart.is-settled * { animation: none; }
+
+/* ---------- who is who (section 7 point 3) ---------- */
+
+/* The top-left corner, which is the corner the point asks for and is also the
+   last one free: the caption owns the bottom-left, the floor chart the
+   bottom-right and the tally the top-right (5.7). It shares the **left band**
+   with 5.13's boat card and never appears at the same time as one — see the
+   note in `day.js`, which is where that decision is enforced.
+
+   No ground of its own, and no border. The chart and the boat card are plates
+   because they are up for a moment and have to be read at a glance; this is up
+   all day, so a panel in the corner of every frame would be furniture. Each
+   *line* carries its own shadow instead, which is what the caption does in the
+   opposite corner and for the same reason. */
+.stage-roster {
+  position: absolute; left: 12px; top: 6px; z-index: 2;
+  pointer-events: none;
+  /* One column, and that is measured rather than chosen: a bubble in a
+     twenty-player hall reaches back to 32% of the frame, so a second column
+     would be drawn over what somebody is saying. */
+  max-width: 28%;
+  animation: roster-in .3s ease-out both;
+}
+/* Nothing is clipped here — `fitRoster` hides whole rows and puts the count in
+   the last one, so what is drawn always fits. `overflow: hidden` is the belt
+   against a window shorter than anything measured. */
+.stage-roster-rows { overflow: hidden; }
+/* **In px from `--roster-size`, not in rem.** This is the one piece of type in
+   the app that is sized against the *frame* rather than against the type scale:
+   the panel has the band between the top of the stage and the caption, and how
+   many rows have to fit it is the size of the cast. `fitRoster` writes the
+   custom property after mount; the fallback is what a short roster gets, so a
+   panel rendered somewhere with nothing to measure still reads. Same lever as
+   `fitTransportText` (2.22), one panel over. */
+.stage-roster-row {
+  font-size: var(--roster-size, 14px); line-height: 1.22; white-space: nowrap;
+  text-shadow: 0 1px 5px rgba(3, 9, 8, .98), 0 0 14px rgba(3, 9, 8, .92);
+  animation: roster-row-in .3s ease-out both;
+  animation-delay: calc(var(--row, 0) * 24ms);
+}
+.stage-roster-row.is-over { color: var(--text-muted); font-style: italic; }
+/* The name is the thing being looked up, so it is the only part at full
+   strength — and it is in the seat's own colour, which is the one thing on this
+   stage that says who somebody is (2.34). */
+.stage-roster-name { font-weight: 700; }
+.stage-roster-is { color: var(--text-muted); opacity: .8; }
+.stage-roster-model { color: #cadfd6; text-transform: uppercase; letter-spacing: .04em; }
+
+@keyframes roster-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes roster-row-in {
+  from { opacity: 0; transform: translateX(-6px); }
+  to { opacity: 1; transform: none; }
+}
+/* Same contract as the chart's: a render that did not change the cast draws the
+   finished list and nothing moves. */
+.stage-roster.is-settled, .stage-roster.is-settled * { animation: none; }
 
 /* ---------- thinking out loud (2.41, 2.42, 2.49) ---------- */
 

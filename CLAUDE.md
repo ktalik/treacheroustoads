@@ -4,8 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project state
 
-**Milestone 1 is complete (23 points), and milestone 2 is done up to point 42, plus 49 and
-50** — with more points past that already written down and unbuilt. `PROJECT.md` is
+**Milestone 1 is complete (23 points), milestone 2 is done up to point 42 plus 49 and
+50, and sections 3–6 are finished** — section **7** now has its points 2 and 3 as well, and
+its point 1 (the Interview phase) is the one still to build. `PROJECT.md` is
 the source of truth, **its numbering has shifted before** (points have been inserted
 mid-list), **it keeps growing** (points have been added mid-iteration four times now) and it
 has since been **restructured into sections** — the bug list and the small UI tweaks are now
@@ -44,6 +45,13 @@ of them.
 **A floor loop shows exactly three reasoning cards** (5.10): the one player who took the
 floor and spoke in its first round, and the two who were asked how they feel as it ends. It
 used to show six. See "A frog thinks out loud, on a card".
+
+**The top-left corner says who is who** (7.3): one line per player on the stage, their name in
+their seat colour and the model behind them beside it — read off the stage's own name tags, so
+a hooded Toad is on no roster. It shares that corner with the boat card and is the one that
+yields. And the **season can be renamed** (7.2), from a field on the season page, with no
+confirmation and no typed phrase: it is the opposite kind of control from 6.4's day removal and
+is meant to look like it.
 
 A new day carries `status: 'pending'` and no scenes until it is generated. A day that
 stopped part-way carries a `checkpoint` and can be carried on rather than re-run. The
@@ -374,6 +382,7 @@ Views are **functions returning a DOM node**, not components. `src/app.js` mount
 | `src/world/ceremony.js` | The registry of stage animations: one contract, one ticker |
 | `src/world/thoughts.js` | The inner-thought cards: which beat gets one, and the card itself |
 | `src/world/title.js` | The phase title card, and the quieter one that says which boat this is |
+| `src/world/roster.js` | Who is on screen and which model is playing them — read off the stage's labels |
 | `src/world/choosing.js` | Day 1's choosing on camera: the shut-eye window, Molly's circuit, the face as she passes, the touch |
 | `src/world/robes.js` | The Toads' robed arrival: the file-in, the hold, the unhooding |
 | `src/world/sealing.js` | The envelope written, sealed, left, and collected |
@@ -1002,11 +1011,58 @@ things:
   at the owner's 1030px frame the card settles at 1.5%..26.7% against a nearest bubble edge of
   **31.6%**. `wrap()` caps a line at 34 characters, so a longer speech is taller and never
   wider.
+- **The roster yields this band to both cards** (section 7 point 3). 5.13's clearance table
+  was measured against an *empty* left band, so a panel that is up all day in the same strip
+  would make it false. See "Who is who, in the corner" below.
 - **`.title-layer.is-settled *` must stay the last rule in that section of the stylesheet.**
   It and `.title-card.is-boat` have exactly the same specificity, so the one written later
   wins — written below it, the boat card wore `is-settled` and kept its entrance anyway. The
   check asserts the class *and* that every node computes `animationName: none`, which is what
   settled means; the class-only version passed the whole time.
+
+### Who is who, in the corner (section 7 point 3)
+
+`src/world/roster.js` is the sixth module in the `chart.js` / `thoughts.js` / `title.js`
+shape — pure lookup, HTML layer over `.stage-frame`, `is-settled` contract, no ticker — and it
+differs from all five in the one way that decides it: **the others read the log, this one reads
+the stage.** `namedOccupants(svg)` returns the ids of `.iso-label[data-occupant]` nodes with
+text in them, `rosterOf(ids, ctx)` is the data and `rosterPanel(data)` the node.
+
+- **Reading the labels is what keeps 2.37 whole, and there is no clause about robes in the
+  file.** `paintRobes` takes a hooded figure's name out of the DOM entirely, so a roster built
+  from the *labels* cannot name one; a roster built from `built.occupants` would name every
+  Toad a beat before the hoods come off. Same lesson as the robe itself — nothing to leak beats
+  something covered up — and it means the ending screen (which seats nobody) and the Toads
+  Meeting's still frame are handled with no code of their own. `tests/index.html` paints a real
+  chamber at `robesFrame(0)` and asserts the roster is null, and asserts beside it that the
+  scene's occupants really were three named players, so the check cannot pass vacuously.
+- **It is computed after the ceremony has painted**, which is what makes the guarantee
+  directional: within a beat an animation only runs forwards, so the roster can never name
+  somebody the stage was not naming when it was built. It *can* lag — `paint` moves nodes
+  without re-rendering — so the last fifth of the robed arrival has named Toads and no roster.
+- **Seat order, never the stage's order.** `renderScene` sorts labels by depth, which changes
+  whenever anybody moves; a list that re-sorted itself while being read is worse than no list.
+- **It yields the frame to anything that owns a beat**: a thought card (the floor chart's rule),
+  a phase title card (5.1 — the words are the picture), and a boat card (5.13 — whose whole
+  placement rests on that band being empty). One beat per boat and one per phase header.
+- **Twenty names do not fit, and the numbers are the design.** At the owner's 1536×718 the
+  frame is 1030×235 and the caption starts 117px down, so the band is ~100px. Two columns need
+  340px and a bubble in a twenty-player hall reaches back to 32% (330px), so the band is one
+  column wide. The type therefore **scales to fit** (2.22's `fitFontSize` lever one panel over):
+  `ROSTER_MIN_PX` (8) is set so a cast of **ten** is listed in full, and is within a pixel of
+  the 9px the stage draws a frog's own name at. Past the floor the last line becomes "and 10
+  more" — a count, never an ellipsis, for the floor chart's reason.
+- **The cap is measured, never a constant**, and the constant version was wrong by four tenths
+  of a pixel: ten rows came to 104px in a 100px band and the belt clipped the very line that
+  said how many were missing. `rosterCapacity(total, band, rowPx)` takes `rowPx` from the
+  **laid-out** row rather than from `size * ROSTER_LINE`, with 1.5px of slack.
+- **`fitRoster()` is this module's `followWord`.** The panel is built off-document, so the node
+  carries a `fit()` and `day.js` calls it at the tail of `render()` beside `followThought()`.
+  Third thing at that tail, same shape, same reason.
+- **It animates once per *cast*** — `rosteredKey` beside `chartedKey`, because the roster is
+  continuous like the floor chart rather than up for one beat like a title card.
+- Nothing here is written anywhere. No entry, no beat, no scene, no prompt; the model behind a
+  seat is a fact about the production, which is why 2.32 may put it on a speech bubble too.
 
 ### The floor loop ends with a line, and that line has a price
 
@@ -1382,7 +1438,9 @@ see that; `getComputedStyle(node).animationName === 'none'` can.
 line a round produced and the thought card is a position of its own, so both need a key
 beside `freshBeat`; the title card is up for exactly one beat, so "the playhead moved" is
 already the whole answer and a `titledKey` would be a second thing to keep in sync for
-nothing.
+nothing. The roster (section 7 point 3) is the chart's case again and takes `rosteredKey`,
+keyed on **who is in it** — it is up for every line of a shot, so a key on the beat would
+replay its rows on every one of them.
 
 **But "it keeps replaying" is not always the animation's fault, and once it was not.**
 The card kept popping up while a day generated (section 3, bug 6) with `thoughtedKey`
@@ -2040,6 +2098,31 @@ not change. The gate did, in three ways, all in `views/season.js`:
   wording — the line and scene count, what the season rolls back to, and for day 1 that the
   cast lose the names they chose. Its first paragraph becomes the dialog's heading rather
   than being written twice.
+
+**Renaming the season is the opposite control, and it is on the same page on purpose**
+(section 7 point 2). A ghost button beside the `h1` turns the heading into a field; Enter and
+blur commit, Escape and Cancel discard. **No confirmation and no typed phrase** — a rename
+writes one string and is undone by typing the old one back, and borrowing the machinery above
+would teach the wrong thing about which controls on this page are dangerous. Hiding it behind
+a hover was written and removed for the mirror of that reason. Four things to keep:
+
+- **`renameCheck(season, typed)` goes through `validateSeasonConfig`.** It spreads the
+  season's own configuration in beside the new name and reads **only** `errors.name`, so the
+  refusal is the configuration screen's own sentence and a season already in play is not
+  re-validated on the way through. Pure and exported.
+- **`settled` guards both ways out.** Removing a focused node is not reliably a `blur` and
+  Escape re-renders the page, so without it a cancel can be followed by a commit of the text it
+  just discarded.
+- **Cancel prevents its own `mousedown`**, or the field blurs under it, commits, and the click
+  has nothing left to cancel. The check asserts `defaultPrevented`, not the outcome.
+- **An empty name does not close the field** — it says why and hands the caret back. Closing
+  would look exactly like the rename having worked.
+
+Two CSS facts cost a screenshot each: the base rule is `input[type="text"] { width: 100% }`, an
+attribute selector that outranks a bare class however far down the file it is written (hence
+`input.season-title-field`); and `.season-title` is a wrapping flex row at rest, which put the
+refusal beside the field and took the width the buttons needed, so `.is-editing` makes it a
+block.
 
 `openrouter.js` caches the catalogue separately under `treacheroustoads.models.v1`.
 
@@ -2831,8 +2914,9 @@ reason, as `createAgents({retryDelayMs})`.
 
 Milestone 1 is finished, and so are milestone 2 points **1–42**, **49** and **50**, plus
 all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI tweaks),
-**all of `## 5`** (Improving the experience), and
-`## 6` (Improve the management) points **1–7**. **`PROJECT.md` keeps
+**all of `## 5`** (Improving the experience),
+`## 6` (Improve the management) points **1–7**, and `## 7` (Interview) points **2** and
+**3** — its point **1**, the Interview phase itself, is the one left. **`PROJECT.md` keeps
 growing** — points have been added mid-iteration four times now, 30+ arrived while
 iteration 17 was running, and section 4 gained a **new point 12** after iteration 34 landed,
 which pushed "sad looks like angry" to 13 — so re-read it before assuming there is nothing
@@ -3152,6 +3236,27 @@ check it by eye after every merge rather than trusting a grep.
 - **`TOUCH_RISE` tracks the build, not the brow.** A `bare`-browed frog is touched with
   about five pixels to spare where a `ridge`-browed one of the same size is touched exactly.
   Closing that means a height per brow id, for five pixels.
+- **A twenty-player roster is not a roster** (section 7 point 3). The band between the top of
+  the frame and the caption is about 100px at the owner's viewport, so ten names and a count is
+  the most that fits; the ten it keeps are the first ten seats, and there is no reading of
+  "seat order" that makes the eleventh player less worth naming. The real fix is more frame —
+  the standing "the stage frame wastes about 40% of its width" (5.5).
+- **The roster lags the robed arrival's last fifth** (section 7 point 3). `paint` moves nodes
+  without re-rendering, so once the hoods are back the names are on the stage and the roster is
+  not, until the next beat. It errs the safe way; closing it would mean re-reading the labels
+  from inside `paint`.
+- **The roster is not on the pre-generation phase preview**, because that stage has no shot and
+  no labels. Right (nobody has a name yet), but the one screen where you might check the
+  line-up does not show it; the Cast panel on the season page is where that lives.
+- **A player who has not chosen a name yet is listed by seat** (section 7 point 3). During the
+  arrival the roster reads "Player 3 is GPT-5" until they introduce themselves — `nameOf`'s
+  answer everywhere else in the player, and 5.13's "a list of Player 6" objection one beat
+  later.
+- **Molly is on no roster.** The point asks for players and she has no seat colour to be
+  "properly colored" in; `HOST_COLOR` is already outside the player palette, so adding her is
+  one line and one argument.
+- **The roster cannot be turned off**, like the title card, the boat card and the thought cards
+  before it.
 - **The floor chart shares the frame with the speech bubble.** That is what 2.33 asks for
   ("for now"), and at the owner's viewport the two are cleanly separated — bubbles upper
   middle, chart lower right. At `MAX_CHART_ROWS` (nine) the panel is about 300px tall and
