@@ -8,9 +8,10 @@ import { createLog } from './logs.js';
 import { createAgents } from './agents.js';
 import { restoreDay, logFromStored } from './checkpoint.js';
 import {
-  runDay, DEFAULT_ACTIONS_PER_PHASE, HOST_TASKS, RESULT_PHASE, ENDING_PHASE, overnightPhaseId,
-  legSizes, legBudgets,
+  runDay, DEFAULT_ACTIONS_PER_PHASE, HOST_TASKS, RESULT_PHASE, ENDING_PHASE, INTERVIEW_PHASE,
+  overnightPhaseId, legSizes, legBudgets,
 } from './engine.js';
+import { interviewCost } from './ceremonies.js';
 import { fakeModel } from './fakeModel.js';
 import { chat } from '../llm.js';
 import { phasesForDay } from '../schedule.js';
@@ -100,7 +101,11 @@ export function estimateCalls({ season, day, actionsPerPhase = DEFAULT_ACTIONS_P
     // the loop finds an empty room and stops before it asks anything. Counting
     // a phase's worth of metaprompts for it would have overstated a day by
     // about a fifth.
-    const present = phase.id === ENDING_PHASE
+    // A phase with `floor: false` runs no loop at all (section 7 point 1): the
+    // Interviews are a script rather than a room where anybody might speak, so
+    // `actionsPerPhase` buys nothing there. Read off the schedule rather than
+    // tested by id, so the engine's `legs` and this cannot come apart.
+    const present = (phase.floor === false || phase.id === ENDING_PHASE)
       ? 0
       : (phase.id === 'toads-meeting' ? toads : alive);
     // One loop **per leg** since 5.9, and the arrival is where that shows: the
@@ -124,6 +129,18 @@ export function estimateCalls({ season, day, actionsPerPhase = DEFAULT_ACTIONS_P
     }
 
     // The ceremonies.
+    //
+    // The Interviews (section 7 point 1) are the most expensive point in the
+    // file and the only phase whose cost is a *range of its own*: every living
+    // player is seen, and the two questions are authored and so free, but
+    // whether they get a third thing to say and therefore a second word back
+    // from Molly is a model's decision. `interviewCost` derives both ends from
+    // the script in `ceremonies.js`, which is the loop this is counting.
+    if (phase.id === INTERVIEW_PHASE) {
+      const visit = interviewCost();
+      calls += alive * visit.max;
+      min += alive * visit.min;
+    }
     if (phase.id === 'toad-selection') {
       // Molly's pick, plus one "how do you feel, with her passing?" per player
       // (2.50) — asked of everyone in the dark, before the pick, so it costs a

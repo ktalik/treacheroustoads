@@ -1705,6 +1705,13 @@ export function dayView({ params }) {
         // one line before the boats were rebuilt, and every shot of the arrival
         // came out labelled "Boat 1".
         roomId: scene.roomId,
+        // Molly is drawn where the shot says she was, not where the phase says
+        // she is (section 7 point 1). She is in occupancy for every phase she
+        // attends, so every one of its entries carries her in its audience and
+        // this is the same answer `phase.host` has always given — until the
+        // Interviews, where she leaves the hall for her chamber halfway through
+        // and the phase alone would leave a copy of her standing at the table.
+        host: present.has('molly'),
         items,
         // Whatever this beat is about gets picked out on the stage (1.15).
         focusObjectIds: beat?.objectIds ?? [],

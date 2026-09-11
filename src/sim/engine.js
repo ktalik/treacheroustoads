@@ -32,7 +32,9 @@ import {
   shieldHolder, awardShield, TOAD,
 } from './rules.js';
 import { snapshotDay } from './checkpoint.js';
-import { runToadSelection, runRoundTable, runToadsArrival, runToadsMeeting } from './ceremonies.js';
+import {
+  runToadSelection, runRoundTable, runToadsArrival, runToadsMeeting, runInterviews,
+} from './ceremonies.js';
 import { chooseFloor, seededShuffle, hashSeed } from './intent.js';
 
 /**
@@ -50,6 +52,17 @@ export const RESULT_PHASE = 'competition-result';
 
 /** The ending screen (2.40): one appended line, and nothing else at all. */
 export const ENDING_PHASE = 'ending';
+
+/**
+ * The Interviews (section 7 point 1) — day 1 only, and the one phase that is
+ * not a floor loop.
+ *
+ * It carries `floor: false` in `schedule.js`, so the loop below never runs for
+ * it: "the all-players Interview phase is not limited in beats", and what
+ * bounds it instead is the cast and the three-speech rule. Everything the phase
+ * does is in `runInterviews`.
+ */
+export const INTERVIEW_PHASE = 'interview';
 /**
  * The phase that opens the Toads' sealed envelope (`PROJECT.md` 3.1).
  *
@@ -513,7 +526,15 @@ export async function* runDay({
     // single leg holding all of its rooms, so everything below reads exactly as
     // it always did; the boats are five legs of one room each, played through
     // in order — introductions, then the small talk, then on to the next boat.
-    const legs = legsOf(phase, rooms);
+    //
+    // **A phase with `floor: false` has no legs at all** (section 7 point 1).
+    // The Interviews are a scripted conversation repeated down the cast, not a
+    // room where anyone might speak, and the point says in so many words that
+    // the phase "is not limited in beats" — so `actionsPerPhase` buys nothing
+    // here and there is nothing for it to buy. No legs means no rounds, no
+    // metaprompts, no closing line and no reflections; the whole of the phase
+    // is its host turn and the ceremony in the epilogue below.
+    const legs = phase.floor === false ? [] : legsOf(phase, rooms);
     // Each leg's share of the phase's actions, by how many people are in it.
     const budgets = legBudgets(
       actionsPerPhase,
@@ -741,8 +762,28 @@ export async function* runDay({
       yield* returnEquipment({ log, phase, room: rooms[0], names: agents.names, drainEntries });
     }
 
-    if (phase.id === 'toad-selection') {
-      yield* runToadSelection({ season, log, agents, phase, room: rooms[0], abortIfNeeded, drainEntries });
+    if (phase.id === INTERVIEW_PHASE) {
+      yield* runInterviews({ season, log, agents, phase, rooms, abortIfNeeded, drainEntries });
+    } else if (phase.id === 'toad-selection') {
+      yield* runToadSelection({
+        season, log, agents, phase, room: rooms[0], abortIfNeeded, drainEntries,
+        // What she heard in her chamber this afternoon (section 7 point 1):
+        // "Molly may use the results of these discussions as a base of her
+        // selection later that night at the Round Table."
+        //
+        // `witnessedByMolly` is the whole of it, and it is the same mechanism
+        // the competition result rests on (2.31): entries of that phase whose
+        // audience includes her. She was in the chamber for every line of every
+        // interview, so all of them are here; she was not in the hall for the
+        // ones the waiting players heard, so those are not. No list of secrets
+        // to keep in step with anything.
+        //
+        // It has to be passed rather than read off `hostLog(log)`, which is
+        // what her prompts are otherwise given: that is her own planning plus
+        // everything **she** said, so it carries her questions and her comments
+        // and not one word of what anybody answered.
+        interviews: witnessedByMolly(log, INTERVIEW_PHASE),
+      });
     } else if (phase.id === 'round-table') {
       yield* runRoundTable({ season, day, log, agents, phase, rooms, abortIfNeeded, drainEntries });
     } else if (phase.id === 'toads-meeting') {
@@ -1184,6 +1225,22 @@ export const HOST_TASKS = {
     + 'field and tell them how it went: whether they did it, what it turned on, and what they '
     + 'have won. Say it to their faces, warmly or bluntly as it deserves, and then let them '
     + 'react — you are not explaining a scoreboard, you are giving them the result.',
+  // The invitation (section 7 point 1). It is the *opening* of the Interviews
+  // rather than the last beat of the afternoon, because she deliberately does
+  // not attend the afternoon — attending it to say one sentence would put her
+  // in every afternoon prompt for a whole phase, which is bug 2.28.
+  //
+  // She says what the point says and then goes: what it is for, that it is one
+  // at a time, and that she will be in her chamber. No questions here — those
+  // are asked in the chamber, one player at a time, and saying them out loud to
+  // the room would let everybody rehearse.
+  interview:
+    'The afternoon is over. Come over to where they are all sitting and invite them, as a '
+    + 'group, to a series of short personal meetings in your own chamber — one at a time, a '
+    + 'chance for you to get to know them a little better. Say only that. Do not say what you '
+    + 'will ask, do not say what you are looking for, and do not hint that it has anything to '
+    + 'do with tonight. Then tell them you will be through in your chamber, and that is your '
+    + 'last word here.',
   'round-table':
     'Open the Round Table. Invite them to start naming who they believe is a Toad, and remind them '
     + 'that anyone may stay silent.',

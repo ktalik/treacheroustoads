@@ -24,10 +24,22 @@ const CARRY_OFFSET = { x: 0.62, y: 0.18 };
  *   shut for this beat (2.36). Scene state — it is true for everybody or for
  *   nobody, and is never derived from anything about one player — so it goes on
  *   the scene and not into an appearance.
+ * @param {?boolean} [options.host]  whether Molly stands in this room, or null
+ *   for "ask the phase", which is what a stage with no shot behind it has to do.
+ *
+ *   A phase she attends places her in `rooms[0]` and leaves her there, so for
+ *   every phase before section 7 point 1 the two answers are the same. The
+ *   Interviews are the first phase in which she *moves*: she invites them in
+ *   the hall and then goes through to her chamber, and drawing her from the
+ *   phase alone would put her at the head of the breakfast table for the rest
+ *   of the afternoon while the log said she was next door. `stageFor` answers
+ *   it from the shot's own audience — which is where "who was in this room"
+ *   has lived since the first commit.
  * @returns {{location, walls, objects, items, occupants, rooms}}
  */
 export function buildScene({
   phase, players, roomId = null, items = [], focusObjectIds = [], eyesClosed = false,
+  host = null,
 }) {
   // A scene from the episode names the room it happened in; the phase overview
   // just uses the phase's own location.
@@ -88,8 +100,8 @@ export function buildScene({
     };
   }
 
-  const host = phase.host === false ? null : MOLLY;
-  const occupants = placeOccupants(location.id, cast, host);
+  const attending = host === null ? phase.host !== false : host;
+  const occupants = placeOccupants(location.id, cast, attending ? MOLLY : null);
   return {
     location,
     walls: location.walls,

@@ -111,6 +111,65 @@ check('the meeting was closed to Frogs', (() => {
   return chamber.every((e) => !e.audience.some((id) => frogIds.includes(id)));
 })());
 
+// --- the Interviews, on a generated day 1 (section 7 point 1) ----------
+// The schedule and the stop predicate are checked as data in `tests/index.html`;
+// these are about what a real day actually produced.
+{
+  const chamber = log.entries.filter((e) => e.roomId === 'mollys-chamber');
+  const asked = chamber.filter((e) => e.kind === 'host'
+    && e.text === 'Sit down, make yourself comfortable. How do you like the game so far?');
+  const second = chamber.filter((e) => e.kind === 'host'
+    && /Do you think you want to be in the Toads team\?$/.test(e.text));
+  const answers = chamber.filter((e) => e.kind === 'say');
+
+  check(`every living player was interviewed exactly once (${asked.length} of ${season.players.length})`,
+    asked.length === season.players.length && second.length === season.players.length);
+  check('and every one of them answered both questions', (() => {
+    const spoke = new Set(answers.map((e) => e.actorId));
+    return spoke.size === season.players.length
+      && season.players.every((p) => spoke.has(p.id));
+  })());
+  // "One at a time" — the point's own words, and the whole of how privacy works
+  // here: the chamber never holds two players at once.
+  check('nobody spoke in the chamber more than three times', (() => {
+    const counts = new Map();
+    for (const entry of answers) counts.set(entry.actorId, (counts.get(entry.actorId) ?? 0) + 1);
+    return counts.size > 0 && [...counts.values()].every((n) => n >= 2 && n <= 3);
+  })());
+  // In cast order, one visit finishing before the next begins — read off the
+  // log rather than assumed, because a visit that overlapped another would be
+  // two players in a room built for two people and one of them the host.
+  check('the visits ran one after another, in cast order', (() => {
+    const order = [];
+    for (const entry of answers) {
+      if (order.at(-1) !== entry.actorId) order.push(entry.actorId);
+    }
+    return order.join() === season.players.map((p) => p.id).join();
+  })());
+  check('every line in the chamber was heard by exactly Molly and one player',
+    chamber.length > 0 && chamber.every((entry) =>
+      entry.audience.length === 2 && entry.audience.includes('molly')
+      && entry.audience.some((id) => season.players.some((p) => p.id === id))));
+  // She comes over to *them* first, in the castle, and then goes through. The
+  // afternoon is untouched — making it `host: true` for one sentence is 2.28.
+  check('she invited them in the hall before a word was said in the chamber', (() => {
+    const invite = log.entries.findIndex((e) => e.phaseId === 'interview' && e.kind === 'host'
+      && e.roomId === 'castle-hall');
+    const firstInChamber = log.entries.findIndex((e) => e.roomId === 'mollys-chamber');
+    return invite >= 0 && firstInChamber > invite;
+  })());
+  check('the phase ran no floor loop at all',
+    !log.entries.some((e) => e.roomId === 'the-floor' && e.phaseId === 'interview'));
+  // And nothing about it reached the players who were not in the room.
+  check('no interview line reaches a third player’s own log', (() => {
+    const ids = new Set(chamber.flatMap((e) => e.audience));
+    return season.players.every((player) => {
+      const mine = chamber.filter((e) => e.audience.includes(player.id));
+      return mine.every((e) => e.actorId === player.id || e.actorId === 'molly');
+    }) && ids.has('molly');
+  })());
+}
+
 // --- The Pond Shield, hidden in the competition (Optional prizes, 1.17) --
 const shieldedOvernight = shieldHolder(season);
 check('somebody found The Pond Shield', Boolean(shieldedOvernight));

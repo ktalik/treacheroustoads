@@ -5,8 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Project state
 
 **Milestone 1 is complete (23 points), milestone 2 is done up to point 42 plus 49 and
-50, and sections 3–6 are finished** — section **7** now has its points 2 and 3 as well, and
-its point 1 (the Interview phase) is the one still to build. `PROJECT.md` is
+50, and sections 3–7 are finished.** `PROJECT.md` is
 the source of truth, **its numbering has shifted before** (points have been inserted
 mid-list), **it keeps growing** (points have been added mid-iteration four times now) and it
 has since been **restructured into sections** — the bug list and the small UI tweaks are now
@@ -34,6 +33,13 @@ not anybody's.
 them to the room, in five authored lines that name nobody and give no count. See "Game rules"
 below — it is the second piece of authored text in the codebase and the reasoning behind it is
 sharper than the ending card's.
+
+**Day 1 now has an Interview phase** (section 7 point 1), at two in the afternoon, between
+the afternoon and the choosing: Molly invites them as a group in the castle, goes through to
+a chamber of her own, and sees every player alone for a short chat she may then use when she
+picks the Toads that evening. It is the first phase in the game that runs **no floor loop**
+and the first that is **not limited in beats**. See "The Interviews" below — it is also the
+longest phase in the day by a factor of five.
 
 **Day 1's arrival plays one boat at a time** (5.9): boat one introduces itself, makes its
 small talk and closes, and only then does boat two begin. A phase is a sequence of **legs**
@@ -212,7 +218,7 @@ The game (a Mafia/Traitors variant) is what the code simulates, so the domain vo
 A **season** contains **days**; one **episode** covers one full day. The season carries
 everything a day *decided* — roles, removals, The Pond Shield, the chosen names, the
 competitions already run, the winner — and the day carries what happened. That split is why
-removing a day is the inverse of a day (6.1) and not a file operation. The day schedule in `PROJECT.md` is a fixed sequence of phases (**Breakfast** → Morning chats → Competition → **The result** → Afternoon → Round Table → Evening → Toads Meeting → **The Envelope**), and it is the backbone of both the simulation and the playback timeline. It lives in `src/schedule.js` as data — `phasesForDay(n)` is the single source of truth, used by both the player and (eventually) generation. Add phase behaviour there, not inline in a view.
+removing a day is the inverse of a day (6.1) and not a file operation. The day schedule in `PROJECT.md` is a fixed sequence of phases (**Breakfast** → Morning chats → Competition → **The result** → Afternoon → Round Table → Evening → Toads Meeting → **The Envelope**) — and day 1 inserts **The Interviews** between the afternoon and the choosing, which is the one phase no other day has. It is the backbone of both the simulation and the playback timeline. It lives in `src/schedule.js` as data — `phasesForDay(n)` is the single source of truth, used by both the player and (eventually) generation. Add phase behaviour there, not inline in a view.
 
 **Breakfast and Molly's greeting are one phase, and its id is `molly-greeting`**
 (3.7). `PROJECT.md`'s own schedule section still lists them as two, at 08:00 and
@@ -249,10 +255,20 @@ anywhere. `standard(...ids)` throws on an id the list does not have, and
 
 **Molly does not attend every phase.** `host: false` on a phase keeps her off the stage and
 out of the room's audience. She attends exactly the phases she has a `HOST_TASKS` entry
-for — breakfast (which *is* the greeting, 3.7), the competition, **the result** and the
-Round Table; the
+for — breakfast (which *is* the greeting, 3.7), the competition, **the result**, the
+**Interviews** and the Round Table; the
 arrival by boats, the morning chats, the **afternoon**, the evening, the Toads Meeting and
-the **ending screen** happen without her. The ending is the odd one: she is the only figure
+the **ending screen** happen without her.
+
+**And she is drawn where the *shot* says she was, not where the phase says she is** (section
+7 point 1). `buildScene({host})` takes `true`/`false`/`null`, and `null` — "ask the phase" —
+is what a stage with no shot behind it must do. `stageFor` answers it from the shot's own
+audience (`present.has('molly')`), which is where "who was in this room" has lived since the
+first commit. For every phase before the Interviews the two answers are identical, because a
+phase she attends places her in `rooms[0]` and leaves her there, so every entry of it carries
+her. The Interviews are the first phase in which she **moves between rooms**, and from
+`phase.host` alone she would stand at the head of the breakfast table for the rest of the
+afternoon while the log said she was next door. The ending is the odd one: she is the only figure
 on it, but she is drawn by the animation as a `robe()` node rather than seated as an
 occupant, the way `paintSealing` already brings its own robed Molly into a room she does not
 attend.
@@ -2324,12 +2340,30 @@ can reach; see "Who acts next, and the vote, are drawn as charts" above. Anythin
 nothing starts feeding `entry.detail` into a prompt.
 
 **Cost.** Metaprompting everybody every round is expensive: 6 players at 10 actions/phase
-measured **399 calls for day 1** (400 before 5.9; 391 before 5.1's title card; 390 before 2.40's ending
+measured **426 calls for day 1** (399 before the Interviews; 400 before 5.9; 391 before 5.1's title card; 390 before 2.40's ending
 screen; 384 before 2.50's round
 of feelings at the choosing; 355
 before 2.38's first-night reactions and 2.49's two reflections a phase; 313 before the result
 phase was added in 2.31; ~96 under the old step loop), and `estimateCalls` brackets it at
-**257..633** (256..650 before 5.9; 247..641 before 5.1).
+**278..666** (257..633 before the Interviews; 256..650 before 5.9; 247..641 before 5.1).
+
+**The Interviews are the most expensive single point in the file, and the first phase whose
+own cost is a range** (section 7 point 1). Per living player: `2 × answers - 1` — the two
+questions are authored and so free, the player answers two or three times, and Molly gets one
+chance to respond before each answer after the first — so a visit is **3 calls at best and 5
+at worst**, and the phase is `2 + 3n .. 2 + 5n` (the 2 is its title line and her invitation).
+Measured on day 1 with no editor: **389 → 415 at six players** (247..623 → 267..655) and
+**478 → 520 at ten** (244..932 → 276..984); with an editor, +27 and +43. Every other phase of
+day 1 moved by **nothing**, which is not luck — the phase adds no `player_intent` calls, and
+`fakeModel`'s counters are per schema, so the urgency cycle that decides how many rounds every
+other phase takes is unshifted. `interviewCost()` derives both ends from the script in
+`ceremonies.js`, so `estimateCalls` cannot drift from the loop it is counting.
+
+**And it is a tenth of the calls for a third of the beats.** At six players it is 42 of day
+1's 188 beats and 373s of its 16.1 minutes; at ten, 68 of 219 beats and 616s of 20.6 minutes —
+**half the day**, against 110s for the next longest phase. Everything in that shape is the
+point's own (two questions, three speeches, every player), so it is Konrad's to change; the
+levers are dropping Molly's comment, dropping the second question, or the speed slider.
 
 **5.9 barely moved the count, and the plan expected it to halve — the arithmetic is worth
 knowing.** Playing the boats one at a time asks five people per round instead of ten, so the
@@ -2678,7 +2712,54 @@ season state by `revealShield()` when the prop was picked up.
 ### Game rules
 
 `src/sim/rules.js` holds the decisions (toad count, tallying, the Pond Shield, win
-conditions) and `src/sim/ceremonies.js` the three moments that change who is playing:
+conditions) and `src/sim/ceremonies.js` the three moments that change who is playing — plus
+the one that changes nothing and is the longest phase in the day:
+
+- **The Interviews** (section 7 point 1) — day 1 only, at 14:00, between the afternoon and
+  the choosing. `runInterviews` walks the cast: she goes through to `mollys-chamber`, and one
+  at a time a player is called through, interviewed and sent back. It is a **ceremony rather
+  than a floor loop** because it is a script — the floor loop is for a room where anybody
+  might speak, and this is two people taking turns in a fixed order.
+
+  **The phase carries `floor: false`**, which nothing else in `schedule.js` does. "The
+  all-players Interview phase is not limited in beats", so `actionsPerPhase` buys nothing:
+  `legs` comes out empty, and there are no rounds, no metaprompts, no closing line and no
+  reflections. `estimateCalls` reads the same flag rather than testing the id.
+
+  Five things hold it up:
+
+  - **The two questions are authored** (`INTERVIEW_QUESTIONS`), and the point is what decides
+    it: it quotes both and marks exactly one thing as generated — "Molly may comment if she
+    wants (prompt)". So her comment is the only free-form line she says in that room. Same
+    reasoning as `TOAD_RULES` and `endingText()`, plus one of its own: a question that came
+    back different every time would not be *the same question asked of everybody*, which is
+    what makes the answers worth comparing at the choosing.
+  - **`interviewOver({spoken, answered, more})` is the stop rule, and it is one predicate
+    with both of the point's clauses.** Three speeches **and** two answers, or nobody has
+    anything else to say — and while Molly still has a question she has not put, *she* has
+    something else to say, which is the only reading under which both questions are always
+    asked. Pure and exported; both clauses are checked, and so is each half of the
+    conjunction failing on its own.
+  - **Privacy is the audience mechanism and nothing else.** A chamber holding exactly Molly
+    and one player writes entries only those two can read. But the *camera* needs the visible
+    hall line per visit as much as the room does: a shot is grouped by room and `stageCast`
+    unions a shot's audiences, so without it every interview of the day is one shot and the
+    whole cast is drawn round a table built for two.
+  - **The player's prompt carries no role, and that is 2.50's property.** The Interviews run
+    at two and the roles are dealt that evening, so `player.role` is `undefined` for the whole
+    cast while every one of those prompts is built. It is also what makes the second question
+    a real question.
+  - **The transcripts reach the choosing by parameter, not by `hostLog`.** `hostLog` is her
+    planning plus every line whose `kind` is `host` — her questions and her comments, and not
+    one word of any answer. The engine passes `witnessedByMolly(log, INTERVIEW_PHASE)`, the
+    same mechanism the competition result rests on (2.31).
+
+  **The conversation slice must be narrowed to the room.** A bare `log.entries.slice(from)`
+  includes `call-log` rows, and a call-log row's *text* names the model that served it — so
+  the first version of this put a model id straight into the next prompt of the same
+  conversation. `tests/sim.html`'s sentinel run caught it before a new check had been written.
+
+The three that change who is playing:
 
 - **Day 1 has no vote** (point 23). Molly touches 2 or 3 shoulders at the Round Table; the
   roles land in `mollys-mind`, which no player can read.
@@ -2915,9 +2996,8 @@ reason, as `createAgents({retryDelayMs})`.
 Milestone 1 is finished, and so are milestone 2 points **1–42**, **49** and **50**, plus
 all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI tweaks),
 **all of `## 5`** (Improving the experience),
-`## 6` (Improve the management) points **1–7**, and `## 7` (Interview) points **2** and
-**3** — its point **1**, the Interview phase itself, is the one left. **`PROJECT.md` keeps
-growing** — points have been added mid-iteration four times now, 30+ arrived while
+`## 6` (Improve the management) points **1–7**, and **all of `## 7`** (Interview).
+**`PROJECT.md` keeps growing** — points have been added mid-iteration four times now, 30+ arrived while
 iteration 17 was running, and section 4 gained a **new point 12** after iteration 34 landed,
 which pushed "sad looks like angry" to 13 — so re-read it before assuming there is nothing
 left, and quote a point's text rather than its number. A point
@@ -2929,6 +3009,41 @@ each of the last four merges that touched it, and twice it was declared fixed wh
 still doubled. A merge joins the two lists cleanly, so no conflict marker ever appears —
 check it by eye after every merge rather than trusting a grep.
 
+- **The Interviews are the longest phase in the day by a factor of five** (section 7 point 1),
+  and at ten players they are **half of day 1** — 616s of 20.6 minutes, against 110s for the
+  next longest. Two questions, up to three speeches and every player is the point's own shape,
+  so this is Konrad's call rather than something to fix; the levers are dropping Molly's
+  comment, dropping the second question, or the speed slider (4× puts it at 2m34s).
+- **The camera cuts hall → chamber → hall → chamber, twice per player** (section 7 point 1).
+  Structurally necessary — a shot is grouped by room and the chamber seats two — and not
+  5.9's bug, which was two *ongoing* conversations interleaved; but it is twenty shots at ten
+  players where every other phase is one to seven.
+- **One visible line per player enters every waiting player's log** (section 7 point 1):
+  "Bramble is called through to the chamber." The same kind of price `closeFloor`'s nameless
+  line pays and rather more of it, and unlike that one it names somebody — though only that
+  they were called, which the room watched happen.
+- **Her interview questions and comments land in `hostLog`** (section 7 point 1), so the
+  choosing's own host turn is handed twenty-odd extra lines on day 1. Harmless — the
+  transcripts reach `chooseToads` by a different route — but her day-1 prompts are bigger.
+- **A visit cannot be resumed part-way** (section 7 point 1). Ceremonies emit no action
+  checkpoints, so the finest grain is the boundary before the phase and the whole of it is
+  replayed: the same contract as a Round Table, and the only honest thing to do with half an
+  interview.
+- **An editor can cut the hall line a visit's shot boundary depends on** (section 7 point 1),
+  in which case two visits merge into one shot and the whole cast is drawn round a two-seat
+  table. Same standing limitation as every ceremony line, one step worse for the reason
+  section 3 bug 4's is.
+- **Nothing measures whether Molly kept her comment out of the way** (section 7 point 1). The
+  prompt forbids a decision, an opinion and a speech, and `clampToSentence` holds the length;
+  whether what survives is a nod or a verdict is prose. Same standing gap as 2.24 and 5.1. And
+  nothing measures whether she *picked* differently for having read the transcripts, which is
+  5.4's "nothing measures whether the rules were understood" again.
+- **A day 1 already on disk has no Interviews** (section 7 point 1), and nothing in the file
+  could stand in for them. Regenerating the day is the only fix, exactly as after 3.1, 3.7
+  and 5.9.
+- **`mollys-chamber` has not been asked to hold anything but two** (section 7 point 1). Its
+  `anchors` degrade into a row rather than throwing, but nobody has looked at it and nothing
+  in the game calls it with more than one player.
 - **The stage frame wastes about 40% of its width, in every room** (5.5). It is roughly 3:1
   (1030 × 330 at the owner's viewport) and `renderScene` fits the viewBox to the **floor
   grid**, which projects to 2:1 — so the height always binds and every scene is letterboxed

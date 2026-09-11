@@ -167,6 +167,37 @@ export const FIRST_DAY_PHASES = [
   },
   ...standard('morning-chats', 'competition', 'competition-result', 'afternoon'),
   {
+    // The Interview (`PROJECT.md` section 7 point 1) — **day 1 only**, between
+    // the afternoon and the choosing, and the only phase in the game that is
+    // not a floor loop.
+    //
+    // Two rooms, and the order of them is the phase. `rooms[0]` is where the
+    // engine seats everybody and where it places Molly, so the phase *opens* in
+    // the castle: she comes over to the players, invites them (her host task),
+    // and only then walks through to her chamber. That is what the point asks
+    // for in so many words — and the alternative, making the **afternoon**
+    // `host: true` so she could invite them there, is bug 2.28 exactly: she
+    // would stand in the afternoon for a whole phase, in every prompt sent from
+    // it, with nothing to say.
+    //
+    // `floor: false` is the other half, and it is the first time this file has
+    // said it. "The all-players Interview phase is not limited in beats" — the
+    // shape of the phase is one scripted conversation per player and the only
+    // budget in it is the three-speech rule, so `actionsPerPhase` does not
+    // apply and the floor loop does not run. A floor loop here would also be
+    // the single most expensive thing in the day, for a room whose whole
+    // content is people waiting their turn.
+    id: 'interview',
+    location: 'castle-hall',
+    rooms: ['castle-hall', 'mollys-chamber'],
+    floor: false,
+    time: '14:00',
+    title: 'The Interviews',
+    summary:
+      'Molly invites everyone through to her chamber, one at a time, for a short private chat '
+      + 'about how the game is going.',
+  },
+  {
     id: 'toad-selection',
     location: 'the-pond',
     time: '16:00',

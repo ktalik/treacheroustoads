@@ -121,6 +121,39 @@ export async function fakeModel({ model, messages, schema }) {
     };
   }
 
+  if (schema?.name === 'interview_answer') {
+    // `more` is what decides which of the two stop clauses ends a visit, so the
+    // cycle has to make **both** of them happen in a dry run. A visit costs two
+    // or three of these calls, so a period of two lands on the same answer
+    // every time and a period of three lands on the other one every time; at
+    // five the visits come out 3, 2, 3, 2 down the cast, which walks the
+    // "player has spoken three times" clause and the "nobody has anything else
+    // to say" clause alternately.
+    return {
+      text: '',
+      data: {
+        speech: `Stand-in interview answer ${n}. It is going about as well as I expected, `
+          + 'which is to say I have no idea what is going on and neither has anybody else.',
+        emotion: n % 2 ? EMOTIONS[n % EMOTIONS.length] : null,
+        more: (n % 5) < 2,
+      },
+      model,
+    };
+  }
+
+  if (schema?.name === 'interview_comment') {
+    // Every third one says nothing at all, because `null` is a real answer here
+    // and the branch that drops the line has to be walked too.
+    return {
+      text: '',
+      data: {
+        comment: n % 3 === 0 ? null : `Stand-in interview comment ${n}.`,
+        emotion: n % 4 === 0 ? 'thoughtful' : null,
+      },
+      model,
+    };
+  }
+
   if (schema?.name === 'player_action') {
     // When the competition is on, spend the first beats handling the equipment
     // so pick_up / use / put_down all get exercised by a dry run.

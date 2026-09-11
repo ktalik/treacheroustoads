@@ -14,6 +14,14 @@ two who will panic. You have watched them all day — use it.
 
 {{roster}}
 
+## What they told you in your chamber this afternoon
+
+You saw each of them alone. You asked how they were finding the game, and whether they
+thought they wanted to be in the Toads team. Nobody else heard a word of it, and nobody
+knows what anybody else said. Weigh it as you like — it is yours to use.
+
+{{interviews}}
+
 ## What you have seen today
 
 {{hostLog}}

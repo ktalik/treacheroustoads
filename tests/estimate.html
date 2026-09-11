@@ -234,6 +234,74 @@ check('the floor of the range rises with the budget too',
   }
 }
 
+// Section 7 point 1: the Interviews are the most expensive point in the file,
+// and the only phase whose *own* cost is a range. Measured two ways — the
+// estimate's arithmetic on its own, and a real dry-run day 1 counted off the
+// call log — because this is the number Konrad pays on every live first day.
+{
+  const interviewOnly = (players) => {
+    const cast = makeSeason(players);
+    cast.editor = { enabled: false, modelId: '' };
+    const phases = phasesForDay(1);
+    const from = (id) => estimateCalls({
+      season: cast, day: { number: 1, status: 'pending', scenes: [] }, actionsPerPhase: 0,
+      fromPhase: phases.findIndex((phase) => phase.id === id),
+    });
+    const all = from('interview');
+    const rest = from('toad-selection');
+    return { min: all.min - rest.min, calls: all.calls - rest.calls };
+  };
+  // Per player: the two questions are authored and so free, the player answers
+  // two or three times, and Molly gets one word back before each answer after
+  // the first — so `2 * answers - 1`, which is 3 at worst and 5 at best. On top
+  // of that the phase costs its title line and her invitation, and **nothing
+  // else**: no floor loop, no reflections, no closing line.
+  const expected = (players) => ({ min: 2 + players * 3, calls: 2 + players * 5 });
+  for (const players of [6, 10]) {
+    const got = interviewOnly(players);
+    const want = expected(players);
+    check(`the Interviews cost ${want.min}..${want.calls} at ${players} players `
+      + `(estimate ${got.min}..${got.calls})`,
+      got.min === want.min && got.calls === want.calls);
+  }
+  // The one phase in the game with no beat budget: "not limited in beats", so
+  // `actionsPerPhase` buys nothing at all here.
+  check('and the budget changes none of it', (() => {
+    const cast = makeSeason(6);
+    cast.editor = { enabled: false, modelId: '' };
+    const at = (actions) => {
+      const phases = phasesForDay(1);
+      const from = (id) => estimateCalls({
+        season: cast, day: { number: 1, status: 'pending', scenes: [] }, actionsPerPhase: actions,
+        fromPhase: phases.findIndex((phase) => phase.id === id),
+      }).calls;
+      return from('interview') - from('toad-selection');
+    };
+    return at(0) === at(20);
+  })());
+
+  // And what a real day actually spends there, bracketed by the estimate.
+  for (const players of [6, 10]) {
+    resetFakeModel();
+    const cast = makeSeason(players);
+    cast.editor = { enabled: false, modelId: '' };
+    const log = createLog();
+    const agents = createAgents({ season: cast, log, callModel: fakeModel });
+    for await (const _ of runDay({
+      season: cast, day: { number: 1, status: 'pending', scenes: [] }, log, agents, actionsPerPhase: 10,
+    })) { /* drain */ }
+    const spent = log.entries.filter(
+      (entry) => entry.roomId === 'call-log' && entry.phaseId === 'interview').length;
+    const want = expected(players);
+    check(`a real day spends ${spent} of ${want.min}..${want.calls} on the Interviews `
+      + `at ${players} players`,
+      spent >= want.min && spent <= want.calls);
+    check(`and every one of ${players} players was seen`,
+      log.entries.filter((entry) => entry.roomId === 'mollys-chamber' && entry.kind === 'say')
+        .reduce((ids, entry) => ids.add(entry.actorId), new Set()).size === players);
+  }
+}
+
 check('the metaprompt is most of the ceiling', (() => {
   const wide = estimateCalls({ season: s, day: d, actionsPerPhase: 10 });
   return wide.calls > wide.min * 2;

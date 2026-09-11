@@ -174,6 +174,14 @@ const HALL_HOST_CLEAR = 2.7;
 const HALL_DEFAULT_CAST = 6;
 
 /**
+ * From Molly's table's centre line to a chair, in her own chamber (section 7
+ * point 1) — solved against the tabletop the way `HALL_SEAT_OFFSET` is, and
+ * against a smaller table: `0.6 + 0.7 * UNIT_Z / TILE_HALF_H` is 1.68 tiles, so
+ * 2.0 clears it with room to spare. See the location itself.
+ */
+const STUDY_SEAT_OFFSET = 2.0;
+
+/**
  * How the cast divides between the two sides of the table: evenly, with the odd
  * one on the near side where the camera is.
  */
@@ -439,6 +447,60 @@ export const LOCATIONS = {
     ],
     host: null, // The Toads meet alone; Molly only collects the envelope.
     anchors: (count) => ring(4.5, 3.7, 2.4, count, { gapTop: true }),
+  },
+
+  // Molly's own room, and the first location in the castle built for **two**
+  // people (section 7 point 1). Everywhere else is a ring, a row or a bench: a
+  // shape that holds a cast and grows with it. An interview is one player and
+  // the host across a small table, and that is a different drawing.
+  //
+  // The seating is the hall's, at a twentieth of the size, and it is the hall's
+  // arithmetic that makes it legal. `STUDY_SEAT_OFFSET` has to clear the
+  // tabletop's far top edge on screen, or the far chair's occupant is drawn
+  // standing *on* the table:
+  //   `offset > depth/2 + height * UNIT_Z / TILE_HALF_H`
+  //   = 0.6 + 0.7 * 20 / 13 = **1.68 tiles**, and 2.0 clears it.
+  // The table then sorts by its far corner (`sortBy: 'far'`, 4.2 and 5.5), for
+  // the reason those two share: its two occupants are on opposite sides of it
+  // and neither can be moved out of its way.
+  //
+  // Across the depth axis rather than across the screen, which is also the
+  // hall's answer: at an offset of 2.0 the two chairs are 104px apart on screen
+  // horizontally and 52px vertically, against a frog 57px wide at the largest
+  // build. Side by side at constant depth they would share the table's own
+  // sort key, which is a tie with a filled box in the middle of it.
+  'mollys-chamber': {
+    id: 'mollys-chamber',
+    name: 'Molly’s Chamber',
+    grid: { w: 7, h: 6.2 },
+    ground: 'stone',
+    walls: backWalls('study', 7, 6.2, 2.6),
+    objects: [
+      {
+        id: 'study-table', kind: 'furniture', name: 'the small table', shape: 'box',
+        x: 3.5, y: 3, w: 2.4, h: 1.2, height: 0.7,
+        sortBy: 'far', sortPad: STUDY_SEAT_OFFSET,
+      },
+      // Behind and to the left of her chair, so it is drawn before her rather
+      // than growing out of her chest — the lesson the sealing's candle cost
+      // (2.39). Its depth is 2.6 against her 4.5.
+      { id: 'study-hearth', kind: 'furniture', name: 'the little hearth', shape: 'box', x: 1.1, y: 0.9, w: 1.2, h: 0.9, height: 1.9 },
+      { id: 'study-fire', kind: 'decoration', name: 'the fire in the grate', shape: 'fire', x: 1.1, y: 1.7 },
+      { id: 'study-shelf', kind: 'furniture', name: 'the shelf of ledgers', shape: 'box', x: 6, y: 0.9, w: 1, h: 0.8, height: 1.6 },
+      { id: 'study-door', kind: 'door', name: 'the chamber door', shape: 'door', x: 3.5, y: 6.05, w: 1.4 },
+      { id: 'study-fern', kind: 'plant', name: 'the fern by the door', shape: 'fern', x: 6.3, y: 4.6 },
+    ],
+    // Her chair, on the far side of the table. She is here for the whole phase;
+    // the players come to her one at a time.
+    host: { x: 3.5, y: 3 - STUDY_SEAT_OFFSET },
+    // The near side of the table. Only ever one person in practice — that is
+    // what the phase is — but a row rather than a single literal, so handing it
+    // a bigger cast degrades into a row instead of throwing.
+    anchors: (count) => Array.from({ length: count }, (_, i) => ({
+      x: round1(3.5 + (i - (count - 1) / 2) * HALL_SEAT_STEP),
+      y: 3 + STUDY_SEAT_OFFSET,
+      facing: -Math.PI / 2,
+    })),
   },
 
   // The ending screen (2.40), and the one entry here that is **not a room**.

@@ -307,6 +307,76 @@ check('a name the schedule no longer has falls back to the index', (() => {
   return at.phaseIndex === part.checkpoint.phaseIndex;
 })());
 
+// --- stopping inside the Interviews (section 7 point 1) -----------------
+// A new phase shape is where the resume path breaks, and this one has no
+// action checkpoints at all: ceremonies emit none, so the finest grain here is
+// the boundary *before* the phase and the whole of it is replayed. The thing
+// that would fail silently is the replay doing it twice — a second visit for
+// somebody already seen, or a player left in the chamber.
+{
+  resetFakeModel();
+  const mid = makeSeason('Interrupted');
+  const midDay = mid.days[0];
+  const midLog = createLog();
+  const midScenes = [];
+  let midCheck = null;
+  let chamberLines = 0;
+  for await (const event of runDay({
+    season: mid, day: midDay, log: midLog,
+    agents: createAgents({ season: mid, log: midLog, callModel: fakeModel }),
+    actionsPerPhase: 8,
+  })) {
+    if (event.type === 'scenes') midScenes.push(...event.scenes);
+    if (event.type === 'checkpoint' && event.scope !== 'action') midCheck = event.checkpoint;
+    if (event.type === 'entry' && event.entry.roomId === 'mollys-chamber') chamberLines += 1;
+    // Two visits done and the third part-way through.
+    if (chamberLines >= 9) break;
+  }
+  check(`the run stopped part-way through a visit (${chamberLines} lines in the chamber)`,
+    chamberLines === 9);
+  check('and the only place it can come back to is the start of the phase',
+    midCheck?.phaseId === 'interview' && midCheck.actionsDone === 0);
+
+  midDay.scenes = midScenes;
+  midDay.checkpoint = midCheck;
+  midDay.status = 'generating';
+  midDay.log = {
+    entries: midLog.entries, notes: midLog.notes, occupancy: midLog.occupancy,
+    items: midLog.items, step: midLog.step, nextId: midLog.nextId,
+  };
+
+  const interviewDisk = memoryStore('interviews');
+  await writeSeason(interviewDisk, mid);
+  await writeIndex(interviewDisk, [mid]);
+  const back = (await readAll(interviewDisk))[0];
+  const backDay = back.days[0];
+  const resumed = createSession({
+    season: back, day: backDay, dryRun: true, actionsPerPhase: 8,
+    resume: true, scenes: backDay.scenes,
+    onEvent(event) { if (event.type === 'done') backDay.status = 'generated'; },
+  });
+  check('the resume rewound the half-finished visit off the log',
+    resumed.log.entries.every((entry) => entry.roomId !== 'mollys-chamber'));
+  await resumed.run();
+  check('carrying on finishes the day', backDay.status === 'generated');
+
+  const seen = resumed.log.entries.filter(
+    (entry) => entry.roomId === 'mollys-chamber' && entry.kind === 'say');
+  const counts = new Map();
+  for (const entry of seen) counts.set(entry.actorId, (counts.get(entry.actorId) ?? 0) + 1);
+  check(`every player was interviewed exactly once after the resume (${counts.size})`,
+    counts.size === back.players.length
+    && [...counts.values()].every((n) => n >= 2 && n <= 3));
+  check('nobody was called through to the chamber twice',
+    resumed.log.entries.filter((entry) => entry.phaseId === 'interview'
+      && / is called through /.test(entry.text ?? '')).length === back.players.length);
+  check('and nobody was left in the chamber when the day moved on',
+    Object.values(resumed.log.occupancy).every((room) => room !== 'mollys-chamber'));
+  check('the resumed day still assigned Toads and sealed an envelope',
+    back.players.filter((p) => p.role === 'Toad').length === 2
+    && Boolean(backDay.overnight?.targetId));
+}
+
 // One phase at a time must also land on a checkpoint every time.
 resetFakeModel();
 const stepwise = makeSeason('Stepwise');

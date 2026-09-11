@@ -77,10 +77,12 @@ import { readErrorBody, OpenRouterError, InvalidJsonError, isRetryable, withRetr
 import { chooseFloor, normalizeIntent, MAX_URGENCY } from '../src/sim/intent.js';
 // The schedule and the host tasks have to agree about who attends what (2.28).
 import { HOST_TASKS, toBeat, floorRounds, urgencyTotals, reflectionBands,
-  endingText, ENDING_PHASE, overnightPhaseId,
+  endingText, ENDING_PHASE, INTERVIEW_PHASE, overnightPhaseId,
   legsOf, legBudgets, legSizes, roomsForPhase } from '../src/sim/engine.js';
-import { shortFeeling, MAX_FEELING_WORDS, ROLE_BRIEFS } from '../src/sim/agents.js';
-import { TOAD_RULES } from '../src/sim/ceremonies.js';
+import { shortFeeling, MAX_FEELING_WORDS, ROLE_BRIEFS,
+  MAX_INTERVIEW_COMMENT_WORDS } from '../src/sim/agents.js';
+import { TOAD_RULES, INTERVIEW_QUESTIONS, MAX_INTERVIEW_SPEECHES,
+  interviewOver, interviewCost } from '../src/sim/ceremonies.js';
 import { applyDefaults, resolveModel, DEFAULT_CREW_MODEL, DEFAULT_CAST_MODELS } from '../src/defaults.js';
 
 // These run against the real store, and since 6.3 that is IndexedDB. So the
@@ -730,7 +732,7 @@ deleteSeason(takeback.id);
   deleteSeason(nothingLeft.season.id);
 }
 
-check('day 1 has 10 phases starting with arrival', phasesForDay(1).length === 10 && phasesForDay(1)[0].id === 'arrival');
+check('day 1 has 11 phases starting with arrival', phasesForDay(1).length === 11 && phasesForDay(1)[0].id === 'arrival');
 // 3.7: on days after the first, breakfast and Molly's greeting are one meeting.
 // "The breakfast **is** the same as molly greeting. Just the name is different,
 // because the players also eat the breakfast." The phase that survived is the
@@ -776,7 +778,7 @@ check('every day ends on the stair',
 // spell the whole list out, so the next insertion cannot do it quietly.
 check('day 1 runs its phases in order', phasesForDay(1).map((p) => p.id).join(' → ')
   === 'arrival → molly-introduction → morning-chats → competition → competition-result → '
-  + 'afternoon → toad-selection → evening → toads-meeting → ending');
+  + 'afternoon → interview → toad-selection → evening → toads-meeting → ending');
 check('day 2 runs its phases in order', phasesForDay(2).map((p) => p.id).join(' → ')
   === 'molly-greeting → morning-chats → competition → competition-result → '
   + 'afternoon → round-table → evening → toads-meeting → ending');
@@ -927,6 +929,162 @@ check('the rules say what a removal actually is',
 // reaching for the language of killing is the thing 5.8 is actually about.
 check('and Molly never raises the idea of harm to say it is absent',
   TOAD_RULES.every((line) => !/kill|harm|die|dead|hurt/i.test(line)));
+
+// --- the Interviews (section 7 point 1) ----------------------------------
+// A new phase has broken this project twice in silence — 2.31 inserted one and
+// dropped the whole afternoon, 2.40 inserted one and knocked over four checks
+// in three other pages — so the phase list above spells day 1 out in order and
+// these say the rest of it.
+const interviewPhase = phasesForDay(1).find((p) => p.id === INTERVIEW_PHASE);
+check('day 1 interviews between the afternoon and the choosing', (() => {
+  const ids = phasesForDay(1).map((p) => p.id);
+  const at = ids.indexOf('interview');
+  return at > 0 && ids[at - 1] === 'afternoon' && ids[at + 1] === 'toad-selection';
+})());
+check('the Interviews run at two, opening in the castle and moving to her chamber',
+  interviewPhase.time === '14:00'
+  && interviewPhase.location === 'castle-hall'
+  && interviewPhase.rooms.join() === 'castle-hall,mollys-chamber');
+// **Day 2 must be untouched**, and that is asserted rather than assumed: the
+// point says "on the first day of a season".
+check('no day after the first has an Interview phase',
+  [2, 3, 7].every((n) => !phasesForDay(n).some((p) => p.id === INTERVIEW_PHASE)));
+check('and day 2 still runs exactly the nine phases it did',
+  phasesForDay(2).length === 9);
+// She comes over to *them* to invite them, which is the phase opening in the
+// hall rather than the afternoon being made `host: true` — that would put her in
+// every afternoon prompt for a whole phase, which is bug 2.28 exactly.
+check('Molly hosts the Interviews and still skips the afternoon before them',
+  interviewPhase.host !== false && Boolean(HOST_TASKS[INTERVIEW_PHASE])
+  && phasesForDay(1).find((p) => p.id === 'afternoon').host === false);
+check('the invitation says what it is for and nothing about the questions', (() => {
+  const task = HOST_TASKS[INTERVIEW_PHASE];
+  return /one at a time/i.test(task) && /chamber/i.test(task)
+    && /do not say what you will ask/i.test(task);
+})());
+// The first phase in the game with no beat budget: "the all-players Interview
+// phase is not limited in beats".
+check('the Interviews are the one phase that runs no floor loop',
+  interviewPhase.floor === false
+  && [1, 2].flatMap((n) => phasesForDay(n)).filter((p) => p.floor === false).length === 1);
+
+// The stop rule is **one predicate with both of the point's clauses**, and both
+// are checked. "Nobody has anything else to say, or when player already spoke 3
+// times and answered 2 questions."
+check('there are exactly the two authored questions, in the point’s order',
+  INTERVIEW_QUESTIONS.length === 2
+  && /how do you like the game so far\?/i.test(INTERVIEW_QUESTIONS[0])
+  && /do you think you want to be in the toads team\?/i.test(INTERVIEW_QUESTIONS[1]));
+check('a visit ends when the player has nothing else to say',
+  interviewOver({ spoken: 2, answered: 2, more: false }) === true);
+check('but not while she still has a question to put',
+  interviewOver({ spoken: 1, answered: 1, more: false }) === false);
+check('a visit ends at three speeches even with more to say',
+  interviewOver({ spoken: 3, answered: 2, more: true }) === true);
+// The second clause is a conjunction and is written as one: three speeches is
+// not enough on its own, and neither is two answers.
+check('three speeches is not enough on its own',
+  interviewOver({ spoken: 3, answered: 1, more: true }) === false);
+check('and two answers is not enough on its own',
+  interviewOver({ spoken: 2, answered: 2, more: true }) === false);
+check('nobody may speak more than three times',
+  MAX_INTERVIEW_SPEECHES === 3
+  && interviewOver({ spoken: MAX_INTERVIEW_SPEECHES, answered: 2, more: true }));
+// The cost is derived from the script rather than written down twice, so
+// `estimateCalls` cannot drift from the loop it is counting.
+check('a visit costs three calls at least and five at most',
+  interviewCost().min === 3 && interviewCost().max === 5);
+check('and the cost follows the script if the script ever changes',
+  interviewCost({ questions: 3, maxSpeeches: 4 }).min === 5
+  && interviewCost({ questions: 3, maxSpeeches: 4 }).max === 7);
+check('Molly’s comment is clamped to one sentence, generously',
+  MAX_INTERVIEW_COMMENT_WORDS > MAX_FEELING_WORDS);
+
+// --- her chamber, built for two (section 7 point 1) ----------------------
+// The first location in the castle that is not a ring, a row or a bench. The
+// two numbers below are floors rather than taste.
+const study = getLocation('mollys-chamber');
+check('the chamber is a real room with walls, a door and a table',
+  study && study.walls.length === 2
+  && study.objects.some((o) => o.id === 'study-table')
+  && study.objects.some((o) => o.kind === 'door'));
+check('it seats exactly two: the host on one side and one player on the other', (() => {
+  const seated = placeOccupants('mollys-chamber',
+    [{ id: 'p1', seat: 1, color: '#8fd', name: 'Hazel' }],
+    { id: 'molly', name: 'Molly', color: HOST_COLOR });
+  if (seated.length !== 2) return false;
+  const player = seated.find((one) => one.kind === 'player');
+  const host = seated.find((one) => one.kind === 'host');
+  const table = study.objects.find((o) => o.id === 'study-table');
+  // Across the table, not beside each other: one either side of its centre line.
+  return (player.y - table.y) > 0 && (host.y - table.y) < 0;
+})());
+// `offset > depth/2 + height * UNIT_Z / TILE_HALF_H`, solved the way
+// `HALL_SEAT_OFFSET` is (5.5) — or the far chair's occupant is drawn standing
+// on the tabletop.
+check('the chairs clear the tabletop’s far top edge', (() => {
+  const table = study.objects.find((o) => o.id === 'study-table');
+  const seated = placeOccupants('mollys-chamber',
+    [{ id: 'p1', seat: 1, color: '#8fd', name: 'Hazel' }],
+    { id: 'molly', name: 'Molly', color: HOST_COLOR });
+  const offset = Math.abs(seated.find((one) => one.kind === 'host').y - table.y);
+  const floorBound = table.h / 2 + (table.height * 20) / 13;
+  return offset > floorBound;
+})());
+// A frog is about 2.5 tiles wide projected, so two of them across a small table
+// have to be far enough apart on *screen* not to overlap.
+check('and they do not overlap once projected', (() => {
+  const seated = placeOccupants('mollys-chamber',
+    [{ id: 'p1', seat: 1, color: '#8fd', name: 'Hazel' }],
+    { id: 'molly', name: 'Molly', color: HOST_COLOR });
+  const [a, b] = seated.map((one) => project(one.x, one.y, 0));
+  return Math.abs(a.sx - b.sx) >= 2 * FROG_REACH * frogScale({ build: MAX_BUILD });
+})());
+// The table has diners on both sides and neither can be moved out of its way —
+// the hall's lever (5.5) and the boat's before it (4.2).
+check('the table sorts behind both of them',
+  study.objects.find((o) => o.id === 'study-table').sortBy === 'far');
+// The fire is behind her chair on screen rather than in front of it: the
+// sealing's candle grew out of a frog's chest for exactly this (2.39).
+check('the fire is drawn before she is, not through her', (() => {
+  const fire = study.objects.find((o) => o.id === 'study-fire');
+  return depth(fire.x, fire.y) < depth(study.host.x, study.host.y);
+})());
+check('everything in the chamber is named and kinded',
+  study.objects.every((o) => o.id && o.name && OBJECT_KINDS.includes(o.kind)));
+
+// --- Molly is drawn where the shot says she was, not where the phase says --
+// The Interviews are the first phase in which she *moves*: she invites them in
+// the hall and then goes through to her chamber. Drawn from the phase alone she
+// would be at the head of the breakfast table for the rest of the afternoon.
+check('a shot she was not in does not draw her', (() => {
+  const built = buildScene({
+    phase: interviewPhase,
+    players: [{ id: 'p1', seat: 1, color: '#8fd', name: 'Hazel' }],
+    roomId: 'castle-hall',
+    host: false,
+  });
+  return !built.occupants.some((one) => one.kind === 'host');
+})());
+check('a shot she was in draws her, in the room the shot names', (() => {
+  const built = buildScene({
+    phase: interviewPhase,
+    players: [{ id: 'p1', seat: 1, color: '#8fd', name: 'Hazel' }],
+    roomId: 'mollys-chamber',
+    host: true,
+  });
+  return built.location.id === 'mollys-chamber'
+    && built.occupants.filter((one) => one.kind === 'host').length === 1;
+})());
+// Omitting it has to mean exactly what it always meant, or every scene in the
+// game changes with this.
+check('with no answer given, the phase still decides',
+  buildScene({ phase: interviewPhase, players: [{ id: 'p1', seat: 1, color: '#8fd', name: 'H' }] })
+    .occupants.some((one) => one.kind === 'host')
+  && !buildScene({
+    phase: phasesForDay(1).find((p) => p.id === 'afternoon'),
+    players: [{ id: 'p1', seat: 1, color: '#8fd', name: 'H' }],
+  }).occupants.some((one) => one.kind === 'host'));
 
 // --- what a removal is, told to both sides in the same words (5.8) -------
 check('both role briefs say what a removal is',
@@ -5377,7 +5535,8 @@ check('a spent budget lets nobody act',
 
 // --- prompts -----------------------------------------------------------
 const PROMPT_FILES = ['player-action', 'player-intent', 'player-introduction', 'molly-turn',
-  'molly-competition-idea', 'video-editor'];
+  'molly-competition-idea', 'video-editor', 'player-interview', 'molly-interview',
+  'molly-choose-toads'];
 const loaded = await Promise.all(PROMPT_FILES.map((name) => loadPrompt(name).then((t) => [name, t]).catch(() => [name, null])));
 check('every prompt file loads', loaded.every(([, text]) => text && text.length > 100));
 check('prompts declare placeholders', loaded.every(([, text]) => placeholdersIn(text).length > 0));
@@ -5411,6 +5570,42 @@ check('the introduction prompt asks for a name and a profession', (() => {
   const [, text] = loaded.find(([name]) => name === 'player-introduction');
   return /name/i.test(text) && /profession/i.test(text);
 })());
+
+// --- the interview prompts (section 7 point 1) ---------------------------
+// The player's side carries **no role**, and that is the same property 2.50
+// rests on rather than an omission: the Interviews run at two in the afternoon
+// and the roles are dealt that evening, so there is nothing to leak and nothing
+// to be told. It is also what makes the second question a real question.
+{
+  const [, playerSide] = loaded.find(([name]) => name === 'player-interview');
+  check('the interview prompt never mentions a role, because there is not one yet',
+    !placeholdersIn(playerSide).includes('role')
+    && !placeholdersIn(playerSide).includes('roleBrief')
+    && /[Nn]obody has been given a secret role/.test(playerSide));
+  check('it says the room is private and nobody else hears it',
+    /[Nn]obody\s+else in the castle hears any of this/.test(playerSide));
+  check('and it explains the `more` flag the stop rule turns on',
+    /`more`/.test(playerSide) && /something else you genuinely want to say/.test(playerSide));
+
+  // Molly's side is the one free-form line she says in that room, so the
+  // point's own constraint on her is in it — and a prompt is a request, which
+  // is why the answer is clamped as well.
+  const [, hostSide] = loaded.find(([name]) => name === 'molly-interview');
+  check('her comment prompt forbids a decision and forbids her opinion',
+    /\*\*A decision\.\*\*/.test(hostSide) && /\*\*Your opinion of them\.\*\*/.test(hostSide)
+    && /What you think stays behind your face/.test(hostSide));
+  check('it offers her silence as a real answer',
+    /`null` for saying nothing/.test(hostSide));
+  // Starved on purpose (5.1's lever): she is handed the conversation in front
+  // of her and the hour, and nothing about the competition or the evening.
+  check('and it hands her nothing but the conversation and the hour',
+    !placeholdersIn(hostSide).includes('hostLog'));
+
+  const [, choosing] = loaded.find(([name]) => name === 'molly-choose-toads');
+  check('the choosing prompt has a place for what she heard in her chamber',
+    placeholdersIn(choosing).includes('interviews')
+    && /nobody\s+knows what anybody else said/i.test(choosing));
+}
 
 // The metaprompt (2.5) is the one prompt whose job is to talk frogs *out* of
 // acting, so the guidance against forced babbling is part of its contract.

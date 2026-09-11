@@ -717,7 +717,7 @@ check('a first sentence that is itself too long is cut rather than kept', (() =>
 check('a missing tease is an empty string, not a crash',
   shortTease(null) === '' && shortTease(undefined) === '');
 
-check('10 phases ran', phases === 10);
+check('11 phases ran', phases === 11);
 check('boats only on day 1', roomsForPhase({ rooms: 'boats' }, season.players).length === 2
   && roomsForPhase({ location: 'the-pond' }, season.players).length === 1);
 
@@ -1040,6 +1040,19 @@ for (const [label, payload] of badAnswers) {
   /** And one in every line Molly says over a phase's title card (5.1). */
   const TITLE_CANARY = 'qzvtitlecardcanary';
 
+  /**
+   * And one in every answer given in Molly's chamber (section 7 point 1),
+   * carrying **who said it**.
+   *
+   * An interview is private in a way nothing else in the game is: it is not
+   * secret from everybody (Molly hears it, and may use it that evening) and it
+   * is not public either. So "does it leak?" cannot be answered by looking for
+   * a marker — it has to be answered by looking for *somebody else's* marker,
+   * which is what stamping the speaker buys.
+   */
+  const INTERVIEW_CANARY = 'qzvchambercanary';
+  const stampOf = (who) => `${INTERVIEW_CANARY}${String(who).replace(/\W/g, '')}`;
+
   /** Everything that would have gone over the wire, minus the `model` field. */
   const sent = [];
   const models = [];
@@ -1070,6 +1083,9 @@ for (const [label, payload] of badAnswers) {
     if (args.schema?.name === 'phase_title') {
       result.data.line = `${TITLE_CANARY} ${result.data.line}`;
     }
+    if (args.schema?.name === 'interview_answer') {
+      result.data.speech = `${stampOf(args.who)} ${result.data.speech}`;
+    }
     return result;
   };
 
@@ -1099,7 +1115,7 @@ for (const [label, payload] of badAnswers) {
   check('every kind of call was exercised',
     ['intent', 'turn', 'introduction', 'host', 'competition plan', 'competition result',
       'cut', 'vote', 'choose toads', 'exit statement', 'toad reaction', 'toads decision',
-      'reflection', 'passing', 'phase title']
+      'reflection', 'passing', 'phase title', 'interview answer', 'interview comment']
       .every((purpose) => purposes.has(purpose)));
 
   check('no model name ever reaches a prompt, a schema or a caller label',
@@ -1155,6 +1171,82 @@ for (const [label, payload] of badAnswers) {
           (one, i) => i > at && one.phaseId === entry.phaseId && one.detail?.location);
         return header > at;
       });
+    })());
+  }
+
+  // --- what is said in her chamber stays there (section 7 point 1) -------
+  //
+  // "In the chamber they have a short chat." Privacy here is the audience
+  // mechanism and nothing else: `append` takes an entry's audience from
+  // occupancy, so a room holding exactly Molly and one player writes entries
+  // only those two can read. There is no explicit audience, no filter and
+  // nothing to forget — which is worth *proving* rather than asserting, because
+  // it would fail silently the first time two players were in there at once.
+  //
+  // Every answer carries a stamp naming its speaker, so the question is not
+  // "does the marker appear" (of course it does, in its own player's log) but
+  // "does **somebody else's** marker appear".
+  {
+    const day1Calls = leakLog1.entries.filter((entry) => entry.roomId === 'call-log'
+      && typeof entry.detail?.prompt === 'string');
+    const chamber = leakLog1.entries.filter((entry) => entry.roomId === 'mollys-chamber');
+    const answers = chamber.filter((entry) => entry.kind === 'say');
+    const stamps = leakSeason.players.map((player) => ({ player, stamp: stampOf(player.name) }));
+
+    // Non-vacuous first: the whole block is worthless if nobody was interviewed.
+    check(`every player was interviewed and stamped (${answers.length} answers)`,
+      answers.length >= leakSeason.players.length
+      && stamps.every(({ player, stamp }) => answers.some(
+        (entry) => entry.actorId === player.id && entry.text.includes(stamp))));
+
+    check('no player’s own log carries anybody else’s interview',
+      stamps.every(({ player }) => personalLog(leakLog1, player.id).every((entry) =>
+        stamps.every(({ player: other, stamp }) =>
+          other.id === player.id || !String(entry.text ?? '').includes(stamp)))));
+    // And their own is in it, or the check above passes because nothing is.
+    check('while their own interview is in their own log',
+      stamps.every(({ player, stamp }) => personalLog(leakLog1, player.id)
+        .some((entry) => String(entry.text ?? '').includes(stamp))));
+
+    // The sharper half: a prompt. A player's own answers legitimately come back
+    // to them through their personal log; nobody else's ever may.
+    check('no prompt sent to a player carries another player’s interview', (() => {
+      const byName = new Map(leakSeason.players.map((p) => [p.name, p]));
+      const toPlayers = day1Calls.filter((entry) => byName.has(entry.actorName));
+      return toPlayers.length > 0 && toPlayers.every((entry) => stamps.every(({ player, stamp }) =>
+        player.id === byName.get(entry.actorName).id
+        || !entry.detail.prompt.includes(stamp)));
+    })());
+
+    // The interview is asked at two in the afternoon and the roles are dealt
+    // that evening, so there is no role to be told — the same property 2.50
+    // rests on, and the reason the second question is a real question.
+    check('and no interview prompt carries a role, because there is not one yet', (() => {
+      const asked = day1Calls.filter((entry) => entry.detail.purpose === 'interview answer');
+      return asked.length > 0
+        && asked.every((entry) => !/Your secret role/.test(entry.detail.prompt))
+        && leakSeason.players.every((player) => player.role);
+    })());
+
+    // The payoff: "Molly may use the results of these discussions as a base of
+    // her selection later that night at the Round Table."
+    check('the choosing is shown what every one of them said', (() => {
+      const choosing = day1Calls.find((entry) => entry.detail.purpose === 'choose toads');
+      return Boolean(choosing)
+        && stamps.every(({ stamp }) => choosing.detail.prompt.includes(stamp));
+    })());
+    // And she gets it because she was in the room, not because somebody made a
+    // list: `hostLog` is her own planning plus every line **she** said, which
+    // carries her questions and not one word of any answer.
+    check('and she would not have had it from her host log alone',
+      hostLog(leakLog1).every((entry) =>
+        stamps.every(({ stamp }) => !String(entry.text ?? '').includes(stamp))));
+
+    check('the waiting room hears who was called and nothing else', (() => {
+      const hall = leakLog1.entries.filter((entry) => entry.phaseId === 'interview'
+        && entry.roomId === 'castle-hall');
+      return hall.length > 0
+        && hall.every((entry) => stamps.every(({ stamp }) => !entry.text.includes(stamp)));
     })());
   }
 

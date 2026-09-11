@@ -10,6 +10,10 @@ import { EMOTIONS } from '../emotions.js';
 import { ITEM_KINDS } from '../world/items.js';
 import { describeObjects } from '../world/locations.js';
 import { MAX_URGENCY, normalizeIntent } from './intent.js';
+// The cap the interview loop enforces, so the prompt and the loop cannot come
+// to disagree about how many times a player may speak. `ceremonies.js` owns it
+// because that is where it is applied; nothing there imports this file.
+import { MAX_INTERVIEW_SPEECHES } from './ceremonies.js';
 import { withRetry } from '../llm.js';
 
 const EMOTION_FIELD = {
@@ -138,6 +142,78 @@ const PASSING_SCHEMA = {
     },
   },
 };
+
+/**
+ * One thing a player says in Molly's chamber (section 7 point 1).
+ *
+ * **There is no `role` and no `roleBrief`, and that is the same property 2.50
+ * rests on rather than a saving.** The Interviews run at two in the afternoon
+ * on day 1 and the roles are dealt at the Round Table that evening, so at the
+ * moment this prompt is built `player.role` is `undefined` for the whole cast.
+ * That is also what makes the second question a real question: "do you think
+ * you want to be in the Toads team?" is asked of somebody who does not know.
+ *
+ * `more` is the first clause of the stop rule — "nobody has anything else to
+ * say" — asked of the one person who can answer it. It is a request like any
+ * schema field, so the loop holds the three-speech cap itself.
+ */
+const INTERVIEW_ANSWER_SCHEMA = {
+  name: 'interview_answer',
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['speech', 'emotion', 'more'],
+    properties: {
+      speech: { type: 'string', description: 'What you say to Molly, out loud, in this room.' },
+      emotion: EMOTION_FIELD,
+      more: {
+        type: 'boolean',
+        description: 'True only if there is something else you actually want to say before you go.',
+      },
+    },
+  },
+};
+
+/**
+ * Molly's one optional line back (section 7 point 1) — "Molly may comment if
+ * she wants (prompt)".
+ *
+ * The point marks this and nothing else in the exchange as a prompt, so it is
+ * the only free-form thing she says in that room: the two questions are
+ * authored (`INTERVIEW_QUESTIONS`). `null` is a real answer and means she lets
+ * it go — a host who is "mainly asking" should be able to say nothing.
+ */
+const INTERVIEW_COMMENT_SCHEMA = {
+  name: 'interview_comment',
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['comment', 'emotion'],
+    properties: {
+      comment: {
+        type: ['string', 'null'],
+        description: 'One short thing you say back, or null to say nothing at all and move on.',
+      },
+      emotion: EMOTION_FIELD,
+    },
+  },
+};
+
+/**
+ * Words one of Molly's interview comments may run to (section 7 point 1).
+ *
+ * Generous against the tease's fifteen and the title line's fourteen, because
+ * this is a sentence said to somebody sitting opposite her rather than a
+ * caption — and 2.24's rule about never cutting a host mid-sentence still
+ * holds, which `clampToSentence` keeps by falling back to the **first
+ * sentence** rather than to a word count.
+ *
+ * The reason for clamping at all is not length, it is content. "Molly does not
+ * make decisions and does not share her thoughts during the interviews" is the
+ * point's own constraint, and a long comment is exactly where a verdict or a
+ * theory would go. The prompt says so too, and a prompt is a request.
+ */
+export const MAX_INTERVIEW_COMMENT_WORDS = 25;
 
 const HOST_TURN_SCHEMA = {
   name: 'host_turn',
@@ -523,6 +599,8 @@ export const SCHEMA_FOR_PURPOSE = {
   intent: INTENT_SCHEMA,
   reflection: REFLECTION_SCHEMA,
   passing: PASSING_SCHEMA,
+  'interview answer': INTERVIEW_ANSWER_SCHEMA,
+  'interview comment': INTERVIEW_COMMENT_SCHEMA,
   introduction: INTRODUCTION_SCHEMA,
   host: HOST_TURN_SCHEMA,
   'phase title': TITLE_SCHEMA,
@@ -829,6 +907,78 @@ export function createAgents({ season, log, callModel, retryDelayMs }) {
       return data;
     },
 
+    /**
+     * One thing a player says in Molly's chamber (section 7 point 1).
+     *
+     * They are shown their own day and the conversation so far, and **not a
+     * role**: there is none yet. See `INTERVIEW_ANSWER_SCHEMA`.
+     *
+     * The speech is not clamped. It is a line of dialogue in a room, like any
+     * `talk` beat, and the thing that keeps a visit short is the stop rule
+     * rather than a word budget.
+     */
+    async interviewAnswer({ player, phase, roomName, locationName, question, chatLog, spoken }) {
+      const entries = log.entries.filter((entry) => entry.audience.includes(player.id));
+      const prompt = await renderPrompt('player-interview', {
+        playerName: names[player.id],
+        professionClause: player.profession ? `, ${player.profession}` : '',
+        time: phase.time,
+        phaseTitle: phase.title,
+        roomName,
+        locationName,
+        question: question
+          ? `Molly has just asked you:\n\n> ${question}`
+          : 'Molly has asked you everything she wanted to ask. The room is quiet and she is '
+            + 'waiting to see whether you have anything else.',
+        chatLog: chatLog.length ? formatForPrompt(chatLog, { names }) : '_Nothing yet._',
+        speechNote: `You have spoken ${spoken} time(s) in this room so far, and you may speak `
+          + `at most ${MAX_INTERVIEW_SPEECHES} times before she sends you back out.`,
+        personalLog: formatForPrompt(entries, { names }),
+        notes: getNotes(log, player.id) || '_You have not written anything down yet._',
+      });
+      const { data } = await call({
+        who: names[player.id],
+        model: player.modelId,
+        prompt,
+        schema: INTERVIEW_ANSWER_SCHEMA,
+        phase,
+        purpose: 'interview answer',
+      });
+      return data;
+    },
+
+    /**
+     * Molly's optional line back, and the only thing she improvises in that
+     * room (section 7 point 1).
+     *
+     * **She is deliberately not given her host log here.** 2.24's lesson is
+     * that material she is handed is material she will use, and 5.1 turned that
+     * into a lever: the prompt with the fewest secrets in it is the one that
+     * cannot leak one. She is given the conversation in front of her and the
+     * hour, and nothing about the competition, the envelope or the evening.
+     */
+    async interviewComment({ player, phase, roomName, chatLog }) {
+      const prompt = await renderPrompt('molly-interview', {
+        playerName: names[player.id],
+        professionClause: player.profession ? `, ${player.profession}` : '',
+        time: phase.time,
+        phaseTitle: phase.title,
+        roomName,
+        chatLog: formatForPrompt(chatLog, { names }),
+        maxWords: MAX_INTERVIEW_COMMENT_WORDS,
+      });
+      const { data } = await call({
+        who: 'Molly',
+        model: season.molly.modelId,
+        prompt,
+        schema: INTERVIEW_COMMENT_SCHEMA,
+        phase,
+        purpose: 'interview comment',
+      });
+      const said = clampToSentence(data?.comment ?? '', MAX_INTERVIEW_COMMENT_WORDS);
+      return { comment: said || null, emotion: data?.emotion ?? null };
+    },
+
     async playerTurn({
       player, roomId, roomName, locationName, phase, reachableRooms, role, fellowToads = [],
       fixtures = [], loose = [], carrying = [], canUseItems = false,
@@ -879,11 +1029,24 @@ export function createAgents({ season, log, callModel, retryDelayMs }) {
       return data;
     },
 
-    /** Molly walks the table and touches the Toads (1.23). */
-    async chooseToads({ phase, candidates, toadCount }) {
+    /**
+     * Molly walks the table and touches the Toads (1.23).
+     *
+     * `interviews` is what she heard in her chamber this afternoon (section 7
+     * point 1) — "Molly may use the results of these discussions as a base of
+     * her selection later that night". It is a parameter rather than something
+     * she gets for free out of `hostLog(log)`, because that is her own planning
+     * plus every line **she** said: her questions and her comments are in it and
+     * not one word of what anybody answered. The engine builds it with
+     * `witnessedByMolly`, so it is exactly the lines she was in the room for.
+     */
+    async chooseToads({ phase, candidates, toadCount, interviews = [] }) {
       const prompt = await renderPrompt('molly-choose-toads', {
         toadCount,
         roster: candidates.map((p) => `- ${names[p.id]} (id: ${p.id})${p.profession ? `, ${p.profession}` : ''}`).join('\n'),
+        interviews: interviews.length
+          ? formatForPrompt(interviews, { names })
+          : '_You did not speak to anybody privately today._',
         hostLog: formatForPrompt(hostLog(log), { names }),
       });
       const { data } = await call({

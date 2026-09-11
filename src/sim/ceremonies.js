@@ -4,7 +4,7 @@
 // Each is an async generator with the same shape as the main loop, so the
 // engine can hand control over and keep streaming entries to the player.
 
-import { append, THOUGHTS_ROOM } from './logs.js';
+import { append, place, THOUGHTS_ROOM } from './logs.js';
 import { normalizeEmotion } from '../emotions.js';
 import { toadCountFor, tallyVotes, remove, livingPlayers, livingToads, livingFrogs, newToads, TOAD, FROG }
   from './rules.js';
@@ -57,11 +57,223 @@ export const TOAD_RULES = [
   'The first vote is tomorrow. Sleep well.',
 ];
 
+// --- the Interviews (section 7 point 1) --------------------------------------
+//
+// Day 1, after the afternoon: Molly invites every player through to her chamber
+// one at a time for a short chat, and may use what she hears when she chooses
+// the Toads that evening.
+//
+// It is a ceremony rather than a floor loop because it is a **script**: the
+// floor loop is for a room where anybody might speak, and this is two people
+// taking turns in a fixed order. That also makes it the first phase in the game
+// with no beat budget at all — see `floor: false` in `schedule.js`.
+
+/**
+ * The two questions, authored (and in that order).
+ *
+ * The point quotes both of them, and marks exactly one thing in the exchange as
+ * a prompt: *"Molly may comment if she wants (prompt)"*. The questions are
+ * therefore fixed text, the same way `TOAD_RULES` and `endingText()` are — and
+ * for one of the same reasons: a question that came back slightly different for
+ * every player would not be the same question asked of everybody, which is what
+ * makes the answers worth comparing when she picks.
+ *
+ * It also makes the phase affordable. Asking a model for each question would
+ * double the cost of the most expensive point in the file for two sentences
+ * that are already written down in it.
+ *
+ * No spaced em dash: a `system` line carrying one reads as a phase header to
+ * anything walking the log back (2.40). These are `host` lines and so are not
+ * caught by that, but the rule is cheaper to keep than to remember.
+ */
+export const INTERVIEW_QUESTIONS = [
+  'Sit down, make yourself comfortable. How do you like the game so far?',
+  'Now the other thing I wanted to ask you. Do you think you want to be in the Toads team?',
+];
+
+/** "Only every player can speak up to three times." */
+export const MAX_INTERVIEW_SPEECHES = 3;
+
+/**
+ * Whether a visit is over — **one predicate with both of the point's clauses**,
+ * and pure, so both can be checked as arithmetic.
+ *
+ * > "One player visit ends when nobody has anything else to say, or when player
+ * > already spoke 3 times and answered 2 questions."
+ *
+ * The second clause is explicitly a conjunction and is written as one: three
+ * speeches is not enough on its own, and neither is two answers.
+ *
+ * The first clause reads as a conjunction too, from the other side. "Nobody"
+ * includes Molly, and while she still has a question she has not put, she has
+ * something else to say — so a player with nothing to add after the first
+ * question does not end the visit, they get asked the second one. That is the
+ * only reading under which both questions are always asked, which the point
+ * states as a flat fact ("Molly asks every player 2 questions").
+ *
+ * @param {object} state
+ * @param {number} state.spoken    times the player has spoken in this room
+ * @param {number} state.answered  questions of hers they have answered
+ * @param {boolean} state.more     whether they have something else to say
+ */
+export function interviewOver({ spoken, answered, more, questions = INTERVIEW_QUESTIONS.length,
+  maxSpeeches = MAX_INTERVIEW_SPEECHES }) {
+  if (answered < questions) return false;
+  if (spoken >= maxSpeeches) return true;
+  return !more;
+}
+
+/**
+ * What one visit costs in model calls, both ends of it (section 7 point 1).
+ *
+ * Derived from the script rather than written down as a pair of numbers, so
+ * `estimateCalls` cannot drift from the loop below: the player answers between
+ * `questions` and `maxSpeeches` times, and Molly gets one chance to respond
+ * before each answer after the first. So `calls = 2 * answers - 1`.
+ *
+ * The questions themselves are free, being authored.
+ */
+export function interviewCost({ questions = INTERVIEW_QUESTIONS.length,
+  maxSpeeches = MAX_INTERVIEW_SPEECHES } = {}) {
+  return { min: 2 * questions - 1, max: 2 * Math.max(questions, maxSpeeches) - 1 };
+}
+
+/**
+ * The phase: the walk through to the chamber, then every living player in turn.
+ *
+ * **Privacy is the audience mechanism and nothing else.** `append` captures an
+ * entry's audience from occupancy at the moment it is written, so a chamber
+ * holding exactly Molly and one player writes entries only those two can ever
+ * read — no explicit audience, no filter, nothing to forget. Move the player
+ * in, interview them, move them out.
+ *
+ * The room *does* see who is called and in what order: one visible line per
+ * player in the hall, which is the honest thing (they are sitting there
+ * watching people go in) and is also what breaks the chamber's beats into one
+ * shot per visit. Without it every interview of the day would be one shot in
+ * one room, and `stageCast` unions a shot's audiences — so the whole cast would
+ * be drawn round a table built for two.
+ */
+export async function* runInterviews({ season, log, agents, phase, rooms, abortIfNeeded, drainEntries }) {
+  const hall = rooms[0];
+  const chamber = rooms[1] ?? rooms[0];
+  const players = livingPlayers(season);
+  if (!players.length) return;
+
+  // She has just invited them (her host turn); this is her leaving. Appended
+  // before she moves, so the room she is walking out of is the room that hears
+  // it.
+  append(log, {
+    roomId: hall.id, kind: 'system', phaseId: phase.id, time: phase.time,
+    text: 'Molly goes through to her chamber and leaves the door on the latch.',
+  });
+  place(log, 'molly', chamber.id);
+  yield* drainEntries();
+
+  for (const player of players) {
+    abortIfNeeded();
+    append(log, {
+      roomId: hall.id, kind: 'system', phaseId: phase.id, time: phase.time,
+      text: `${agents.names[player.id]} is called through to the chamber.`,
+    });
+    place(log, player.id, chamber.id);
+    yield* drainEntries();
+
+    yield* runOneInterview({ log, agents, phase, room: chamber, player, abortIfNeeded, drainEntries });
+
+    // Back to the others, and nothing is said about it — the next line the hall
+    // hears is the next name being called.
+    place(log, player.id, hall.id);
+  }
+}
+
+/**
+ * One visit: question, answer, maybe a word from her, question, answer, and out.
+ *
+ * A failed answer ends that visit rather than the day — the same rule as a
+ * failed reflection or a failed title line. An abort is the user pressing Stop
+ * and is rethrown.
+ */
+async function* runOneInterview({ log, agents, phase, room, player, abortIfNeeded, drainEntries }) {
+  const from = log.entries.length;
+  /**
+   * What has been said in here so far, this visit.
+   *
+   * **Narrowed to the room, not just to the slice**, and that is not tidiness:
+   * every call the simulation makes writes a row into `call-log`, and a
+   * call-log row's *text* names the model that served it. A bare
+   * `log.entries.slice(from)` therefore carried a model id straight into the
+   * next prompt of the same conversation — the one thing 2.32 says can never
+   * happen, caught by `tests/sim.html`'s sentinel run the first time this
+   * generated anything at all.
+   */
+  const chat = () => log.entries.slice(from).filter((entry) => entry.roomId === room.id);
+
+  const molly = (text, emotion = null) => append(log, {
+    roomId: room.id, kind: 'host', actorId: 'molly', actorName: 'Molly',
+    phaseId: phase.id, time: phase.time, emotion, text,
+  });
+
+  let spoken = 0;
+  let answered = 0;
+
+  for (;;) {
+    const question = answered < INTERVIEW_QUESTIONS.length ? INTERVIEW_QUESTIONS[answered] : null;
+    if (question) {
+      molly(question);
+      yield* drainEntries();
+    }
+
+    abortIfNeeded();
+    let answer = null;
+    try {
+      answer = await agents.interviewAnswer({
+        player, phase, roomName: room.name, locationName: room.locationName,
+        question, chatLog: chat(), spoken,
+      });
+    } catch (err) {
+      if (err?.name === 'AbortError') throw err;
+      return;
+    }
+    const speech = (answer?.speech ?? '').trim();
+    if (!speech) return;
+
+    append(log, {
+      roomId: room.id, kind: 'say', actorId: player.id, actorName: agents.names[player.id],
+      phaseId: phase.id, time: phase.time,
+      emotion: normalizeEmotion(answer.emotion),
+      text: speech,
+    });
+    spoken += 1;
+    if (question) answered += 1;
+    yield* drainEntries();
+
+    if (interviewOver({ spoken, answered, more: answer.more === true })) return;
+
+    // "Molly may comment if she wants (prompt)" — a model decision, not an
+    // authored line, and the only free-form thing she says in this room.
+    abortIfNeeded();
+    let comment = null;
+    try {
+      comment = await agents.interviewComment({ player, phase, roomName: room.name, chatLog: chat() });
+    } catch (err) {
+      if (err?.name === 'AbortError') throw err;
+      return;
+    }
+    if (comment?.comment) {
+      molly(comment.comment, normalizeEmotion(comment.emotion));
+      yield* drainEntries();
+    }
+  }
+}
+
 /**
  * Day 1 only: eyes closed, Molly walks the table and touches two or three
  * shoulders (PROJECT.md 1.23). No vote, and nobody leaves.
  */
-export async function* runToadSelection({ season, log, agents, phase, room, abortIfNeeded, drainEntries }) {
+export async function* runToadSelection({
+  season, log, agents, phase, room, abortIfNeeded, drainEntries, interviews = [],
+}) {
   abortIfNeeded();
   const candidates = livingPlayers(season);
   const toadCount = toadCountFor(candidates.length);
@@ -98,7 +310,7 @@ export async function* runToadSelection({ season, log, agents, phase, room, abor
 
   let chosen = [];
   try {
-    const pick = await agents.chooseToads({ phase, candidates, toadCount });
+    const pick = await agents.chooseToads({ phase, candidates, toadCount, interviews });
     chosen = (pick?.toads ?? []).filter((id) => candidates.some((p) => p.id === id)).slice(0, toadCount);
     append(log, {
       roomId: 'mollys-mind', kind: 'plan', actorName: 'Molly', phaseId: phase.id, time: phase.time,
