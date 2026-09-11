@@ -83,7 +83,8 @@ import { shortFeeling, MAX_FEELING_WORDS, ROLE_BRIEFS,
   MAX_INTERVIEW_COMMENT_WORDS } from '../src/sim/agents.js';
 import { TOAD_RULES, INTERVIEW_QUESTIONS, MAX_INTERVIEW_SPEECHES,
   interviewOver, interviewCost } from '../src/sim/ceremonies.js';
-import { applyDefaults, resolveModel, DEFAULT_CREW_MODEL, DEFAULT_CAST_MODELS } from '../src/defaults.js';
+import { applyDefaults, resolveModel, defaultCastModel, DEFAULT_CREW_MODEL,
+  DEFAULT_CAST_MODELS } from '../src/defaults.js';
 
 // These run against the real store, and since 6.3 that is IndexedDB. So the
 // page takes a store of its own before the first check: what it writes cannot
@@ -215,14 +216,24 @@ check('every day but the last takes two Frogs', (() => {
 check('the last day can take just one', estimateEpisodes(9).removalsByDay.at(-1) === 1);
 check('a cast the Toads already own does not run a day', estimateEpisodes(4).episodes === 1);
 check('the estimate explains what it assumed', (() => {
-  const { headline, assumed } = estimateNote(10);
-  return headline === 'about 3 episodes'
-    && assumed.includes('3 Toads')
+  const { assumed } = estimateNote(10);
+  return assumed.includes('3 Toads')
     && assumed.includes('cast of 10')
     && assumed.includes('2 Frogs leaving every day from day 2')
     && /outnumbered/.test(assumed);
 })());
-check('one episode is not pluralised', estimateNote(4).headline === 'about 1 episode');
+// 6.2a: the count comes back as its own part, so the view can colour and
+// enlarge it without picking a number out of its own sentence with a regex.
+check('the count is a part of its own, not baked into a sentence', (() => {
+  const { lead, count, unit } = estimateNote(10);
+  return count === '3' && lead === 'That is about' && unit === 'episodes.'
+    && !/\d/.test(lead) && !/\d/.test(unit);
+})());
+check('the parts still read as the sentence they came from', (() => {
+  const { lead, count, unit } = estimateNote(10);
+  return `${lead} ${count} ${unit}` === 'That is about 3 episodes.';
+})());
+check('one episode is not pluralised', estimateNote(4).unit === 'episode.');
 
 const before = getSeasons().length;
 const created = createSeason(config({ name: '  Spaced  ' }));
@@ -5660,10 +5671,40 @@ check('an existing pick is never overwritten',
   chosen.players[0].modelId === 'mine/own' && chosen.molly.modelId === 'mine/molly');
 check('untouched slots are still filled', chosen.players[1].modelId === DEFAULT_CAST_MODELS[1]);
 
+// 6.2b: the list cycles, so a cast of any size opens with every seat filled.
+check('the list cycles at five', defaultCastModel(5) === DEFAULT_CAST_MODELS[0]
+  && defaultCastModel(6) === DEFAULT_CAST_MODELS[1]
+  && defaultCastModel(11) === DEFAULT_CAST_MODELS[1]);
+check('the first five are still the list in order',
+  DEFAULT_CAST_MODELS.every((id, i) => defaultCastModel(i) === id));
+check('every seat up to MAX_SEATS has a default',
+  Array.from({ length: MAX_SEATS }, (_, i) => defaultCastModel(i)).every(Boolean));
+
 const extra = blankDraft();
 extra.players.push({ modelId: '', modelName: '' });
 applyDefaults(extra, catalogue);
-check('a sixth seat gets no default', extra.players[5].modelId === '');
+check('a sixth seat takes the first model again', extra.players[5].modelId === DEFAULT_CAST_MODELS[0]);
+
+const twelve = { ...blankDraft(), players: Array.from({ length: 12 }, () => ({ modelId: '', modelName: '' })) };
+applyDefaults(twelve, catalogue);
+check('a cast of twelve is twelve filled seats',
+  twelve.players.every((p, i) => p.modelId === defaultCastModel(i)));
+// Two seats sharing a model is a legitimate matchup, not a validation error,
+// which is the whole reason a five-model list may be cycled at all.
+check('a cycled cast of twelve validates',
+  Object.keys(validateSeasonConfig({ name: 'S', ...twelve })).length === 0);
+
+const forty = { ...blankDraft(), players: Array.from({ length: MAX_SEATS }, () => ({ modelId: '', modelName: '' })) };
+applyDefaults(forty, catalogue);
+check('a cast of MAX_SEATS leaves no seat empty', forty.players.every((p) => p.modelId));
+
+// Cycling must not weaken the rule it inherits: a seat the user set is a seat
+// nothing touches, wherever in the cycle it falls.
+const grown = { ...blankDraft(), players: Array.from({ length: 12 }, () => ({ modelId: '', modelName: '' })) };
+grown.players[7] = { modelId: 'mine/eight', modelName: 'Mine' };
+applyDefaults(grown, catalogue);
+check('a seat past the fifth is never overwritten either',
+  grown.players[7].modelId === 'mine/eight' && grown.players[8].modelId === defaultCastModel(8));
 
 // The configuration screen starts with the editor off, so defaults must leave
 // that slot alone until it is switched on.
@@ -5682,6 +5723,16 @@ const retired = blankDraft();
 const gone = applyDefaults(retired, catalogue.filter((m) => m.id !== DEFAULT_CAST_MODELS[0]));
 check('a retired default is reported, not substituted',
   gone.missing.includes(DEFAULT_CAST_MODELS[0]) && retired.players[0].modelId === '');
+
+// Cycling multiplies that: a retired third default empties seats 3, 8 and 13,
+// and still never substitutes the next model along.
+const retiredCycle = { ...blankDraft(), players: Array.from({ length: 15 }, () => ({ modelId: '', modelName: '' })) };
+const goneCycle = applyDefaults(retiredCycle, catalogue.filter((m) => m.id !== DEFAULT_CAST_MODELS[2]));
+check('a retired default empties every seat it cycles into',
+  [2, 7, 12].every((i) => retiredCycle.players[i].modelId === '')
+  && retiredCycle.players.filter((p) => !p.modelId).length === 3);
+check('and it is named once, however many seats it cost',
+  goneCycle.missing.filter((id) => id === DEFAULT_CAST_MODELS[2]).length === 1);
 
 // --- env ---------------------------------------------------------------
 // Whether .env holds a real key depends on the machine, so assert the rule, not

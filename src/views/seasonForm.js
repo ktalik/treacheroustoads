@@ -23,15 +23,25 @@ export const MAX_SEATS = 40;
  * The estimate, and what it assumed (6.2). Pure and exported so the wording is
  * checked, the way `removalWarning()` is.
  *
+ * It returns the sentence **in parts** rather than pre-baked (6.2a): the count
+ * is the one thing the field exists to tell you and it took Konrad seconds to
+ * find inside the prose, so the view draws it as its own element in the
+ * theme's green and a size up. Parts, not a string the view picks a number out
+ * of with a regex — a regex over your own sentence is a bug waiting for a
+ * pluralisation.
+ *
  * The assumptions are on screen because they are not the ones `PROJECT.md`
  * §6.2 writes down: it says two Toads and one Frog a day, and the game as built
  * deals three Toads above eight players and takes two Frogs a day from day 2.
- * A planning number nobody can check is worse than no number.
+ * A planning number nobody can check is worse than no number — and making the
+ * number louder must not make its footnote quieter.
  */
 export function estimateNote(playerCount) {
   const { episodes, toadCount, removalsPerDay } = estimateEpisodes(playerCount);
   return {
-    headline: `about ${episodes} episode${episodes === 1 ? '' : 's'}`,
+    lead: 'That is about',
+    count: String(episodes),
+    unit: `episode${episodes === 1 ? '' : 's'}.`,
     assumed:
       `${toadCount} Toads dealt on day 1 for a cast of ${playerCount}, `
       + `${removalsPerDay} Frogs leaving every day from day 2 — the name in last night’s `
@@ -66,17 +76,42 @@ export function seasonFormView({ params = {} } = {}) {
   // The whole page is remounted on every render, so a field being driven from
   // the keyboard has to be handed its focus back.
   let focusCount = false;
+  // The seats *this form* filled from the default line-up (6.2b), by identity.
+  // They are not the user's picks, so the shrink rule below may drop them; a
+  // seat leaves the set the moment its picker is touched.
+  const autoFilled = new WeakSet();
+
+  /**
+   * Fills every empty slot from the default line-up, and remembers which seats
+   * it filled. The only route to `applyDefaults` in this view, so a seat can
+   * never be auto-filled without being marked.
+   */
+  function fillDefaults() {
+    if (!models.length) return { applied: 0, missing: [] };
+    const wereEmpty = draft.players.filter((player) => !player.modelId);
+    const result = applyDefaults(draft, models);
+    wereEmpty.forEach((player) => {
+      if (player.modelId) autoFilled.add(player);
+    });
+    return result;
+  }
 
   const root = el('section', { class: 'page' });
 
   /**
    * Sets the size of the cast (6.2).
    *
-   * Growing appends empty seats. Shrinking **refuses to destroy a model the
-   * user has already chosen**: it drops empty seats off the end and stops at
-   * the last assigned one, saying so. That is `applyDefaults`' rule from the
-   * other side \u2014 nothing here may overwrite a pick \u2014 and the per-row \u2715
-   * button is still the explicit way to take an assigned seat out.
+   * Growing appends seats and fills them from the default line-up straight
+   * away (6.2b) \u2014 the point asks for them to be "automatically populated",
+   * which means as they appear, not on some later pass.
+   *
+   * Shrinking **refuses to destroy a model the user has already chosen**: it
+   * drops seats off the end and stops at the last one the user assigned,
+   * saying so. That is `applyDefaults`' rule from the other side \u2014 nothing
+   * here may overwrite a pick \u2014 and the per-row \u2715 button is still the
+   * explicit way to take an assigned seat out. A seat this form filled itself
+   * is not a pick, so it may be dropped again; otherwise 6.2b would make
+   * typing 12 a one-way door.
    *
    * The floor is `MIN_PLAYERS`, exactly as the \u2715 button already refuses
    * below it. The view says nothing about it: the one floor message in the app
@@ -87,10 +122,12 @@ export function seasonFormView({ params = {} } = {}) {
 
     if (target > draft.players.length) {
       while (draft.players.length < target) draft.players.push({ modelId: '', modelName: '' });
+      fillDefaults();
       castNote = '';
     } else if (target < draft.players.length) {
+      const droppable = (player) => !player.modelId || autoFilled.has(player);
       let kept = draft.players.length;
-      while (kept > target && !draft.players[kept - 1].modelId) kept -= 1;
+      while (kept > target && droppable(draft.players[kept - 1])) kept -= 1;
       draft.players.length = kept;
       castNote = kept > target
         ? `Stopped at ${kept}: player ${kept} has a model assigned. `
@@ -120,6 +157,8 @@ export function seasonFormView({ params = {} } = {}) {
       onChange: (model) => {
         target.modelId = model?.id ?? '';
         target.modelName = model?.name ?? '';
+        // Whatever is in this seat now, the user put it there.
+        autoFilled.delete(target);
       },
     });
   }
@@ -145,7 +184,7 @@ export function seasonFormView({ params = {} } = {}) {
                   target.enabled = event.target.checked;
                   // Defaults ran while this was off, so fill it in now rather
                   // than handing the user an empty search box.
-                  if (target.enabled && models.length) applyDefaults(draft, models);
+                  if (target.enabled) fillDefaults();
                   render();
                 },
               }),
@@ -201,7 +240,7 @@ export function seasonFormView({ params = {} } = {}) {
    * on a five.
    */
   function castSizeRow() {
-    const { headline, assumed } = estimateNote(draft.players.length);
+    const { lead, count, unit, assumed } = estimateNote(draft.players.length);
     return el(
       'div',
       { class: 'cast-size' },
@@ -226,7 +265,15 @@ export function seasonFormView({ params = {} } = {}) {
       el(
         'div',
         { class: 'cast-estimate' },
-        el('strong', {}, `That is ${headline}.`),
+        // The spaces are text nodes here rather than padding inside the parts,
+        // so `textContent` reads as the sentence it looks like.
+        el(
+          'p',
+          { class: 'cast-estimate-line' },
+          el('span', {}, `${lead} `),
+          el('strong', { class: 'cast-estimate-count' }, count),
+          el('span', {}, ` ${unit}`),
+        ),
         el('span', { class: 'muted small' }, `Assuming ${assumed}`),
         castNote ? el('span', { class: 'cast-size-note small' }, castNote) : null,
       ),
@@ -329,9 +376,10 @@ export function seasonFormView({ params = {} } = {}) {
             {
               class: 'btn btn-ghost',
               type: 'button',
+              // Same path as the count field, so a seat added here is filled
+              // and droppable on exactly the same terms (6.2b).
               onclick: () => {
-                draft.players.push({ modelId: '', modelName: '' });
-                castNote = '';
+                setPlayerCount(draft.players.length + 1);
                 render();
               },
             },
@@ -369,7 +417,7 @@ export function seasonFormView({ params = {} } = {}) {
 
     // Pre-select the usual line-up once the catalogue is here. Only empty slots
     // are touched, so nothing the user picked gets overwritten.
-    const { missing } = applyDefaults(draft, models);
+    const { missing } = fillDefaults();
 
     const source =
       result.source === 'network'

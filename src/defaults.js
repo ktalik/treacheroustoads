@@ -9,7 +9,7 @@
 /** Molly and the Video Editor both start here. */
 export const DEFAULT_CREW_MODEL = 'deepseek/deepseek-v4-flash-0731';
 
-/** Seat 1..5, in order. Seats beyond this start empty. */
+/** Seat 1..5, in order. Beyond five the list starts again — see below. */
 export const DEFAULT_CAST_MODELS = [
   'xiaomi/mimo-v2.5',
   'openai/gpt-5.6-luna',
@@ -17,6 +17,21 @@ export const DEFAULT_CAST_MODELS = [
   'deepseek/deepseek-v4-flash-0731',
   'qwen/qwen3.7-flash',
 ];
+
+/**
+ * The default for a seat, **cycling** the list (6.2b). Seat 6 takes the first
+ * model again, seat 7 the second, and so on, so a cast of any size opens with
+ * every seat filled rather than five filled and the rest blank.
+ *
+ * Two seats sharing a model is a legitimate matchup by the game's own rules
+ * (see "Players are configured as models, not characters"), not a validation
+ * error, which is the whole reason a five-model list may be cycled at all.
+ *
+ * @param {number} index 0-based seat index.
+ */
+export function defaultCastModel(index) {
+  return DEFAULT_CAST_MODELS[index % DEFAULT_CAST_MODELS.length];
+}
 
 /**
  * Looks an id up in the catalogue.
@@ -51,7 +66,11 @@ export function applyDefaults(draft, models) {
   fill(draft.molly, DEFAULT_CREW_MODEL);
   // A Video Editor the user switched off does not want a default.
   if (draft.editor?.enabled !== false) fill(draft.editor, DEFAULT_CREW_MODEL);
-  draft.players.forEach((player, index) => fill(player, DEFAULT_CAST_MODELS[index]));
+  // Cycled, so a cast of twelve is twelve filled seats. `fill` still skips any
+  // slot the user has set, and a retired id still leaves its slots empty and
+  // lands in `missing` — cycling means one retired default empties seats 3, 8
+  // and 13 rather than only seat 3.
+  draft.players.forEach((player, index) => fill(player, defaultCastModel(index)));
 
   return { applied, missing };
 }

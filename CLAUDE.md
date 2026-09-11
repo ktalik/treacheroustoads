@@ -2148,6 +2148,32 @@ and is named in the status line, never silently substituted — and only empty s
 touched, so a user's pick is never overwritten. Avoid `:batch` ids there; they run through
 the batch API and are useless for an interactive run.
 
+**The cast list is five long and `defaultCastModel(index)` cycles it** (6.2b), so seat 6 takes
+the first model again and a cast of forty opens with forty filled seats. That is only legal
+because two seats sharing a model is a legitimate matchup — `validateSeasonConfig` has never
+had a duplicate rule. Cycling multiplies the retired-model case rather than changing it: one
+retired default empties seats 3, 8 and 13, names itself **once** in `missing`, and substitutes
+nothing.
+
+**Growing the cast fills the new seats as they appear**, and the shrink rule had to learn the
+difference. `seasonForm.js` reaches `applyDefaults` only through `fillDefaults()`, which
+records the seats it filled in a `WeakSet` (`autoFilled`); a seat leaves the set the moment
+its picker is touched. Shrinking drops seats that are empty **or** auto-filled and still stops
+at the last one the user assigned. Without that, 6.2b would have made typing 12 a one-way
+door: every new seat would arrive with a model in it and iteration 39's "never destroy a
+pick" would refuse to give it back.
+
+**`estimateNote()` returns the sentence in parts, never pre-baked** (6.2a): `{lead, count,
+unit, assumed}`. The count is what the total-players field exists to answer and it took
+seconds to find inside its own prose, so the view draws it as its own `<strong
+class="cast-estimate-count">` in `--accent` at `1.5em`. Parts rather than a string the view
+picks a number out of — a regex over your own sentence breaks on the next pluralisation. The
+spaces around it are text nodes in the view, and the line is **inline flow, not flex**: a flex
+item's trailing whitespace hangs off its own line box, which reads as "That is about3
+episodes." The `assumed` half stays attached and the same size it was — iteration 39 put it
+there because the estimate disagrees with 6.2's own arithmetic in two places, and making the
+number louder must not make its footnote quieter.
+
 **The OpenRouter catalogue** comes from the public `GET https://openrouter.ai/api/v1/models` (no API key needed — ~430 models). The hardcoded list in `openrouter.js` is an offline fallback only; it goes stale, so never treat it as the catalogue.
 
 ### Simulation

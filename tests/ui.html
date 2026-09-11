@@ -4467,6 +4467,79 @@ check('the copy screen creates rather than edits',
   deleteSeason(sized.id);
 }
 
+// 16b. A fresh form: the number you came for, and seats that fill themselves
+// (6.2a, 6.2b). A blank form rather than a copy, because this is about what the
+// *defaults* do — the block above is about what a user's own picks do.
+//
+// It needs the real catalogue, which `seasonFormView` fetches for itself, so it
+// waits for the pickers to stop saying "Loading" rather than guessing a sleep.
+{
+  const host7b = document.createElement('div');
+  document.body.append(host7b);
+  host7b.append(seasonFormView());
+
+  for (let waited = 0; waited < 12000 && host7b.querySelector('.model-picker.is-loading'); waited += 100) {
+    await sleep(100);
+  }
+
+  const field7b = () => host7b.querySelector('.cast-size-input');
+  const rows7b = () => host7b.querySelectorAll('.player-row').length;
+  const pill = () => host7b.querySelector('.card-head .pill-ok, .card-head .pill-warn').textContent;
+  const seatModels = () => [...host7b.querySelectorAll('.player-row .model-input')].map((i) => i.value);
+  const setCount7b = (n) => {
+    const input = field7b();
+    input.value = String(n);
+    input.dispatchEvent(new Event('change'));
+  };
+
+  check('the catalogue arrived, so the defaults could be applied',
+    !host7b.querySelector('.model-picker.is-loading'));
+  check('a fresh form opens with every seat filled', /^5 \/ 5 /.test(pill()));
+
+  // 6.2a — the count is its own element, in the theme's green, a size up.
+  const countEl = host7b.querySelector('.cast-estimate-count');
+  const lineEl = host7b.querySelector('.cast-estimate-line');
+  const probe = document.createElement('span');
+  probe.style.color = 'var(--accent)';
+  document.body.append(probe);
+  const accent = getComputedStyle(probe).color;
+
+  check('the episode count is an element of its own', !!countEl && countEl.textContent === '2');
+  check('the sentence around it still reads as one sentence',
+    lineEl.textContent === 'That is about 2 episodes.');
+  check('the count is the theme accent', getComputedStyle(countEl).color === accent);
+  check('and it is not the colour of the words round it',
+    getComputedStyle(countEl).color !== getComputedStyle(lineEl).color);
+  check('the count is bigger than its sentence',
+    parseFloat(getComputedStyle(countEl).fontSize) > parseFloat(getComputedStyle(lineEl).fontSize));
+  check('the assumptions did not get quieter for it',
+    /3 Toads dealt on day 1 for a cast of 5|2 Toads dealt on day 1 for a cast of 5/
+      .test(host7b.querySelector('.cast-estimate').textContent)
+    && /outnumbered/.test(host7b.querySelector('.cast-estimate').textContent));
+  probe.remove();
+
+  // 6.2b — new seats are populated as they appear, cycling the list of five.
+  const firstFive = seatModels();
+  setCount7b(12);
+  await sleep(10);
+  check('raising the count fills the seats it added, there and then',
+    rows7b() === 12 && /^12 \/ 12 /.test(pill()));
+  check('the sixth seat onward cycles the list of five',
+    seatModels().slice(5, 10).join('|') === firstFive.join('|'));
+  check('every name it filled in came from the catalogue',
+    seatModels().every((name) => name.length > 0));
+  check('the estimate followed the new cast', host7b.querySelector('.cast-estimate-count').textContent === '4');
+
+  // A seat the form filled is not a pick, so the count can come back down —
+  // otherwise 6.2b would have made typing 12 a one-way door.
+  setCount7b(5);
+  await sleep(10);
+  check('a seat the form filled itself can be dropped again', rows7b() === 5);
+  check('and dropping one needs no explanation', !host7b.querySelector('.cast-size-note'));
+
+  host7b.remove();
+}
+
 // 17. The seasons page says how much room is left (6.5, 6.6).
 //
 // The storage manager is stubbed for the same reason the season store is: the

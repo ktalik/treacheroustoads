@@ -311,6 +311,14 @@ input.season-title-field { font-size: 1.5rem; width: min(18rem, 40vw); flex: 0 0
 .cast-size .cast-size-input { width: 100%; }
 .cast-estimate { display: grid; gap: .15rem; flex: 1 1 320px; min-width: 0; }
 .cast-estimate strong { font-weight: 600; }
+/* Inline flow, deliberately not flex: the spaces around the number are text
+   nodes, and a flex item's trailing whitespace hangs off the end of its own
+   line box — "That is about3 episodes." */
+.cast-estimate-line { margin: 0; }
+/* 6.2a: the number is the one thing this field exists to answer, and it took
+   seconds to find inside its own sentence. The theme's green, and a size up —
+   `em` so it stays proportional to the sentence it sits in. */
+.cast-estimate-count { color: var(--accent); font-size: 1.5em; line-height: 1.1; }
 .cast-size-note { color: var(--gold); }
 
 .player-list { display: grid; gap: .55rem; }
