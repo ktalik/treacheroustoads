@@ -74,6 +74,15 @@ No build step, no package manager, no dependencies. ES modules need a real origi
 py -m http.server 8777 --bind 127.0.0.1     # `python` is the Windows Store stub here; use `py`
 ```
 
+**That server serves the working tree, not a build** — there is nothing in between, so a
+file saved here is the file the next refresh loads. Konrad plays the game on 8777 while work
+is going on, which has two consequences worth holding on to: a half-finished edit reaches his
+browser (a `store.js` mid-migration once showed him an empty seasons list and he reasonably
+thought a day was gone), and a suite run against the wrong port silently tests somebody
+else's checkout. Do anything structural — persistence, boot, `store.js` — in a `git worktree`
+on a port of its own (`TT_PORT`), and check the port serves *your* tree before trusting a
+result: `curl` for a file only you have.
+
 There is a PyCharm run configuration for exactly this — **Serve TreacherousToads (8777)**
 in `.idea/runConfigurations/` — so the server can be started from the toolbar. It runs
 `http.server` as a module against the project's interpreter, with the project root as the
