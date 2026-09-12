@@ -87,9 +87,14 @@ welcome on day 1, so the whole of day 1 is played by people who know how the gam
 5.4's block at the choosing is unchanged and is about the Toads *having just been chosen*.
 See "Game rules" below.
 
-**The competition is worth three phases of anybody else** (section 8 point 1). `actionScale`
-is a field on the phase in `schedule.js`, `phaseActions(phase, actionsPerPhase)` is the only
-multiplication there is, and the engine and the estimate both read it — see "Cost".
+**The competition is worth five phases of anybody else, and it can stop before it spends
+them** (section 8 point 1, then all of section 13). `actionScale` is a field on the phase in
+`schedule.js`, `phaseActions(phase, actionsPerPhase)` is the only multiplication there is,
+and the engine and the estimate both read it. Three became five in one character, and what
+makes that a *ceiling* rather than a length is that **Molly is asked once a round whether the
+task is finished** and the phase ends when she says it is — she has no victory conditions to
+check, so it is 2.31's judgement asked early. She tells the field how many actions it has
+before they start. See "The competition ends when Molly says it is over" and "Cost".
 
 **And a line addressed to somebody frames their name in their own colour** (section 8 point
 2): the `→ Corvin:` run gets a chip behind it, measured off the glyphs rather than counted in
@@ -2635,15 +2640,18 @@ Four things this rests on:
   set through the dialog's own field (2.45): it is what a generated day costs *the view*
   that made that page slow, and a smaller day still runs every check.
 - **…and it is not the same number in every phase since section 8 point 1.** The competition
-  gets **three times** it, and the scale is `actionScale: 3` on that phase in `schedule.js`
+  gets **five times** it (three until section 13 point 1), and the scale is `actionScale: 5`
+  on that phase in `schedule.js`
   with `phaseActions(phase, actionsPerPhase)` the one place it is applied. It is data on the
   phase for the same reason `floor: false` is (7.1): the budget reaches the loop through
   **two** independent call sites — `runDay` in `engine.js` and `estimateCalls` in
   `session.js` — and a `* 3` written at one of them is a silent disagreement about money.
   Scaled in the engine alone the generate dialog quotes a third of what the competition
   costs; scaled in the estimate alone the bracket stops bracketing anything. Nothing is
-  rounded and nothing is capped: the field allows 40 and 40 × 3 = 120 is what somebody
-  typing 40 asked for. `competition-result` is deliberately **not** scaled — the point names
+  rounded and nothing is capped: the field allows 40 and 40 × 5 = 200 is what somebody
+  typing 40 asked for — and since section 13 point 2 the phase can stop before it spends a
+  budget that size, which is the other half of why 200 is allowed to stand.
+  `competition-result` is deliberately **not** scaled — the point names
   "Competition", and the result is its own phase with its own loop (2.31).
 - **Two rounds where nobody wants the floor end the phase — three at the Round Table.** That
   is the anti-babbling mechanism, not an edge case: a quiet phase is meant to be quiet and to
@@ -2840,13 +2848,49 @@ can reach; see "Who acts next, and the vote, are drawn as charts" above. Anythin
 nothing starts feeding `entry.detail` into a prompt.
 
 **Cost.** Metaprompting everybody every round is expensive: 6 players at 10 actions/phase
-measured **506 calls for day 1** (426 before the competition was tripled; 399 before the Interviews; 400 before 5.9; 391 before 5.1's title card; 390 before 2.40's ending
+measured **611 calls for day 1** (507 before section 13; 506 before section 10 point 1; 426 before the competition was tripled; 399 before the Interviews; 400 before 5.9; 391 before 5.1's title card; 390 before 2.40's ending
 screen; 384 before 2.50's round
 of feelings at the choosing; 355
 before 2.38's first-night reactions and 2.49's two reflections a phase; 313 before the result
 phase was added in 2.31; ~96 under the old step loop), and `estimateCalls` brackets it at
-**316..856** (278..666 before section 8 point 1 and section 9; 257..633 before the
+**368..1045** (316..856 before section 13; 278..666 before section 8 point 1 and section 9; 257..633 before the
 Interviews; 256..650 before 5.9; 247..641 before 5.1).
+
+**Section 13 is the largest increase in the file, and the competition is now over a third of
+day 1.** Three points, and they were built and measured 3, 2, 1 — point 3 (her line about the
+clock) moved nothing at all, being words; point 2 added the judging call; point 1 took the
+scale to five. Day 1 at 10 actions a phase, no editor:
+
+| | before | after 13.2 | after 13.1 |
+|---|---|---|---|
+| 6 players — day 1 | 496 | 510 | **600** |
+| 6 players — bracket | 305..845 | 309..874 | **357..1034** |
+| 6 players — the competition's own share | 124 | 138 | **228** of 600 |
+| 10 players — day 1 | 621 | 632 | **740** |
+| 10 players — bracket | 316..1287 | 318..1316 | **360..1556** |
+| 10 players — the competition's own share | 154 | 165 | **273** of 740 |
+
+With an editor, +11 on every total and +11 on both ends of every bracket.
+
+- **Point 2 costs `rounds - 1` and nothing else**: 14 judgements over 15 rounds at six
+  players and 3× (11 over 12 at ten), 24 over 25 and 19 over 20 at 5×. Every other phase of
+  day 1 moved by **nothing**, and unlike 8.1's version of that sentence it is structural
+  rather than lucky — `fakeModel` counts per schema, so a `competition_check` does not touch
+  the `player_intent` cycle that decides how many rounds every other phase takes.
+- **Point 1 alone would have been 576 and 721.** That is derived rather than measured, and it
+  is exact for the reason above: the judging call shifts nothing, so 5× without point 2 is
+  the 5× figure less its judgements. So the early exit costs about 4% of the phase to buy the
+  right to end it, and every round it saves is `present + 1` calls.
+- **The floor moved by less than the ceiling, and deliberately.** `min` assumes every round
+  fills the budget, which is the path on which she is asked fewest times; and **neither end
+  moves for the early exit itself**, because `min` is a lower bound on the walk rather than a
+  prediction. A bracket whose bottom assumed an exit that may not happen would under-quote,
+  which is the one direction an estimate must never be wrong in. A competition that really
+  does finish early comes in under the floor, exactly as a phase that falls silent already
+  does.
+- **It is a third of the day to watch as well as to pay for.** The competition's visible
+  beats went 46 → 73 at six players and 41 → 64 at ten, against 250 and 273 for the whole of
+  day 1. Its floor rounds went 15 → 25 and 12 → 20.
 
 **Those two points landed in the same session and were measured on different trees, so the
 bracket above is neither one's number** — it was re-measured on the merged tree and is the
@@ -2855,6 +2899,10 @@ only figure here that describes what the code actually does. Day 1 at 10 actions
 at ten with one, 620 / 316..1287 without. Any figure quoted in either iteration's own record
 is that iteration alone.
 
+**Section 13 then moved all four again**, and the current figures are 611 / 600 at six
+players with and without an editor and 751 / 740 at ten, bracketing at 368..1045, 357..1034,
+371..1567 and 360..1556. See the table above for how the three points divide that up.
+
 **Section 10 point 1 moved every one of those by exactly one, and the bracket by nothing** —
 507 / 496 at six, 632 / 621 at ten, all four brackets unchanged. `interviewCost` is still
 3..5 (the reply is paid for out of the three-speech cap), so the estimate could not move;
@@ -2862,12 +2910,13 @@ the measured +1 is `fakeModel`'s cycle landing differently, with three of six vi
 ending on the other stop clause. **A measured count is only ever true for one tree**, and
 this is the cheapest possible illustration of it.
 
-**Tripling the competition is the largest single increase anyone has made, and the only
-thing on this list that scales with the budget** (section 8 point 1). At 10 actions a phase,
-no editor, day 1 went **415 -> 495** at six players and **520 -> 620** at ten. The
-competition's own share went **44 -> 124** at six and **54 -> 154** at ten: five floor rounds
-became fifteen, four became twelve, and the visible beats in it went 19 -> 46 and 18 -> 41.
-Day 2 is the same phase and the same +80/+100.
+**Scaling the competition is the largest single increase anyone has made, and the only thing
+on this list that scales with the budget** (section 8 point 1, then 13.1). At 10 actions a
+phase, no editor, day 1 went **415 -> 495** at six players and **520 -> 620** at ten when it
+was tripled. The competition's own share went **44 -> 124** at six and **54 -> 154** at ten:
+five floor rounds became fifteen, four became twelve, and the visible beats in it went
+19 -> 46 and 18 -> 41. Section 13 point 1 then took it to five, for the table above.
+Day 2 is the same phase and the same increase again.
 
 **Section 9's second poll is the first cost in the file a dry run cannot show**, and the
 reason is written down two sections below: `INTENT_URGENCIES` has one zero in eight, so a
@@ -3157,8 +3206,88 @@ phase, and only while there is something in the room to act on** — `actionSche
 builds a different enum, so nothing can pocket the Round Table. An unusable action is a
 wasted beat, never an error.
 
-Molly's morning plan is structured (`competition_plan`): a title, the plan, the hint she
-teases at the greeting, two to five props, and `hide_shield`.
+Molly's morning plan is structured (`competition_plan`): a title, the plan, **the finish
+line** (`done_when`, section 13 point 2), the hint she teases at the greeting, two to five
+props, and `hide_shield`.
+
+### The competition ends when Molly says it is over (section 13 point 2)
+
+**There are no victory conditions, and that is the whole of the problem this point sets.**
+The point asks the phase to end "when players met the victory conditions"; nothing in this
+codebase knows whether the rope went round the post — see "a competition is not yet a task
+with a state machine" under **Still to build**, which is still true — and 2.31 does not
+change that, it only asks Molly to *read* the talk afterwards. So the phase cannot end on a
+check. It ends on a **judgement**, made during the phase by the one person entitled to make
+it, which is 2.31 asked earlier and more often.
+
+Two halves, and the first is free:
+
+- **The morning plan gains a finish line.** `done_when` is one more field on
+  `COMPETITION_SCHEMA`, asked in the call she already makes, so it costs nothing. Without it
+  "have they finished?" is a question about a task whose end was never written down and she
+  would answer it differently every round. `hostTaskFor` says it to the field, because a room
+  judged against a criterion must have been told it.
+- **One `competition_check` a round**, into `mollys-mind`: `{finished, because}`, the
+  smallest schema in `agents.js` and deliberately **not** `competition_result` — that one
+  asks for a prize, a headline and standouts, which are decisions she makes once, after the
+  phase, and asking for them mid-field would either be thrown away or pre-empt 2.31's verdict
+  from round three.
+
+Seven things hold it up:
+
+- **Asked at the *top* of the round, before the metaprompts.** The log she is shown holds
+  every action of every round before this one, which is complete; and a `finished` answer
+  then saves the whole round rather than arriving one round late. It is also what keeps her
+  out of the loop's way — she is asked about the field, never about the conversation she is
+  standing in.
+- **Shown `witnessedByMolly(log, 'competition')`, never `log.entries`.** That is the entire
+  Pond Shield defence and it needs no list of secrets: the invisible rooms have no audience
+  and a frog finding the Shield was appended with an audience of one, so she cannot stop the
+  phase over something she was never shown. The prompt says it in words as well, because a
+  prompt is a request. `tests/sim.html` asserts the field section of the real prompt carries
+  no Shield and no round of the floor.
+- **`mayJudgeTask({judgePhase, actionsDone, askedAt})` in `intent.js` is the rule**, pure and
+  checked as arithmetic in `mollyMayBreakSilence`'s shape (and behind it `interviewOver` /
+  `mollyMayComment`). Three clauses: the phase, which is passed in as a fact because that
+  file has no schedule in it (`mayJudgeIn` in `engine.js` is the one place it is named, for
+  `mayPleadIn`'s reason); **an action on the record**, because a phase cannot be won in its
+  first round and counting *actions* rather than rounds is the stronger reading — a round
+  that came back silent has also done nothing; and **`askedAt`**, so she is never asked twice
+  about a field that has not moved.
+- **That third clause is what makes the cost a number.** An ask is exactly one distinct
+  positive value of `actionsDone` seen at a round's top, those live in `1..budget`, and
+  `budget` itself is never seen there because the `while` has already ended — so the bound is
+  **`budget - 1`** and the floor is `ceil(budget / mostPerRound) - 1`. That is `judgeCost` in
+  `session.js`, exported for `interviewCost`'s reason so the estimate's own identity check
+  does not restate the arithmetic it is testing. Section 9's two silent rounds are free.
+- **It leaves by the same door a spent budget leaves by** — `break`, then the leg's
+  `closeFloor`, then the phase's epilogue. `returnEquipment` is unguarded and idempotent
+  (2.30) and a phase that broke out past it would put a rope in the afternoon, the Round
+  Table and the Toads Meeting, which is a bug this codebase has already had once.
+  `tests/game.html` plays a whole day with the exit driven and asserts both the phase
+  sequence, id by id, and the empty hands.
+- **A failed judgement is skipped, not fatal**, exactly as a failed reflection or title line
+  is: the phase runs to its budget, which is what it did before the point existed. An
+  `AbortError` is rethrown. It is also marked asked *before* the call, so a deterministic
+  failure is not retried against an identical field once a round for the rest of the phase.
+- **`judgedAt` is deliberately *not* read back off the log**, unlike `askedAgain` and
+  `pleaded`. Those gate a once-ever **visible** event, where being wrong says the same line
+  to the room twice; this gates a private call that is *meant* to fire every round, and being
+  wrong costs one extra call and one duplicate line in a room no player can read. A field on
+  the log to carry it would be machinery bought for that.
+
+**And she tells the field how long it has** (section 13 point 3). `actionBudgetNote(actions)`
+in `engine.js` is the sentence, folded into her competition task the way the night's envelope
+(3.1) and the result (2.31) already are — a fact she is performing, never a question. Three
+things it has to carry, each a way of being wrong that reads fine: that there is a clock at
+all; that the budget is the **room's total** and not an allowance each (`legBudgets` gives
+the competition's one leg the whole of it, and "five each" to ten players promises five times
+what there is); and that it is a **maximum**, because since point 2 she may call it sooner.
+The number comes from `phaseActions` and nowhere else, so her line cannot promise a budget
+the loop does not spend; `tests/sim.html` holds the number in the real prompt against that
+function and asserts no other host prompt in the day carries one. It costs no calls, and
+`tests/estimate.html` asserts that on the real engine rather than assuming it — the same
+assertion 5.4's rules and 8.3's welcome get, and for the same reason.
 
 **The field names itself one prop at a time** (4.6). `layOutEquipment` writes one visible
 line — "Waiting on the field: …" — with every prop's id in `objectIds` and every prop's
@@ -3617,14 +3746,24 @@ Two rules that bite if forgotten:
 answers every schema; the UI exposes it as "dry run", and every test page uses it.
 The generate dialog shows the estimated call count before the user agrees.
 
-**Two knobs on `fakeModel` exist so a dry run can reach a state it otherwise cannot**, and
-both follow the same contract: **off by default, and off means the branch is never reached**,
-so nothing else in the suite changes pace or count. `resetFakeModel()` puts both back.
+**Three knobs on `fakeModel` exist so a dry run can reach a state it otherwise cannot**, and
+all three follow the same contract: **off by default, and off means the branch is never
+reached**, so nothing else in the suite changes pace or count. `resetFakeModel()` puts all
+three back.
+
 `setFakeSilence(predicate)` is the second (section 9) — a predicate over the `player_intent`
 counter, so a whole round can be driven empty. A predicate rather than a count, because the
 two things worth driving are "silent from here on" and "silent for one round and then not",
 and one number cannot say both. Do **not** reach for `INTENT_URGENCIES` instead: a second zero
 in that cycle would move every call count in the suite.
+
+`setFakeTaskDone(predicate)` is the third (section 13 point 2), over the `competition_check`
+counter. Off, `finished` is always false and **no dry run ever leaves the competition early**
+— which is what the stand-in has to do rather than a limitation of it: a scripted model has
+no idea whether a rope went round a post, and one that guessed would make the length of every
+competition in the suite depend on its guess. A predicate again, because the two things worth
+driving are "done at the first opportunity" (does the phase really stop on her word?) and
+"done at the fifth" (does it stop *where* she said and not before?).
 
 `setFakePace(ms)` is the one thing a dry run cannot do without: every stand-in answer
 otherwise resolves on a microtask, so a whole day generates inside a single task and
@@ -3641,8 +3780,8 @@ all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI twea
 `## 6` (Improve the management) points **1–7**, **all of `## 7`** (Interview), **all of
 `## 8`** (Another round of small fixes), **all of `## 9`** (Attempt to resolve silence),
 **all of `## 10`** (Another fixes), **all of `## 11`** (Preset configurations) and **all of
-`## 12`** (Small fixes). `## 13` (Competition time size), `## 14` (Track the interviews and results) and
-`## 15` (Personal notes that last) are open.
+`## 12`** (Small fixes) and **all of `## 13`** (Competition time size). `## 14` (Track the
+interviews and results) and `## 15` (Personal notes that last) are open.
 **`PROJECT.md` keeps growing** — points have been added mid-iteration four times now, 30+ arrived while
 iteration 17 was running, and section 4 gained a **new point 12** after iteration 34 landed,
 which pushed "sad looks like angry" to 13 — so re-read it before assuming there is nothing
@@ -3761,16 +3900,20 @@ check it by eye after every merge rather than trusting a grep.
 - **A visit is up to two lines longer and still cannot be resumed part-way** (7.1, section
   10 point 1). Ceremonies emit no action checkpoints, so the whole phase is replayed; the
   replay is marginally more expensive and no less correct.
-- **The competition is now the most expensive phase in the game** (section 8 point 1), and at
-  ten players it is 154 of day 1's 620 calls — a quarter of the day, on one phase. That is
+- **The competition is the most expensive phase in the game by a long way** (section 8
+  point 1, then 13.1), and at ten players it is **273 of day 1's 740 calls** — well over a
+  third of the day, on one phase, where it was a quarter at three times the budget. That is
   what the point asks for and it is a *multiplier*, so the lever is the number in the field:
-  a user who wants the old competition types 3 or 4 rather than 10. Nothing warns that the
-  competition is charged three times; the generate dialog quotes the day as one bracket.
-- **Tripling the budget triples the beats as well as the calls** (section 8 point 1). A
-  six-player competition went from 19 visible beats to 46, which at the karaoke's pace is
-  several minutes of one field. Whether a competition that long is *better* is a viewing
-  question nobody has answered — the point is about how much happens on the field, and the
-  speed slider scales the watching half of it.
+  a user who wants the old competition types 2 or 6 rather than 10. Nothing warns that the
+  competition is charged five times; the generate dialog quotes the day as one bracket.
+  Section 13 point 2's early exit is the only thing that can bring it in under that, and it
+  is a model's judgement rather than a setting.
+- **Five times the budget is five times the beats as well as the calls** (section 8 point 1,
+  then 13.1). A six-player competition went from 19 visible beats to 46 and now to **73**, of
+  a day-1 total of 250 — so the field is nearly three tenths of the episode, at the karaoke's
+  pace. Whether a competition that long is *better* is a viewing question nobody has
+  answered — the point is about how much happens on the field, and the speed slider scales
+  the watching half of it.
 - **Nothing measures whether Molly kept the rules out of her welcome** (section 8 point 3).
   Her task says not to explain the game and the seven lines say it for her, but whether the
   generated welcome still walks through the rules in its own words is prose — the same
@@ -4323,11 +4466,58 @@ check it by eye after every merge rather than trusting a grep.
   whole round on a chart, who wanted the floor and by how much, instead of one line with no
   context. Actually closing the gap would mean streaming the metaprompts as they return,
   which would have to be an incomplete chart that fills in.
-- **A competition is not yet a task with a state machine.** Players pick things up, put
-  them down and use them, and it is all logged — but nothing checks whether the rope
-  actually got round the post, so the game is still won by talking about it. 2.31 does not
-  change that: Molly *judges* the result from what the log says happened, which is a
-  reading of the talk, not a measurement of the task.
+- **A competition is still not a task with a state machine, and section 13 point 2 leans on
+  that rather than fixing it.** Players pick things up, put them down and use them, and it is
+  all logged — but nothing checks whether the rope actually got round the post, so the game
+  is still won by talking about it. 2.31 did not change that: Molly *judges* the result from
+  what the log says happened, which is a reading of the talk. **What has changed is the
+  consequence.** The point asks the phase to end "when players met the victory conditions",
+  and there are none, so the phase now ends on that same reading of the talk taken once a
+  round — which means **a room that convincingly says it has finished has finished**, and the
+  thing standing between a group and an early exit is a prompt that tells her talking about a
+  thing is not doing it. A real state machine would make the question a measurement instead;
+  it would also be the largest single change anybody has made to this simulation, and
+  `done_when` — a criterion a model wrote about a field that does not exist yet — is the
+  nearest thing to a specification the game has.
+- **`done_when` is a sentence, not a condition** (section 13 point 2). The prompt asks for
+  something she "could walk out and check", and nothing checks that it is: a model that
+  answers "when they have worked well together" gets a finish line that can never be
+  measured, only felt. The lever is the prompt, and a model that fails it fails softly — the
+  phase then runs to its budget, which is what it did before.
+- **Nothing measures whether she stops it at the right moment** (section 13 point 2). That
+  she is asked, that she is asked about the field and not about the Shield, and that the
+  phase really stops on her word are all asserted; whether a real model says `true` too early
+  (a group that declared victory), too late (never at all, and every competition runs to five
+  times the budget), or at the moment the task was actually done is prose. Same standing gap
+  as 2.24, 5.1, 5.4 and section 9 — and here it is the gap that decides whether point 1 was
+  affordable.
+- **A judged verdict lands in `hostLog`**, so her own later prompts carry every "not yet" she
+  wrote — about two dozen short lines on a five-times competition. `mollys-mind` is her
+  notebook and that is where a note about the field belongs, so this is the right room; but
+  it does mean her competition-result and Round Table prompts are bigger, the same standing
+  cost as "her interview questions and comments land in `hostLog`" (7.1). No player can read
+  any of it.
+- **The room is not told that the phase ended early** (section 13 point 2). `closeFloor`
+  writes its ordinary closing line and Molly announces the result at 11:30 as usual, so from
+  the sofa a field that finished in nine rounds and one that ran out of clock look the same.
+  She told them the limit and that she might call it sooner (point 3), which is the most that
+  is said; a visible "that is it, well done" line would be more text in every later prompt
+  and the result phase is already the beat that exists to say it.
+- **A resumed competition is judged again from scratch** (section 13 point 2). `judgedAt` is
+  not read back off the log (see the section above for why), so a mid-phase resume asks her
+  once about a field she may already have judged — one call, and one duplicate line in an
+  invisible room. And a phase that *ended* early leaves an action checkpoint short of its
+  budget, so resuming from it re-asks and may run the field on: the same contract as
+  "replaying the phase re-judges the result" (2.31).
+- **The early exit cannot be reached in a dry run** (section 13 point 2), so every measured
+  number in this file is a competition that spent its whole budget. What an early exit is
+  actually worth — how often a real cast finishes, and how many rounds early — is the one
+  figure here that only a live run can produce. `setFakeTaskDone` walks the path; it cannot
+  tell you how often a model would take it.
+- **An editor can cut nothing about it, which is the one place a ceremony line's standing
+  limitation does not apply** (section 13 point 2): the judgement is in an invisible room and
+  the exit is a `break`, so a cut changes what the viewer sees of the competition and never
+  how long it was.
 - **Item state during replay is reconstructed from the log**, beat by beat, from the
   `placed`, `itemMove` and `itemMoves` payloads on entries. Exact, but an episode whose log
   was pruned would lose the field.
