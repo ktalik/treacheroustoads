@@ -326,12 +326,12 @@ The current games generate something what I'd like to call an "Agatha Christie e
 
 1. Review the current prompts, and make sure that the players know that when the Toads select one player for removal from the castle, it happens clearly during a scheduled nighttime "Toads Meeting". Inform the players that the selection happens in secrecy from other players, and then the selected removed player is just simply leaving the castle early in the morning, before breakfast.
 
-## 18. Bug fixes [ITERATION 65]
+## 18. Bug fixes [DONE]
 
-1. During the morning chats, one player asked a question to Molly, but Molly is not present in the room. Make sure the players have other present agents listed in the context. If this is simply a hallucination of a small model (that was a GLM-5.3-FLASH), then we can just simply ignore it for now. In the Afternoon chats, that same player again asks Molly.
-2. Make Molly inform players during the Competition phase that half of the time has passed (the action budget for Competition). This should prompt the players to work better than up to now.
-3. The tracking of the players preference - apply the tracking information on the existing top-left UI instead - remove the top-aligned position UI.
-4. The tracking of the preference also doesn't work correctly. No value should appear before Molly asks the "do you want to join Toads?" question. Apply the value only after that.
+1. [DONE] During the morning chats, one player asked a question to Molly, but Molly is not present in the room. Make sure the players have other present agents listed in the context. If this is simply a hallucination of a small model (that was a GLM-5.3-FLASH), then we can just simply ignore it for now. In the Afternoon chats, that same player again asks Molly.
+2. [DONE] Make Molly inform players during the Competition phase that half of the time has passed (the action budget for Competition). This should prompt the players to work better than up to now.
+3. [DONE] The tracking of the players preference - apply the tracking information on the existing top-left UI instead - remove the top-aligned position UI.
+4. [DONE] The tracking of the preference also doesn't work correctly. No value should appear before Molly asks the "do you want to join Toads?" question. Apply the value only after that.
 
 ## 19. Small improvements
 

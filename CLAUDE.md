@@ -59,11 +59,15 @@ question, answer, comment, the answer to that, question, answer, out — her com
 a question and nobody used to answer it. `mollyMayComment` is what keeps that bounded; see
 "The Interviews".
 
-**And the top of the frame says who wants to be a Toad** (section 14). Every answer in
-Molly's chamber now carries one more structured field — `wants` / `declines` / `none` — and a
-strip across the top of the frame names the whole cast with what each of them last told her,
-in red, green and blue, for the Interviews and the choosing and nothing else. Once she has
-chosen, the Toads gain a red plate. See "Who wants to be a Toad, at the top of the frame".
+**And the roster says who wants to be a Toad** (section 14, moved there by section 18 point
+3). Every answer in Molly's chamber carries one more structured field — `wants` / `declines`
+/ `none` — and it is drawn in red, green or blue on the **top-left roster's own rows**, for
+the Interviews and the choosing and nothing else, with a red `TOADS` plate once she has
+chosen. Iteration 61 put it in a strip across the top of the frame and that strip is gone;
+what it cost to fold it into a row was the *width* of that column, which the type now gives
+ground on. And **no value appears before she has asked for it** (section 18 point 4): the
+field rides every answer of a visit, which is deliberate, but it is shown only from the
+answer to her Toads question onward. See "Who wants to be a Toad, on the roster".
 
 **And a room that falls silent is told so and asked once more** (section 9). A round nobody
 wanted no longer ends a leg on the spot: the first one buys one more round, the second one
@@ -100,7 +104,10 @@ and the engine and the estimate both read it. Three became five in one character
 makes that a *ceiling* rather than a length is that **Molly is asked once a round whether the
 task is finished** and the phase ends when she says it is — she has no victory conditions to
 check, so it is 2.31's judgement asked early. She tells the field how many actions it has
-before they start. See "The competition ends when Molly says it is over" and "Cost".
+before they start, and **calls half time** when half of them have gone (section 18 point 2) —
+one authored line, once, at the same seam of the loop and deliberately independent of the
+exit. See "The competition ends when Molly says it is over", "And half way through, she says
+so" and "Cost".
 
 **And a line addressed to somebody frames their name in their own colour** (section 8 point
 2): the `→ Corvin:` run gets a chip behind it, measured off the glyphs rather than counted in
@@ -428,6 +435,28 @@ breakfast into the greeting left `HOST_TASKS.breakfast` pointing at nothing, whi
 text that reads as live and that the next phase to take that id would silently inherit; it
 was deleted, and `tests/index.html` now asserts both directions of the correspondence.
 
+**And a room she is not in says so out loud** (section 18 point 1). A player asked her a
+question in the morning chats, where `host: false` means she is not. The peer list was
+already right in both directions — `peersIn` reads occupancy, so she is listed as
+`Molly (id: molly)` where she is and absent where she is not, checked on a real generated
+day — but her absence was **negative information**, one line she was missing from, while
+the personal log twenty lines below it carries her name on nine to eleven lines of a
+morning-chats prompt (her welcome, the seven rules, the tease, the result) and **nothing
+anywhere says she then left**. A model reading that reasonably concludes she is about.
+
+So `peersIn` states it: "Molly is not here and cannot hear you." The second half is the
+load-bearing one and it is true by the same mechanism that fires the clause — an entry
+takes its `audience` from occupancy, so a question put to her in that room reaches nobody.
+It is never in her **own** prompt, because `mollyTurn` asks for the room she is standing in.
+Seven words, no new placeholder, no call. `tests/sim.html` asserts it from both sides on a
+real day: listed where she is, and the clause where she is not.
+
+**What is deliberately not fixed is that a line can still be addressed to her while she is
+absent.** `applyAction` accepts `to: 'molly'` because `names.molly` always resolves;
+refusing it would replace a line addressed to an absent host with a line addressed to the
+room, which is a worse record of what the model actually did. A dry run cannot produce the
+case at all — `fakeModel` never sets `to` — so this is Konrad's live run to judge.
+
 **The result (11:30am)** is its own phase (2.31), on the grounds, between the competition
 and the walk back to the castle. Molly judges the competition privately and then announces
 it there, over the equipment the competition's epilogue just put back down. It gets an
@@ -545,7 +574,7 @@ Views are **functions returning a DOM node**, not components. `src/app.js` mount
 | `src/world/thoughts.js` | The inner-thought cards: which beat gets one, and the card itself |
 | `src/world/title.js` | The phase title card, and the quieter one that says which boat this is |
 | `src/world/roster.js` | Who is on screen and which model is playing them — read off the stage's labels |
-| `src/world/preferences.js` | Who wants to be a Toad, and who was chosen: the strip at the top of the frame |
+| `src/world/preferences.js` | Who wants to be a Toad, and who was chosen: the lookup the roster's rows read |
 | `src/world/choosing.js` | Day 1's choosing on camera: the shut-eye window, Molly's circuit, the face as she passes, the touch |
 | `src/world/robes.js` | The Toads' robed arrival: the file-in, the hold, the unhooding |
 | `src/world/sealing.js` | The envelope written, sealed, left, and collected |
@@ -803,8 +832,9 @@ exactly as it always was.
 - **So it needs a layout, and `day.js` has the place for one.** `renderScene` builds
   detached, where every bbox is zeroes; the bubble node carries a `fit()` and
   `frameAddressee()` sits at the tail of `render()` beside `followThought()` and
-  `fitRoster()` — **the fourth thing at that tail, same shape, same reason** (`fitPrefs`
-  is the fifth since section 14, and the same shape again). The karaoke's
+  `fitRoster()` — **the fourth and last thing at that tail, same shape, same reason**
+  (there were five until section 18 point 3 took `fitPrefs` away with the strip it sized).
+  The karaoke's
   own `bubble.update(word)` runs mounted and re-measures itself, so a scroll needs nothing.
   Detached, the frame is simply absent (which is what `tests/index.html` sees, so markup goes
   there and every measurement goes in `tests/ui.html`).
@@ -1378,7 +1408,10 @@ text in them, `rosterOf(ids, ctx)` is the data and `rosterPanel(data)` the node.
   whenever anybody moves; a list that re-sorted itself while being read is worse than no list.
 - **It yields the frame to anything that owns a beat**: a thought card (the floor chart's rule),
   a phase title card (5.1 — the words are the picture), and a boat card (5.13 — whose whole
-  placement rests on that band being empty). One beat per boat and one per phase header.
+  placement rests on that band being empty). One beat per boat and one per phase header. It
+  used to yield to a fourth thing for two whole *phases* — iteration 61's preferences strip —
+  and since section 18 point 3 that strip's two values are a column on these rows instead; see
+  "Who wants to be a Toad, on the roster".
 - **Twenty names do not fit, and the numbers are the design.** At the owner's 1536×718 the
   frame is 1030×235 and the caption starts 117px down, so the band is ~100px. Two columns need
   340px and a bubble in a twenty-player hall reaches back to 32% (330px), so the band is one
@@ -1390,6 +1423,14 @@ text in them, `rosterOf(ids, ctx)` is the data and `rosterPanel(data)` the node.
   of a pixel: ten rows came to 104px in a 100px band and the belt clipped the very line that
   said how many were missing. `rosterCapacity(total, band, rowPx)` takes `rowPx` from the
   **laid-out** row rather than from `size * ROSTER_LINE`, with 1.5px of slack.
+- **And the type gives ground on the *width* too** (section 18 point 3), because a row can now
+  carry a third and fourth thing. `rosterWidthSize` is the arithmetic and `fitRoster` applies
+  it in at most three passes, after the band has had its say and never above it. It is
+  self-limiting: the panel is shrink-to-fit under its `max-width`, so the box's own width is
+  the cap while the rows overflow it and the content's width the moment they do not. A row is
+  `nowrap` inside `overflow: hidden`, so **an over-wide row does not wrap, it disappears** —
+  which is what it did, by 58px, at a cast of six. The numbers are under "The column is
+  width, where the band was height".
 - **`fitRoster()` is this module's `followWord`.** The panel is built off-document, so the node
   carries a `fit()` and `day.js` calls it at the tail of `render()` beside `followThought()`.
   Third thing at that tail, same shape, same reason.
@@ -1398,127 +1439,159 @@ text in them, `rosterOf(ids, ctx)` is the data and `rosterPanel(data)` the node.
 - Nothing here is written anywhere. No entry, no beat, no scene, no prompt; the model behind a
   seat is a fact about the production, which is why 2.32 may put it on a speech bubble too.
 
-### Who wants to be a Toad, at the top of the frame (section 14)
+### Who wants to be a Toad, on the roster (section 14, moved by section 18 point 3)
 
-`src/world/preferences.js` is the **seventh** overlay in the `chart.js` / `thoughts.js` /
-`title.js` / `roster.js` shape, and it keeps the whole family contract: pure, derived,
-an HTML layer over `.stage-frame`, an `is-settled` entrance, no ticker, and nothing written
-anywhere. `preferencesFor(entries, entryId, ctx)` is the lookup, `preferencePanel(data, {animate,
-arriving})` the node, and `fitPrefs` its one layout read. It reads the **log**, not the stage,
-which is the axis `roster.js` is the odd one out on — and it has to: during the Interviews the
-camera is in a chamber holding Molly and one player, and the panel names the whole cast.
+`src/world/preferences.js` **used to be an overlay and is now a lookup**, which is the
+whole of section 18 point 3 as far as that file is concerned: iteration 61's strip across
+the top of the frame is gone — the panel, its type ladder, its `fitPrefs`, its stylesheet
+block and its layer in `day.js` — and its two values are a third and fourth thing on a
+**roster** row. `preferencesFor(entries, entryId, {players, phaseOf})` is what is left, and
+it is untouched in every respect that matters: pure, backwards-looking, and **nothing
+written anywhere**. Its rows are `{id, preference, words, fresh, team}` and nothing else —
+the name and the colour are the roster's, which already had them.
 
-**The value is one more field on an existing schema, so the phase costs the same.**
-`toad_preference` is a required enum of `TOAD_PREFERENCES` (`wants` / `declines` / `none`) on
-`INTERVIEW_ANSWER_SCHEMA` — 2.38's lesson, that an enum is cheap. `interviewCost` is untouched
-at 3..5 and the bracket did not move (20..32 at six players, 32..52 at ten). It is asked on
-**every** answer of a visit rather than only on the one that answers her second question: a
-field on one turn needs a second schema, gives nothing for the first half of a visit, gives
-nothing at all when that one call is the one that fails, and gives nothing on the turn where
-the player is answering her comment. Asked every time it is "where you stand right now", and
-the lookup is the plainest kind there is — the **latest** value on the log.
-
-- **`TOAD_PREFERENCES`, `PREFERENCE_WORDS` and `normalizePreference` live in `ceremonies.js`**,
-  beside `INTERVIEW_QUESTIONS`: the question and the vocabulary of its answer belong in one
-  place, and `agents.js` already imports that file for `MAX_INTERVIEW_SPEECHES`. Ids rather
-  than the words, because the words are Konrad's and will be reworded one day; an enum a model
-  reproduces should not move when a label does.
-- **"No preference" and "not asked yet" are different states, and the panel draws them
-  differently.** There is deliberately no null in the enum — a player who does not mind
-  answers `none` — so the absence of a value means the absence of an answer. An unusable value
-  normalises to null and is therefore drawn as *not answered*, which is true, and the field is
-  **omitted** from `detail` rather than written as null. A day 1 generated before this is that
-  state for the whole cast, for ever.
-- **Privacy is the audience mechanism and nothing else.** The chamber holds exactly Molly and
-  one player, so the line the value rides is already private, and `formatForPrompt` reads
-  `entry.text` alone. `tests/sim.html` says it from both ends: no other prompt in the day
-  mentions the field, no other player's log can see the line, and **Molly still chooses from
-  the transcript rather than from the field** — if the structured value should reach her that
-  is a different and much larger change to how she picks.
-- **Point 2 is `roleAt`, reused whole** (5.12). `season.players[n].role` is the wrong answer
-  that looks right; `roleAt` takes the moment off the log and withholds the answer until
-  `detail.eyes: 'open'`, which *is* point 2's "only after Molly did the full 2 laps" — the walk
-  beat sits inside that window and the line that opens everyone's eyes is the first beat after
-  it. `roleBefore` is deliberately not passed: it exists for a day whose log does not hold the
-  choosing, and this panel is only ever up on day 1.
-- **The label is a plate and the answer is coloured words**, which is the point's own division
-  ("colored: red, green, blue" for the values, "with red background" for the label). So a wish
-  and a fact never look like the same kind of thing, even on the row of a Toad who asked to be
-  one. The plate is `TEAM_COLORS.Toad` on `TEAM_INK` — 5.12's tokens, which is what "similar
-  look to the thoughts box" asks for. **Only the Toads are labelled**: the point names one
-  label, and after the choosing a row with no plate is a Frog.
-- **Which phases it is up for is data on the phase.** `preferences: true` on `interview` and
-  `toad-selection` in `schedule.js`, read through the same `phaseOf` lookup 5.1's title card
-  takes. Day 1 takes no vote, so `toad-selection` *is* day 1's Round Table and the panel is
-  gone by the evening, which is what "until the Round Table ends" asks for.
-- **It follows the floor chart's rule, not the roster's**: up for every beat of those two
-  phases, yielding only to a thought card. It does not yield to a title card — the chart does
-  not either — and being written after the title layer at the same z-index is what keeps it
-  readable over that card's veil. **The roster yields to it**, which is the standing rule
-  rather than a new decision: here it gives way to something naming the same players with more
-  on them.
-- **The panel animates once per *cast* and a cell once per *value*.** `prefsKey` sits beside
-  `chartedKey` and `rosteredKey`; a key on the values would flicker the plate thirty-odd times
-  over the Interviews. Whether a value is *arriving* is answered from the data instead —
-  `row.fresh` is "did this beat set it", 2.50's and 4.6a's shape — combined with `day.js`'s own
-  `freshBeat`, so the one new cell does not pulse once a second while a day generates. That
-  class must therefore **outlive `is-settled`**, because the cast does not change from beat to
-  beat and the panel is settled on almost every beat of the phase; the exemption is written
-  *into* the settled rule (`*:not(.stage-prefs-value)`) rather than as a louder rule below it,
-  which is section 12 point 3's lesson.
-- **It needs no regeneration for the panel and does for the value.** Everything but the answer
-  comes off the log and the schedule, so an old day 1 draws the strip, the cast and the Toads
-  plate on the next reload — with every row showing the dash, because the field is written at
-  generation time.
-
-#### Top centre is the hardest real estate on this stage, and these are the numbers
-
-Measured before it was designed, over every beat of a generated day 1 at 1536x760 at six
-players and at ten, reading each bubble's rect off the frame (1030 x 277):
-
-- **Horizontally the centre is gone.** Bubbles span **30.0%..69.9%** of the frame in Molly's
-  chamber and **32.8%..69.2%** at the choosing. There is no centred column of any width that
-  misses them, which is why this is a strip rather than 5.13's plate in the left band.
-- **Vertically there is a band, and it is the frame's own top padding.** The highest bubble top
-  in those two phases is **28.2px** (the choosing) and 31.6px (the chamber) — the viewBox is
-  fitted with `BUBBLE_HEADROOM` included, so a bubble really does reach the top of the *scene*
-  and the 28px is the padding between that and the frame's edge. `BUBBLE_HEADROOM` was not
-  touched and must not be: there is nothing left to pay with there.
-- **`PREFS_BAND_PX` is 19 and the plate's chrome is 5 more**, so the bottom edge lands at 24 —
-  clearing the worst bubble by **12.2px** in the chamber and **4.5px** at the choosing.
-- **The budget is a height, not a row count**, and that is the thing the first version got
-  wrong. One row of 12px type and two rows of 8px type are both 19px, so the strip may **wrap**
-  — and at ten players it does, which is the difference between naming the whole cast and
-  naming eight of them with "and 2 more". A strip pinned to one row shrank to the floor and
-  then dropped two names that had room to be drawn. `PREFS_SIZES` is the ladder, largest first,
-  and the first rung whose wrapped rows fit the band wins; wrapped height is non-increasing in
-  font size, so no bisection is needed.
-- **Three things about `fitPrefs` are traps, and each cost a measurement.** The size is
-  **measured, not computed** — a size derived from the ratio of what the cells want to what
-  there is is wrong by the gaps, which are in px and do not scale. The fit reads the box's
-  **rect**, never `scrollHeight`, which is an integer: two rows of 8.5px type measure 20.4 and
-  report 20, and a band this tight cannot leak a pixel. And `width: max-content` on the panel
-  is load-bearing: an absolutely positioned box with `left: 50%` and no `right` has only the
-  half of the frame to the right of that point as its *available* width, so the wrapping
-  container came out 515px wide and put a cast of six on two rows.
-- **`display: flex` on a cell beats `[hidden]`**, which is only `display: none` from the UA
-  sheet — so `.stage-prefs-cell[hidden] { display: none }` is what makes a dropped name
-  actually go away. Without it a twenty-player strip showed the whole cast with "and 4 more"
-  underneath it, and only a twenty-player strip shows it.
+- **The value is one more field on an existing schema, so the phase costs the same.**
+  `toad_preference` is a required enum of `TOAD_PREFERENCES` (`wants` / `declines` /
+  `none`) on `INTERVIEW_ANSWER_SCHEMA` — 2.38's lesson, that an enum is cheap.
+  `interviewCost` is untouched at 3..5 and the bracket has never moved (20..32 at six
+  players, 32..52 at ten). It is asked on **every** answer of a visit rather than only on
+  the one that answers her second question: a field on one turn needs a second schema,
+  gives nothing for the first half of a visit, gives nothing at all when that one call is
+  the one that fails, and gives nothing on the turn where the player is answering her
+  comment.
+- **…and asking is therefore separate from showing** (section 18 point 4). Konrad watched a
+  row fill in the moment somebody answered "how do you like the game so far?", which is a
+  preference from before the question. **The gate is on the read**: her first question
+  resets the window (it opens a visit, exactly once, always first) and the Toads question
+  opens it, both matched **exactly** against `INTERVIEW_QUESTIONS` — `molly()` appends a
+  question as its own `text`, so a line either *is* the constant or is not one, which is
+  the difference between this and the formatted-sentence parsing `chart.js` was written to
+  avoid. `interviewQuestionIndex` and `TOAD_QUESTION_INDEX` in `ceremonies.js` are the pair.
+  The **latest** answered value wins, because a player may change their mind while talking.
+  **Gating the read rather than the write is what makes a day already on disk right**: a
+  marker written at generation time answers nothing for the three day 1s that were generated
+  with the field on every answer (section 3 bug 4's lesson), and this shows the correct
+  value on the next reload with nothing regenerated.
+- **`TOAD_PREFERENCES`, `PREFERENCE_WORDS` and `normalizePreference` live in
+  `ceremonies.js`**, beside `INTERVIEW_QUESTIONS`: the question and the vocabulary of its
+  answer belong in one place, and `agents.js` already imports that file for
+  `MAX_INTERVIEW_SPEECHES`. Ids rather than the words, because the words are Konrad's and
+  will be reworded one day; an enum a model reproduces should not move when a label does.
+- **"No preference" and "not asked yet" are different states.** There is deliberately no
+  null in the enum — a player who does not mind answers `none` — so the absence of a value
+  means the absence of an answer. An unusable value normalises to null, and the field is
+  **omitted** from `detail` rather than written as null. A day 1 generated before iteration
+  61 is that state for the whole cast, for ever. The **strip** drew a muted dash for it; a
+  roster row draws nothing, because a dash in a list of ten says "waiting" and a row here is
+  one player the camera is looking at, whose row without a preference is the row this panel
+  has always drawn.
+- **Privacy is the audience mechanism and nothing else.** The chamber holds exactly Molly
+  and one player, so the line the value rides is already private, and `formatForPrompt`
+  reads `entry.text` alone. `tests/sim.html` says it from both ends: no other prompt in the
+  day mentions the field, no other player's log can see the line, and **Molly still chooses
+  from the transcript rather than from the field** — if the structured value should reach
+  her that is a different and much larger change to how she picks.
+- **Section 14 point 2 is `roleAt`, reused whole** (5.12). `season.players[n].role` is the
+  wrong answer that looks right; `roleAt` takes the moment off the log and withholds the
+  answer until `detail.eyes: 'open'`, which *is* that point's "only after Molly did the full
+  2 laps" — the walk beat sits inside that window and the line that opens everyone's eyes is
+  the first beat after it. `roleBefore` is deliberately not passed: it exists for a day whose
+  log does not hold the choosing, and these values are only ever read on day 1.
+- **Which phases carry a preference is data on the phase.** `preferences: true` on
+  `interview` and `toad-selection` in `schedule.js`, read through the same `phaseOf` lookup
+  5.1's title card takes. Day 1 takes no vote, so `toad-selection` *is* day 1's Round Table
+  and the column is gone by the evening, which is what "until the Round Table ends" asks for.
+  Outside those two phases a roster row is byte-identical to the row it drew before section
+  14 existed, which `tests/index.html` asserts as an `innerHTML` comparison.
+- **The rows are the stage's and the values are the log's, and that division is the point.**
+  Who is on screen has to be read off the labels or a hooded Toad would be named (see "Who
+  is who, in the corner"); what somebody told Molly is a question about the log. `day.js`
+  composes the two, which is what it does with every overlay.
+- **What the move cost, stated plainly.** The strip read the log, so it could name the whole
+  cast while the camera sat in a chamber holding two people; a roster row exists only for
+  somebody the stage is naming. So during the Interviews the panel now names the one player
+  in the room with her and nobody else — which is the camera's own answer to "who is this"
+  and is a different offer rather than a smaller one. At the choosing the whole cast is in
+  the ring, so the whole cast is listed with their answers and the plates, and nothing is
+  lost. Konrad has seen both running and asked for this one.
+- **It animates once per *cast* and a value once per *beat*.** There is no `prefsKey` any
+  more: the roster's own `rosteredKey` is what the panel animates on, and whether a value is
+  *arriving* is answered from the data — `row.fresh` is "did this beat set it", 2.50's and
+  4.6a's shape — combined with `day.js`'s own `freshBeat`, so the one new value does not
+  pulse once a second while a day generates. That class must therefore **outlive
+  `is-settled`**, because the cast does not change from her question to the answer and the
+  panel is settled on the beat the value lands on; the exemption is written *into* the
+  settled rule (`*:not(.stage-roster-pref)`) rather than as a louder rule below it, which is
+  section 12 point 3's lesson.
+- **It needs no regeneration for the column and does for the value.** Everything but the
+  answer comes off the log and the schedule, so an old day 1 draws the cast and the Toads
+  plates on the next reload.
 
 **`PREFERENCE_COLORS` is the fourth set of colours outside the player palette** (after
 `ROBE_COLOR`, `SPOTLIGHT_COLOR` and `TEAM_COLORS`), on the same argument and one sharper
 version of it: these sit *directly beside a name drawn in a seat colour*, so a wish tinted
 with somebody's seat would read as a second name. They are **text** colours rather than
-grounds, which is what sets them: 6.3:1, 6.4:1 and 5.9:1 on the panel's own plate (and 5.3,
-5.4, 5.0 against the bare frame), relative luminances 0.295 / 0.299 / 0.275 — an 8.9% spread —
-and nothing nearer a seat than coral at 64 in RGB. A saturated red cannot be made as bright as
-a saturated green, so the **green** is the one that had to come down, which lands it 23 from
-`TEAM_COLORS.Frog`; that is harmless and arguably right, because this panel draws no Frogs
-badge and green therefore means *froggish* and nothing else. `wants` is 42 from
-`TEAM_COLORS.Toad` on purpose — red means toadish in both places, and what tells a wish from a
-fact on one row is the **form**: a coloured word against a filled plate with black type.
-`TEAM_COLORS.Toad` could not have been used as text anyway; it manages 4.1:1.
+grounds, which is what sets them: 6.3:1, 6.4:1 and 5.9:1 on the strip's old plate and 5.3,
+5.4 and 5.0 against the bare frame, which is the number that matters now that the roster
+draws them over the scene itself with only each line's own shadow behind them. Relative
+luminances 0.295 / 0.299 / 0.275 — an 8.9% spread — and nothing nearer a seat than coral at
+64 in RGB. A saturated red cannot be made as bright as a saturated green, so the **green** is
+the one that had to come down, which lands it 23 from `TEAM_COLORS.Frog`; that is harmless and
+arguably right, because this column draws no Frogs badge and green therefore means *froggish*
+and nothing else. `wants` is 42 from `TEAM_COLORS.Toad` on purpose — red means toadish in both
+places, and what tells a wish from a fact on one row is the **form**: coloured words against a
+filled plate with black type. `TEAM_COLORS.Toad` could not have been used as text anyway; it
+manages 4.1:1.
+
+#### The column is width, where the band was height, and both are measured
+
+Iteration 61's whole design problem was the 19px band above the bubbles at top centre. That
+band is gone with the strip, and what is left is the roster's own **28% column** — measured
+by 7.3 against a twenty-player hall's bubbles reaching back to 32% — into which a third thing
+per row had to fit. Measured at 1536x760 (frame 1030x277, column 288px) before a layout was
+chosen:
+
+| | wanted | at | outcome |
+|---|---|---|---|
+| six players, name + model | ~185px | 14px | fitted, as it always did |
+| six players, + preference | **346px** | 14px | **clipped by 58px, in silence** |
+| ten players, + preference + 3 plates | 302px | 12.1px | clipped by 14px |
+
+A row is `nowrap` inside an `overflow: hidden` box, so a third thing does not wrap — it
+disappears off the right-hand edge with nothing to show it went.
+
+**So the type gives ground on the width as well as on the band**, which is 2.22's
+`fitFontSize` lever answering a second question rather than a new mechanism. `rosterWidthSize`
+is the pure arithmetic, `fitRoster` applies it in at most `ROSTER_WIDTH_PASSES` (3) passes,
+and the loop is **self-limiting**: the panel is shrink-to-fit under its own `max-width`, so
+`box.clientWidth` is the cap while the rows overflow it and the content's own width the moment
+they do not. A panel that was never too wide is not touched at all. Three passes rather than
+one because a row's width is only *nearly* linear in its font size — the middot's margins and
+the plate's padding are in px and do not scale.
+
+After, at the same frame:
+
+| | size | widest row | names shown |
+|---|---|---|---|
+| six players | **10.81px** | 288 of 288 | 6 of 6 |
+| ten players, 3 plates, longest model name in the game | **9.22px** | 288 of 288 | 10 of 10 |
+| twenty players | 8px (the floor) | 222 of 288 | 14 + "and 6 more" |
+
+Both are above `ROSTER_MIN_PX` and above the 9px the stage draws a frog's own name at, and
+**nobody is dropped at either cast size**. At the owner's real **1536x718** (frame 1030x235,
+band ~107px) the *band* still binds first and the column is never reached: a ten-player
+roster comes out at 8.69px with all ten names and its widest row at 222px, which is what it
+was before the preference existed. **So the column costs a ten-player roster no size at all
+on the owner's own viewport**; what it costs is at small casts, where there was slack.
+
+And the column is clear of the speech: walked over every seat in the ring, the nearest bubble
+edge at the choosing is **30.8% of the frame, 16.6px clear** of the panel's right edge (17.7px
+at a cast of six), and in Molly's chamber it is 30.9%.
+
+**The middot is drawn by the rule, not put in the markup** (`.stage-roster-pref::before`),
+with a margin rather than literal spaces: white space in `content` is subject to the parent's
+white-space processing and this row is `nowrap`, so a literal `' · '` is a width nothing can
+predict.
 
 ### The floor loop ends with a line, and that line has a price
 
@@ -1896,10 +1969,10 @@ beside `freshBeat`; the title card is up for exactly one beat, so "the playhead 
 already the whole answer and a `titledKey` would be a second thing to keep in sync for
 nothing. The roster (section 7 point 3) is the chart's case again and takes `rosteredKey`,
 keyed on **who is in it** — it is up for every line of a shot, so a key on the beat would
-replay its rows on every one of them. The preferences strip (section 14) takes `prefsKey` for
-the same reason, keyed on the **cast**; the one value on it that is genuinely arriving is
-answered from the data instead (`row.fresh`), which is the ninth thing on this stage to
-animate once per moment with no key of its own.
+replay its rows on every one of them — and since section 18 point 3 that one key covers the
+preference on its rows as well, which is what taking the strip away bought. The one value
+that is genuinely arriving is answered from the data instead (`row.fresh`), which is the
+ninth thing on this stage to animate once per moment with no key of its own.
 
 **But "it keeps replaying" is not always the animation's fault, and once it was not.**
 The card kept popping up while a day generated (section 3, bug 6) with `thoughtedKey`
@@ -3284,6 +3357,16 @@ bracket at **20..32** at six players and **32..52** at ten, and a real dry-run d
 27 and 43 of those. Point 2 is a lookup and costs nothing by construction, which
 `tests/estimate.html` holds by asserting the bracket is still derived from `interviewCost`.
 
+**Section 18 moved nothing at all either, and this time it was measured on both trees rather
+than argued.** Day 1 at 10 actions a phase came out at **611 / 600 calls at six players and
+751 / 740 at ten** with and without an editor, bracketing 368..1045, 357..1034, 371..1567 and
+360..1556 — byte-identical to the figures above. Point 2's halfway announcement is authored
+(`halfwayNote`), point 1 is seven words on an existing prompt line, point 3 is a panel moving
+and point 4 is a lookup reading the log differently. What point 2 *does* add is **one more
+visible line in the competition**, which enters every player's log and so every later prompt
+of the day — `SILENCE_NOTE`'s price, one more time, and here it is the mechanism rather than
+an overhead.
+
 **Section 10 point 1 moved every one of those by exactly one, and the bracket by nothing** —
 507 / 496 at six, 632 / 621 at ten, all four brackets unchanged. `interviewCost` is still
 3..5 (the reply is paid for out of the three-speech cap), so the estimate could not move;
@@ -3677,6 +3760,42 @@ function and asserts no other host prompt in the day carries one. It costs no ca
 `tests/estimate.html` asserts that on the real engine rather than assuming it — the same
 assertion 5.4's rules and 8.3's welcome get, and for the same reason.
 
+### And half way through, she says so (section 18 point 2)
+
+One authored line into the competition's own room, once, on the round that opens with half
+the action budget spent: `halfwayNote(spent, total)` in `engine.js`, beside `SILENCE_NOTE`
+and `SILENCE_PLEA`, which are its precedent in every respect — Molly's own words, authored,
+appended by a branch of the floor loop, and out of this file rather than `ceremonies.js`
+because it is not a ceremony. `mayCallHalfway` in `intent.js` is the pure rule, in
+`mayJudgeTask`'s and `mollyMayBreakSilence`'s shape.
+
+- **Authored rather than generated, and not only for the money.** There is no host turn at
+  the halfway mark, so unlike 13.3's sentence — a fact folded into a turn she was taking
+  anyway — a generated line here would be a **new call per competition**, on top of the one
+  a round 13.2 has just bought. And it is a sentence with a number in it and nothing to
+  decide. `tests/estimate.html` asserts the competition's spend is unmoved at a budget where
+  the line really fires; 13.3's own no-cost block runs at a budget of **nought** and so could
+  never have seen this one.
+- **Half of the action budget, not of a clock and not of the rounds.** That is the point's own
+  parenthesis, and `ceil(budget / 2)` because an odd budget has no halfway action and the
+  later round is the one with half of it really behind them. The numbers are handed in from
+  `phaseActions`, so her two announcements about the same field cannot come to disagree.
+- **It is asked at the same seam as the early exit and the two are independent** (13.2).
+  Neither can suppress the other, and the loop asks her to **judge first**: a field she has
+  just declared finished leaves the loop and never hears about its clock, which is correct and
+  means a competition that ends early may never reach the mark. `tests/game.html` drives the
+  exit at the first opportunity and asserts no halfway line at all.
+- **Before the round's metaprompts**, which is what gives the line its point: it is in
+  everybody's personal log by the time they are asked whether they want to act, and "this
+  should prompt the players to work better than up to now" is the whole of what the point
+  wants from it.
+- **The guard is read back off the log** (`detail.halfway`), like `detail.askAgain` and
+  `detail.plea` and unlike `judgedAt` — a once-ever *visible* line, so being wrong about it
+  says the same thing to the room twice, and a mid-phase resume must remember.
+- **The price is `SILENCE_NOTE`'s, one more time**: one visible line enters every player's log
+  and therefore every later prompt of the day. It is also the mechanism, so that is a cost
+  worth paying rather than one to reduce.
+
 **The field names itself one prop at a time** (4.6). `layOutEquipment` writes one visible
 line — "Waiting on the field: …" — with every prop's id in `objectIds` and every prop's
 record in `detail.placed`, and the stage focuses all of them, so `renderScene` used to draw
@@ -3861,8 +3980,9 @@ the one that changes nothing and is the longest phase in the day:
     a real question.
   - **And the answer to that question is also a structured field** (section 14 point 1).
     `toad_preference` rides every answer of the visit, lands in `detail` on the player's own
-    line, and is drawn on the strip at the top of the frame — see "Who wants to be a Toad".
-    It costs no call, it reaches no prompt, and Molly still picks from the transcript.
+    line, and is drawn on the roster's own row — see "Who wants to be a Toad, on the
+    roster". It is shown only once she has actually asked for it (section 18 point 4), it
+    costs no call, it reaches no prompt, and Molly still picks from the transcript.
   - **The transcripts reach the choosing by parameter, not by `hostLog`.** `hostLog` is her
     planning plus every line whose `kind` is `host` — her questions and her comments, and not
     one word of any answer. The engine passes `witnessedByMolly(log, INTERVIEW_PHASE)`, the
@@ -4173,8 +4293,10 @@ all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI twea
 `## 8`** (Another round of small fixes), **all of `## 9`** (Attempt to resolve silence),
 **all of `## 10`** (Another fixes), **all of `## 11`** (Preset configurations), **all of
 `## 12`** (Small fixes), **all of `## 13`** (Competition time size), **all of `## 14`**
-(Track the interviews and results), **all of `## 15`** (Personal notes that last) and **all of
-`## 16`** (Two tabs must not lose a season). `## 17` (Remove Agatha Christie effect) is open.
+(Track the interviews and results), **all of `## 15`** (Personal notes that last), **all of
+`## 16`** (Two tabs must not lose a season) and **all of `## 18`** (Bug fixes). `## 17`
+(Remove Agatha Christie effect), `## 19` (Small improvements) and `## 20` (Ending titles) are
+open — and `## 18` was numbered after `## 17`, so the sections are **not** finished in order.
 **`PROJECT.md` keeps growing** — points have been added mid-iteration four times now, 30+ arrived while
 iteration 17 was running, and section 4 gained a **new point 12** after iteration 34 landed,
 which pushed "sad looks like angry" to 13 — so re-read it before assuming there is nothing
@@ -4267,35 +4389,74 @@ check it by eye after every merge rather than trusting a grep.
   not today's.
 - **A day 1 already on disk has no preferences** (section 14 point 1), and nothing in the file
   could stand in for them: the answer is written at generation time, so an old day 1 draws the
-  strip with every row showing the dash. Regenerating the day is the only fix, exactly as after
-  5.4, 7.1, section 9 and section 12 point 4. The **panel and the Toads plate** need no
-  regeneration at all, because those come off the schedule and off `mollys-mind`, which every
-  day 1 has carried since the first commit.
+  roster without the column. Regenerating the day is the only fix, exactly as after 5.4, 7.1,
+  section 9 and section 12 point 4. The **Toads plate** needs no regeneration at all, because
+  it comes off `mollys-mind`, which every day 1 has carried since the first commit — and
+  neither does the **gate** (section 18 point 4), which is why a day generated with iteration
+  61 shows the right value rather than none.
 - **A preference is what a player *said*, and nothing measures whether it was true**
   (section 14 point 1). The prompt says it is not a promise and that nothing in the castle is
   decided by it; whether a model that answered `wants` then plays to be picked is prose. And
   nothing measures whether Molly *picked* differently for having heard it — she is shown the
   transcript, not the field, which is 7.1's own standing gap.
-- **The strip cannot be turned off**, like the title card, the boat card, the roster, the
-  silence label and the thought cards before it. It is also the only overlay that is up for a
-  whole phase, and the Interviews are half of day 1.
-- **A cast of more than about sixteen loses names to a count** (section 14 point 1). At the
-  owner's 1030px frame ten players fit in full on two rows at the floor of the type ladder;
-  twenty put sixteen on the strip and "and 4 more" on the end, and the ones it keeps are the
-  first seats, exactly as the roster's are. The real fix is the same one — more frame (5.5's
-  standing "the stage frame wastes about 40% of its width").
-- **The strip takes the top of the frame away from the roster for two phases** (section 14
-  point 1), so during the Interviews and the choosing there is nothing on screen saying which
-  model is behind which seat. Both want the same band and the roster is the panel that yields;
-  showing both would mean overlapping them.
+- **During the Interviews the roster names one player, where the strip named the cast**
+  (section 18 point 3). That is the trade the point asks for and the row it draws is the
+  player the camera is looking at — but the phase is half of day 1 and the overview of who
+  wants what, which is what iteration 61 built, is only on screen at the choosing now.
+  Bringing it back means a panel whose rows do not come off the labels, and that is the one
+  thing a roster must not have (a hooded Toad would be named).
+- **The preference cannot be turned off**, like the title card, the boat card, the roster it
+  now rides, the silence label and the thought cards before it.
+- **The roster's column is full at ten players** (section 18 point 3). The widest row fills all
+  288px of the 28% column at 10.81px (six players) and 9.22px (ten, with plates and the longest
+  model name in the game), so the *next* thing anybody puts on a row comes out of the type — and
+  the floor is 8px, which is two pixels below where it is now. Section 19 point 1 asks for a
+  coloured dot beside every name, which is the next thing.
+- **A row with no preference draws nothing where the strip drew a dash** (section 18 point 3).
+  "Not asked yet" and "no preference" are still different states in the data and the second one
+  says so in words, but the first is now silence rather than a mark — right for a list of one or
+  two rows, and it does mean the choosing's roster has ten rows of which some are bare with
+  nothing saying why.
 - **A row with no plate is a Frog, and nothing says so** (section 14 point 2). The point names
-  one label and the strip has one row of frame to live in, so a "Frogs" plate on the other
-  seven rows was not drawn. Within a beat either every row can carry a role or none can, so it
-  is not ambiguous — but it is read rather than stated.
-- **An editor can cut the beats the strip hangs on** (section 14). It is derived per beat, so
-  a cut beat simply means the strip is drawn on whatever beat the episode kept — the same
+  one label, so a "Frogs" plate on the other seven rows was not drawn. Within a beat either
+  every row can carry a role or none can, so it is not ambiguous — but it is read rather than
+  stated. Section 19 point 1 is the owner's own answer to this and asks for a dot instead.
+- **An editor can cut the beats the column hangs on** (section 14). It is derived per beat, so
+  a cut beat simply means the column is drawn on whatever beat the episode kept — the same
   standing limitation as every derived overlay, and much milder than a ceremony's, because
   every beat of those two phases carries it.
+- **The gate is matched against her question's exact words** (section 18 point 4). `molly()`
+  appends `INTERVIEW_QUESTIONS[n]` as its own `text`, so the match is exact rather than a
+  parse — but **rewording either question orphans every day already on disk**, which would then
+  show no preferences at all. Same standing condition as everything else read back off a log,
+  and cheaper than a marker that reaches no old day.
+- **A value given before she asks is kept on the log and never shown** (section 18 point 4).
+  The field rides every answer, which is what makes it robust to a failed call, so the first
+  answer of a visit carries a preference that is now read past. It is in the log panel under
+  the hidden-rooms switch if anybody wants to know what somebody said before being asked.
+- **Nothing measures whether half time makes the field work harder** (section 18 point 2).
+  That her line lands once, where the arithmetic says, and reaches every later prompt of the
+  day is asserted; whether a room that has been told gets on with it is prose, and only a live
+  run can say. Same standing gap as 2.24, 5.4, section 9 and 13.2.
+- **A competition that ends early never hears about its own clock** (section 18 point 2), and
+  that is correct rather than a gap — she judges before she calls the time, so a field she has
+  just declared finished has already left the loop. It does mean the line is not guaranteed to
+  be said in any given competition.
+- **An editor can cut the halfway line** (section 18 point 2). It is one visible beat like
+  `SILENCE_NOTE` and `SILENCE_PLEA`; with no editor — the default — `uncutCut` keeps it. Cut, the
+  field is still *asked* on the round it lands on, because the line goes into the log rather
+  than into the episode — so unlike a ceremony's line, cutting it costs the viewer the moment
+  and costs the players nothing.
+- **A line can still be addressed to Molly while she is absent** (section 18 point 1).
+  `applyAction` accepts `to: 'molly'` because `names.molly` always resolves, and that is left
+  alone deliberately: refusing it would replace a line addressed to an absent host with a line
+  addressed to the room, which is a worse record of what the model actually did. A dry run
+  cannot produce the case — `fakeModel` never sets `to` — so whether the stated absence is
+  enough is Konrad's live run to judge.
+- **Her absence is stated and her *presence next door* is not** (section 18 point 1). During
+  the Interviews a player waiting in the hall is told she is not there and cannot hear them,
+  which is true, and nothing says she is in the next room seeing people one at a time — which
+  the room watched happen and which the "called through to the chamber" lines say anyway.
 - **A spoken line still frames only its addressee, not names it mentions** (section 12 point
   1) — **a question for Konrad.** The point's premise is half true today: 8.2's chip frames the
   person being *addressed*, and reading it the other way would mark mentioned names inside
