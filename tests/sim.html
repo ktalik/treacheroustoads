@@ -1080,6 +1080,34 @@ check('no other host prompt in the day carries an action budget', (() => {
   return others.length > 2 && others.every((e) => !/things to be done or said/.test(e.detail.prompt));
 })());
 
+// --- and half way through, she says so (section 18 point 2) -------------
+// The line is authored and costs no call, so what there is to check here is
+// what it *reaches*: it is a visible `host` line, so it enters every player's
+// personal log and therefore every prompt built after it. That is the price it
+// pays and it is also the whole mechanism — the point asks for a line that makes
+// the field work harder, which only works if they read it before they act.
+check('half time is called once, in the competition, by her', (() => {
+  const said = log.entries.filter((e) => e.detail?.halfway);
+  return said.length === 1 && said[0].phaseId === 'competition'
+    && said[0].kind === 'host' && said[0].actorId === 'molly'
+    && said[0].audience.length > 1;
+})());
+check('…and it reaches the intent prompts of the rounds after it', (() => {
+  const said = log.entries.find((e) => e.detail?.halfway);
+  const at = log.entries.indexOf(said);
+  const later = log.entries.filter((e, i) => i > at && e.roomId === 'call-log'
+    && e.detail?.purpose === 'intent' && e.phaseId === 'competition');
+  return later.length > 0 && later.every((e) => /half your time/.test(e.detail.prompt));
+})());
+// …and none before it, which is what says the line is where the loop put it
+// rather than in the phase's opening.
+check('…and none of the rounds before it', (() => {
+  const at = log.entries.indexOf(log.entries.find((e) => e.detail?.halfway));
+  const earlier = log.entries.filter((e, i) => i < at && e.roomId === 'call-log'
+    && e.detail?.purpose === 'intent' && e.phaseId === 'competition');
+  return earlier.length > 0 && earlier.every((e) => !/half your time/.test(e.detail.prompt));
+})());
+
 // A schema description is a request, not a guarantee — so the tease is clamped.
 check('a short tease is left exactly as it was',
   shortTease('  Bring   rope.  ') === 'Bring rope.');

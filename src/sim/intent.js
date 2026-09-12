@@ -115,6 +115,51 @@ export function mayJudgeTask({ judgePhase = false, actionsDone = 0, askedAt = -1
 }
 
 /**
+ * Is this the round where Molly says half the time has gone?
+ * (`PROJECT.md` section 18 point 2)
+ *
+ * > "Make Molly inform players during the Competition phase that half of the
+ * > time has passed (the action budget for Competition)."
+ *
+ * Half of **what** is the one thing to get right, and the point answers it in
+ * its own parenthesis: the action budget, which since section 13 point 1 is
+ * five times the configured number and comes out of `phaseActions`. Not a
+ * clock, and not the number of rounds — a round that fell silent (section 9)
+ * spent no time by this measure, which is the same reading `mayJudgeTask`
+ * takes of "a phase cannot be won in its first round".
+ *
+ * Four clauses, and two of them are about firing **once**:
+ *
+ * - **`halfwayPhase`** — the competition and nothing else, passed in as a fact
+ *   for `mayJudgeTask`'s reason: this file has no schedule in it.
+ * - **`actionsDone >= ceil(budget / 2)`** — half *gone*, so at a budget of
+ *   fifty it is the round that opens on the twenty-fifth action. `ceil` rather
+ *   than `floor` because an odd budget has no halfway action and the later
+ *   round is the one where half of it is really behind them.
+ * - **`!said`** — it is a visible line, so saying it twice is a host repeating
+ *   herself to a room that heard her. The caller reads this back **off the
+ *   log**, not out of a local, which is `detail.askAgain`'s and `detail.plea`'s
+ *   rule and for their reason: a mid-phase resume must not say it again.
+ * - **`budget > 1`** — solved rather than guarded, strictly: at a budget of one
+ *   the loop never opens a round with an action on the record. It is written
+ *   down because the arithmetic is what makes it true and a reader should not
+ *   have to rediscover that.
+ *
+ * Pure and exported, and **deliberately independent of the early exit**
+ * (section 13 point 2), which is asked at the same seam. Neither can suppress
+ * the other and the loop asks them in the order that matters: she judges first,
+ * so a field that is finished ends there and never hears that half its time has
+ * gone — which is correct, and is why a competition can run to its end without
+ * this line ever being said.
+ */
+export function mayCallHalfway({
+  halfwayPhase = false, actionsDone = 0, budget = 0, said = false,
+} = {}) {
+  if (!halfwayPhase || said || budget <= 1) return false;
+  return actionsDone >= Math.ceil(budget / 2);
+}
+
+/**
  * What happens after a round: somebody acts, the room is asked once more, or
  * the leg is over (`PROJECT.md` section 9).
  *

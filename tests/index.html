@@ -79,12 +79,12 @@ import { readErrorBody, OpenRouterError, InvalidJsonError, isRetryable, withRetr
   MAX_ESCALATION, HOPELESS_AFTER } from '../src/llm.js';
 import { chooseFloor, normalizeIntent, MAX_URGENCY,
   roundOutcome, mollyMayBreakSilence, ROUND_ACT, ROUND_ASK_AGAIN, ROUND_PLEAD,
-  ROUND_OVER, mayJudgeTask } from '../src/sim/intent.js';
+  ROUND_OVER, mayJudgeTask, mayCallHalfway } from '../src/sim/intent.js';
 // The schedule and the host tasks have to agree about who attends what (2.28).
 import { HOST_TASKS, toBeat, floorRounds, urgencyTotals, reflectionBands,
   endingText, ENDING_PHASE, INTERVIEW_PHASE, overnightPhaseId,
   legsOf, legBudgets, legSizes, roomsForPhase, SILENCE_NOTE, SILENCE_PLEA, VOTE_PHASE,
-  mayPleadIn, mayJudgeIn, actionBudgetNote } from '../src/sim/engine.js';
+  mayPleadIn, mayJudgeIn, mayHalfwayIn, actionBudgetNote, halfwayNote } from '../src/sim/engine.js';
 import { ROLE_BRIEFS, MAX_TEASE_WORDS, shortTease,
   MAX_INTERVIEW_COMMENT_WORDS } from '../src/sim/agents.js';
 import * as agentsModule from '../src/sim/agents.js';
@@ -932,6 +932,44 @@ check('Molly still hosts the greeting',
   check('the result phase is not judged while it runs',
     mayJudgeIn(phasesForDay(2).find((p) => p.id === 'competition-result')) === false
     && mayJudgeIn(undefined) === false);
+
+  // --- and half way through, she says so (section 18 point 2) ----------
+  // The other thing asked at the same seam of the same loop, and the two are
+  // deliberately independent: neither can suppress the other, and the loop asks
+  // her to judge first so a finished field never hears about its own clock.
+  const half = { halfwayPhase: true, actionsDone: 25, budget: 50, said: false };
+  check('she calls it on the round that opens with half the budget spent',
+    mayCallHalfway(half) === true
+    && mayCallHalfway({ ...half, actionsDone: 24 }) === false
+    && mayCallHalfway({ ...half, actionsDone: 50 }) === true);
+  check('…once, and never again', mayCallHalfway({ ...half, said: true }) === false);
+  check('…and never outside the competition',
+    mayCallHalfway({ ...half, halfwayPhase: false }) === false
+    && mayCallHalfway() === false);
+  // `ceil`, not `floor`: an odd budget has no halfway action, and the later
+  // round is the one with half of it really behind them.
+  check('an odd budget rounds the mark up, not down',
+    mayCallHalfway({ ...half, budget: 5, actionsDone: 2 }) === false
+    && mayCallHalfway({ ...half, budget: 5, actionsDone: 3 }) === true);
+  // A budget of one never opens a round with an action on the record, so the
+  // clause is what the arithmetic already says rather than a second rule.
+  check('a budget too small to have a half is not half way through anything',
+    mayCallHalfway({ ...half, budget: 1, actionsDone: 1 }) === false
+    && mayCallHalfway({ ...half, budget: 0, actionsDone: 0 }) === false);
+  check(`exactly one phase in the schedule calls a halfway mark (${
+    [...new Set(both.filter(mayHalfwayIn).map((phase) => phase.id))].join(', ')})`,
+    [...new Set(both.filter(mayHalfwayIn).map((phase) => phase.id))].join(',') === 'competition'
+    && mayHalfwayIn(undefined) === false);
+  // Authored, with the real numbers put into it by the caller — so the line
+  // cannot promise a budget the loop does not spend, which is 13.3's rule for
+  // the sentence at the *start* of the phase and the same rule here.
+  check('her line names both numbers and says what to do about it',
+    halfwayNote(25, 50).includes('25') && halfwayNote(25, 50).includes('50')
+    && /half your time/i.test(halfwayNote(25, 50))
+    && /between\s+you/i.test(halfwayNote(25, 50))
+    && /do it now/i.test(halfwayNote(25, 50)));
+  check('and it names nobody, and carries no spaced em dash',
+    !/—/.test(halfwayNote(25, 50)) && !/Molly/.test(halfwayNote(25, 50)));
 
   // The finish line is a field on the morning plan, so it costs no call at all
   // — the same argument as every other field on that schema. Required, or a

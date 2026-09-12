@@ -625,6 +625,40 @@ check('the floor of the range rises with the budget too',
     field.min === 2 && field.max === 2);
 }
 
+// Section 18 point 2: half time is called, and calling it costs nothing either.
+// The same assertion one point over, and it needs its own because the line is
+// said at a budget where the loop really runs — a budget of nought never
+// reaches a halfway mark, so 13.3's block above cannot see this one at all.
+{
+  for (const players of [5, 7]) {
+    resetFakeModel();
+    const cast = makeSeason(players);
+    cast.editor = { enabled: false, modelId: '' };
+    const day1 = { number: 1, status: 'pending', scenes: [] };
+    const log = createLog();
+    const agents = createAgents({ season: cast, log, callModel: fakeModel });
+    const want = (() => {
+      const at = (id) => estimateCalls({
+        season: cast, day: { number: 1, status: 'pending', scenes: [] }, actionsPerPhase: 2,
+        fromPhase: phasesForDay(1).findIndex((phase) => phase.id === id),
+      });
+      return {
+        min: at('competition').min - at('competition-result').min,
+        max: at('competition').calls - at('competition-result').calls,
+      };
+    })();
+    for await (const _ of runDay({
+      season: cast, day: day1, log, agents, actionsPerPhase: 2,
+    })) { /* drain */ }
+    const calls = log.entries.filter(
+      (entry) => entry.roomId === 'call-log' && entry.phaseId === 'competition').length;
+    const said = log.entries.filter((entry) => entry.detail?.halfway);
+    check(`half time is called and nothing is spent on calling it `
+      + `(${players}p: ${calls} calls of ${want.min}..${want.max}, ${said.length} line)`,
+      said.length === 1 && calls >= want.min && calls <= want.max);
+  }
+}
+
 check('the metaprompt is most of the ceiling', (() => {
   const wide = estimateCalls({ season: s, day: d, actionsPerPhase: 10 });
   return wide.calls > wide.min * 2;
