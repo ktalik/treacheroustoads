@@ -236,26 +236,26 @@ Message
 
 ## 8. Another round of small fixes
 
-1. [DONE] For "Competition", make it 3 times more allowed actions than configured by the TreacherousToads user. For example, if number of beats by phase is 10, then Competition should have 30 automatically.
-2. [DONE] When a player talks to another player, the UI message bubble shows it as text. For example talking to Corvin is shown as "-> Corvin:". Make it not only the text, but make it framed with the color related to that target player.
-3. [DONE] The players are told the rules too late. Molly states them at the choosing, on the evening of day 1, and the private role brief only exists once the roles are dealt - so for the whole of day 1 (the arrival, the competition, the Round Table with no vote, the Interviews) nobody has been told how the game works. Tell them the rules at the start, when they arrive at the castle, so they play day 1 knowing what they are playing. What Molly says at the choosing is about the Toads having just been chosen and can stay as it is.
+1. [TESTED] [DONE] For "Competition", make it 3 times more allowed actions than configured by the TreacherousToads user. For example, if number of beats by phase is 10, then Competition should have 30 automatically.
+2. [TESTED] [DONE] When a player talks to another player, the UI message bubble shows it as text. For example talking to Corvin is shown as "-> Corvin:". Make it not only the text, but make it framed with the color related to that target player.
+3. [TESTED] [DONE] The players are told the rules too late. Molly states them at the choosing, on the evening of day 1, and the private role brief only exists once the roles are dealt - so for the whole of day 1 (the arrival, the competition, the Round Table with no vote, the Interviews) nobody has been told how the game works. Tell them the rules at the start, when they arrive at the castle, so they play day 1 knowing what they are playing. What Molly says at the choosing is about the Toads having just been chosen and can stay as it is.
 
 ## 9. Attempt to resolve silence
 
 Silence is kind of popular, even if there are 10 players
 
-1. [DONE] When nobody really wants to talk or act (in "who acts next"), present the status (of nobody wanting to act or speak) to everyone and poll the intent again. One last time for them to respond to the silence. Visually, show a small label above the "who acts next" chart, so that the viewer knows that nobody wanted to act, and the players are asked again.
+1. [TESTED] [DONE] When nobody really wants to talk or act (in "who acts next"), present the status (of nobody wanting to act or speak) to everyone and poll the intent again. One last time for them to respond to the silence. Visually, show a small label above the "who acts next" chart, so that the viewer knows that nobody wanted to act, and the players are asked again.
 
 ## 10. Another fixes
 
-1. [DONE] During The Interviews phase, it usually looks like this:
+1. [TESTED] [DONE] During The Interviews phase, it usually looks like this:
    1. Molly asks the player how they like the game
    2. The player answers
    3. Molly comments, or ask question.
   The point 3. is problematic when Molly asks a question and player is not allowed to answer. Let them answer and then continue the Molly's second question.
 2. [DONE] In "Asked the player with the lowest/highest intent..." make the word "lowest intent" and "highest intent" bold and white. Make the entire text bigger, too.
 
-## 11. Preset configurations [ITERATION 58]
+## 11. Preset configurations
 
 Let's make two preset configurations for episodes - available in the UI during creating a new season.
 
@@ -294,3 +294,14 @@ Players: 10
 1. When someone mentions other player in their talk, the player name is outlined with a colored square nicely. Do it the same for thoughts - when thoughts are shared in the "reasoning" box.
 2. Add support for pressing "Spacebar" key to play and pause the video player.
 3. When nobody wants to act, and the query repeats, the ui indicator shows that operation in a colored font. Make that font background blink slowly for indication.
+
+## 13. Competition time size
+
+1. Let's increase the amount of max beats of the Competition from 3 times the base value to 5 times the base value.
+2. Make sure that the Competition phase ends when players met the victory conditions, before the budget of "5 times the base value" is used.
+3. Make sure that Molly always informs players that the competition time is limited - let her say specifically how much number of actions they have.
+
+## 14. Track the interviews and results
+
+1. When Molly conducts the first day interviews, show an UI at the top center of the screen - permanently floating until the Round Table ends. The UI shows player names, similar to the top left UI section. Every name is updated with players' interview answer - whether they are interested in joining the Toads team: "wants to join", "doesn't want to join", "no preference", colored: red, green, blue. Every value is asked as a structured strict output from every model.
+2. When Molly selects the Toads at the Round Table, the "preferences" UI is updated with assigned label: "Toads" (with red background) - similar look to what we use during the thoughts box "reasoning" popup.
