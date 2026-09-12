@@ -106,6 +106,13 @@ each a Molly and ten players. It is the only control in the app allowed to overw
 the user chose, and the reason it may is that the user asked; see "Two presets, and the one
 control allowed to overwrite a pick".
 
+**And a player's notebook now survives the night** (section 15). It holds 5000 characters
+rather than 1000 — a budget for roughly the last five days rather than a page size — and a new
+day opens with the notebooks the day before it ended on, so what somebody worked out on day 1
+is still in front of them on day 4. The notes stay **day-scoped**, which is 5.12's `roleAt`
+trap avoided rather than a filing choice; see "The notebook is a budget, and it survives the
+night". It costs no calls and a great many tokens.
+
 A new day carries `status: 'pending'` and no scenes until it is generated. A day that
 stopped part-way carries a `checkpoint` and can be carried on rather than re-run. The
 **last** day can also be taken back (6.1) — which undoes everything it did to the season,
@@ -2618,6 +2625,81 @@ a host who will not stop talking is a real problem, and they are hers rather tha
 pointed at it inherits the same failure. The `emotion` beside a feeling was never touched by
 any of this.
 
+### The notebook is a budget, and it survives the night (section 15)
+
+`NOTES_LIMIT` is **5000** characters, and the number is a *budget rather than a page size*:
+since the notebook now crosses a day boundary it has to hold what a player still needs from
+roughly their **last five days**, at about a thousand characters a day. `prompts/player-action.md`
+says all three of those things in words — how much room there is, that it has to last, and
+that whatever is left out is gone — and it says the number as `{{notesLimit}}` from the
+constant, so the prose and the clamp cannot come to disagree. `tests/index.html` asserts the
+placeholder is there and that no literal `5000` is written into the file beside it.
+
+**Only `player-action` may write one.** `applyAction` is the single call site
+(`if (action?.notes) setNotes(...)`), so a reflection, a vote, an intent or an interview
+answer reads the notebook and cannot touch it. Eight prompts read it; one writes it, and that
+is where the argument lives.
+
+**A fresh day opens with the notebooks the day before it ended on** (point 2).
+`carriedNotes(season, dayNumber)` in `checkpoint.js` is the lookup — the previous day's own
+`log.notes`, off `season.days`, which `readAll` has already loaded — and `createSession` hands
+it to `createLog({notes})`. Five things hold it up:
+
+- **The notes stay day-scoped, and rejecting the season was the whole decision.** Putting them
+  on the season beside the roles and the Shield, carried by `saveOutcome`, is the obvious
+  alternative and it is 5.12's `roleAt` trap exactly: season state is *current* state, so
+  rewatching day 2 would show today's notebook beside day 2's lines — and the Players popup
+  really does display notes, so it is not hypothetical. Per day, every day holds the notes as
+  they were **that** day and a rewatch is honest. `removeLastDay` (6.1) therefore needs no new
+  rollback, because day N-1's log still holds day N-1's notes, and `saveOutcome`'s contract
+  does not change.
+- **Read off the previous log, never copied onto the day record.** `addNextDay` carrying
+  `overnight` is the precedent for the other design — a `day.carriedNotes` field — and it was
+  rejected for two reasons: a second place the same string lives, in the one iteration where
+  that string got five times bigger; and a frozen copy that disagrees with day N-1's log the
+  moment day N-1 is regenerated. There is nothing new for `episodeOf`, `logOf`,
+  `transfer.js`, `snapshotDay` or either store to learn.
+- **Only a fresh day.** A resume or a rewind is the *same* day and goes through
+  `logFromStored`, which already holds the notes it had reached by lunchtime; seeding on top of
+  that would throw the morning away. `tests/storage.html` asserts both directions through
+  `createSession` itself.
+- **A day regenerated from scratch opens with the same notebooks it opened with the first
+  time**, because the lookup is the previous day's log rather than whatever the run being
+  replaced had got to.
+- **Nothing is filtered.** A removed player's notebook comes across and is never read again —
+  a removed player is never prompted — and `player.removed` is exactly the current state this
+  lookup exists not to read. It is copied in rather than shared, so two days can never write
+  into one notebook object; `tests/index.html` and `tests/game.html` both assert that.
+
+**Overflow is silent, and that is a decision rather than an oversight.** `setNotes` has always
+sliced to the limit and still does, so a model that writes 6000 characters loses the end
+without being told. It is said four times before that can happen — the prompt gives the number,
+says the notebook is replaced whole, and says the end is cut off; the schema description says
+it again — and 5.2's rule is the other half: *do not clamp a private thought, lengthen the
+argument in the prompt*. This clamp predates that rule and is different in kind (it is
+**stored** state with a hard budget, not an answer being trimmed on its way to a card), which
+is why it stays. What is not done is making the loss visible; see "Still to build".
+
+**Nothing about this is a call, so nothing shows it** (see "Cost"). It is **tokens**, and the
+arithmetic is worth writing down because `estimateCalls` counts calls and will never move:
+notes ride **eight** prompts, one of which (`player-intent`) goes to every living player every
+round and is ~70% of a day's calls. At ~4 characters to a token a full notebook is ~1250
+tokens against the old ~250, so a maximal notebook adds **~1000 tokens to each call that reads
+one** — and that is nearly every call there is. Measured at 10 players, budget 10, no editor,
+day 1: **580 of 621 calls carry a notebook** (intent 406, turn 110, interview answer 28,
+reflection 20, passing 10, toad reaction 3, toads decision 3), and with every notebook at the
+limit the day's prompts weigh **7.74 MB of characters against 5.42 MB at the old limit** —
+about **+580k tokens of input on one day**, which is also 580 calls × 1000 from the other
+direction. Nothing in the app will ever say this; the generate dialog quotes calls.
+
+**The storage cost is real and was measured before anything was decided about it.** Same
+run, the whole day as it is written to disk: **5.76 MB** with the stand-in's own near-empty
+notes, **7.55 MB** with every notebook carried and held at the old 1000, **14.79 MB** at 5000.
+Of that last figure **5.70 MB is `day.checkpoints`** — one snapshot per action, 110 of them,
+each carrying every notebook — against 212 KB on the unpadded run. Carrying the notes is what
+makes the *first* snapshot of a day as heavy as the last: `oneActionCp` went 1.3 KB → 51.4 KB.
+**Thinning was considered and not done**; see "Still to build" for the number and the reason.
+
 ### Who acts next (2.5)
 
 `src/sim/intent.js` is the conversational algorithm, and it is pure — no log, no model, no
@@ -3013,6 +3095,13 @@ calls: authored text, a longer host task and a longer role brief. `tests/estimat
 asserts the choosing's own phase still costs exactly `3 + players`, because "this could have
 been a model call" is the obvious way to have written 5.4 and the assertion is what says it
 was not.
+
+**Section 15 moved the count by nothing and the *bill* by a great deal**, which is the one
+shape of cost this section cannot show: a bigger notebook that now crosses a night is more
+**input tokens** on 580 of a day's 621 calls, up to ~1000 each. `estimateCalls` counts calls
+and is right to; see "The notebook is a budget, and it survives the night" for the arithmetic
+and the measured prompt weight. Anything that grows what a prompt *carries* rather than how
+many prompts there are belongs there rather than here.
 
 ### The title-bar popups
 
@@ -3780,8 +3869,8 @@ all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI twea
 `## 6` (Improve the management) points **1–7**, **all of `## 7`** (Interview), **all of
 `## 8`** (Another round of small fixes), **all of `## 9`** (Attempt to resolve silence),
 **all of `## 10`** (Another fixes), **all of `## 11`** (Preset configurations) and **all of
-`## 12`** (Small fixes) and **all of `## 13`** (Competition time size). `## 14` (Track the
-interviews and results) and `## 15` (Personal notes that last) are open.
+`## 12`** (Small fixes), **all of `## 13`** (Competition time size) and **all of
+`## 15`** (Personal notes that last). `## 14` (Track the interviews and results) is open.
 **`PROJECT.md` keeps growing** — points have been added mid-iteration four times now, 30+ arrived while
 iteration 17 was running, and section 4 gained a **new point 12** after iteration 34 landed,
 which pushed "sad looks like angry" to 13 — so re-read it before assuming there is nothing
@@ -3794,6 +3883,37 @@ each of the last four merges that touched it, and twice it was declared fixed wh
 still doubled. A merge joins the two lists cleanly, so no conflict marker ever appears —
 check it by eye after every merge rather than trusting a grep.
 
+- **A notebook cut at the limit says nothing to anybody** (section 15 point 1). `setNotes`
+  slices silently, as it always has; the model is told the number in the prompt, told the
+  notebook is replaced whole, told the end is cut off, and told again in the schema
+  description — and if it writes 6000 characters anyway the last thousand are simply gone.
+  The lever not taken is a line in an invisible room (which the log panel does show under the
+  hidden-rooms switch), and that is a new kind of entry for a thing no player did.
+- **Nothing measures whether a model actually writes compactly** (section 15 point 1). The
+  prompt argues the budget at length and drops nothing; whether the answers come back under
+  the limit, and whether they carry what a player will want in four days, is prose that only
+  a live run can say. Same standing gap as 2.24, 5.1, 5.2 and section 9.
+- **A day already *generated* keeps its empty notebooks** (section 15 point 2), because the
+  carry-over is applied when a day's log is created and that day's log exists. A day 2 made
+  before this opened blank, and resuming or rewinding it deliberately keeps what its own log
+  holds; regenerating it is the only fix, exactly as after 3.1, 3.7, 5.9, 7.1 and section 9. A
+  day still *pending* on disk carries normally, because the previous day's log is right there.
+  The **limit**, by contrast, needs no regeneration at all: it only bounds what is written
+  next.
+- **A removed player's notebook is carried for ever and never read again** (section 15 point
+  2). Nothing filters it, deliberately — a removed player is never prompted, and
+  `player.removed` is the *current* state `carriedNotes` exists not to read (`roleAt`'s trap).
+  It costs at most one notebook per departed player per day, and it means the Players popup
+  shows a dead player's last notes rather than a blank.
+- **The notebook is the only thing that crosses a night** (section 15 point 2), and that is
+  the point. A player's personal log is still day-scoped, so anything they did not write down
+  is gone to them even though the whole transcript is still on disk — which is what makes the
+  budget a real decision rather than a formality, and also means a model that never writes
+  notes plays every day from scratch.
+- **Only `player-action` explains the notebook**; the other seven prompts that read one say
+  nothing about where it came from or that it has to last. Right (only that call can write
+  one), but a reader of `player-intent` is looking at five days of notes with no idea they are
+  not today's.
 - **A spoken line still frames only its addressee, not names it mentions** (section 12 point
   1) — **a question for Konrad.** The point's premise is half true today: 8.2's chip frames the
   person being *addressed*, and reading it the other way would mark mentioned names inside
@@ -4452,11 +4572,22 @@ check it by eye after every merge rather than trusting a grep.
   point exists to fix, still true for the one screen where it costs most. Putting the line
   on the day view would be a fourth thing on a control bar that is a fixed 66px and does not
   wrap; putting it in the fault card would make a warning look like a failure.
-- **`day.checkpoints` grows with the day.** One snapshot per action, each carrying the
-  cast, occupancy, notes and items — a few KB each, a couple of hundred KB over a day.
-  Written only at phase boundaries, so the write *frequency* is unchanged, but the day
-  file is bigger than it was. If it ever matters, thinning old ones (keep every action in
-  the last phase, every fifth before that) is the obvious lever.
+- **`day.checkpoints` grows with the day, and section 15 made the notebooks the biggest
+  thing in it.** One snapshot per action, each carrying the cast, occupancy, **notes** and
+  items. This bullet said "a few KB each, a couple of hundred KB over a day" for a dozen
+  iterations; measured at 10 players and 10 actions a phase it is 212 KB with the stand-in's
+  near-empty notes, **1.30 MB** with every notebook carried and held at the old 1000-character
+  limit, and **5.70 MB** at 5000 — 39% of a 14.79 MB day, and `oneActionCp` went 1.3 KB →
+  51.4 KB because a carried notebook makes the day's *first* snapshot as heavy as its last.
+  **Thinning was considered in section 15 and deliberately not done.** The lever CLAUDE.md
+  has always named — keep every action in the last phase, every fifth before that — would
+  leave about 30 of the 110 snapshots and take roughly 4.1 MB off that worst case, and it
+  buys that by spending 2.2's finest restart grain, which is a feature Konrad asked for, on
+  storage IndexedDB has (the 5 MB `localStorage` budget that lost a day is gone since 6.3,
+  and 6.5/6.6 now report how full the store is). The worst case is also a worst case: every
+  player rewriting a maximal notebook on every one of 110 turns. At a plausible 1500
+  characters the day is 8.36 MB with 1.85 MB of snapshots, against 7.55/1.30 at the old limit.
+  Written only at phase boundaries either way, so the write *frequency* is unchanged.
 - **Streaming is per line now, except through a metaprompt round.** The floor loop acts one
   frog at a time and drains after each, so the log and the episode both move per line. The
   gap that remains is the round itself: everyone is asked at once, and nothing reaches the

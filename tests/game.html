@@ -9,7 +9,8 @@
 <h1>Game rules &mdash; two days end to end</h1>
 <pre id="out">running&hellip;</pre>
 <script type="module">
-import { createLog, isInvisible } from '../src/sim/logs.js';
+import { createLog, isInvisible, getNotes, NOTES_LIMIT } from '../src/sim/logs.js';
+import { carriedNotes } from '../src/sim/checkpoint.js';
 import { createAgents } from '../src/sim/agents.js';
 import { runDay, passthroughScenes, HOST_TASKS, SILENCE_PLEA,
   VOTE_PHASE } from '../src/sim/engine.js';
@@ -240,10 +241,69 @@ check('no Frog ever reads about the Shield in their own log', (() => {
 // --- day 2: the overnight removal, then a real vote --------------------
 const sealed = day1.overnight.targetId;
 const day2 = { number: 2, status: 'pending', scenes: [], overnight: day1.overnight };
-const log2 = createLog();
+// A day opens with the notebooks the day before it ended on (section 15 point
+// 2). `carriedNotes` is the lookup `createSession` makes off the season's own
+// day records; this page drives `runDay` directly, so it assembles the same
+// season shape and makes the same lookup by hand.
+const twoDays = { ...season, days: [{ ...day1, log: { notes: log.notes } }, day2] };
+const carried = carriedNotes(twoDays, 2);
+const log2 = createLog({ notes: carried });
+const notesAtDawn = { ...log2.notes };
 const agents2 = createAgents({ season, log: log2, callModel: fakeModel });
 const events2 = [];
 for await (const event of runDay({ season, day: day2, log: log2, agents: agents2, actionsPerPhase: 8 })) events2.push(event);
+
+// --- the notebooks cross the night (section 15 point 2) -----------------
+//
+// Nothing asserted this before the notes carried over, in either direction:
+// the behaviour that a fresh day started blank was untested too. The first
+// check is what stops the rest passing vacuously — if day 1 wrote no notes at
+// all, "day 2 opens with day 1's" is true of two empty objects.
+const day1Writers = season.players.filter((p) => getNotes(log, p.id));
+check(`day 1 left somebody with a notebook (${day1Writers.length} of ${season.players.length})`,
+  day1Writers.length > 0);
+check('day 1 itself opens with nothing, because there is no day before it',
+  carriedNotes(season, 1) === null);
+check('DAY 2 OPENS WITH THE NOTEBOOKS DAY 1 ENDED ON',
+  day1Writers.every((p) => notesAtDawn[p.id] === getNotes(log, p.id)));
+check('and with nobody else’s: no notebook is invented at the day boundary',
+  Object.keys(notesAtDawn).length === Object.keys(log.notes).length
+  && Object.keys(notesAtDawn).every((id) => id in log.notes));
+// A player who wrote nothing has no key, and the eight prompts that read notes
+// fall back to a sentence. Deterministic rather than hoping day 1 leaves
+// somebody out: what matters is the boundary, not what the stand-in wrote.
+check('a player who wrote nothing still has nothing the next morning', (() => {
+  const one = season.players[0].id;
+  const partial = { days: [{ number: 1, log: { notes: { [one]: 'kept' } } }] };
+  const next = createLog({ notes: carriedNotes(partial, 2) });
+  return getNotes(next, one) === 'kept'
+    && season.players.slice(1).every((p) => getNotes(next, p.id) === '');
+})());
+// The notes are *copied* in, never shared. Two days writing into one notebook
+// object would make day 1's own record change as day 2 was played, which is
+// exactly the lie keeping the notes day-scoped exists to prevent.
+check('the carried notebooks are a copy, not the same object', (() => {
+  const mine = { notes: { p0: 'mine' } };
+  const fresh = createLog({ notes: carriedNotes({ days: [{ number: 1, log: mine }] }, 2) });
+  fresh.notes.p0 = 'overwritten';
+  return mine.notes.p0 === 'mine';
+})());
+// And it reaches a prompt: the point is not that the dictionary was copied but
+// that a player reads yesterday's notebook when they are asked to act.
+check('a carried notebook reaches day 2’s own prompts', (() => {
+  const writer = day1Writers[0];
+  if (!writer) return false;
+  const note = getNotes(log, writer.id);
+  const names = agents2.names;
+  return log2.entries.some((entry) => entry.roomId === 'call-log'
+    && entry.detail?.prompt?.includes(note)
+    && entry.text.startsWith(names[writer.id]));
+})());
+check(`the limit a notebook is written against is ${NOTES_LIMIT} characters`,
+  NOTES_LIMIT === 5000);
+check('and nothing in either day exceeded it', season.players
+  .every((p) => getNotes(log, p.id).length <= NOTES_LIMIT
+    && getNotes(log2, p.id).length <= NOTES_LIMIT));
 
 const overnightVictim = season.players.find((p) => p.id === sealed);
 // The Shield is now actually awarded (PROJECT.md "Optional prizes"), so the

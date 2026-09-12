@@ -43,7 +43,17 @@ export function actionSchema({ items = false, canTalk = true } = {}) {
     to: { type: ['string', 'null'], description: 'Player id you address directly, or null for the room.' },
     target_room: { type: ['string', 'null'], description: 'Room id to move to, if moving.' },
     emotion: EMOTION_FIELD,
-    notes: { type: ['string', 'null'], description: 'Your replacement private notes, or null to keep them.' },
+    notes: {
+      type: ['string', 'null'],
+      // The limit is restated here as well as in the prompt because a model
+      // reading the schema alone must still be told: the notebook is the one
+      // thing that crosses a day boundary, and anything over the limit is cut
+      // off the end without warning. A description is a request rather than a
+      // guarantee (see `setNotes`), which is why the prompt argues it at length.
+      description: 'Your replacement private notes, or null to keep them. This is the whole'
+        + ` notebook and it carries into every later day: at most ${NOTES_LIMIT} characters,`
+        + ' and whatever you leave out is gone.',
+    },
   };
   if (items) {
     properties.item = {

@@ -39,15 +39,42 @@ export function isInvisible(roomId) {
   return roomId in INVISIBLE_ROOMS;
 }
 
-export const NOTES_LIMIT = 1000;
+/**
+ * How much a player's notebook may hold (section 15 point 1).
+ *
+ * **It is a budget, not a page size.** Since section 15 point 2 the notebook
+ * survives the night, so what is in it has to serve a player for as long as
+ * they are in the game — and the number is sized for roughly the **last five
+ * days** at about a thousand characters a day. That is the whole of why it is
+ * 5000 and not, say, 50000: a notebook that holds everything is a transcript,
+ * and the point of writing notes is deciding what has stopped mattering.
+ *
+ * `setNotes` clamps to it silently, so `prompts/player-action.md` has to say all
+ * three things in words — how much room there is, that it has to last, and that
+ * whatever is left out is gone. The limit reaches that prompt as
+ * `{{notesLimit}}` from this constant, so the prose cannot come to disagree with
+ * the clamp.
+ */
+export const NOTES_LIMIT = 5000;
 
-export function createLog() {
+/**
+ * A fresh day log.
+ *
+ * `notes` is the one thing a day does **not** start empty (section 15 point 2):
+ * a new day opens with the notebooks the previous day ended on, so what a player
+ * worked out on day 1 is still in front of them on day 4. It is copied in rather
+ * than shared, because a log is mutable and two days must never write into one
+ * notebook.
+ *
+ * @param {{notes?: Object<string, string>}} [seed]
+ */
+export function createLog({ notes = null } = {}) {
   return {
     entries: [],
     /** playerId -> roomId, as of now. */
     occupancy: {},
     /** playerId -> private notes string. */
-    notes: {},
+    notes: { ...(notes ?? {}) },
     /** itemId -> the portable item, where it is and who has it (1.17). */
     items: {},
     step: 0,

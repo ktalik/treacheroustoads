@@ -196,6 +196,47 @@ function trimScenes(scenes, nextId) {
   return out;
 }
 
+/**
+ * The notebooks a **fresh** day opens with: the ones the day before it ended on
+ * (section 15 point 2).
+ *
+ * Before this a new day called `createLog()` and every player woke up with an
+ * empty notebook, so nothing worked out on day 1 was available on day 2 — a
+ * player had the transcript of the day they were in and nothing else.
+ *
+ * **The notes stay day-scoped, and that is the whole of the design.** The
+ * obvious alternative is to put them on the *season*, beside the roles and The
+ * Pond Shield, and have `saveOutcome` carry them. That is the trap 5.12 wrote
+ * down for `roleAt`: season state is *current* state, so rewatching day 2 would
+ * show today's notebook next to day 2's lines — and the Players popup really
+ * does display notes, so it is not hypothetical. Kept per day, every day holds
+ * the notes as they were **that** day and a rewatch is honest. Two more things
+ * fall out of it: `removeLastDay` (6.1) needs no new rollback, because day N-1's
+ * log still holds day N-1's notes; and `saveOutcome`'s contract does not change,
+ * so nothing that reads it has to learn about notes.
+ *
+ * It is read off the previous day's **log** rather than copied onto the day
+ * record when the day is made (the way `addNextDay` carries `overnight`).
+ * A copy is a second place the same string lives, and this is the one iteration
+ * where that matters: a notebook is five times bigger than it was, and the
+ * previous day's log is the source of truth for what was in it.
+ *
+ * Nothing is filtered. A removed player's notebook comes across and is never
+ * read again, because a removed player is never prompted — and `player.removed`
+ * is exactly the *current* state this function exists not to read.
+ *
+ * @param {object} season   the season, with its days and their logs
+ * @param {number} dayNumber  the day about to be generated
+ * @returns {?Object<string, string>} null when there is no previous day to ask
+ */
+export function carriedNotes(season, dayNumber) {
+  const number = Number(dayNumber);
+  if (!Number.isFinite(number) || number <= 1) return null;
+  const before = season?.days?.find((day) => day.number === number - 1);
+  const notes = before?.log?.notes;
+  return notes ? { ...notes } : null;
+}
+
 /** Rebuilds a log object from what was persisted for a day. */
 export function logFromStored(stored) {
   return {
