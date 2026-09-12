@@ -309,5 +309,5 @@ Players: 10
 
 ## 15. Personal notes that last
 
-1. Keep the personal notes limit at 1000 characters, and document what that number is for. It is a budget, not a page size: the notes are meant to hold what a player still needs from roughly the last 5 days, which is about 200 characters a day. A player has to write compactly and drop what has stopped mattering, and the prompt should say so - tell them how much room they have, that it has to last, and that whatever they leave out is gone.
+1. Raise the personal notes limit from 1000 to 5000 characters, and document what that number is for. It is a budget, not a page size: the notes are meant to hold what a player still needs from roughly the last 5 days, which is about 1000 characters a day. A player has to write compactly and drop what has stopped mattering, and the prompt should say so - tell them how much room they have, that it has to last, and that whatever they leave out is gone.
 2. Carry the notes over between days. Today a new day starts with an empty notebook for everybody, so nothing a player worked out on day 1 is available to them on day 2 - they only have the transcript of the day they are in. Notes written on one day must be there the next morning, and every morning after that, until the player edits them or leaves the game.
