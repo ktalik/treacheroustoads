@@ -291,28 +291,28 @@ Players: 10
 
 ## 12. Small fixes [DONE]
 
-1. [DONE] When someone mentions other player in their talk, the player name is outlined with a colored square nicely. Do it the same for thoughts - when thoughts are shared in the "reasoning" box.
-2. [DONE] Add support for pressing "Spacebar" key to play and pause the video player.
-3. [DONE] When nobody wants to act, and the query repeats, the ui indicator shows that operation in a colored font. Make that font background blink slowly for indication.
+1. [TESTED] [DONE] When someone mentions other player in their talk, the player name is outlined with a colored square nicely. Do it the same for thoughts - when thoughts are shared in the "reasoning" box.
+2. [TESTED] [DONE] Add support for pressing "Spacebar" key to play and pause the video player.
+3. [TESTED] [DONE] When nobody wants to act, and the query repeats, the ui indicator shows that operation in a colored font. Make that font background blink slowly for indication.
 4. [DONE] If the Round Table starts with a silence (twice) then let Molly say a fixed line asking everybody if they are sure nobody has anything to say. To encourage them, say that it's their only opportunity, before the game moves forward.
 
 ## 13. Competition time size [DONE]
 
-1. [DONE] Let's increase the amount of max beats of the Competition from 3 times the base value to 5 times the base value.
-2. [DONE] Make sure that the Competition phase ends when players met the victory conditions, before the budget of "5 times the base value" is used.
+1. [TESTED] [DONE] Let's increase the amount of max beats of the Competition from 3 times the base value to 5 times the base value.
+2. [TESTED] [DONE] Make sure that the Competition phase ends when players met the victory conditions, before the budget of "5 times the base value" is used.
 3. [DONE] Make sure that Molly always informs players that the competition time is limited - let her say specifically how much number of actions they have.
 
 ## 14. Track the interviews and results [DONE]
 
-1. [DONE] When Molly conducts the first day interviews, show an UI at the top center of the screen - permanently floating until the Round Table ends. The UI shows player names, similar to the top left UI section. Every name is updated with players' interview answer - whether they are interested in joining the Toads team: "wants to join", "doesn't want to join", "no preference", colored: red, green, blue. Every value is asked as a structured strict output from every model.
-2. [DONE] When Molly selects the Toads at the Round Table, the "preferences" UI is updated with assigned label: "Toads" (with red background) - similar look to what we use during the thoughts box "reasoning" popup. But only update the "preferences" UI after Molly did the full 2 laps.
+1. [TESTED] [DONE] When Molly conducts the first day interviews, show an UI at the top center of the screen - permanently floating until the Round Table ends. The UI shows player names, similar to the top left UI section. Every name is updated with players' interview answer - whether they are interested in joining the Toads team: "wants to join", "doesn't want to join", "no preference", colored: red, green, blue. Every value is asked as a structured strict output from every model.
+2. [TESTED] [DONE] When Molly selects the Toads at the Round Table, the "preferences" UI is updated with assigned label: "Toads" (with red background) - similar look to what we use during the thoughts box "reasoning" popup. But only update the "preferences" UI after Molly did the full 2 laps.
 
 ## 15. Personal notes that last [DONE]
 
-1. [DONE] Raise the personal notes limit from 1000 to 5000 characters, and document what that number is for. It is a budget, not a page size: the notes are meant to hold what a player still needs from roughly the last 5 days, which is about 1000 characters a day. A player has to write compactly and drop what has stopped mattering, and the prompt should say so - tell them how much room they have, that it has to last, and that whatever they leave out is gone.
+1. [TESTED] [DONE] Raise the personal notes limit from 1000 to 5000 characters, and document what that number is for. It is a budget, not a page size: the notes are meant to hold what a player still needs from roughly the last 5 days, which is about 1000 characters a day. A player has to write compactly and drop what has stopped mattering, and the prompt should say so - tell them how much room they have, that it has to last, and that whatever they leave out is gone.
 2. [DONE] Carry the notes over between days. Today a new day starts with an empty notebook for everybody, so nothing a player worked out on day 1 is available to them on day 2 - they only have the transcript of the day they are in. Notes written on one day must be there the next morning, and every morning after that, until the player edits them or leaves the game.
 
-## 16. Two tabs must not lose a season [ITERATION 63]
+## 16. Two tabs must not lose a season
 
 I want to generate one season in one tab while watching another season in a second tab, on the same server. Watching is fine, and generating writes only its own day records - but index.json is rewritten whole from whichever tab writes it, and a tab loads the season list once at boot and never looks again. So a tab that has been open for a while still believes in the old list, and the moment it writes the index - creating, importing, duplicating or renaming a season, starting a day, removing a day, deleting a season - it writes that old list back and the other tab’s new season stops being listed. The records stay in the database; nothing reads them, because the index is the only list there is.
 
@@ -325,3 +325,18 @@ I want to generate one season in one tab while watching another season in a seco
 The current games generate something what I'd like to call an "Agatha Christie effect". It is often the case that the players, during the breakfast and morning chats of day 2, start interrogating each other like detectives in the famous criminal story writer, Agatha Christie.
 
 1. Review the current prompts, and make sure that the players know that when the Toads select one player for removal from the castle, it happens clearly during a scheduled nighttime "Toads Meeting". Inform the players that the selection happens in secrecy from other players, and then the selected removed player is just simply leaving the castle early in the morning, before breakfast.
+
+### 18. Bug fixes
+
+1. During the morning chats, one player asked a question to Molly, but Molly is not present in the room. Make sure the players have other present agents listed in the context. If this is simply a hallucination of a small model (that was a GLM-5.3-FLASH), then we can just simply ignore it for now. In the Afternoon chats, that same player again asks Molly.
+2. Make Molly inform players during the Competition phase that half of the time has passed (the action budget for Competition). This should prompt the players to work better than up to now.
+3. The tracking of the players preference - apply the tracking information on the existing top-left UI instead - remove the top-aligned position UI.
+4. The tracking of the preference also doesn't work correctly. No value should appear before Molly asks the "do you want to join Toads?" question. Apply the value only after that.
+
+### 19. Small improvements
+
+1. Show red circle or green circle indicator left to the player names, as soon as the Toads team is formed. Green = Frogs, Red = Toads. Make it visible "in-game", and on the message bubbles.
+
+### 20. Ending titles
+
+At the end of every episode, make an "ending titles" section, but instead of showing titles, list all players' personal notes, and scroll them slowly for the viewers' convenience.
