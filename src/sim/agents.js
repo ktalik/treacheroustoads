@@ -356,10 +356,20 @@ const COMPETITION_SCHEMA = {
   schema: {
     type: 'object',
     additionalProperties: false,
-    required: ['title', 'plan', 'hint', 'equipment', 'hide_shield'],
+    required: ['title', 'plan', 'done_when', 'hint', 'equipment', 'hide_shield'],
     properties: {
       title: { type: 'string', description: 'The name of today’s game.' },
       plan: { type: 'string', description: 'How it works and what the players will find hard. Under 150 words.' },
+      // Section 13 point 2's finish line, and it costs nothing: the morning
+      // plan is already one call and this is one more field on it. Without it,
+      // "have they finished?" is a question about a task whose end was never
+      // written down, and she would answer it differently every round.
+      done_when: {
+        type: 'string',
+        description: 'The finish line, in one sentence: what has to be true out there for '
+          + 'this to be done. Something you could look at the field and check. Under '
+          + 'thirty words.',
+      },
       hint: {
         type: 'string',
         description: 'The tease dropped at the greeting and the only thing said about the '
@@ -420,6 +430,41 @@ const COMPETITION_RESULT_SCHEMA = {
         type: 'array',
         items: { type: 'string' },
         description: 'Player ids of anyone who stood out, good or bad. May be empty.',
+      },
+    },
+  },
+};
+
+/**
+ * Are they finished? (`PROJECT.md` section 13 point 2)
+ *
+ * The smallest schema in the file, and deliberately: it is **not**
+ * `competition_result`. That one asks for a prize, a headline and standouts,
+ * which are decisions she makes once, after the phase, and asking for them
+ * mid-field would either be thrown away — a call spent on nothing — or kept,
+ * which pre-empts 2.31's verdict from round three. Two fields: the answer, and
+ * one sentence of why so her own notebook reads as something a person wrote.
+ *
+ * There is no Shield field here for `competition_result`'s reason, and she is
+ * shown `witnessedByMolly` for the same reason again: the finder may tell
+ * nobody, so the state is not in the prompt and the answer has nowhere to put
+ * it.
+ */
+const COMPETITION_CHECK_SCHEMA = {
+  name: 'competition_check',
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['finished', 'because'],
+    properties: {
+      finished: {
+        type: 'boolean',
+        description: 'True only if the task is actually done — the finish line you set has '
+          + 'been reached. False while there is still anything left to do.',
+      },
+      because: {
+        type: 'string',
+        description: 'One sentence, grounded in what you have just read off the field.',
       },
     },
   },
@@ -607,6 +652,7 @@ export const SCHEMA_FOR_PURPOSE = {
   host: HOST_TURN_SCHEMA,
   'phase title': TITLE_SCHEMA,
   'competition plan': COMPETITION_SCHEMA,
+  'competition check': COMPETITION_CHECK_SCHEMA,
   'competition result': COMPETITION_RESULT_SCHEMA,
   cut: EPISODE_SCHEMA,
   vote: VOTE_SCHEMA,
@@ -1214,9 +1260,54 @@ export function createAgents({ season, log, callModel, retryDelayMs }) {
       return {
         title: (data?.title ?? 'Today’s competition').trim(),
         plan: (data?.plan ?? text ?? '').trim(),
+        // The finish line she will be judged against, round by round (section
+        // 13 point 2). Empty when a model skipped the field, which the phase
+        // survives: `hostTaskFor` then says nothing about it and she judges
+        // against the plan alone, exactly as she judged the result before this.
+        doneWhen: (data?.done_when ?? '').trim(),
         hint: shortTease(data?.hint),
         equipment: Array.isArray(data?.equipment) ? data.equipment : [],
         hideShield: !shieldInPlay && data?.hide_shield === true,
+      };
+    },
+
+    /**
+     * Have they finished? (`PROJECT.md` section 13 point 2)
+     *
+     * Asked during the competition, once a round, and it is 2.31's question
+     * asked earlier: there are no victory conditions in this codebase to test,
+     * so the phase ends on her judgement or not at all. The prompt is the
+     * result's own shape cut down to the one thing being decided — the game she
+     * set, the finish line she wrote down this morning, and what she has
+     * actually seen.
+     *
+     * `fieldLog` is `witnessedByMolly`, exactly as the result's is, which is the
+     * whole Pond Shield defence and needs no list of secrets: the invisible
+     * rooms have no audience and the find was appended with an audience of one.
+     * She cannot stop the phase over something she was never shown.
+     */
+    async competitionCheck({ phase, plan, fieldLog }) {
+      const prompt = await renderPrompt('molly-competition-check', {
+        title: plan?.title ?? 'today’s competition',
+        plan: plan?.plan ?? '_You did not write the plan down._',
+        doneWhen: plan?.doneWhen || '_You did not write a finish line down. Judge it against '
+          + 'the plan above: the task is done when there is nothing left in it to do._',
+        equipment: plan?.equipment?.length
+          ? plan.equipment.map((entry) => entry.name).join(', ')
+          : 'nothing in particular',
+        fieldLog: formatForPrompt(fieldLog, { names }),
+      });
+      const { data } = await call({
+        who: 'Molly',
+        model: season.molly.modelId,
+        prompt,
+        schema: COMPETITION_CHECK_SCHEMA,
+        phase,
+        purpose: 'competition check',
+      });
+      return {
+        finished: data?.finished === true,
+        because: (data?.because ?? '').trim(),
       };
     },
 

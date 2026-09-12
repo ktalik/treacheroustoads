@@ -41,8 +41,20 @@ export const STANDARD_PHASES = [
   {
     id: 'competition',
     location: 'the-grounds',
-    // Three times whatever the user configured (section 8 point 1): "if number
-    // of beats by phase is 10, then Competition should have 30 automatically".
+    // Five times whatever the user configured — three when section 8 point 1
+    // wrote this, and section 13 point 1 is the second half of the same
+    // decision: "increase the amount of max beats of the Competition from 3
+    // times the base value to 5 times the base value".
+    //
+    // It is one character here and it is the most expensive character in the
+    // file: at ten players and ten actions a phase the competition went from 54
+    // calls of day 1's 520 to 154 of 620 at three, and to 253 of 720 at five —
+    // a third of the day on one phase. What makes that affordable is section 13
+    // point 2, built first: Molly is asked once a round whether the task is
+    // finished and the phase stops when it is, so five times the budget is a
+    // **ceiling** on a field that runs as long as it needs to rather than a
+    // field that always runs five times as long. Her own line to the room says
+    // exactly that (point 3, `actionBudgetNote`).
     //
     // It is a field on the phase for the same reason `floor: false` is one: the
     // budget reaches the floor loop through **two** independent call sites —
@@ -52,7 +64,7 @@ export const STANDARD_PHASES = [
     // competition by two thirds of a floor loop; scaled in the estimate alone,
     // it over-quotes it and the bracket stops meaning anything. `phaseActions`
     // below is the one multiplication there is, and both sites call it.
-    actionScale: 3,
+    actionScale: 5,
     time: '10:00',
     title: 'Competition',
     summary:
@@ -237,19 +249,23 @@ export function phasesForDay(dayNumber) {
 
 /**
  * How many actions a phase's floor loop gets, for a configured `actionsPerPhase`
- * (section 8 point 1).
+ * (section 8 point 1, then section 13 point 1).
  *
  * Almost every phase gets exactly what the user typed — `actionScale` is absent
- * everywhere but the competition, which gets three times it. The scale is data
- * on the phase and this is the only place it is applied, so the engine and the
- * estimate cannot come to disagree about the size of the most expensive floor
- * loop in the day.
+ * everywhere but the competition, which gets **five** times it (three until
+ * section 13 point 1). The scale is data on the phase and this is the only
+ * place it is applied, so the engine and the estimate cannot come to disagree
+ * about the size of the most expensive floor loop in the day. That the number
+ * moved once and nothing but the field on the phase had to change is the whole
+ * argument for its being here.
  *
  * **No cap and no rounding.** `actionsPerPhase` is an integer from a field with
- * `min=1 max=40`, so `× 3` is an integer; 40 × 3 = 120 is a legal and very
- * expensive competition, and it is what somebody asked for by typing 40. The
+ * `min=1 max=40`, so the product is an integer; 40 × 5 = 200 is a legal and
+ * ruinous competition, and it is what somebody asked for by typing 40. The
  * generate dialog quotes the cost before a penny is spent, which is where a
- * number that large is supposed to be argued with.
+ * number that large is supposed to be argued with — and since section 13
+ * point 2 the competition can stop before it reaches the end of a budget that
+ * size, which is the other half of why 200 is allowed to stand.
  *
  * A phase with `floor: false` — the Interviews — has no loop to buy anything
  * for, and this is not where that is decided: both callers test the flag

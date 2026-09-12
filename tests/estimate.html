@@ -12,8 +12,8 @@
 import { createLog } from '../src/sim/logs.js';
 import { createAgents } from '../src/sim/agents.js';
 import { runDay } from '../src/sim/engine.js';
-import { estimateCalls } from '../src/sim/session.js';
-import { fakeModel, resetFakeModel, setFakeSilence } from '../src/sim/fakeModel.js';
+import { estimateCalls, judgeCost } from '../src/sim/session.js';
+import { fakeModel, resetFakeModel, setFakeSilence, setFakeTaskDone } from '../src/sim/fakeModel.js';
 import { interviewCost } from '../src/sim/ceremonies.js';
 import { colorForSeat } from '../src/world/palette.js';
 import { livingToads, toadCountFor } from '../src/sim/rules.js';
@@ -287,8 +287,16 @@ check('the floor of the range rises with the budget too',
     // they are subtracted through the same function that priced them rather
     // than as a remembered number.
     const visit = interviewCost();
+    // And since section 13 point 2 the competition is the one phase with a
+    // second range in it: Molly is asked once a round whether they have
+    // finished, and how many rounds there are is the same open question the
+    // floor's own gap is about. Taken through `judgeCost`, which is the
+    // function that priced it, rather than as a remembered number — the same
+    // treatment `interviewCost` gets one line down.
+    const judge = judgeCost(6, phaseActions(competition, 1));
     const expected = 6 * gap(6, 1)
       + gap(6, phaseActions(competition, 1))
+      + (judge.max - judge.min)
       + gap(5, 1)
       + gap(2, 1)
       + 6 * (visit.max - visit.min);
@@ -538,7 +546,16 @@ check('the floor of the range rises with the budget too',
       const rest = at('round-table');
       return { min: all.min - rest.min, max: all.calls - rest.calls };
     };
-    const tripled = afternoon(actions * 3);
+    // The scale is read off `phaseActions` rather than written down here, which
+    // is what made this check survive point 1 unedited — the number moved and
+    // the identity did not. **Taken before the day is run**, like `afternoon`
+    // itself and for the same reason the comment above gives: afterwards the
+    // Round Table has removed somebody and every figure here is a function of
+    // how many are alive. Computing it below the run cost a failing check.
+    const field = phasesForDay(2).find((phase) => phase.id === 'competition');
+    const scale = phaseActions(field, 1);
+    const scaled = afternoon(actions * scale);
+    const judge = judgeCost(players, phaseActions(field, actions));
     // And what the engine really spends there, on the same season at the same
     // budget. `makeSeason` is fresh and `resetFakeModel` has just run, so this
     // is the same tree the estimate was taken against.
@@ -552,18 +569,60 @@ check('the floor of the range rises with the budget too',
     check(`the competition's real spend is inside its own estimate at ${players}p/${actions}a `
       + `(${spent} of ${want.min}..${want.max})`,
       spent >= want.min && spent <= want.max);
-    // And the scale is exactly three, stated as an identity rather than as a
-    // number. The **afternoon** is the competition with the scale taken off it:
-    // same cast, same single leg, one title line and two reflections each — the
-    // only difference is that Molly hosts the competition and not the
-    // afternoon. So a competition at B actions must cost precisely what an
-    // afternoon at 3B costs, plus her one host turn, at *both* ends of the
-    // range. A scale of 2, of 4, or one applied to the wrong quantity all fail
-    // this; a literal pasted in from a run cannot.
-    check(`the competition at ${actions} costs an afternoon at ${actions * 3} plus her host turn `
-      + `(${want.min}..${want.max} against ${tripled.min}..${tripled.max})`,
-      want.min === tripled.min + 1 && want.max === tripled.max + 1);
+    // And the scale is exactly `actionScale`, stated as an identity rather than
+    // as a number. The **afternoon** is the competition with the scale taken
+    // off it: same cast, same single leg, one title line and two reflections
+    // each — the differences are that Molly hosts the competition and not the
+    // afternoon, and that since section 13 point 2 she is asked once a round
+    // out there whether the task is done. So a competition at B actions must
+    // cost precisely what an afternoon at `scale × B` costs, plus her one host
+    // turn, plus `judgeCost`, at *both* ends of the range. A scale of 3, of 4,
+    // or one applied to the wrong quantity all fail this; a literal pasted in
+    // from a run cannot.
+    check(`the competition at ${actions} costs an afternoon at ${actions * scale} plus her host `
+      + `turn plus ${judge.min}..${judge.max} of judging `
+      + `(${want.min}..${want.max} against ${scaled.min}..${scaled.max})`,
+      want.min === scaled.min + 1 + judge.min && want.max === scaled.max + 1 + judge.max);
   }
+}
+
+// Section 13 point 3: the field is told how long it has, and being told costs
+// nothing. The same assertion 5.4's rules and 8.3's welcome get, and for the
+// same reason — "tell them how many actions they have" is one of the easiest
+// things in this codebase to have written as a model call, and this is what
+// says it was not. Measured on the real engine with the floor loop off, so what
+// is left in the competition is its title line and her one host turn.
+{
+  for (const players of [5, 7]) {
+    resetFakeModel();
+    const cast = makeSeason(players);
+    cast.editor = { enabled: false, modelId: '' };
+    const day1 = { number: 1, status: 'pending', scenes: [] };
+    const log = createLog();
+    const agents = createAgents({ season: cast, log, callModel: fakeModel });
+    for await (const _ of runDay({ season: cast, day: day1, log, agents, actionsPerPhase: 0 })) { /* drain */ }
+    const calls = log.entries.filter(
+      (entry) => entry.roomId === 'call-log' && entry.phaseId === 'competition').length;
+    const said = log.entries.find((entry) => entry.roomId === 'call-log'
+      && entry.detail?.purpose === 'host' && entry.phaseId === 'competition');
+    check(`the field is told its limit and nothing is spent on saying so `
+      + `(${players}p: ${calls} calls)`,
+      calls === 2 && !!said && /things to be done or said/.test(said.detail.prompt));
+  }
+  // And the estimate agrees from the other side: two, at both ends.
+  const cast = makeSeason(6);
+  cast.editor = { enabled: false, modelId: '' };
+  const at = (id) => estimateCalls({
+    season: cast, day: { number: 1, status: 'pending', scenes: [] }, actionsPerPhase: 0,
+    fromPhase: phasesForDay(1).findIndex((phase) => phase.id === id),
+  });
+  const field = {
+    min: at('competition').min - at('competition-result').min,
+    max: at('competition').calls - at('competition-result').calls,
+  };
+  check(`and the estimate charges the competition the same two at a budget of nought `
+    + `(${field.min}..${field.max})`,
+    field.min === 2 && field.max === 2);
 }
 
 check('the metaprompt is most of the ceiling', (() => {
