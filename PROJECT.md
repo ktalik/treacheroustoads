@@ -320,23 +320,23 @@ I want to generate one season in one tab while watching another season in a seco
 2. Tell the tabs about each other. When one tab writes, the others should find out and re-read, so a day generated in one tab shows up in the other without a manual reload, and so two tabs stop drifting apart in the first place.
 3. Whatever is left that two tabs still cannot do safely, say so in the UI rather than leaving it to be discovered.
 
-## 17. Remove Agatha Christie effect
+## 17. Remove Agatha Christie effect [ITERATION 64]
 
 The current games generate something what I'd like to call an "Agatha Christie effect". It is often the case that the players, during the breakfast and morning chats of day 2, start interrogating each other like detectives in the famous criminal story writer, Agatha Christie.
 
 1. Review the current prompts, and make sure that the players know that when the Toads select one player for removal from the castle, it happens clearly during a scheduled nighttime "Toads Meeting". Inform the players that the selection happens in secrecy from other players, and then the selected removed player is just simply leaving the castle early in the morning, before breakfast.
 
-### 18. Bug fixes
+## 18. Bug fixes [ITERATION 65]
 
 1. During the morning chats, one player asked a question to Molly, but Molly is not present in the room. Make sure the players have other present agents listed in the context. If this is simply a hallucination of a small model (that was a GLM-5.3-FLASH), then we can just simply ignore it for now. In the Afternoon chats, that same player again asks Molly.
 2. Make Molly inform players during the Competition phase that half of the time has passed (the action budget for Competition). This should prompt the players to work better than up to now.
 3. The tracking of the players preference - apply the tracking information on the existing top-left UI instead - remove the top-aligned position UI.
 4. The tracking of the preference also doesn't work correctly. No value should appear before Molly asks the "do you want to join Toads?" question. Apply the value only after that.
 
-### 19. Small improvements
+## 19. Small improvements
 
 1. Show red circle or green circle indicator left to the player names, as soon as the Toads team is formed. Green = Frogs, Red = Toads. Make it visible "in-game", and on the message bubbles.
 
-### 20. Ending titles
+## 20. Ending titles
 
 At the end of every episode, make an "ending titles" section, but instead of showing titles, list all players' personal notes, and scroll them slowly for the viewers' convenience.
