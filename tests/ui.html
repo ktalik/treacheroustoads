@@ -8,7 +8,8 @@ import { TOAD, FROG } from '../src/sim/rules.js';
 import { TEAM_COLORS, TEAM_INK } from '../src/world/palette.js';
 import { memoryStore } from '../src/storage/files.js';
 import { dayView, fitFontSize, MIN_TRANSPORT_FONT_PX, sliderToSpeed, speedToSlider, describeSpeed,
-  bubbleKind, wordDurations, beatMs, cardMs, CARD_TAIL_MS, debugReport } from '../src/views/day.js';
+  bubbleKind, wordDurations, beatMs, cardMs, CARD_TAIL_MS, debugReport,
+  isTypingTarget, isActivatableTarget } from '../src/views/day.js';
 import { seasonFormView } from '../src/views/seasonForm.js';
 import { seasonView } from '../src/views/season.js';
 import { seasonsView, importSummary } from '../src/views/seasons.js';
@@ -2707,6 +2708,159 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
   setPref('karaokeSpeed', wasSpeed);
   keptHost.remove();
   deleteSeason(kept.id);
+}
+
+// 6d-6. Spacebar plays and pauses (section 12 point 2).
+//
+// The key goes through `togglePlay()`, which *is* the Play button's handler, so
+// the observable is the button's own label — if the two ever came apart this is
+// where it would show. Everything else here is the guards: a field, a dialog, a
+// focused button, and the listener not outliving the view.
+{
+  const keys = createSeason({
+    name: 'Keys', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
+    editor: { enabled: false, modelId: '', modelName: '' },
+    players: Array.from({ length: 3 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
+  });
+  const cast = getSeason(keys.id).players;
+  const base = {
+    roomId: 'the-grounds', phaseId: 'competition', time: '10:00', toId: null,
+    emotion: null, objectIds: [], audience: cast.map((p) => p.id), detail: null,
+    actorName: null, actorId: null, step: 1,
+  };
+  const entries = [
+    { ...base, id: 'k1', kind: 'say', actorId: cast[0].id, actorName: 'Bramble', text: 'Hold the far end of it.' },
+    { ...base, id: 'k2', kind: 'say', actorId: cast[1].id, actorName: 'Reed', text: 'I have it, and I am not letting go.' },
+    { ...base, id: 'k3', kind: 'say', actorId: cast[2].id, actorName: 'Fennel', text: 'Then we are ready.' },
+  ];
+  saveDayProgress(keys.id, 1, {
+    status: 'generated',
+    log: { entries, notes: {}, occupancy: {}, items: {}, nextId: 20, step: 1 },
+    scenes: [{
+      id: 'competition-k1', phaseId: 'competition', roomId: 'the-grounds', camera: 'wide',
+      focusIds: [], caption: 'Competition', uncut: true,
+      logIds: entries.map((e) => e.id),
+      beats: entries.map((e) => ({
+        id: e.id, actorId: e.actorId, actorName: e.actorName, toId: null, emotion: null,
+        objectIds: [], kind: e.kind, text: e.text, audience: e.audience,
+      })),
+    }],
+  });
+
+  // The predicates first, on real nodes, because they are the whole of the
+  // "must not fire while somebody is typing" rule and a keystroke cannot say
+  // which clause refused it.
+  check('isTypingTarget: an <input> is typing', isTypingTarget(el('input', { type: 'text' })));
+  check('isTypingTarget: a <textarea> is typing', isTypingTarget(el('textarea', {})));
+  check('isTypingTarget: a <select> is typing (Space opens it)', isTypingTarget(el('select', {})));
+  check('isTypingTarget: a <div> is not', !isTypingTarget(el('div', {})));
+  check('isTypingTarget: null is not', !isTypingTarget(null));
+  {
+    // A `contenteditable` *ancestor* is the case a tag-name list cannot see.
+    const box = el('div', { contenteditable: 'true' }, el('span', {}, 'words'));
+    document.body.append(box);
+    check('isTypingTarget: a node inside contenteditable is typing',
+      isTypingTarget(box.firstChild));
+    box.remove();
+  }
+  check('isActivatableTarget: a <button> keeps its own Space',
+    isActivatableTarget(el('button', {}, 'x')));
+  check('isActivatableTarget: role=button too',
+    isActivatableTarget(el('div', { role: 'button' })));
+  check('isActivatableTarget: a plain <div> does not',
+    !isActivatableTarget(el('div', {})));
+
+  const keysHost = document.createElement('div');
+  document.body.append(keysHost);
+  const keysView = dayView({ params: { seasonId: keys.id, dayNumber: '1' }, rerender() {} });
+  keysHost.append(keysView);
+  await sleep(40);
+
+  const keysPlay = () => keysHost.querySelector('.btn-play');
+  const playing = () => /Pause/.test(keysPlay().textContent);
+  // `key` and `code` are both set because the handler accepts either — a
+  // keyboard layout can send `code: 'Space'` with something else in `key`.
+  const space = (target = document.body) => {
+    const event = new KeyboardEvent('keydown', {
+      key: ' ', code: 'Space', bubbles: true, cancelable: true,
+    });
+    target.dispatchEvent(event);
+    return event;
+  };
+  const wasKeysSpeed = getPref('karaokeSpeed', 1);
+  setPref('karaokeSpeed', 4);
+  if (playing()) keysPlay().click();
+
+  const started = space();
+  await sleep(30);
+  check('Spacebar starts playback', playing());
+  check('…and swallows the key, so the page does not scroll too', started.defaultPrevented);
+
+  const stopped = space();
+  await sleep(30);
+  check('Spacebar again pauses it', !playing());
+  check('…and swallows that key as well', stopped.defaultPrevented);
+
+  // A field wins. The season name is the case that cost this rule to exist: a
+  // space there is a character.
+  {
+    const field = el('input', { type: 'text', value: 'Season' });
+    document.body.append(field);
+    field.focus();
+    const typed = space(field);
+    await sleep(30);
+    check('Spacebar in a text field does not play', !playing());
+    check('…and the field keeps its key', !typed.defaultPrevented);
+    field.remove();
+  }
+
+  // A focused button keeps its own Space, which the browser turns into a click.
+  {
+    const pressed = space(keysPlay());
+    await sleep(30);
+    check('Spacebar on a focused button is left alone', !playing() && !pressed.defaultPrevented);
+  }
+
+  // A dialog wins, whichever dialog it is: they all mount a `.modal-backdrop`.
+  {
+    keysHost.querySelector('.log-row[data-entry="k1"]').click();
+    await sleep(20);
+    const veil = el('div', { class: 'modal-backdrop' }, el('div', { class: 'modal card' }, 'busy'));
+    document.body.append(veil);
+    const behind = space();
+    await sleep(30);
+    check('Spacebar does not start playback behind an open dialog', !playing());
+    check('…and the dialog keeps the key', !behind.defaultPrevented);
+    veil.remove();
+  }
+
+  // And the listener must not outlive the view — the same rule as the divider's
+  // pointermove listeners, which are on `document` for the same reason.
+  space();
+  await sleep(30);
+  check('Spacebar works again once the dialog is gone', playing());
+
+  // Teardown is not a render — the view is on its way out, so the transport's
+  // label is deliberately left saying "Pause" while the clock is already
+  // stopped. So the observable here is the **playhead**, not the button and not
+  // `defaultPrevented`: this page mounts a dozen day views and removes their
+  // hosts without ever dispatching `view:teardown`, so `document` really does
+  // carry every one of their Spacebar listeners and the key is swallowed by
+  // somebody whatever this view does. A live handler *for this view* would call
+  // `togglePlay()` on it and move its playhead; a removed one cannot.
+  const keysRow = () => keysHost.querySelector('.log-row.is-current')?.dataset.entry ?? null;
+  keysView.dispatchEvent(new CustomEvent('view:teardown'));
+  await sleep(30);
+  const parked = keysRow();
+  await sleep(400);
+  check('teardown stops the clock', keysRow() === parked);
+  space();
+  await sleep(400);
+  check('…and the Spacebar handler is gone with the view', keysRow() === parked);
+
+  setPref('karaokeSpeed', wasKeysSpeed);
+  keysHost.remove();
+  deleteSeason(keys.id);
 }
 
 // 6e. The field is replayed from the log, and the props go home (2.30).
