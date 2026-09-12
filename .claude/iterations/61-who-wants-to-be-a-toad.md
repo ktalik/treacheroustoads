@@ -1,7 +1,7 @@
 # Iteration 61 — Who wants to be a Toad
 
-**Points covered:** `PROJECT.md` section 14 (Track the interviews and results), points **1** and
-**2** — the whole section.
+**Points covered:** `PROJECT.md` section 14 (Track the interviews and results), points **1**
+and **2** — the whole section. Both `[DONE]`.
 
 > **1.** When Molly conducts the first day interviews, show an UI at the top center of the
 > screen - permanently floating until the Round Table ends. The UI shows player names, similar
@@ -12,181 +12,246 @@
 >
 > **2.** When Molly selects the Toads at the Round Table, the "preferences" UI is updated with
 > assigned label: "Toads" (with red background) - similar look to what we use during the
-> thoughts box "reasoning" popup.
+> thoughts box "reasoning" popup. But only update the "preferences" UI after Molly did the
+> full 2 laps.
 
-Read them from `PROJECT.md`, not from here.
-
----
-
-## A note on this plan
-
-**Everything below that is not a file path or a quoted line of existing code is a hypothesis.**
-These plans have been wrong repeatedly and in one repeating way: confident assertions from
-reading rather than from running. 55's was wrong about text measurement in a way that changed
-its whole design; 57's about which dimension bound the thing it was about; 58's specified a
-mechanism that turned out to be dead code. **Contradicting this plan is a success.** Carry a
-**"Where the plan was wrong"** section in the record.
+Two commits: point 1, then point 2.
 
 ---
 
-## The shape this belongs in
+## What landed
 
-`src/world/roster.js` is the closest precedent and the point names it ("similar to the top left
-UI section"). This is the **seventh** module in the `chart.js` / `thoughts.js` / `title.js` /
-`roster.js` family, and the family contract is what to follow: **pure, derived from the log,
-an HTML layer over `.stage-frame`, an `is-settled` contract, no ticker, and nothing written
-anywhere.**
+**The value.** `INTERVIEW_ANSWER_SCHEMA` gained one required field, `toad_preference`, a
+closed enum of `TOAD_PREFERENCES` (`wants` / `declines` / `none`). It is asked on **every**
+answer of a visit, normalised through `normalizePreference`, and written as
+`detail.preference` on the player's own `say` line in `mollys-chamber` — a room holding
+exactly Molly and that player. `PREFERENCE_WORDS` is the one place the point's three phrases
+are spelled.
 
-Two consequences worth stating up front:
+**The panel.** `src/world/preferences.js`, the seventh overlay in the `chart.js` /
+`thoughts.js` / `title.js` / `roster.js` family: `preferencesFor(entries, entryId, ctx)` is a
+pure lookup over the log, `preferencePanel(data, {animate, arriving})` the node, `fitPrefs`
+its one layout read. It draws a strip across the **top of the frame** — every player's name
+in their seat colour, what they last told Molly in red/green/blue, and (point 2) a red
+plate reading "Toads" once she has chosen.
 
-- **It needs no regeneration.** Everything it shows comes off the log, so a day already
-  generated shows the panel on the next reload — provided the preference is on the log, which
-  is the whole of point 1's "structured strict output". A day 1 generated before this has no
-  preference field and must degrade to something sensible rather than to an empty box.
-- **Nothing about it may reach a prompt, a beat, a scene or a personal log.** Same rule as the
-  floor chart and the team badge.
+**Which phases.** `preferences: true` on `interview` and `toad-selection` in `schedule.js`,
+read through the same `phaseOf` lookup 5.1's title card takes. Day 1 takes no vote, so
+`toad-selection` *is* day 1's Round Table and the strip is gone by the evening.
 
----
+**Point 2 is `roleAt` reused whole**, as the brief said it should be. It already withholds
+the answer until `detail.eyes: 'open'`, and the walk beat — the one the two laps play across
+— sits *inside* that window, so "only after Molly did the full 2 laps" needed no new code at
+all. `roleBefore` is deliberately not passed: it exists for a day whose log does not hold the
+choosing, and this panel is only ever up on day 1.
 
-## Point 1, part one: where the value comes from
+### Files touched
 
-`INTERVIEW_ANSWER_SCHEMA` in `src/sim/agents.js:166` already asks for `speech`, `emotion` and
-`more` on **every** answer in the chamber. The point says the preference is "asked as a
-structured strict output from every model", and the cheapest honest reading is **one more field
-on that schema** — an enum of the three values. It costs **no extra call**, which matters
-because the Interviews are already the most expensive phase in the game (at ten players, half
-of day 1). 2.38's lesson is the precedent: *"it cost one enum, so the rest are cheap too."*
+| File | What |
+|---|---|
+| `src/sim/ceremonies.js` | `TOAD_PREFERENCES`, `PREFERENCE_WORDS`, `normalizePreference`, and the `detail.preference` write in `runOneInterview` |
+| `src/sim/agents.js` | `toad_preference` on `INTERVIEW_ANSWER_SCHEMA` |
+| `prompts/player-interview.md` | one bullet asking for it |
+| `src/sim/fakeModel.js` | the three answers, cycled |
+| `src/schedule.js` | `preferences: true` on two day-1 phases |
+| `src/world/palette.js` | `PREFERENCE_COLORS` |
+| `src/world/preferences.js` | **new** — the lookup, the panel, the fit |
+| `assets/styles.css` | `.stage-prefs*`, and `.stage-prefs-cell[hidden]` |
+| `src/views/day.js` | `prefsKey`, the lookup, the layer, `fitPrefs()` at the tail of `render()`, and the roster yielding |
+| `tests/index.html` | +33 checks |
+| `tests/sim.html` | +8 checks |
+| `tests/ui.html` | +23 checks |
+| `PROJECT.md`, `CLAUDE.md` | markers and documentation |
 
-Five things to get right, and the third is the one that will be missed:
-
-- **A schema is a request, not a guarantee.** `schemaViolations()` checks the `required` list,
-  but an enum can still come back as something else. Normalise to the three values the way
-  `normalizeEmotion` does, and decide what an unusable answer becomes.
-- **"No preference" and "not asked yet" are different states**, and conflating them is a bug
-  the panel will show on screen for a whole phase. The Interviews are sequential — one player
-  at a time — so while the phase runs, most of the cast has no value at all. The panel must
-  distinguish *nothing yet* from *no preference*, and a day generated before this iteration is
-  the same case as *nothing yet* for the entire cast.
-- **Which answer's field counts?** A visit is up to three speeches, and the preference is the
-  answer to the **second authored question** — "Do you think you want to be in the Toads team?"
-  A player may then speak again. So the field arrives on more than one answer and may change
-  between them. Decide the rule (the answer to question 2? the last answer of the visit?), say
-  why, and make it a lookup over the log rather than a variable in the loop — iteration 56's
-  `askedAgain` is the precedent for reading state back off the log so a resume remembers.
-- **Privacy is already correct and must stay so by construction.** The chamber holds Molly and
-  one player, so the answer entry's audience is those two; `formatForPrompt` reads only
-  `entry.text`, so a value in `detail` reaches no prompt and no other player's log. Put it in
-  `detail`. Do **not** put it in the speech text.
-- **It must not change what Molly is shown when she picks.** The transcripts already reach
-  `chooseToads` through `witnessedByMolly(log, INTERVIEW_PHASE)`. A structured preference in
-  `detail` is invisible to that path because it formats `text` — which is right, and worth an
-  assertion either way: if she should now see the structured value, that is a different and
-  larger change to how she chooses, and nobody asked for it.
+**Suite: 2433 → 2497, all six pages green.** index 1074→1107, sim 269→277, ui 710→733; game,
+estimate and storage unmoved.
 
 ---
 
-## Point 1, part two: top centre is the hardest real estate on the stage
+## The layout decision, and the numbers behind it
 
-This is the part of the iteration most likely to come out wrong, and `CLAUDE.md` has the
-numbers:
+The brief said to measure top centre before choosing a layout, and that was right: **every
+assumption I would have shipped was wrong in some direction.**
 
-- **The top third of the frame belongs to the speech bubbles.** *"A bubble is always drawn
-  above its frog and the cast stands centre-floor, so the top third belongs to the bubbles"* —
-  which is why 2.33 put the floor chart bottom-right rather than top-right, a fault visible
-  only in a screenshot.
-- **Bubbles reach a long way in.** 5.7 walked a whole Round Table: *"no bubble's right edge
-  passes 69% of the frame's width — except Molly's, at 72%"*, and in a twenty-player hall a
-  bubble *"reaches back to 32%"*. So the middle of the top band is exactly where a bubble is.
-- **The frame is about 1030 × 235 at the owner's viewport**, the caption starts 117px down, and
-  the roster's band is about 100px. The roster is **one column** for that reason, and its type
-  **scales to fit** with a floor of 8px, past which it prints "and 10 more".
-- **The roster yields** to a thought card, a title card and a boat card. The point says this
-  panel is "permanently floating", which is the opposite instruction.
+A scratch page mounted the day view inside a copy of `index.html`'s own shell at
+**1536 × 760** (frame 1030 × 277), generated a real day 1 with `fakeModel` at four actions a
+phase with no editor, and walked every beat of it with the transport's own "next line" button,
+reading each `.iso-bubble`'s rect off the frame. Six players and ten.
 
-So: a ten-row list at top centre, permanently, will sit on top of somebody's speech. Three
-directions, and the choice wants measuring rather than taste:
+| Phase / room | bubbles | left | right | highest top |
+|---|---|---|---|---|
+| The Interviews, Molly's Chamber (cast 6) | 34 | 30.0% | 69.9% | **31.6px** |
+| The Interviews, Molly's Chamber (cast 10) | 58 | 30.9% | 69.9% | **31.6px** |
+| The Interviews, The Castle (the invitation) | 1 | 55.1% | 71.5% | 95.0px |
+| Round Table — the choosing (cast 6) | 9 | 42.9% | 69.2% | **28.2px** |
+| Round Table — the choosing (cast 10) | 9 | 32.8% | 69.2% | **28.7px** |
 
-- **A horizontal strip** rather than a column — names in a row with a coloured chip each,
-  which is what "top center" can afford. Ten names is plausible at the frame's width; a cast of
-  forty is not, and `MAX_SEATS` is 40.
-- **Yield like the roster does**, to the cards at least, and accept that "permanently" means
-  "for these two phases" rather than "in front of everything".
-- **Take the top band and push the bubbles down**, which is `BUBBLE_HEADROOM`'s business and is
-  the one option that rezooms every scene in the game. `CLAUDE.md` is explicit that there is
-  *nothing left to pay with* there and that a change of that kind is a decision to put to
-  Konrad with a number rather than to take.
+Two conclusions, and they decided everything:
 
-**Measure the overlap before choosing**, screenshot the result at 1536×760, and if the honest
-answer is that it cannot be both permanent and clear of the bubbles, say so with the
-measurement and pick the lesser evil rather than quietly shipping an overlap.
+- **Horizontally the centre is gone.** No centred column of any width misses the bubbles. So
+  5.13's answer (a plate in the empty left band) is not available, and neither is a column
+  like the roster's. It had to be a **strip**.
+- **Vertically there is a band, and it is the frame's own top padding.** 28.2px at the
+  choosing is the worst case in the game's two most crowded-at-the-top phases, and it is a
+  *width-independent* number: the viewBox is fitted with `BUBBLE_HEADROOM` included, so a
+  bubble reaches the top of the *scene* and the 28px is the padding between that and the
+  frame's border.
 
-**Which phases is it up for?** "Until the Round Table ends" — on day 1 the choosing *is* the
-Round Table, and its phase id is `toad-selection` (day 2's voting phase is `round-table`; day 1
-has no vote). So the panel spans the **Interviews** and the **choosing**, and is gone by the
-evening. Read that off the schedule rather than hardcoding a pair of ids, the way
-`overnightPhaseId` reads its phase off `phasesForDay`.
+So: `PREFS_BAND_PX = 19` of content, 5px of plate chrome, bottom edge at **24px**. Measured
+back through the real day view afterwards:
 
-**Three colours, and they go where the other non-seat colours go.** `TEAM_COLORS`, `TEAM_INK`,
-`ROBE_COLOR` and `SPOTLIGHT_COLOR` are all in `palette.js` **outside** the player palette on
-one argument: a seat colour is what says *who* somebody is, so what says something else comes
-from elsewhere. The point's mapping reads as wants-to-join → red, doesn't → green, no
-preference → blue, which lines up with Toad red and Frog green. Choose them so the ink on each
-is legible (`TEAM_COLORS` records its own 5.0:1 and 4.8:1) and so none is anybody's seat, and
-**do not rely on colour alone** — 5.12's chip carries the words for exactly this reason: *"red
-and green alone are no distinction to a viewer who cannot tell them apart."*
+| | panel | clearance to the nearest bubble | type | rows | names shown |
+|---|---|---|---|---|---|
+| Interviews, cast 6 | top 1.0, bottom 19.4 | **12.2px** | 12px | 1 | 6 of 6 |
+| Choosing, cast 6 | top 1.0, bottom 19.4 | **8.8px** | 12px | 1 | 6 of 6 |
+| Interviews, cast 10 | top 1.0, bottom 19.4 | **12.2px** | 12→8px | 1 | 10 of 10 |
+| Choosing, cast 10 | top 1.0, bottom 24.2 | **4.5px** | 8px | 2 | 10 of 10 |
+
+**Nothing overlaps a bubble**, at either cast size, in either phase, on any beat.
+`BUBBLE_HEADROOM` was not touched.
+
+### The budget is a height, not a row count — and that is the whole design
+
+The first working version pinned the strip to one row and scaled the type by the ratio of
+what the cells wanted to the width there was. At ten players that shrank to the 8px floor and
+then **dropped two names** for "and 2 more" — on the owner's own production cast size, in the
+phase the point is about.
+
+The fix is that **one row of 12px type and two rows of 8px type are both 19px tall**. So the
+strip is allowed to wrap, `PREFS_SIZES` is a ladder from the largest size down to the floor,
+and the first rung whose *wrapped* rows fit the band wins. Wrapped height is non-increasing in
+font size, so the first fit from the top is the largest and no bisection is needed. Ten
+players come out at 8px on two rows with the whole cast named.
+
+Three things in `fitPrefs` are traps, and each cost a measurement rather than an argument:
+
+- **The size is measured, not computed.** A size from `max × available / needed` is wrong by
+  the **gaps**, which are in px and do not scale with the type — which is exactly how the
+  one-row version lost two names that had room.
+- **The fit reads the box's rect, never `scrollHeight`**, which is an integer: two rows of
+  8.5px type measure 20.4 and report 20. A band this tight cannot leak a pixel, and that leak
+  put the strip 1px into a bubble before it was found.
+- **`width: max-content` on the panel is load-bearing.** An absolutely positioned box with
+  `left: 50%` and no `right` has only the half of the frame to the right of that point as its
+  *available* width, and a wrapping flex container's shrink-to-fit is bounded by it — so the
+  strip came out **515px** wide, wrapped a cast of six onto two rows and a cast of ten onto
+  three. That took an hour, and the symptom (`left=25% right=75%`) is what finally named it.
+
+And one bug that only a screenshot could show: **`display: flex` on a cell beats `[hidden]`**,
+which is only `display: none` from the UA stylesheet. Without a rule of its own, the names
+`fitPrefs` drops stayed on screen — a twenty-player strip drew the whole cast with "and 4
+more" underneath it. `.stage-prefs-cell[hidden] { display: none }` is the fix, and the
+twenty-player case is the only one that shows it.
+
+### The colours
+
+`PREFERENCE_COLORS` is the fourth set outside the player palette, and it is **text** colours
+rather than grounds — which is the point's own division: it asks for the values to be "colored:
+red, green, blue" and for the *label* to have a "red background". That reading made the whole
+thing easier and better: a wish and a fact never look like the same kind of thing, even on the
+row of a Toad who asked to be one.
+
+| | hex | luminance | on the plate | on the bare frame | nearest seat |
+|---|---|---|---|---|---|
+| wants to join | `#ff5c4d` | 0.295 | 6.3:1 | 5.3:1 | coral `#f08c74`, 64 |
+| doesn't want to join | `#35a95e` | 0.299 | 6.4:1 | 5.4:1 | spring green `#4fd1a5`, 86 |
+| no preference | `#4092e8` | 0.275 | 5.9:1 | 5.0:1 | cyan `#68c9e8`, 68 |
+
+A saturated red cannot be made as bright as a saturated green, so matching the luminances
+(8.9% spread) is what brought the **green** down to 23 from `TEAM_COLORS.Frog` — harmless and
+arguably right, because this panel draws no Frogs badge, so green means *froggish* and nothing
+else. `wants` is 42 from `TEAM_COLORS.Toad` on purpose: red means toadish in both places, and
+`TEAM_COLORS.Toad` could not have been used as text anyway (4.1:1).
 
 ---
 
-## Point 2: the "Toads" label, and `roleAt` already solves the hard half
+## Cost: nothing
 
-The label must appear only once Molly has chosen — and "once she has chosen" is a question
-about a moment in the log, which `thoughts.js` already answers:
+The field rides an existing schema, so no call was added, and `fakeModel`'s counters are per
+schema name so no cycle shifted. `interviewCost` is unchanged, and `tests/estimate.html`
+reports the Interviews at **20..32** for six players and **32..52** for ten, with a real
+dry-run day spending **27** and **43** of those — the same figures `CLAUDE.md` already records
+for section 10 point 1. Point 2 is a lookup and costs nothing by construction, which the
+estimate page holds by deriving the bracket from `interviewCost`.
 
-```js
-roleAt(entries, entryId, playerId, { roleBefore })
-```
+## Screenshots
 
-5.12's write-up is worth reading in full, because it contains the trap: **`season.players[n].role`
-is the wrong answer that looks right.** It is *current* state, so a panel drawn while rewatching
-an earlier beat would show a role the player did not have then. `roleAt` takes the moment off the
-log, reads `mollys-mind`'s `detail.toads` or `detail.touched`, and — this is the part that
-matters here — **withholds the answer until `detail.eyes: 'open'`**, because both of those sit
-inside 2.36's eyes-shut window. That is exactly "when Molly selects the Toads at the Round
-Table", already implemented and already tested.
+Three at 1536 × 760, ten players, no editor, looked at:
 
-So reuse it rather than writing a second answer to the same question. It lives in `thoughts.js`
-today; importing it from there is a little odd but is better than a copy, and if it wants moving
-somewhere shared, move it and update both callers in one edit.
+- **The Interviews, four of ten answered.** One row of 12px cells across the top: four with
+  their answer in red, green or blue, six with a muted dash. Fennel's bubble starts 12px
+  below it. Reads as an instrument rather than as something in the room.
+- **The Interviews, the whole cast answered.** The strip has traded size for a second row and
+  names all ten; the second row is centred under the first. Still clear of the bubble.
+- **The choosing, after the two laps.** Ten names on two rows with three red `TOADS` plates,
+  4.5px above Molly's bubble tab, with the floor chart in its own corner and the ring of frogs
+  between them. The plate reads plainly at 8px because it is uppercase black on red.
 
-**The look is the thought card's chip**: `TEAM_COLORS.Toad` ground, `TEAM_INK` text, the word on
-it. Point 2 says "similar look", so use the same tokens rather than new ones.
-
-**The secrecy rule for this phase is the sharpest in the codebase** and it is not relaxed by
-this point: *"the stage may show who was touched, the log the players read may not — never add a
-room-visible entry, beat or caption that names a Toad here."* This panel is a derived overlay
-like the team badge, so it is allowed to show the viewer what the players do not know. Nothing
-about it may become an entry. `tests/sim.html` asserts this across a whole generated day 1 by
-comparing what a line *says* rather than its audience; keep that check honest.
+A fourth, zoomed 3× off a probe, was what verified the three colours and the plate — at 8px in
+a full-frame screenshot they are legible but not *checkable* by eye.
 
 ---
 
-## Cost
+## Where the plan was wrong
 
-**Point 1 should cost nothing** if the preference rides the answer schema, and point 2 nothing
-at all. Assert it: `tests/estimate.html` already asserts the choosing's authored rules are free
-and that the Interviews' bracket is derived from `interviewCost()`. If the Interviews' bracket
-moves, something has gone wrong with the design rather than with the arithmetic.
+- **"So: a ten-row list at top centre, permanently, will sit on top of somebody's speech."**
+  Half right and it pointed the wrong way. A *list* would; a **strip** does not, because the
+  band it needs is the frame's own top padding and no bubble can reach into it at any width.
+  The plan offered three directions and the answer was none of them: not "yield like the
+  roster", not `BUBBLE_HEADROOM`, and not the horizontal strip *as the plan imagined it*
+  (which was one row and would have dropped names).
+- **"a second row costs ~17px and there are 6.2 to spend"** — my own first write-up of the
+  measurement, and wrong. A second row costs nothing if the *type* comes down with it, because
+  the budget is a height. That single reframing is what let a cast of ten keep every name.
+- **The plan's suggested `prefsFontSize`/`prefsCapacity` pair was written and deleted.**
+  Computing the size from a width ratio is wrong by the gaps, and a per-cell capacity walk
+  cannot answer a wrapping layout at all. What replaced them is a ladder and two rect reads.
+- **"a horizontal strip … ten names is plausible at the frame's width."** Not at one row:
+  ten cells of `Name doesn't want to join` want about 1230px at 8px against 986px of frame.
+  Plausible only once wrapping was allowed.
+- **The plan said the preference was "the answer to the second authored question" and asked
+  which answer counts.** I put the field on **every** answer instead, which the plan listed as
+  a possibility but did not favour. The deciding argument is not simplicity: a field on one
+  turn gives nothing for the first half of a visit, nothing at all when that one call is the
+  one that fails, and nothing on the turn where the player is answering her comment.
+- **The plan expected `roleAt` might "want moving somewhere shared".** It did not. `world/`
+  already imports from `sim/` (`thoughts.js` takes `TOAD`/`FROG` from `rules.js`), so importing
+  `roleAt` and `teamLabel` from `thoughts.js` is a plain reuse and nothing moved.
+- **The plan implied three new colours would be needed as chip grounds.** Re-reading the point
+  — values "colored", label "with red background" — gave a better design and only one hard
+  constraint (text contrast) instead of two conflicting ones (black-on-colour *and* matched
+  luminance, which a dark red cannot satisfy).
+- **Three things cost real time and none of them was in the plan.** Clicking a log row jumps
+  to **beat 0 of that shot**, not to the line clicked (`Math.max(0, -1)` in the handler's
+  fallback), so my first measurement harness measured the same frame 55 times and reported
+  suspiciously identical numbers. `createSeason` with an `editor` model means the *editor* cuts
+  the day, so my first "whole day" walk was 11 shots of 2 beats each. And the machine's disk
+  filled to 34MB free mid-iteration — see below.
 
----
+## Left out
 
-## What must not break
+- **A "Frogs" plate.** The point names one label and the strip has one row of frame; seven
+  more plates would double the width of the widest thing on it. After the choosing, a row with
+  no plate is a Frog.
+- **A preference for turning the strip off.** Same standing position as the title card, the
+  boat card, the roster and the thought cards: the owner's decision.
+- **Showing the model behind each seat at the same time.** The roster yields for these two
+  phases, so during them nothing says which model is which. Overlapping them was the only
+  alternative.
+- **Anything about casts above about sixteen.** At twenty, sixteen names and a count is what
+  fits; the ones kept are the first seats, exactly as the roster's are. The real fix is 5.5's
+  standing "the stage frame wastes about 40% of its width".
+- **A whole-day call count diffed against master.** The bracket is what the brief asked to
+  check and it did not move; the totals are argued structurally (no new call, no shifted
+  counter) rather than measured on both trees.
 
-- **The suite stays green**, six pages, **2433 checks or more** — check master when you branch.
-  Note that **iteration 60 is in flight** on the competition's budget, `hostTaskFor` and
-  `estimateCalls`; you touch `agents.js`, a new world module and the day view, so the overlap
-  should be small, but keep your diff tight because somebody merges both by hand.
-- **No violent word in any prompt**, no exception list (`tests/sim.html`).
-- **No live generation, ever.**
-- **`palette.js` keeps the player palette separate** from everything that is not a seat.
-- **Nothing in `PROJECT.md` gets renumbered.** Mark both points `[DONE]` in place. Section 15 is
-  the owner's and is not yours; he may add more while you run.
+## One thing for the owner, unrelated to the points
+
+**Headless Chrome leaks a 2.5MB file into `/tmp` on most runs**, and `clean-chrome.sh` will
+never touch them because they are not `tt-*`. They are component-updater downloads
+(`<uuid>.tmp`, first bytes `Cr24`) that Chrome fails to move into the profile — the
+`Move failed` lines in every `.err`. There were **1100 of them, 2.8GB**, with the filesystem at
+100% and unrelated commands failing with ENOSPC; a `find /tmp -maxdepth 1 -name '*.tmp' -mmin
++120 -size +1M -delete` freed it. `clean-chrome.sh` was deliberately **not** given a broader
+pattern — that file's own note says a broader `rm` there is the one change it must never take —
+so this is written into `CLAUDE.md` as a judgement call rather than automated.

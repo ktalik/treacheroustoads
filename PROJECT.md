@@ -302,10 +302,10 @@ Players: 10
 2. Make sure that the Competition phase ends when players met the victory conditions, before the budget of "5 times the base value" is used.
 3. Make sure that Molly always informs players that the competition time is limited - let her say specifically how much number of actions they have.
 
-## 14. Track the interviews and results [ITERATION 61]
+## 14. Track the interviews and results [DONE]
 
 1. [DONE] When Molly conducts the first day interviews, show an UI at the top center of the screen - permanently floating until the Round Table ends. The UI shows player names, similar to the top left UI section. Every name is updated with players' interview answer - whether they are interested in joining the Toads team: "wants to join", "doesn't want to join", "no preference", colored: red, green, blue. Every value is asked as a structured strict output from every model.
-2. When Molly selects the Toads at the Round Table, the "preferences" UI is updated with assigned label: "Toads" (with red background) - similar look to what we use during the thoughts box "reasoning" popup. But only update the "preferences" UI after Molly did the full 2 laps.
+2. [DONE] When Molly selects the Toads at the Round Table, the "preferences" UI is updated with assigned label: "Toads" (with red background) - similar look to what we use during the thoughts box "reasoning" popup. But only update the "preferences" UI after Molly did the full 2 laps.
 
 ## 15. Personal notes that last
 

@@ -5636,9 +5636,32 @@ check('nothing to shorten reads as nothing',
     && preferencesFor(base, 'x2', { ...ctx, players: cast.slice(0, 2) }).key
       !== preferencesFor(base, 'x2', ctx).key);
 
+  // Point 2: the label, and `roleAt`'s own window is what times it.
+  const choosing = [
+    ...base,
+    { id: 'c1', phaseId: 'toad-selection', roomId: 'the-pond', kind: 'host',
+      text: 'Eyes closed', audience: ['a', 'b', 'c'], detail: { eyes: 'closed' } },
+    { id: 'c2', phaseId: 'toad-selection', roomId: 'mollys-mind', kind: 'plan',
+      text: 'The Toads are…', audience: [], detail: { toads: ['b'] } },
+    { id: 'c3', phaseId: 'toad-selection', roomId: 'the-pond', kind: 'system',
+      text: 'A chair goes back.', audience: ['a', 'b', 'c'], detail: { walk: 'round-table' } },
+    { id: 'c4', phaseId: 'toad-selection', roomId: 'the-pond', kind: 'host',
+      text: 'Open your eyes.', audience: ['a', 'b', 'c'], detail: { eyes: 'open' } },
+  ];
+  check('nobody is labelled while her hand is still coming down',
+    preferencesFor(choosing, 'c2', ctx).rows.every((row) => row.team === null)
+    // The walk beat is *inside* the eyes-shut window, which is exactly point 2's
+    // "only after Molly did the full 2 laps": that beat is the two laps.
+    && preferencesFor(choosing, 'c3', ctx).rows.every((row) => row.team === null));
+  check('the Toads are labelled the moment the room can see again',
+    preferencesFor(choosing, 'c4', ctx).rows.map((row) => row.team ?? '-')
+      .join(',') === '-,Toads,-');
+  check('and their answer is still on the panel beside the label',
+    preferencesFor(choosing, 'c4', ctx).rows[1].words === "doesn't want to join");
+
   // The node.
   {
-    const node = preferencePanel(two);
+    const node = preferencePanel(preferencesFor(choosing, 'c4', ctx));
     const cells = [...node.querySelectorAll('.stage-prefs-cell:not(.is-over)')];
     check('one cell per player, and the count cell is built and hidden',
       cells.length === 3
@@ -5656,6 +5679,13 @@ check('nothing to shorten reads as nothing',
     check('a player with no answer gets a dash rather than a gap',
       cells[2].querySelector('.stage-prefs-value') === null
       && cells[2].querySelector('.stage-prefs-waiting').textContent === '—');
+    check('the label is the reasoning card’s own plate, and only the Toads get one',
+      node.querySelectorAll('.stage-prefs-team').length === 1
+      && cells[1].querySelector('.stage-prefs-team').textContent === 'Toads'
+      && cells[1].querySelector('.stage-prefs-team').style.getPropertyValue('--team')
+        === TEAM_COLORS[TOAD]
+      && cells[1].querySelector('.stage-prefs-team').style.getPropertyValue('--team-ink')
+        === TEAM_INK);
     check('the panel is decoration, so it is hidden from a screen reader',
       node.getAttribute('aria-hidden') === 'true');
     check('a render that did not change the cast draws it settled',
@@ -5687,6 +5717,9 @@ check('nothing to shorten reads as nothing',
   check('none of the three answer colours is anybody’s seat',
     TOAD_PREFERENCES.every((id) => !PLAYER_COLORS.includes(PREFERENCE_COLORS[id]))
     && new Set(TOAD_PREFERENCES.map((id) => PREFERENCE_COLORS[id])).size === 3);
+  check('none of them is a team colour either, so a wish cannot read as a fact',
+    TOAD_PREFERENCES.every((id) => PREFERENCE_COLORS[id] !== TEAM_COLORS[TOAD]
+      && PREFERENCE_COLORS[id] !== TEAM_COLORS[FROG]));
   // They are *text*, so they are held to text contrast against the panel's own
   // ground — the plate composited over the frame, which is what a viewer sees.
   check('every answer colour is legible on the panel’s ground',

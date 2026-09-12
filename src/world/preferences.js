@@ -6,13 +6,19 @@
 // > updated with players' interview answer — whether they are interested in
 // > joining the Toads team: "wants to join", "doesn't want to join", "no
 // > preference", colored: red, green, blue.
+// >
+// > **2.** When Molly selects the Toads at the Round Table, the "preferences" UI
+// > is updated with assigned label: "Toads" (with red background) — similar look
+// > to what we use during the thoughts box "reasoning" popup. But only update
+// > the "preferences" UI after Molly did the full 2 laps.
 //
 // The **seventh** overlay in the `chart.js` / `thoughts.js` / `title.js` /
 // `roster.js` shape, and it keeps the whole family contract: pure, derived from
 // the log, an HTML layer over `.stage-frame`, an `is-settled` entrance, no
 // ticker, and **nothing written anywhere**. No entry, no beat, no scene, no
-// caption and no prompt carries any of this; the value it reads sits in a room
-// that holds two people.
+// caption and no prompt carries any of this; a value it reads sits in a room
+// that holds two people, and the roles it reads sit in `mollys-mind`, which has
+// an empty audience by construction.
 //
 // It reads the **log**, not the stage — which is the one axis on which
 // `roster.js` is the odd one out. That matters here: during the Interviews the
@@ -56,8 +62,10 @@
 // something that names the same players with more on them.
 
 import { el } from '../dom.js';
+import { TOAD } from '../sim/rules.js';
 import { PREFERENCE_WORDS } from '../sim/ceremonies.js';
-import { PREFERENCE_COLORS } from './palette.js';
+import { PREFERENCE_COLORS, TEAM_COLORS, TEAM_INK } from './palette.js';
+import { roleAt, teamLabel } from './thoughts.js';
 
 /**
  * How large a cell is drawn, and how small it is allowed to get.
@@ -140,6 +148,18 @@ export const PREFS_SLACK = 0.5;
  * log rather than accumulated anywhere, which is `urgencyTotals`' rule: a rewind,
  * a reload and a mid-phase resume all redraw the same panel.
  *
+ * **The team comes from `roleAt`, which already solves the hard half** (5.12).
+ * `season.players[n].role` is the wrong answer that looks right — it is *current*
+ * state, so rewatching the Interviews after the choosing would label the Toads an
+ * hour before Molly picked them. `roleAt` takes the moment off the log and
+ * withholds the answer until `detail.eyes: 'open'`, which is precisely point 2's
+ * "only after Molly did the full 2 laps": the walk is the beat *inside* that
+ * window, and the line that opens everyone's eyes is the first beat after it.
+ *
+ * `roleBefore` is deliberately **not** taken. It exists for a day whose log does
+ * not contain the choosing, and this panel is only ever up on day 1, whose
+ * choosing is in its own evening — so the log alone decides, which is the
+ * property that makes 5.12 safe on a day-1 morning.
  *
  * @param {Array} entries the day log so far, in order, invisible rooms included
  * @param {string} entryId the beat on screen
@@ -169,6 +189,7 @@ export function preferencesFor(entries, entryId, { players = [], phaseOf, nameOf
 
   const rows = players.map((player) => {
     const latest = said.get(player.id) ?? null;
+    const role = roleAt(list, entryId, player.id);
     return {
       id: player.id,
       name: nameOf?.(player.id) ?? `Player ${player.seat}`,
@@ -180,6 +201,11 @@ export function preferencesFor(entries, entryId, { players = [], phaseOf, nameOf
       // every other beat — so it is a pure function of the playhead and there is
       // nothing to keep in sync.
       fresh: latest?.id === entryId,
+      // Only the Toads are labelled. The point names one label and this panel
+      // has one row of frame to live in; a "Frogs" plate on the other seven
+      // rows would double the width of the widest thing on it. After the
+      // choosing a row with no plate is a Frog.
+      team: role === TOAD ? teamLabel(role) : null,
     };
   });
 
@@ -200,11 +226,15 @@ export function preferencesFor(entries, entryId, { players = [], phaseOf, nameOf
  * The panel, as a node.
  *
  * One cell per player: the name in the seat's own colour, then what they told
- * Molly, in red, green or blue.
+ * Molly, in red, green or blue — and, once she has chosen, a red plate reading
+ * "Toads".
  *
- * **The three answers are coloured words rather than coloured grounds**, which
- * is the point's own wording: it asks for the values to be "colored: red, green,
- * blue".
+ * **The value is coloured words and the label is a coloured plate**, which is
+ * the point's own division: it asks for the three answers "colored: red, green,
+ * blue" and for the label to have a "red background". So a wish and a fact never
+ * look like the same kind of thing, even on the row of a Toad who asked to be
+ * one. The plate is `TEAM_COLORS.Toad` on `TEAM_INK` — 5.12's own tokens, which
+ * is what "similar look to the thoughts box" asks for.
  *
  * A player with no value yet gets a muted dash rather than an empty space: "not
  * asked yet" and "no preference" are different answers, and the Interviews are
@@ -251,6 +281,13 @@ export function preferencePanel(data, { animate = true, arriving = true } = {}) 
           row.words,
         )
       : el('span', { class: 'stage-prefs-waiting' }, '—'),
+    row.team
+      ? el(
+          'span',
+          { class: 'stage-prefs-team', style: `--team:${TEAM_COLORS[TOAD]};--team-ink:${TEAM_INK}` },
+          row.team,
+        )
+      : null,
   ));
 
   const box = el(

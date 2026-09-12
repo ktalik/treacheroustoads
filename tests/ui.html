@@ -3849,12 +3849,30 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
       tops.length > 0 && Math.min(...tops) > box.bottom);
   }
 
+  // Point 2, and `roleAt`'s window is what times it: the walk beat *is* the two
+  // laps, so nothing is labelled on it.
   await toPrefs('p2');
   {
     const panel = prefsHost.querySelector('.stage-prefs');
     check('the choosing carries the panel too, and it is still the whole cast',
       Boolean(panel)
       && panel.querySelectorAll('.stage-prefs-cell:not(.is-over)').length === 10);
+    check('nobody is labelled while the circuit is still going round',
+      panel.querySelectorAll('.stage-prefs-team').length === 0);
+  }
+  await toPrefs('p3');
+  {
+    const panel = prefsHost.querySelector('.stage-prefs');
+    const plates = [...panel.querySelectorAll('.stage-prefs-team')];
+    check('the Toads are labelled once the room can see again',
+      plates.length === 3 && plates.every((one) => one.textContent === 'Toads'));
+    check('and the label is the reasoning card’s own plate',
+      getComputedStyle(plates[0]).backgroundColor === probeColor(TEAM_COLORS[TOAD])
+      && getComputedStyle(plates[0]).color === probeColor(TEAM_INK)
+      && getComputedStyle(plates[0]).textTransform === 'uppercase');
+    check('their own answer is still beside it',
+      Boolean(panel.querySelectorAll('.stage-prefs-cell')[1]
+        .querySelector('.stage-prefs-value')));
   }
 
   // "Until the Round Table ends" — and on day 1 the choosing *is* the Round

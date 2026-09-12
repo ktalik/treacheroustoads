@@ -1477,6 +1477,19 @@ body:has(.player-page) { height: 100dvh; overflow: hidden; }
    for most of that phase most of the cast is this. A dash says the panel is
    waiting; an empty space says it is broken. */
 .stage-prefs-waiting { color: var(--text-muted); }
+/* The label, once Molly has chosen (section 14 point 2): a red plate with black
+   type, which is `.thought-team`'s own look because the point asks for the look
+   of the reasoning box's badge. The *words* are on it for 5.12's reason — red
+   and green alone are no distinction to a viewer who cannot tell them apart. */
+/* Small, with no vertical padding and a leading under the cell's own: the plate
+   must not be the tallest thing on its line, or three Toads would push the strip
+   out of its band on the one phase it matters most. */
+.stage-prefs-team {
+  padding: 0 5px; border-radius: 999px;
+  background: var(--team, var(--accent)); color: var(--team-ink, #08110e);
+  font-size: .8em; font-weight: 800; letter-spacing: .06em; text-transform: uppercase;
+  line-height: 1.1;
+}
 
 @keyframes prefs-in { from { opacity: 0; } to { opacity: 1; } }
 /* A value landing is the one thing on this panel that is worth noticing, and it
