@@ -1584,6 +1584,46 @@ body:has(.player-page) { height: 100dvh; overflow: hidden; }
    the whole of the highlight now, and it inherits the slant like every other
    word. */
 .thought-word.is-now { color: #fff; }
+/* A name somebody mentioned, in **that** player's colour (section 12 point 1) —
+   the same marking 8.2 put round the addressee of a spoken line, one box over.
+
+   **It may not change the word's box, and that is the whole of the design.**
+   The card's window is 215px of exactly five line boxes and its scroll is
+   `offsetTop` arithmetic (section 3 bug 2), so anything that moved a word would
+   change which line it lands on and the window would follow the wrong one. So:
+
+   - **`outline`, not `border`.** An outline is drawn outside the box and takes
+     no part in layout at all; a border of any width would push every word after
+     it along. Chrome and Firefox both follow `border-radius` with it, which is
+     what makes it a rounded chip rather than a rectangle.
+   - **The padding is cancelled by an equal negative margin.** On an inline box
+     both contribute to the advance width, so `padding: 0 .18em` with
+     `margin: 0 -.18em` sums to exactly nothing: the wash and the outline reach
+     a fifth of an em either side of the glyphs and the text advances as though
+     neither were there. `tests/ui.html` asserts that by rendering the same
+     thought with and without a cast and comparing every word's `offsetTop` and
+     `offsetLeft`, which is the check this rests on rather than the reasoning.
+   - **It sets no `color`.** 2.17's white lit word, 5.11's three-way ladder of
+     said / being said / not yet said, and 4.10's italic all live on the text;
+     the chip is a separate channel behind it, exactly as 8.2 decided for the
+     bubble. A word wearing a seat colour is a word the reader cannot tell has
+     been said.
+   - **It does not dim with the sentence.** The marking is up for the whole card
+     whether or not the karaoke has reached it, because it is pointing at a
+     name rather than reading one out — 8.2's chip is drawn over its whole run
+     from the first word too.
+   - **It is nested inside the karaoke's span, round the name alone.** So
+     `Fennel's` is a chip on `Fennel` with the `'s` outside it, and there is
+     still exactly one `.thought-word` per token for `state.word`, `is-now` and
+     `followWord` to count. The arithmetic above holds one level in: an inline
+     box's padding and margin both contribute to the advance either way. */
+.thought-mention {
+  padding: 0 .18em; margin: 0 -.18em;
+  border-radius: 4px;
+  background: var(--mention-wash, transparent);
+  outline: 1px solid var(--mention, transparent);
+  outline-offset: 0;
+}
 
 /* Same contract as the chart's and the emotion pop's: a render that did not
    move the playhead draws the finished card and nothing moves. */

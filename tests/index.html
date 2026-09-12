@@ -26,13 +26,14 @@ import { loadModels, shortModelName, MAX_SHORT_MODEL } from '../src/openrouter.j
 import { chartFor, chartPanel, chartIcon, barPct, MIN_BAR_PCT, CHART_ICON_SIZE,
   SILENCE_KICKER, KICKER_BLINK_MS, blinkDelay } from '../src/world/chart.js';
 import { thoughtsFor, thoughtCard, innerTitle, askedTitle, titleText, lineScroll,
-  roleAt, teamLabel, CARD_FROG_W, CARD_FROG_H } from '../src/world/thoughts.js';
+  roleAt, teamLabel, CARD_FROG_W, CARD_FROG_H, mentionsOf, nameFromToken, splitToken,
+  MENTION_WASH } from '../src/world/thoughts.js';
 import { titleFor, titlePanel, isPhaseHeader, boatCardFor, boatPanel,
   TITLE_HOST_W, TITLE_HOST_H } from '../src/world/title.js';
 import { namedOccupants, rosterOf, rosterFrom, rosterPanel, rosterFontSize, rosterCapacity,
   ROSTER_MAX_PX, ROSTER_MIN_PX, ROSTER_LINE } from '../src/world/roster.js';
 import { colorForSeat, PLAYER_COLORS, HOST_COLOR, SPOTLIGHT_COLOR,
-  TEAM_COLORS, TEAM_INK } from '../src/world/palette.js';
+  TEAM_COLORS, TEAM_INK, withAlpha } from '../src/world/palette.js';
 import { getLocation, fitLocation, boatRooms, boatNumberOf, boatName,
   placeOccupants, BOAT_CAPACITY, BOAT_W, BOAT_H,
   LOCATIONS, OBJECT_KINDS, hallPlan, hallSides, hallAnchors, HALL_PER_SIDE,
@@ -4855,6 +4856,164 @@ check('nothing to shorten reads as nothing',
         return frogsCard.querySelector('.thought-team') === before;
       })());
     }
+  }
+
+  // --- section 12 point 1: a mentioned name, marked in that player's colour -
+  //
+  // A thought has no addressee, so unlike 8.2's chip there is no structured
+  // field saying which run of text is a name: this has to find cast names
+  // inside free prose, and that is the mechanism. Pure arithmetic and markup
+  // here; the layout claim — that the marking moves nothing — is the one thing
+  // only a real layout can answer, and it is in `tests/ui.html`.
+  {
+    // Undressing a token. Nothing here is a guess about how models write: the
+    // curly apostrophe, the leading quote and the ellipsis are all in the log.
+    check('a bare name is itself', nameFromToken('Corvin') === 'Corvin');
+    check('a full stop comes off', nameFromToken('Corvin.') === 'Corvin');
+    check('so do quotes and brackets, either side',
+      nameFromToken('"Corvin,') === 'Corvin' && nameFromToken('(Corvin)') === 'Corvin'
+      && nameFromToken('“Corvin”') === 'Corvin' && nameFromToken('Corvin…') === 'Corvin');
+    check('a possessive comes off, with either apostrophe',
+      nameFromToken("Corvin's") === 'Corvin' && nameFromToken('Corvin’s') === 'Corvin');
+    check('…and punctuation after the possessive comes off first',
+      nameFromToken('Corvin’s."') === 'Corvin' && nameFromToken("Corvin's,") === 'Corvin');
+    // The three that must *not* be stripped, because they are different words
+    // rather than a name wearing a suffix.
+    check('a plural is a different word', nameFromToken('Corvins') === 'Corvins');
+    check('a longer name is not shortened to a shorter one',
+      nameFromToken('Reedling') === 'Reedling' && nameFromToken('Bramblewood') === 'Bramblewood');
+    check('a hyphenation keeps its halves', nameFromToken('Corvin-Reed') === 'Corvin-Reed');
+    check('nothing at all is the empty string',
+      nameFromToken('') === '' && nameFromToken('—') === '' && nameFromToken(null) === '');
+    // The chip goes round the name, not round the punctuation it arrived in, so
+    // the token comes back in three parts.
+    check('a token splits into what is before the name, the name, and what is after',
+      JSON.stringify(splitToken('"Corvin’s,'))
+      === JSON.stringify({ before: '"', name: 'Corvin', after: '’s,' }));
+    check('…and the three parts always rebuild the token', ['Corvin', '"Corvin,', "Corvin's.",
+      'Corvins', '—', 'Reed-Fennel'].every((token) => {
+      const parts = splitToken(token);
+      return parts.before + parts.name + parts.after === token;
+    }));
+
+    // Matching, against a cast built to carry every hazard at once.
+    const cast = [
+      { id: 'p1', name: 'Corvin', color: '#111111' },
+      { id: 'p2', name: 'Reed', color: '#222222' },
+      { id: 'p3', name: 'Sage', color: '#333333' },
+      { id: 'p4', name: null, color: '#444444' },
+      { id: 'p5', name: 'Player 6', color: '#555555' },
+      { id: 'molly', name: 'Molly', color: HOST_COLOR },
+    ];
+    const found = (text) => {
+      const words = speechWords(text);
+      return [...mentionsOf(words, cast).entries()]
+        .map(([at, one]) => `${at}:${one.name}:${one.color}`);
+    };
+    check('a name in the middle of a sentence is found',
+      JSON.stringify(found('I think Reed is lying.')) === JSON.stringify(['2:Reed:#222222']));
+    check('Molly counts, because players talk about her constantly',
+      JSON.stringify(found('Molly watched me.')) === JSON.stringify([`0:Molly:${HOST_COLOR}`]));
+    check('several names in one sentence, each in its own colour',
+      JSON.stringify(found('Corvin and Reed both looked at Molly.'))
+      === JSON.stringify(['0:Corvin:#111111', '2:Reed:#222222', `6:Molly:${HOST_COLOR}`]));
+    // The hazard the whole case-sensitivity rule exists for: a chosen name that
+    // is also an ordinary English word.
+    check('an ordinary word that is also somebody’s name is left alone',
+      found('that was a sage remark').length === 0);
+    check('…but the name itself, capitalised as chosen, is found',
+      JSON.stringify(found('Sage said nothing')) === JSON.stringify(['0:Sage:#333333']));
+    check('a name inside a longer word is not a mention',
+      found('Reedling and Corvins said so').length === 0);
+    check('a player with no chosen name cannot be mentioned',
+      found('nobody at all here').length === 0);
+    // `nameOf` answers `Player 6` until somebody introduces themselves, and
+    // that is two tokens. It can never match, which is the right answer — and
+    // the alternative, matching across spans, would put the marking across a
+    // line break.
+    check('a two-token placeholder name never matches',
+      found('Player 6 said nothing').length === 0);
+    check('an empty cast finds nothing, and the card is drawn as it always was',
+      mentionsOf(speechWords('Reed and Corvin'), []).size === 0
+      && mentionsOf(speechWords('Reed and Corvin'), null).size === 0);
+    check('a possessive is found, and the chip is only the name',
+      (() => {
+        const one = mentionsOf(speechWords("Corvin's face said it"), cast).get(0);
+        return one?.name === 'Corvin' && one.after === "'s" && one.before === '';
+      })());
+
+    // The wash. Written here because it is arithmetic on a hex.
+    check('withAlpha turns a six-digit hex into an rgba',
+      withAlpha('#8ad9bd', 0.2) === 'rgba(138, 217, 189, 0.2)');
+    check('…a three-digit one too, and without the hash',
+      withAlpha('#abc', 0.5) === 'rgba(170, 187, 204, 0.5)'
+      && withAlpha('8ad9bd', 0.2) === 'rgba(138, 217, 189, 0.2)');
+    check('anything it cannot read becomes transparent, never an opaque wash',
+      ['rgb(1,2,3)', 'red', '', null, undefined, '#12345'].every((bad) => withAlpha(bad, 0.2) === 'transparent'));
+    check('the wash is a wash, not a fill', MENTION_WASH > 0 && MENTION_WASH <= 0.3);
+
+    // Markup: one `.thought-word` per karaoke token whatever happens, because
+    // the karaoke counts those and `followWord` measures one of them.
+    const mCard = {
+      key: 'm', playerId: 'p9', name: 'Larkspur', model: 'MODEL-A', seat: 2,
+      color: colorForSeat(2), title: innerTitle('Larkspur', 'MODEL-A'),
+      text: "Reed asked, and Corvin's answer was not one. A sage remark is cheap.",
+      emotion: null, role: null,
+    };
+    const words = speechWords(mCard.text);
+    const withCast = thoughtCard(mCard, { word: null, animate: false, cast });
+    const without = thoughtCard(mCard, { word: null, animate: false });
+    check('the marking is nested inside the karaoke’s own span',
+      [...withCast.querySelectorAll('.thought-mention')]
+        .every((chip) => chip.parentElement.classList.contains('thought-word')));
+    check('…so there is still exactly one span per token, marked or not',
+      withCast.querySelectorAll('.thought-word').length === words.length
+      && without.querySelectorAll('.thought-word').length === words.length);
+    check('the chip holds the name and nothing else',
+      JSON.stringify([...withCast.querySelectorAll('.thought-mention')].map((n) => n.textContent))
+      === JSON.stringify(['Reed', 'Corvin']));
+    check('…and the token still reads as it was written',
+      [...withCast.querySelectorAll('.thought-word')].map((n) => n.textContent).join(' ')
+      === words.map((w) => w.text).join(' '));
+    check('the chip carries the mentioned player’s colour, not the thinker’s', (() => {
+      const chips = [...withCast.querySelectorAll('.thought-mention')];
+      const of = (n) => n.style.getPropertyValue('--mention').trim();
+      return of(chips[0]) === '#222222' && of(chips[1]) === '#111111'
+        && chips.every((n) => !n.getAttribute('style').includes(colorForSeat(2)));
+    })());
+    check('…and the wash beside it, so an HTML chip can separate the two',
+      withCast.querySelector('.thought-mention').style
+        .getPropertyValue('--mention-wash').trim() === withAlpha('#222222', MENTION_WASH));
+    check('with no cast the words are exactly the markup they always were',
+      without.querySelector('.thought-text').innerHTML
+      === thoughtCard(mCard, { word: null, animate: false, cast: [] })
+        .querySelector('.thought-text').innerHTML);
+    check('the marking is not on the title line, which already says the name',
+      !withCast.querySelector('.thought-title .thought-mention'));
+    check('the karaoke keeps the marking as it repaints', (() => {
+      withCast.update(1);
+      const after = [...withCast.querySelectorAll('.thought-mention')].map((n) => n.textContent);
+      return JSON.stringify(after) === JSON.stringify(['Reed', 'Corvin']);
+    })());
+    check('…and the lit word’s own chip survives being lit', (() => {
+      withCast.update(0);
+      const lit = withCast.querySelector('.thought-word.is-now');
+      return lit?.textContent === 'Reed' && !!lit.querySelector('.thought-mention');
+    })());
+    // Nothing about this is stored: `thoughtsFor` still answers with the same
+    // fields it did, and the cast is a rendering input.
+    check('a card carries no cast — the marking is a rendering input, not data', (() => {
+      const log = [
+        { id: 'x1', step: 1, phaseId: 'breakfast', roomId: 'the-floor', kind: 'plan',
+          actorId: null, text: 'Round', audience: [],
+          detail: { floor: [{ playerId: 'p1', roomId: 'hall', urgency: 80, intent: 'speak',
+            act: true, because: 'I want the floor.', won: true, canTalk: true, interjecting: false }] } },
+        { id: 'x2', step: 1, phaseId: 'breakfast', roomId: 'hall', kind: 'say',
+          actorId: 'p1', actorName: 'Corvin', text: 'Good morning.', audience: ['p1'] },
+      ];
+      const built = thoughtsFor(log, 'x2', { nameOf: () => 'Corvin', colorOf: () => '#111111' });
+      return built.length === 1 && !('cast' in built[0]);
+    })());
   }
 
   // --- 5.12: which team, and *when* ---------------------------------------

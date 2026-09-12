@@ -5,7 +5,7 @@
 import { createSeason, getSeason, getSeasons, getDay, saveDayProgress, getPref, setPref, deleteSeason,
   addNextDay, useStateStore, flushSaves, saveStatus, useStorageManager } from '../src/store.js';
 import { TOAD, FROG } from '../src/sim/rules.js';
-import { TEAM_COLORS, TEAM_INK } from '../src/world/palette.js';
+import { TEAM_COLORS, TEAM_INK, colorForSeat } from '../src/world/palette.js';
 import { memoryStore } from '../src/storage/files.js';
 import { dayView, fitFontSize, MIN_TRANSPORT_FONT_PX, sliderToSpeed, speedToSlider, describeSpeed,
   bubbleKind, wordDurations, beatMs, cardMs, CARD_TAIL_MS, debugReport,
@@ -2640,6 +2640,140 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
   })());
   check('the muted grey the rest of the app uses is untouched by it',
     getComputedStyle(document.documentElement).getPropertyValue('--text-muted').trim() === '#8aa79c');
+  probe.remove();
+}
+
+// 6d-4d. A mentioned name, marked in that player's colour (section 12 point 1).
+//
+// The mechanism and the markup are in `tests/index.html`. **What only a layout
+// can answer is the one thing this rests on**: the marking must not move a
+// word. The card's window is 215px of exactly five line boxes and its scroll is
+// `offsetTop` arithmetic (section 3 bug 2), so a chip that changed a word's box
+// would change which line words land on and the window would follow the wrong
+// one. The chip is therefore an `outline` (outside the box, no layout) plus
+// `padding: 0 .18em` cancelled by `margin: 0 -.18em` (an inline box's padding
+// and margin both count toward the advance, so they sum to nothing). That is
+// reasoning; the check below is the measurement.
+{
+  const probe = document.createElement('div');
+  probe.className = 'stage-frame';
+  probe.style.cssText = 'position:relative;width:1030px;height:330px;min-height:330px;padding:0';
+  document.body.append(probe);
+
+  const seats = [colorForSeat(1), colorForSeat(2), colorForSeat(3)];
+  const mentionCast = [
+    { id: 'm1', name: 'Reed', color: seats[0] },
+    { id: 'm2', name: 'Fennel', color: seats[1] },
+    { id: 'm3', name: 'Bramble', color: seats[2] },
+    { id: 'm4', name: 'Player 5', color: '#ffffff' },
+  ];
+  // Long enough that the window has to scroll, with names on several lines and
+  // one lowercase common noun that is also a name.
+  const mentionText = 'Reed keeps answering about the rope, which is exactly what somebody '
+    + "with something to hide would do, and Fennel's face said the same thing. I should have "
+    + 'let Bramble talk first; that was a sage remark and it was not Reed who made it. '
+    + 'Tomorrow I say nothing at all until Fennel says my name.';
+  const mentionCard = {
+    key: 'mm', playerId: 'm9', name: 'Larkspur', model: 'FAKE', seat: 4,
+    color: colorForSeat(4), role: null, title: innerTitle('Larkspur', 'FAKE'),
+    text: mentionText, emotion: 'suspicious',
+  };
+  // Deep enough in that the window has to have scrolled to reach it, which is
+  // what makes the `followWord` check below say anything.
+  const LIT = 45;
+  const marked = thoughtCard(mentionCard, { word: LIT, animate: false, cast: mentionCast });
+  const plain = thoughtCard(mentionCard, { word: LIT, animate: false });
+  probe.append(marked);
+  probe.append(plain);
+  marked.follow?.();
+  plain.follow?.();
+
+  const boxesOf = (node) => [...node.querySelectorAll('.thought-word')].map((w) => ({
+    text: w.textContent, top: w.offsetTop, left: w.offsetLeft,
+    marked: !!w.querySelector('.thought-mention'),
+  }));
+  const A = boxesOf(marked);
+  const B = boxesOf(plain);
+
+  check('the same thought splits into the same words, marked or not',
+    A.length === B.length && A.every((a, i) => a.text === B[i].text));
+  check('every marked name really was found in a real layout',
+    A.filter((a) => a.marked).map((a) => a.text).join(' ')
+    === "Reed Fennel's Bramble Reed Fennel");
+  // The measurement this whole design exists for.
+  check('no word moves down: every `offsetTop` is identical to the unmarked card',
+    A.every((a, i) => a.top === B[i].top));
+  check('…and the thought still breaks over exactly the same number of lines',
+    new Set(A.map((a) => a.top)).size === new Set(B.map((b) => b.top)).size);
+  // A marked word's *own* border box starts a fifth of an em earlier — that is
+  // the negative margin, and it is where its padding begins. What must not move
+  // is everything after it.
+  check('…and no unmarked word moves sideways either, to within a rounding unit',
+    A.every((a, i) => a.marked || Math.abs(a.left - B[i].left) <= 1));
+  // The other half of the same claim, read off the thing that consumes it.
+  check('so `followWord` scrolls the window to exactly the same place',
+    marked.querySelector('.thought-text').scrollTop
+    === plain.querySelector('.thought-text').scrollTop);
+  check('…and the window is genuinely scrolled, or the check above is vacuous',
+    marked.querySelector('.thought-text').scrollTop > 0);
+
+  // What the chip actually computes to.
+  {
+    const chip = marked.querySelector('.thought-mention');
+    const style = getComputedStyle(chip);
+    const rgb = (hex) => {
+      const swatch = document.createElement('span');
+      swatch.style.color = hex;
+      document.body.append(swatch);
+      const out = getComputedStyle(swatch).color;
+      swatch.remove();
+      return out;
+    };
+    check('the chip is an outline in the mentioned player’s seat colour',
+      parseFloat(style.outlineWidth) >= 1 && style.outlineStyle === 'solid'
+      && style.outlineColor === rgb(seats[0]));
+    check('…over a wash of the same colour, not an opaque fill', (() => {
+      const alpha = parseFloat(/rgba?\([^)]*?,\s*([\d.]+)\)/.exec(style.backgroundColor)?.[1] ?? '1');
+      return alpha > 0 && alpha <= 0.3;
+    })());
+    check('it is a border of no width, so the box it draws round cannot move it',
+      parseFloat(style.borderTopWidth) === 0 && parseFloat(style.borderLeftWidth) === 0);
+    check('its padding and its margin cancel exactly',
+      Math.abs(parseFloat(style.paddingLeft) + parseFloat(style.marginLeft)) < 0.02
+      && Math.abs(parseFloat(style.paddingRight) + parseFloat(style.marginRight)) < 0.02);
+    check('it is rounded, which is what makes it a chip rather than a box',
+      parseFloat(style.borderTopLeftRadius) > 0);
+    // 2.17 / 5.11 / 4.10: the text's own three states are untouched by it — the
+    // chip is a channel behind the words, exactly as 8.2 decided for the bubble.
+    check('the chip sets no colour of its own, so the karaoke still reads',
+      [...marked.querySelectorAll('.thought-mention')].every((one) =>
+        getComputedStyle(one).color === getComputedStyle(one.parentElement).color));
+    check('…and a lit word inside a chip is still white and still italic', (() => {
+      const litCard = thoughtCard(mentionCard, { word: 0, animate: false, cast: mentionCast });
+      probe.append(litCard);
+      const lit = litCard.querySelector('.thought-word.is-now');
+      const out = !!lit.querySelector('.thought-mention')
+        && getComputedStyle(lit).color === 'rgb(255, 255, 255)'
+        && getComputedStyle(lit).fontStyle === 'italic';
+      litCard.remove();
+      return out;
+    })());
+    // An outline is drawn outside the border box and `.thought-text` clips, so
+    // a chip on the first visible line could in principle lose its top edge.
+    // `line-height: 1.5` is what pays for it, and this is the check.
+    check('a chip’s outline is not clipped by the window it sits in', (() => {
+      const box = marked.querySelector('.thought-text').getBoundingClientRect();
+      return [...marked.querySelectorAll('.thought-mention')]
+        .map((n) => n.getBoundingClientRect())
+        .filter((r) => r.top >= box.top - 1 && r.bottom <= box.bottom + 1)
+        .every((r) => r.top >= box.top && r.bottom <= box.bottom);
+    })());
+  }
+  // 5.12's rule, one marking later: the chip must cost the card no height.
+  check('the marked card is exactly as tall as the unmarked one',
+    Math.abs(marked.querySelector('.thought-card').getBoundingClientRect().height
+      - plain.querySelector('.thought-card').getBoundingClientRect().height) < 0.6);
+
   probe.remove();
 }
 

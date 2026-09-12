@@ -660,6 +660,33 @@ export function dayView({ params }) {
   }
 
   /**
+   * Everybody a thought could name, with the colour to mark them in
+   * (section 12 point 1).
+   *
+   * The **season's** cast rather than the shot's, and that is the same
+   * distinction `seatColorOf` draws for the addressee chip (8.2): a thought can
+   * name somebody who is not in the room, or who left the game yesterday, and
+   * the marking is about who the word *is*, not about who is on the stage. It
+   * is not `stageCast` and it must not become it.
+   *
+   * `player.removed` is deliberately not filtered either — a card rewatched
+   * from day 2 is about the day the person was still playing, which is
+   * `roleAt`'s trap one field over.
+   *
+   * Molly is on it. She has no seat, so `seatColorOf` answers `HOST_COLOR` for
+   * her, exactly as it does on a line addressed to her; and players talk about
+   * her constantly.
+   */
+  function mentionableCast() {
+    return [
+      ...season.players.map((player) => ({
+        id: player.id, name: nameOf(player.id), color: seatColorOf(player.id),
+      })),
+      { id: 'molly', name: nameOf('molly'), color: seatColorOf('molly') },
+    ];
+  }
+
+  /**
    * The role a player already had when **this day** began (5.12), or null.
    *
    * `roleAt` takes the *moment* off the log and needs this only for a day whose
@@ -2001,7 +2028,10 @@ export function dayView({ params }) {
       // The card is the whole frame while it is up (2.41). It carries its own
       // `update(word)`, so the karaoke drives it in place exactly as it drives
       // a bubble.
-      thoughtCard(card, { word: state.word, animate: freshCard }),
+      // `cast` is what lets it recognise a name in its own prose and mark it in
+      // that player's colour (section 12 point 1) — a rendering input, not a
+      // fact about the card.
+      thoughtCard(card, { word: state.word, animate: freshCard, cast: mentionableCast() }),
       // An animation whose point is words rather than movement brings its own
       // HTML layer (2.40): the ending card over the turning stair. Optional on
       // the registry, and the ending is the only entry that has one — asking
