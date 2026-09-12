@@ -25,7 +25,7 @@ import { phasesForDay, phaseActions } from '../src/schedule.js';
 import { loadModels, shortModelName, MAX_SHORT_MODEL } from '../src/openrouter.js';
 import { chartFor, chartPanel, chartIcon, barPct, MIN_BAR_PCT, CHART_ICON_SIZE,
   SILENCE_KICKER } from '../src/world/chart.js';
-import { thoughtsFor, thoughtCard, innerTitle, askedTitle, lineScroll,
+import { thoughtsFor, thoughtCard, innerTitle, askedTitle, titleText, lineScroll,
   roleAt, teamLabel, CARD_FROG_W, CARD_FROG_H } from '../src/world/thoughts.js';
 import { titleFor, titlePanel, isPhaseHeader, boatCardFor, boatPanel,
   TITLE_HOST_W, TITLE_HOST_H } from '../src/world/title.js';
@@ -4438,7 +4438,11 @@ check('nothing to shorten reads as nothing',
       cards.length === 1 && cards[0].playerId === 'a'
       && cards[0].text === 'Hazel is thinking about 84.');
     check('the card names the player and the model, in the point’s own words',
-      cards[0].title === 'Showing the internal thoughts of Hazel (MODEL-A).');
+      titleText(cards[0].title) === 'Showing the internal thoughts of Hazel (MODEL-A).');
+    // Section 10 point 2 made a title a list of runs. This one has nothing in it
+    // that is a band, so it is a single plain run and the 2.42 card is untouched.
+    check('and it is one plain run, with nothing emphasised in it',
+      cards[0].title.length === 1 && !cards[0].title[0].strong);
     // It used to carry the seat, its colour and *nothing else* about the
     // player. 5.12 adds one field and only one — the team as of **this beat**,
     // which here is null because nothing in this log has dealt a role. The
@@ -4573,15 +4577,24 @@ check('nothing to shorten reads as nothing',
     check('both reflections play on the line that closes the loop',
       cards.length === 2 && cards[0].playerId === 'a' && cards[1].playerId === 'b');
     check('their titles say which end of the phase they came from',
-      cards[0].title === 'Asked the player with the highest intent what they are thinking.'
-      && cards[1].title === 'Asked the player with the lowest intent what they are thinking.');
+      titleText(cards[0].title) === 'Asked the player with the highest intent what they are thinking.'
+      && titleText(cards[1].title) === 'Asked the player with the lowest intent what they are thinking.');
+    // Section 10 point 2: the band is its own run, so the view can emphasise it
+    // without markup in the string or a regex over the finished sentence.
+    check('and the band itself is the one emphasised run in each', (() => {
+      const runs = [...cards[0].title, ...cards[1].title];
+      const strong = runs.filter((run) => run.strong);
+      return cards[0].title.length === 3 && cards[1].title.length === 3
+        && strong.length === 2
+        && strong[0].text === 'highest intent' && strong[1].text === 'lowest intent';
+    })());
     check('a reflection brings its face with it', cards[0].emotion === 'thoughtful');
     check('a reflection from another phase is not shown here', (() => {
       const mixed = [reflection('x1', 'c', 'highest', 'afternoon'), ...entries];
       return thoughtsFor(mixed, 't5', ctx).length === 2;
     })());
     check('nothing plays on a line that is not the end of the loop',
-      !thoughtsFor(entries, 't2', ctx).some((card) => card.title.startsWith('Asked')));
+      !thoughtsFor(entries, 't2', ctx).some((card) => titleText(card.title).startsWith('Asked')));
     // 2.50 — the other thing that lives in `the-thoughts` now, and is not a
     // card. The room says *who may read this* and the answer is the same for
     // both; what differs is presentation, so it is the marker that decides. The
@@ -4611,7 +4624,7 @@ check('nothing to shorten reads as nothing',
         ending('z3', true),
       ];
       const played = thoughtsFor(both, 'z3', ctx);
-      return played.length === 1 && played[0].title.startsWith('Asked');
+      return played.length === 1 && titleText(played[0].title).startsWith('Asked');
     })());
     // 5.9 runs the arrival one boat at a time, so a phase can close its loop
     // more than once — and a reflection carries no room of its own, only the
@@ -4668,7 +4681,22 @@ check('nothing to shorten reads as nothing',
     check('the card is one layer holding one box', node.classList.contains('thought-layer')
       && node.querySelectorAll('.thought-card').length === 1);
     check('the title is on it, verbatim',
-      node.querySelector('.thought-title').textContent === card.title);
+      node.querySelector('.thought-title').textContent === titleText(card.title));
+    // Section 10 point 2 — the band in its own node, and only the band. The
+    // *sentence* has to read exactly as it did (the check above), which is what
+    // building markup into the string would have put at risk.
+    check('an emphasised run is a node of its own, and a plain one is not', (() => {
+      const asked = thoughtCard({ ...card, title: askedTitle('highest') }, { word: 1 });
+      const spans = [...asked.querySelectorAll('.thought-title-strong')];
+      return spans.length === 1 && spans[0].textContent === 'highest intent'
+        && asked.querySelector('.thought-title').textContent
+          === 'Asked the player with the highest intent what they are thinking.'
+        && node.querySelectorAll('.thought-title-strong').length === 0;
+    })());
+    check('titleText joins the runs and nothing else keeps a copy of the words',
+      titleText(askedTitle('lowest'))
+        === 'Asked the player with the lowest intent what they are thinking.'
+      && titleText(innerTitle('Hazel', null)) === 'Showing the internal thoughts of Hazel.');
     check('the player’s own frog is drawn inside it, at their seat',
       node.querySelectorAll('.thought-frog-svg .iso-frog').length === 1);
     check('the frog is the same drawing the stage makes of that seat',
