@@ -99,6 +99,49 @@ export const TEAM_COLORS = { Frog: '#2f9457', Toad: '#d6564a' };
 export const TEAM_INK = '#08110e';
 
 /**
+ * The three answers on the preferences panel (section 14 point 1).
+ *
+ * > "'wants to join', 'doesn't want to join', 'no preference', colored: red,
+ * > green, blue."
+ *
+ * Fourth set to live outside the player palette, on the argument `ROBE_COLOR`,
+ * `SPOTLIGHT_COLOR` and `TEAM_COLORS` all make: a seat colour is the one thing
+ * that says *who* somebody is, and these sit **directly beside a name drawn in
+ * one**. A wish tinted with somebody's seat colour would read as a second name.
+ *
+ * They are **text colours, not grounds**, which is the point's own division: it
+ * says the three values are "colored" and says the Toads label has a "red
+ * background". So these have to pass as text, and that is what sets them:
+ *
+ *   - **legible on the panel's own dark plate** — 6.3:1, 6.4:1 and 5.9:1, and
+ *     still 5.3:1, 5.4:1 and 5.0:1 against the bare frame if the plate is ever
+ *     taken away;
+ *   - **none shouts louder than the others**: relative luminances 0.295, 0.299
+ *     and 0.275, a spread of 8.9%. A saturated red cannot be made as bright as
+ *     a saturated green, so the green is the one that had to come down — which
+ *     is why it lands near `TEAM_COLORS.Frog`, 23 away in RGB. That is harmless
+ *     here and arguably right: this panel draws no Frogs badge (the point asks
+ *     only for "Toads"), so green means *froggish* and nothing else.
+ *   - **and none is anybody's seat.** The nearest are coral `#f08c74` at 64,
+ *     spring green `#4fd1a5` at 86 and cyan `#68c9e8` at 68 — coral is the
+ *     tight one, and it is a pale peach against a hot red.
+ *
+ * `wants` is 42 from `TEAM_COLORS.Toad`, and that is on purpose rather than a
+ * near miss: red means toadish in both places, and what tells a wish from a
+ * fact on the same row is the **form** — a coloured word against a filled plate
+ * with black type. A red bright enough to read as text on this ground cannot be
+ * the team red anyway; `TEAM_COLORS.Toad` as text manages only 4.1:1.
+ *
+ * Red and green alone are no distinction to a viewer who cannot tell them
+ * apart, which is 5.12's rule and holds here too: the words are always drawn.
+ */
+export const PREFERENCE_COLORS = {
+  wants: '#ff5c4d',
+  declines: '#35a95e',
+  none: '#4092e8',
+};
+
+/**
  * Colour for the player in `seat` (1-based). Wraps if a season somehow has more
  * players than colours, so a large cast still renders.
  */

@@ -13,7 +13,7 @@ import { MAX_URGENCY, normalizeIntent } from './intent.js';
 // The cap the interview loop enforces, so the prompt and the loop cannot come
 // to disagree about how many times a player may speak. `ceremonies.js` owns it
 // because that is where it is applied; nothing there imports this file.
-import { MAX_INTERVIEW_SPEECHES } from './ceremonies.js';
+import { MAX_INTERVIEW_SPEECHES, TOAD_PREFERENCES } from './ceremonies.js';
 import { withRetry } from '../llm.js';
 
 const EMOTION_FIELD = {
@@ -160,19 +160,42 @@ const PASSING_SCHEMA = {
  * `more` is the first clause of the stop rule — "nobody has anything else to
  * say" — asked of the one person who can answer it. It is a request like any
  * schema field, so the loop holds the three-speech cap itself.
+ *
+ * `toad_preference` is section 14 point 1: "every value is asked as a
+ * structured strict output from every model". **It rides this schema rather
+ * than being a call of its own**, which is why the most expensive phase in the
+ * game did not get any more expensive — `interviewCost` is untouched and
+ * `tests/estimate.html` asserts the bracket did not move. 2.38's lesson,
+ * again: an enum is cheap, so ask for one.
+ *
+ * It is on **every** answer rather than only on the one that answers her
+ * second question, and that is a decision rather than laziness. A field only
+ * on the question-two turn needs a second schema (`actionSchema`'s shape) and
+ * gives nothing at all for the first half of a visit, for the whole visit when
+ * that one call is the one that fails, and nothing for the turn where the
+ * player is answering her comment instead. Asked every time it is "where you
+ * stand right now", the panel fills in as soon as somebody has spoken, and the
+ * lookup is the plainest kind there is: the latest value on the log.
  */
 const INTERVIEW_ANSWER_SCHEMA = {
   name: 'interview_answer',
   schema: {
     type: 'object',
     additionalProperties: false,
-    required: ['speech', 'emotion', 'more'],
+    required: ['speech', 'emotion', 'more', 'toad_preference'],
     properties: {
       speech: { type: 'string', description: 'What you say to Molly, out loud, in this room.' },
       emotion: EMOTION_FIELD,
       more: {
         type: 'boolean',
         description: 'True only if there is something else you actually want to say before you go.',
+      },
+      toad_preference: {
+        type: 'string',
+        enum: TOAD_PREFERENCES,
+        description: 'Where you stand, privately, on being made one of the Toads: '
+          + '"wants" to be picked, "declines" and would rather stay a Frog, or "none" if you '
+          + 'genuinely do not mind either way.',
       },
     },
   },

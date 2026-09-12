@@ -3,7 +3,7 @@ import { createLog, personalLog, visibleLog, getNotes, NOTES_LIMIT, isInvisible,
   formatForPrompt, seedItems, itemsIn, carriedBy } from '../src/sim/logs.js';
 import { createAgents, actionSchema, SCHEMA_FOR_PURPOSE, shortTease,
   MAX_TEASE_WORDS } from '../src/sim/agents.js';
-import { TOAD_RULES, WELCOME_RULES } from '../src/sim/ceremonies.js';
+import { TOAD_RULES, WELCOME_RULES, TOAD_PREFERENCES } from '../src/sim/ceremonies.js';
 import { runDay, roomsForPhase, applyAction, toScenes, HOST_TASKS,
   SILENCE_NOTE, SILENCE_PLEA } from '../src/sim/engine.js';
 import { EMOTIONS } from '../src/emotions.js';
@@ -1434,6 +1434,62 @@ for (const [label, payload] of badAnswers) {
       return hall.length > 0
         && hall.every((entry) => stamps.every(({ stamp }) => !entry.text.includes(stamp)));
     })());
+
+    // --- …and where they stand on being a Toad (section 14 point 1) -----
+    //
+    // "Every value is asked as a structured strict output from every model", so
+    // it rides the answer schema rather than costing a call of its own — and
+    // then it has to stay where a structured field belongs. `formatForPrompt`
+    // reads `entry.text` alone, so a value in `detail` reaches no prompt and no
+    // personal log; the checks below say that from both ends.
+    const asked = day1Calls.filter((entry) => entry.detail.purpose === 'interview answer');
+    check('every answer in the chamber is asked where they stand',
+      asked.length > 0
+      && asked.every((entry) => /toad_preference/.test(entry.detail.prompt)));
+    check('and it is asked as a closed enum, required like the rest of the answer', (() => {
+      const schemas = sent.map((one) => JSON.parse(one).schema)
+        .filter((one) => one?.name === 'interview_answer');
+      return schemas.length > 0 && schemas.every((one) =>
+        one.schema.required.includes('toad_preference')
+        && one.schema.properties.toad_preference.enum.join(',') === TOAD_PREFERENCES.join(','));
+    })());
+
+    const stated = leakLog1.entries.filter((entry) => entry.detail?.preference);
+    check(`every player said where they stood (${stated.length} answers carry a value)`,
+      stated.length >= leakSeason.players.length
+      && stated.every((entry) => TOAD_PREFERENCES.includes(entry.detail.preference)));
+    // Privacy is the audience mechanism and nothing else: the chamber holds
+    // exactly Molly and one player, so the line it rides is already private.
+    check('a stated preference is private to Molly and the player who said it',
+      stated.every((entry) => entry.roomId === 'mollys-chamber'
+        && entry.audience.length === 2 && entry.audience.includes('molly')
+        && entry.audience.includes(entry.actorId)));
+    check('and it is never in what they said out loud',
+      stated.every((entry) => !/toad_preference/.test(entry.text)));
+
+    // The other end: nothing but the question itself ever mentions the field.
+    check('no other prompt in the day mentions it', (() => {
+      const others = day1Calls.filter((entry) => entry.detail.purpose !== 'interview answer');
+      return others.length > 0
+        && others.every((entry) => !/toad_preference/.test(entry.detail.prompt));
+    })());
+    // **She chooses from what she was told out loud, not from a field**, and
+    // that is worth an assertion either way round: if the structured value
+    // should reach her, that is a different and much larger change to how she
+    // picks, and nobody asked for one.
+    check('the choosing is shown the transcript and not the structured answer', (() => {
+      const choosing = day1Calls.find((entry) => entry.detail.purpose === 'choose toads');
+      return Boolean(choosing) && !/toad_preference/.test(choosing.detail.prompt)
+        && TOAD_PREFERENCES.every((id) => !new RegExp(`\b${id}\b`)
+          .test(choosing.detail.prompt));
+    })());
+    // And it reaches no other player at all — not even the line it rides.
+    // (That it reaches no *episode* is `toBeat` dropping `detail`, which
+    // `tests/index.html` asserts as the trap rather than the symptom.)
+    check('nobody else’s log can so much as see the line it rides',
+      leakSeason.players.every((player) => personalLog(leakLog1, player.id)
+        .filter((entry) => entry.detail?.preference)
+        .every((entry) => entry.actorId === player.id)));
   }
 
   // --- and a Toad's name never reaches a player either (2.36) -----------
