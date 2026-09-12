@@ -63,7 +63,9 @@
 
 import { el } from '../dom.js';
 import { TOAD } from '../sim/rules.js';
-import { PREFERENCE_WORDS } from '../sim/ceremonies.js';
+import {
+  PREFERENCE_WORDS, TOAD_QUESTION_INDEX, interviewQuestionIndex,
+} from '../sim/ceremonies.js';
 import { PREFERENCE_COLORS, TEAM_COLORS, TEAM_INK } from './palette.js';
 import { roleAt, teamLabel } from './thoughts.js';
 
@@ -142,9 +144,12 @@ export const PREFS_SLACK = 0.5;
  * "which phase is this beat in" in the view rather than two.
  *
  * **The preference is the latest one on the log**, per player, at or before this
- * beat. A visit is up to three answers and every one of them carries the field
+ * beat — and, since section 18 point 4, the latest one she has actually asked
+ * for. A visit is up to three answers and every one of them carries the field
  * (see `INTERVIEW_ANSWER_SCHEMA`), so a player may revise it as the chat goes on
- * and what the panel shows is where they last said they stood. Read back off the
+ * and what the panel shows is where they last said they stood; the **latest**
+ * wins, because a player is allowed to change their mind while talking and the
+ * most recent thing they said is where they stand. Read back off the
  * log rather than accumulated anywhere, which is `urgencyTotals`' rule: a rewind,
  * a reload and a mid-phase resume all redraw the same panel.
  *
@@ -180,11 +185,30 @@ export function preferencesFor(entries, entryId, { players = [], phaseOf, nameOf
   // The latest value per player, and which entry said it — the second is what
   // lets the cell answer "am I arriving?" from the data rather than from a
   // freshness key of its own (2.50, 4.6a).
+  //
+  // **A value counts only once she has put the Toads question** (section 18
+  // point 4). The field rides every answer of a visit, which is deliberate and
+  // unchanged — see `interviewQuestionIndex` — so the first answer of a visit
+  // carries a preference the player has not been asked for. Konrad watched a
+  // row fill in as soon as somebody answered "how do you like the game so
+  // far?", which is a value from before the question.
+  //
+  // Asking and showing are therefore separated, and this is the showing half:
+  // her first question resets (it opens a visit, exactly once, always first)
+  // and the Toads question opens the window. Both are exact matches against the
+  // authored script, so a day generated with the field already on it shows the
+  // right value with nothing regenerated.
   const said = new Map();
+  let asked = false;
   for (let at = 0; at <= index; at += 1) {
     const entry = list[at];
+    if (entry.kind === 'host') {
+      const question = interviewQuestionIndex(entry.text);
+      if (question === 0) asked = false;
+      if (question === TOAD_QUESTION_INDEX) asked = true;
+    }
     const preference = entry.detail?.preference;
-    if (preference && entry.actorId) said.set(entry.actorId, { preference, id: entry.id });
+    if (asked && preference && entry.actorId) said.set(entry.actorId, { preference, id: entry.id });
   }
 
   const rows = players.map((player) => {

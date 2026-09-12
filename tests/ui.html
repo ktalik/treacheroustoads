@@ -9,7 +9,7 @@ import { TOAD, FROG } from '../src/sim/rules.js';
 import { TEAM_COLORS, TEAM_INK, PREFERENCE_COLORS, colorForSeat } from '../src/world/palette.js';
 import { preferencesFor, preferencePanel, PREFS_MAX_PX, PREFS_MIN_PX, PREFS_BAND_PX,
   PREFS_SLACK } from '../src/world/preferences.js';
-import { TOAD_PREFERENCES } from '../src/sim/ceremonies.js';
+import { TOAD_PREFERENCES, INTERVIEW_QUESTIONS } from '../src/sim/ceremonies.js';
 import { memoryStore } from '../src/storage/files.js';
 import { dayView, fitFontSize, MIN_TRANSPORT_FONT_PX, sliderToSpeed, speedToSlider, describeSpeed,
   bubbleKind, wordDurations, beatMs, cardMs, CARD_TAIL_MS, debugReport,
@@ -3707,6 +3707,27 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
   // Four of ten have been in the room; the rest are still waiting their turn,
   // which is what most of this phase looks like.
   const answers = ['wants', 'declines', 'none', 'wants'];
+  // A visit in the shape `runOneInterview` writes it: her first question, her
+  // Toads question, and the answer — which is the only one of the three the
+  // value is allowed to be read off (section 18 point 4).
+  const visits = answers.map((preference, at) => [
+    line(`q${at}a`, {
+      kind: 'host', actorId: 'molly', actorName: 'Molly',
+      text: INTERVIEW_QUESTIONS[0], audience: ['molly', cast[at].id],
+    }),
+    line(`q${at}b`, {
+      kind: 'host', actorId: 'molly', actorName: 'Molly',
+      text: INTERVIEW_QUESTIONS[1], audience: ['molly', cast[at].id],
+    }),
+    line(`t${at + 1}`, {
+      kind: 'say',
+      actorId: cast[at].id,
+      actorName: NAMES[at],
+      text: `Answer from ${NAMES[at]}, and it is long enough to wrap onto two lines of a bubble.`,
+      audience: ['molly', cast[at].id],
+      detail: { preference },
+    }),
+  ]);
   const tableEntries = [
     line('t0', {
       text: '14:00 — The Interviews, The Castle',
@@ -3714,14 +3735,7 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
       audience: cast.map((p) => p.id).concat('molly'),
       detail: { location: 'castle-hall', walls: [], objects: ['the long table (furniture)'] },
     }),
-    ...answers.map((preference, at) => line(`t${at + 1}`, {
-      kind: 'say',
-      actorId: cast[at].id,
-      actorName: NAMES[at],
-      text: `Answer from ${NAMES[at]}, and it is long enough to wrap onto two lines of a bubble.`,
-      audience: ['molly', cast[at].id],
-      detail: { preference },
-    })),
+    ...visits.flat(),
     // …and then the choosing, where point 2 lands. The markers are exactly the
     // ones `runToadSelection` writes.
     line('p0', {
@@ -3764,16 +3778,17 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
   });
   saveDayProgress(table.id, 1, {
     status: 'generated',
-    log: { entries: tableEntries, notes: {}, occupancy: {}, items: {}, nextId: 12, step: 1 },
+    log: { entries: tableEntries, notes: {}, occupancy: {}, items: {}, nextId: 40, step: 1 },
     scenes: [
       tableShot('s-hall', 'castle-hall', 'interview', [visible[0]]),
       // One shot per visit, which is what `uncutCut` really produces: the
       // chamber holds Molly and one player, and a shot spanning two visits
       // would draw four of them round a two-seat table (section 7 point 1).
-      ...visible.slice(1, 5).map((one, at) => tableShot(
-        `s-chamber-${at}`, 'mollys-chamber', 'interview', [one],
+      ...visits.map((beats, at) => tableShot(
+        `s-chamber-${at}`, 'mollys-chamber', 'interview', beats,
       )),
-      tableShot('s-pond', 'the-pond', 'toad-selection', visible.slice(5, 8)),
+      tableShot('s-pond', 'the-pond', 'toad-selection',
+        tableEntries.filter((one) => one.roomId === 'the-pond')),
       tableShot('s-evening', 'chimney-room', 'evening', [visible.at(-1)]),
     ],
   });
@@ -3796,6 +3811,22 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
     one.remove();
     return out;
   };
+
+  // Section 18 point 4, through the real view: on the beat where she has only
+  // asked her *first* question of the first player, nothing has a value yet.
+  await toPrefs('q0a');
+  check('no value appears before she has asked the Toads question', (() => {
+    const panel = prefsHost.querySelector('.stage-prefs');
+    return Boolean(panel)
+      && panel.querySelectorAll('.stage-prefs-value').length === 0
+      && panel.querySelectorAll('.stage-prefs-waiting').length === 10;
+  })());
+  await toPrefs('t1');
+  check('and the first one appears on the answer to it', (() => {
+    const panel = prefsHost.querySelector('.stage-prefs');
+    return panel.querySelectorAll('.stage-prefs-value').length === 1
+      && panel.querySelector('.stage-prefs-value').textContent === 'wants to join';
+  })());
 
   await toPrefs('t4');
   {
@@ -3937,11 +3968,20 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
     'Tansy', 'Vervain', 'Willow', 'Yarrow', 'Zedoary'];
   const answered = (count) => {
     const players = seats(count);
-    const entries = players.map((player, at) => ({
-      id: `a${at}`, phaseId: 'interview', roomId: 'mollys-chamber', kind: 'say',
-      actorId: player.id, text: 'A line', audience: ['molly', player.id],
-      detail: { preference: TOAD_PREFERENCES[at % 3] },
-    }));
+    const entries = [
+      // Her Toads question, which is what makes an answer count as a preference
+      // (section 18 point 4). One pair in front of the lot of them: this block
+      // is about how the strip is *sized*, not about the gate.
+      { id: 'q0', phaseId: 'interview', roomId: 'mollys-chamber', kind: 'host',
+        actorId: 'molly', text: INTERVIEW_QUESTIONS[0], audience: ['molly'] },
+      { id: 'q1', phaseId: 'interview', roomId: 'mollys-chamber', kind: 'host',
+        actorId: 'molly', text: INTERVIEW_QUESTIONS[1], audience: ['molly'] },
+      ...players.map((player, at) => ({
+        id: `a${at}`, phaseId: 'interview', roomId: 'mollys-chamber', kind: 'say',
+        actorId: player.id, text: 'A line', audience: ['molly', player.id],
+        detail: { preference: TOAD_PREFERENCES[at % 3] },
+      })),
+    ];
     return preferencesFor(entries, `a${count - 1}`, {
       players,
       phaseOf: () => ({ id: 'interview', preferences: true }),

@@ -91,7 +91,8 @@ import { ROLE_BRIEFS, MAX_TEASE_WORDS, shortTease,
 import * as agentsModule from '../src/sim/agents.js';
 import { TOAD_RULES, WELCOME_RULES, INTERVIEW_QUESTIONS, MAX_INTERVIEW_SPEECHES,
   interviewOver, interviewCost, mollyMayComment,
-  TOAD_PREFERENCES, PREFERENCE_WORDS, normalizePreference } from '../src/sim/ceremonies.js';
+  TOAD_PREFERENCES, PREFERENCE_WORDS, normalizePreference,
+  TOAD_QUESTION_INDEX, interviewQuestionIndex } from '../src/sim/ceremonies.js';
 import { applyDefaults, applyPreset, resolveModel, defaultCastModel, presetById,
   DEFAULT_CREW_MODEL, DEFAULT_CAST_MODELS, PRESETS } from '../src/defaults.js';
 import { createLog, setNotes, getNotes, NOTES_LIMIT } from '../src/sim/logs.js';
@@ -1209,6 +1210,25 @@ check('the reply and the questions still to come both have to fit',
     questions: 2, maxSpeeches: 3 }) === true);
 check('so the cap has room for a reply at the real constants',
   MAX_INTERVIEW_SPEECHES >= INTERVIEW_QUESTIONS.length + 1);
+
+// --- which question is the Toads one (section 18 point 4) ----------------
+// The preference rides every answer of a visit, which is unchanged; what is
+// gated is *showing* it, and this is the pair a reader of the log gates on.
+// An exact match against the authored constant, never a parse of a formatted
+// sentence — `molly()` appends the question as its own text.
+check('the Toads question is the last one on the script, derived and not written down',
+  TOAD_QUESTION_INDEX === INTERVIEW_QUESTIONS.length - 1
+  && /toads team/i.test(INTERVIEW_QUESTIONS[TOAD_QUESTION_INDEX]));
+check('a line is one of her questions or it is not, exactly',
+  interviewQuestionIndex(INTERVIEW_QUESTIONS[0]) === 0
+  && interviewQuestionIndex(INTERVIEW_QUESTIONS[1]) === 1
+  && interviewQuestionIndex('Do you think you want to be in the Toads team?') === -1
+  && interviewQuestionIndex('A line somebody said') === -1
+  && interviewQuestionIndex(null) === -1 && interviewQuestionIndex(7) === -1);
+// The first question is the visit boundary: asked exactly once per visit, and
+// always before any answer.
+check('the first question is the one that opens a visit',
+  TOAD_QUESTION_INDEX !== 0 && interviewQuestionIndex(INTERVIEW_QUESTIONS[0]) === 0);
 
 // --- her chamber, built for two (section 7 point 1) ----------------------
 // The first location in the castle that is not a ring, a row or a bench. The
@@ -5662,6 +5682,13 @@ check('nothing to shorten reads as nothing',
     id, phaseId, roomId: 'mollys-chamber', kind: 'say', actorId, text: 'A line',
     audience: ['molly', actorId], ...(preference ? { detail: { preference } } : {}),
   });
+  // Her scripted questions, exactly as `molly()` appends them (section 18
+  // point 4): the first opens a visit and the Toads one opens the window in
+  // which an answer counts as a preference.
+  const ask = (id, at, who, phaseId = 'interview') => ({
+    id, phaseId, roomId: 'mollys-chamber', kind: 'host', actorId: 'molly',
+    text: INTERVIEW_QUESTIONS[at], audience: ['molly', who],
+  });
 
   // The catalogue, and the one place a model's answer is validated.
   check('the three answers are a closed list, and every one of them has words',
@@ -5689,9 +5716,17 @@ check('nothing to shorten reads as nothing',
   check('no later day has a phase that carries it',
     phasesForDay(2).every((phase) => !phase.preferences));
 
+  // Two whole visits, in the shape `runOneInterview` really writes them: her
+  // first question, an answer to *that*, her Toads question, and the answer
+  // the panel is allowed to show.
   const base = [
     { id: 'x0', phaseId: 'afternoon', roomId: 'castle-hall', kind: 'system', text: 'Before', audience: [] },
+    ask('qa1', 0, 'a'),
+    say('xa0', 'a', 'declines'),
+    ask('qa2', 1, 'a'),
     say('x1', 'a', 'wants'),
+    ask('qb1', 0, 'b'),
+    ask('qb2', 1, 'b'),
     say('x2', 'b', 'declines'),
   ];
   check('a beat outside those phases has no panel',
@@ -5711,12 +5746,34 @@ check('nothing to shorten reads as nothing',
   check('a player who has not been in the room yet has no answer at all',
     two.rows[2].preference === null && two.rows[2].words === null);
 
+  // Section 18 point 4: the field rides every answer, so the first answer of a
+  // visit carries a preference nobody has been asked for. Konrad watched a row
+  // fill in off "how do you like the game so far?".
+  check('an answer given before she puts the Toads question is not a preference',
+    preferencesFor(base, 'xa0', ctx).rows.every((row) => row.preference === null)
+    && preferencesFor(base, 'qa2', ctx).rows.every((row) => row.preference === null));
+  check('and it is not resurrected once the question has been asked',
+    preferencesFor(base, 'x1', ctx).rows[0].preference === 'wants');
+  check('each visit gates on its own question, not on the visit before it',
+    // `b` answers after `a`'s window has been opened and closed again — the
+    // first question is the visit boundary and resets it.
+    preferencesFor(base, 'qb1', ctx).rows[1].preference === null
+    && preferencesFor(base, 'x2', ctx).rows[1].preference === 'declines'
+    // …and `a`'s answer is still there, because the gate skips a value rather
+    // than clearing what is already known.
+    && preferencesFor(base, 'x2', ctx).rows[0].preference === 'wants');
+
   // The latest value wins: every answer of a visit carries the field, so a
-  // player may revise it as the chat goes on.
-  const revised = [...base, say('x3', 'a', 'none')];
+  // player may revise it as the chat goes on — a reply to her comment is the
+  // realistic case, and it is inside the same visit.
+  const revised = [
+    ...base.slice(0, 5),
+    say('x3', 'a', 'none'),
+    ...base.slice(5),
+  ];
   check('the latest answer is the one shown',
     preferencesFor(revised, 'x3', ctx).rows[0].preference === 'none'
-    && preferencesFor(revised, 'x2', ctx).rows[0].preference === 'wants');
+    && preferencesFor(revised, 'x1', ctx).rows[0].preference === 'wants');
   check('an answer arriving is a function of the beat, not of a key',
     preferencesFor(revised, 'x3', ctx).rows[0].fresh === true
     && preferencesFor(revised, 'x3', ctx).rows[1].fresh === false
@@ -5765,7 +5822,9 @@ check('nothing to shorten reads as nothing',
         === toRgbStyle(PREFERENCE_COLORS.wants));
     check('each of the three answers draws in its own colour',
       TOAD_PREFERENCES.every((id, at) => {
-        const one = preferencePanel(preferencesFor([say('y', 'a', id)], 'y', ctx));
+        const one = preferencePanel(preferencesFor(
+          [ask('y0', 0, 'a'), ask('y1', 1, 'a'), say('y', 'a', id)], 'y', ctx,
+        ));
         return one.querySelector('.stage-prefs-value').style.color
           === toRgbStyle(PREFERENCE_COLORS[id]) && at >= 0;
       }));
