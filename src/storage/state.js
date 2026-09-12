@@ -162,6 +162,52 @@ export function describePersistence({ state } = {}) {
 }
 
 /**
+ * What two tabs can and cannot do, as a sentence (section 16 point 3).
+ *
+ * Pure and beside `describeStorage`/`describePersistence` for their reason:
+ * the wording is then checked as a string rather than by looking at a page.
+ * And in their **register** too — this is information, not a fault. Nothing
+ * here may raise 6.3's `.save-fault` card: two tabs being open is normal, and
+ * the list is now merged rather than replaced (16.1), so nothing has gone
+ * wrong. What is left to say is what is still not safe.
+ *
+ * Three answers, and `null` is one of them:
+ *
+ * - **No channel.** The browser cannot tell tabs about each other, so a second
+ *   tab is invisible and stays stale until it is reloaded. Said always, because
+ *   without a channel this tab cannot know whether there is another one.
+ * - **No other tab has spoken.** Nothing to say: `null`, like
+ *   `describePersistence` before an answer has come back. A permanent warning
+ *   about a situation that is not happening is how a notice stops being read.
+ * - **Another tab is there.** What holds, and then the one thing that does not.
+ *
+ * @returns {?{known: boolean, others: number, text: string, advice: ?string}}
+ */
+export function describeTabs({ channel = false, others = 0, deferred = false } = {}) {
+  if (!channel) {
+    return {
+      known: false,
+      others: 0,
+      text: 'This browser cannot tell tabs about each other, so a second tab open on these'
+        + ' seasons will not see what this one writes until it is reloaded.',
+      advice: null,
+    };
+  }
+  if (!others) return null;
+  return {
+    known: true,
+    others,
+    text: (others === 1 ? 'Another tab has' : `${others} other tabs have`)
+      + ' this app open. Neither can drop a season the other made, and each re-reads when'
+      + ' the other writes.'
+      + (deferred ? ' This one is busy, so it will re-read as soon as it is not.' : ''),
+    advice: 'Two tabs must not generate at the same time: a save writes a whole season back'
+      + ' from what that tab remembers, so the last one decides its day list — and a season'
+      + ' deleted in one tab comes back if the other is still generating it.',
+  };
+}
+
+/**
  * Asks, once, that this origin's storage be exempt from automatic eviction.
  *
  * `persisted()` comes first, so an origin that is already persistent never

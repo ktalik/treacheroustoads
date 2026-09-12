@@ -36,7 +36,7 @@
 // channel out: the `<title>`, the list below, and a request to `/LIVE-RESULT/…`
 // that names every line — which the server writes to its own access log, and
 // `run-live-store.sh` reads back.
-import { ready, useStateStore, createSeason, getSeasons, saveDayProgress, savePlayers,
+import { ready, useStateStore, createSeason, getSeasons, saveDayProgress, savePlayers, tabStatus,
   flushSaves, saveStatus, deleteSeason, removeLastDay } from '../src/store.js';
 import { importSeasonFile, getSeason } from '../src/store.js';
 import { idbStore, importLegacyState, askPersistence, readEstimate, describeStorage,
@@ -242,6 +242,68 @@ try {
   check('saveStatus stayed clean throughout', saveStatus().ok === true);
   await indexedDB.deleteDatabase(STORE_DB);
 
+  // --- two tabs, over a real channel (section 16 point 2) ---------------
+  //
+  // The suite drives a stub channel, which proves the store's own side of this
+  // and nothing about the browser. These two blocks are the other half: what a
+  // real `BroadcastChannel` actually delivers, and then the whole path
+  // end to end — another tab's message making this one re-read a real
+  // IndexedDB.
+  {
+    check('THIS BROWSER HAS BroadcastChannel', typeof BroadcastChannel === 'function');
+    // The spec says a message is not delivered to the object that posted it.
+    // `store.js` does not rest on that — it compares tab ids — but the plan for
+    // this iteration said to verify the sentence rather than quote it.
+    const here = new BroadcastChannel('treacheroustoads.probe');
+    const there = new BroadcastChannel('treacheroustoads.probe');
+    const gotHere = [];
+    const gotThere = [];
+    here.onmessage = (event) => gotHere.push(event.data);
+    there.onmessage = (event) => gotThere.push(event.data);
+    here.postMessage('hello');
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    check(`REAL BroadcastChannel: the sender heard ${gotHere.length},`
+      + ` the other object in the same page heard ${gotThere.length}`, gotThere.length === 1);
+    check('so a message really is not delivered to the object that posted it',
+      gotHere.length === 0);
+    here.close();
+    there.close();
+  }
+
+  {
+    const TABS_DB = 'treacheroustoads.live-tabs';
+    await indexedDB.deleteDatabase(TABS_DB);
+    await useStateStore(idbStore(TABS_DB));
+    const store = idbStore(TABS_DB);
+    // The channel `store.js` opened at load is listening. This is the other tab.
+    const nextDoor = new BroadcastChannel('treacheroustoads.tabs.v1');
+    const theirs = {
+      id: 'season-live-next-door', name: 'Next door', createdAt: 'x', status: 'configured',
+      molly: { modelId: 'fake/molly' }, editor: { enabled: false },
+      players: [{ id: 'p1', seat: 1, name: null, modelId: 'fake/p1' }],
+      days: [{ number: 1, status: 'pending', generatedAt: null, scenes: [], log: null, checkpoint: null }],
+    };
+    await writeSeason(store, theirs);
+    await writeIndex(store, [theirs]);
+    nextDoor.postMessage({
+      app: 'treacheroustoads', v: 1, tab: 'tab_live_next_door', type: 'wrote',
+      seasons: {}, index: true, removed: [], removedDays: [],
+    });
+    let arrived = false;
+    for (let i = 0; i < 40 && !arrived; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      arrived = Boolean(getSeason(theirs.id));
+    }
+    check('A REAL MESSAGE FROM ANOTHER TAB MAKES THIS ONE RE-READ A REAL INDEXEDDB', arrived);
+    check('and the other tab is counted over a real channel', tabStatus().others >= 1);
+    check('re-reading is still not a save fault', saveStatus().ok === true);
+    nextDoor.close();
+    deleteSeason(theirs.id);
+    await flushSaves();
+    await store.close();
+    await indexedDB.deleteDatabase(TABS_DB);
+  }
+
   // --- what the real browser says about room and eviction (6.5, 6.6) ----
   //
   // The suite stubs the storage manager, because the real one answers with
@@ -282,6 +344,15 @@ for (const line of out) {
   row.textContent = line;
   node.append(row);
 }
-fetch('/LIVE-RESULT/' + encodeURIComponent(out.join(' || ')).slice(0, 2000)).catch(() => {});
+// The access log is this page's only channel out, so the result is a URL — and
+// a URL has to be cut off somewhere. **The tally goes in front of the cut**:
+// section 16 added checks, the payload went past the old 2000-character slice,
+// and the script counted 26 checks out of a truncated list with the tail — and
+// any failure in it — silently missing. Now the numbers cannot be truncated
+// away, and `run-live-store.sh` reports them rather than counting what arrived.
+// 30000 is well inside `http.server`'s own 64KB limit on a request line.
+const counted = out.filter((line) => line.startsWith('PASS ') || line.startsWith('FAIL ')).length;
+fetch(`/LIVE-RESULT/${counted}/${failures}/`
+  + encodeURIComponent(out.join(' || ')).slice(0, 30000)).catch(() => {});
 </script>
 </body>

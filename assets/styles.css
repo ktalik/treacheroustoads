@@ -214,6 +214,15 @@ input.season-title-field { font-size: 1.5rem; width: min(18rem, 40vw); flex: 0 0
    already spoken for by the card that means a day is not being saved. */
 .storage-room.is-warn { color: var(--text); }
 .storage-room.is-warn strong { color: var(--gold); font-weight: 600; }
+/* What two tabs cannot do safely (section 16 point 3). `.storage-room`'s
+   register on purpose — two tabs being open is normal and the season list is
+   merged rather than replaced now, so nothing has failed and this must not read
+   like `.save-fault`. The gold is the same "do something about it" gold 6.6
+   uses, and the button sits on the line rather than in a row of its own. */
+.tab-notice { color: var(--text); }
+.tab-notice strong { color: var(--gold); font-weight: 600; }
+.tab-notice .btn { margin-left: .25rem; vertical-align: baseline; }
+
 /* Loading a season back from a file (6.7). Its own row under the storage bar,
    because it is the same question — where your data lives — and because the
    sentence about never overwriting has to sit next to the button. */

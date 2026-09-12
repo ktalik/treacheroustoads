@@ -1,7 +1,8 @@
 // A single season: its cast, and the days that make it up.
 
 import { el } from '../dom.js';
-import { getSeason, addNextDay, removeLastDay, updateSeason, validateSeasonConfig } from '../store.js';
+import { getSeason, addNextDay, removeLastDay, updateSeason, validateSeasonConfig,
+  onExternalChange } from '../store.js';
 import { downloadSeason } from '../storage/transfer.js';
 import { navigate } from '../router.js';
 import { livingPlayers, livingToads, hasEditor } from '../sim/rules.js';
@@ -184,6 +185,16 @@ function openRemovalDialog(season, day, done) {
 }
 
 export function seasonView({ params, rerender }) {
+  const node = seasonPage({ params, rerender });
+  // A day generated in another tab shows up here without a reload (section 16
+  // point 2) — this page is the day list, so it is exactly what the point is
+  // about. Removed on teardown, like every other listener in a view.
+  const stopWatchingTabs = onExternalChange(() => rerender());
+  node.addEventListener('view:teardown', stopWatchingTabs);
+  return node;
+}
+
+function seasonPage({ params, rerender }) {
   const showRoles = rolesShown.has(params.seasonId);
   const season = getSeason(params.seasonId);
   if (!season) {

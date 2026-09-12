@@ -8,7 +8,7 @@
 
 import { el, mount, append } from '../dom.js';
 import { getSeason, getDay, saveDayProgress, savePlayers, saveOutcome, getPref, setPref,
-  saveStatus, onSaveError, retrySave } from '../store.js';
+  saveStatus, onSaveError, retrySave, holdReload, onExternalChange, tabReport } from '../store.js';
 import { detailBoxes } from '../components/detail.js';
 import { openPopup } from '../components/popup.js';
 import { phasesForDay } from '../schedule.js';
@@ -1209,6 +1209,14 @@ export function dayView({ params }) {
   async function runMode(mode) {
     const session = state.session;
     if (!session) return;
+    // Another tab writing must not swap this season and this day out from
+    // under the run (section 16 point 2): the engine holds the very objects
+    // `getSeason` and `getDay` handed over, writes roles onto `season.players`
+    // and the envelope onto `day.overnight`, and the view reads them back. A
+    // re-read that replaced them would put the log and the writes on different
+    // objects, which is section 3 point 1's bug. The store defers instead, and
+    // takes the re-read the moment this is released.
+    const releaseReload = holdReload();
     state.generating = true;
     render();
     startWaitTicker();
@@ -1221,6 +1229,7 @@ export function dayView({ params }) {
     } catch (err) {
       state.error = err;
     } finally {
+      releaseReload();
       stopWaitTicker();
       state.generating = false;
       if (session.finished) {
@@ -1286,6 +1295,10 @@ export function dayView({ params }) {
   // the thing to deal with before generating another three hundred lines.
 
   const stopWatchingSaves = onSaveError(() => render());
+  // Another tab wrote, or turned up (section 16 points 2 and 3). This is the
+  // view's own `render`, not the app's, so nothing about the playhead moves:
+  // what changes is the line the notice draws and whatever the re-read brought.
+  const stopWatchingTabs = onExternalChange(() => render());
 
   function renderSaveFault() {
     const status = saveStatus();
@@ -1324,6 +1337,31 @@ export function dayView({ params }) {
           'Try saving again',
         ),
       ),
+    );
+  }
+
+  /**
+   * What two tabs cannot do safely, said where it matters (section 16 point 3).
+   *
+   * **Only while a run is in flight**, which is the one combination that is
+   * genuinely unsafe: two tabs generating at once, each writing a whole season
+   * back from what it remembers. The seasons page carries the same line at all
+   * times, in the same register; this page is a fixed 100dvh and every line
+   * added here is height taken out of the stage, so it is not up for the whole
+   * of a day being watched.
+   *
+   * It is `.storage-room`'s quiet register and never `.save-fault`'s — nothing
+   * has failed, and 6.3's card is not for borrowing.
+   */
+  function renderTabNotice() {
+    if (!state.generating) return null;
+    const report = tabReport();
+    if (!report) return null;
+    return el(
+      'p',
+      { class: 'storage-room tab-notice small' },
+      report.text,
+      report.advice ? el('strong', {}, ` ${report.advice}`) : null,
     );
   }
 
@@ -1373,6 +1411,7 @@ export function dayView({ params }) {
     clearTimeout(copyTimer);
     state.session?.stop();
     stopWatchingSaves();
+    stopWatchingTabs();
     endDrag();
     document.removeEventListener('keydown', onKeyDown);
   });
@@ -3000,6 +3039,8 @@ export function dayView({ params }) {
         // Above the error card: a call that failed costs one line, a save that
         // failed costs the day.
         renderSaveFault(),
+
+        renderTabNotice(),
 
         state.error && renderError(state.error),
 
