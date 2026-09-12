@@ -854,18 +854,19 @@ check('Molly is there to introduce the game once they land',
 check('Molly still hosts the greeting',
   phasesForDay(2).find((p) => p.id === 'molly-greeting').host !== false);
 
-// --- the competition is worth three phases of anybody else (section 8 pt 1) ---
+// --- the competition is worth five phases of anybody else (8.1, then 13.1) ---
 // `phaseActions` is the one multiplication in the codebase, and the reason it
-// is a function rather than a `* 3` at each call site is that there are two
+// is a function rather than a `* 5` at each call site is that there are two
 // call sites in two files — `runDay` and `estimateCalls` — and them disagreeing
-// is the dialog quoting a third of what the day costs.
+// is the dialog quoting a fifth of what the day costs.
 {
   const competition = phasesForDay(2).find((p) => p.id === 'competition');
-  check('the competition gets three times the configured budget',
-    phaseActions(competition, 10) === 30 && phaseActions(competition, 4) === 12);
-  // The point's own example, in its own words.
-  check('ten beats a phase makes a competition of thirty',
-    phaseActions(competition, 10) === 30);
+  check('the competition gets five times the configured budget',
+    phaseActions(competition, 10) === 50 && phaseActions(competition, 4) === 20);
+  // Section 13 point 1's own number: three became five, and it is exactly one
+  // character in `schedule.js` because the scale is data on the phase.
+  check('ten beats a phase makes a competition of fifty',
+    phaseActions(competition, 10) === 50 && competition.actionScale === 5);
   // Every other phase is untouched, on both days — a scale that leaked onto the
   // result phase or the Round Table would triple a phase nobody asked about.
   const scaled = [1, 2].flatMap((n) => phasesForDay(n))
@@ -873,9 +874,10 @@ check('Molly still hosts the greeting',
   check(`exactly one phase in the schedule is scaled (${[...new Set(scaled.map((p) => p.id))].join(', ')})`,
     new Set(scaled.map((p) => p.id)).size === 1 && scaled[0].id === 'competition');
   // Nothing is rounded and nothing is capped: 40 is what the field allows and
-  // 120 is what somebody typing 40 asked for.
-  check('a budget of forty buys a competition of a hundred and twenty',
-    phaseActions(competition, 40) === 120);
+  // 200 is what somebody typing 40 asked for. Since section 13 point 2 the
+  // phase can stop before it spends a budget that size, which is why it stands.
+  check('a budget of forty buys a competition of two hundred',
+    phaseActions(competition, 40) === 200);
   check('a budget of nought stays nought', phaseActions(competition, 0) === 0);
   // The scale says nothing about whether a phase runs a loop at all; that is
   // `floor: false`, which both callers test before they get here.
