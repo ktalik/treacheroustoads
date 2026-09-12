@@ -115,6 +115,43 @@ try {
   await raw.removeTree('seasons/big');
   check('removeTree takes the whole season and nothing else',
     (await raw.read(seasonPath('big'))) === null && Boolean(await raw.read(seasonPath('live1'))));
+
+  // --- the index is shared between tabs (section 16 point 1) ------------
+  //
+  // The suite proves the merge over `memoryStore()`, which is read-then-write.
+  // What only a real IndexedDB can show is the other half: `idbStore.update`
+  // does the read and the write in **one** `readwrite` transaction, and the
+  // browser serialises those across tabs of the same origin. So two index
+  // writes racing each other both survive here, where read-then-write loses
+  // one of them.
+  {
+    const row = (id) => ({ id, name: id, createdAt: 'x', days: [1] });
+    await raw.write('index.json', {
+      version: 1, updatedAt: 'x', seasons: [{ id: 'ghost', name: 'Ghost', createdAt: 'x', days: 1 }],
+    });
+    await writeIndex(raw, [row('mine')]);
+    check('REAL INDEXEDDB: writeIndex merges rather than replacing',
+      (await raw.read('index.json')).seasons.map((one) => one.id).join() === 'ghost,mine');
+    await writeIndex(raw, [row('mine')], { deleted: ['ghost'] });
+    check('and a season the tab deleted is dropped, over a real transaction',
+      (await raw.read('index.json')).seasons.map((one) => one.id).join() === 'mine');
+
+    await raw.write('index.json', { version: 1, updatedAt: 'x', seasons: [] });
+    await Promise.all([writeIndex(raw, [row('a')]), writeIndex(raw, [row('b')])]);
+    const both = await raw.read('index.json');
+    check('TWO INDEX WRITES AT ONCE BOTH SURVIVE (one readwrite transaction each)',
+      both.seasons.length === 2
+      && both.seasons.some((one) => one.id === 'a') && both.seasons.some((one) => one.id === 'b'));
+
+    let applyThrew = false;
+    try {
+      await raw.update('index.json', () => { throw new Error('no'); });
+    } catch {
+      applyThrew = true;
+    }
+    check('an update whose own function throws writes nothing and says so',
+      applyThrew && (await raw.read('index.json')).seasons.length === 2);
+  }
   await raw.close();
   await indexedDB.deleteDatabase(RAW_DB);
 

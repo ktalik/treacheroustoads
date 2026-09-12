@@ -60,6 +60,25 @@ export function subscribe(listener) {
   return () => listeners.delete(listener);
 }
 
+/**
+ * Seasons **this tab** has deliberately deleted (section 16 point 1).
+ *
+ * The index is shared: since a write merges rather than replaces, a row this
+ * tab does not have a season for is kept, because another tab probably put it
+ * there. That is right for a season this tab has never heard of and exactly
+ * wrong for one it just threw away — and from inside the merge those two are
+ * the same thing. So the intent is recorded here, where the deletion happens,
+ * and handed to every index write afterwards.
+ *
+ * It is **never cleared**. The queue's own `removals` set is drained by the
+ * pump, and an index written later — a rename, a new season, a day started —
+ * would then merge the deleted row straight back out of the store if another
+ * tab had meanwhile written it back from *its* stale list. Ids are minted
+ * fresh and never reused (`newId`), so nothing can collide with a name on this
+ * list, and it is bounded by how many seasons one sitting deletes.
+ */
+const deletedSeasons = new Set();
+
 // --- one write queue per store ----------------------------------------------
 
 /** The always-on store (6.3), and the opt-in folder (1.10). */
@@ -130,7 +149,11 @@ function createMirror(store, where) {
         }
         if (indexDirty) {
           indexDirty = false;
-          await writeIndex(store, state.seasons);
+          // Merged with what is in the store rather than replacing it, so a
+          // season another tab created is not dropped from the only list there
+          // is (section 16 point 1). `deletedSeasons` is the half a merge
+          // cannot work out for itself — see its own comment.
+          await writeIndex(store, state.seasons, { deleted: [...deletedSeasons] });
         }
       }
       setFault(mirror, null);
@@ -170,8 +193,29 @@ function createMirror(store, where) {
       mirror.drain();
     },
 
+    /**
+     * Starts the pump, or joins the one that is running.
+     *
+     * **The re-drain at the end is not belt and braces; without it a write can
+     * be dropped outright.** `pump` decides to stop by evaluating `queued()`
+     * synchronously, but `running` is only cleared a microtask later, when its
+     * promise settles. A `mark()` landing in that window finds `running` still
+     * truthy, joins a pump that has already decided it has nothing left to do,
+     * and its work sits in the queue for ever — `flushSaves` would notice, and
+     * the app never calls it.
+     *
+     * Found by section 16: merging the index (16.1) reads before it writes, and
+     * that one extra turn was enough to hit the window on the very next check.
+     * It has been reachable since 6.3 and is exactly the shape of failure that
+     * file is about — a write that is never made and never complained about.
+     */
     drain() {
-      if (!running) running = pump().finally(() => { running = null; });
+      if (!running) {
+        running = pump().finally(() => {
+          running = null;
+          if (queued()) mirror.drain();
+        });
+      }
       return running;
     },
 
@@ -372,6 +416,9 @@ async function openPrimary(store, { migrate = true } = {}) {
  */
 export async function useStateStore(store) {
   state = structuredClone(EMPTY_STATE);
+  // The store is the truth and what is in memory is discarded — and a record
+  // of what this tab deleted is memory (section 16 point 1).
+  deletedSeasons.clear();
   await openPrimary(store, { migrate: false });
   return { seasons: state.seasons.length };
 }
@@ -1006,6 +1053,10 @@ export function deleteSeason(id) {
   const index = state.seasons.findIndex((season) => season.id === id);
   if (index === -1) return false;
   state.seasons.splice(index, 1);
+  // Remembered for the life of the tab: the index is merged rather than
+  // replaced now, and without this a deleted season's row would be kept as
+  // though another tab had created it (section 16 point 1).
+  deletedSeasons.add(id);
   persist({ removedId: id, index: true });
   return true;
 }

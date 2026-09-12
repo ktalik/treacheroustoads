@@ -15,7 +15,7 @@
 import { memoryStore } from '../src/storage/files.js';
 import {
   readAll, writeSeason, writeIndex, removeSeason, removeDay,
-  seasonPath, episodePath, logPath, INDEX_FILE,
+  seasonPath, episodePath, logPath, INDEX_FILE, mergeIndex, indexRow,
 } from '../src/storage/vault.js';
 // 6.1 goes through the real store, because the whole point of removing a day is
 // that *both* stores have to agree about it.
@@ -843,6 +843,30 @@ check('removeDay on a day that is not there is not an error', !missingThrew);
 deleteSeason(rollback.id);
 check('deleting the whole season still takes its folder with it',
   await settled(async () => (await shelf.read(seasonPath(rollback.id))) === null));
+// The window that check fell into while section 16 was being written: the pump
+// clears `running` a microtask *after* it decides it has nothing left to do, so
+// a `mark()` arriving in between joined a pump that was already finishing and
+// its work was never written at all. `drain` re-drains for exactly this.
+check('a write queued in the instant the pump is finishing is not dropped',
+  await (async () => {
+    const late = memoryStore('late-queue');
+    await useFolderStore(late);
+    await flushSaves();
+    const racer = createSeason({
+      name: 'Late', molly: { modelId: 'fake/molly' }, editor: { enabled: false },
+      players: Array.from({ length: 5 }, (_, i) => ({ modelId: 'fake/p' + i })),
+    });
+    // Nothing is awaited between the two, so the second `mark` lands while the
+    // first pump is somewhere inside itself — which is the only way to reach it.
+    updateSeason(racer.id, { name: 'Late again' });
+    const got = await settled(async () =>
+      (await late.read(seasonPath(racer.id)))?.name === 'Late again');
+    deleteSeason(racer.id);
+    await flushSaves();
+    await useFolderStore(shelf);
+    await flushSaves();
+    return got;
+  })());
 
 // --- a day far too big for the old store (6.3) ---------------------------
 //
@@ -1061,6 +1085,103 @@ check('deleting the whole season still takes its folder with it',
 
   deleteSeason(renamed.id);
   await flushSaves();
+}
+
+// --- two tabs share one index (section 16 point 1) -----------------------
+//
+// `store.js` is a module singleton, so a second tab cannot be instantiated.
+// What can be done is better than a mock: `useStateStore` injected the store,
+// so writing a season and an index row **straight into it, behind the app's
+// back**, is exactly what another tab looks like from here.
+//
+// The check that matters is the *pair*. A foreign season has to survive this
+// tab's index write, and a season this tab deleted has to stay deleted — a
+// naive union passes the first and fails the second, and keeping only this
+// tab's list passes the second and is the bug.
+{
+  const other = makeSeason('Other tab');
+  other.id = 'season-from-another-tab';
+  await writeSeason(browserStore, other);
+  // The other tab's own index write: merged against what is there, which at
+  // this point is every season the blocks above left behind.
+  await writeIndex(browserStore, [...getSeasons(), other]);
+  check('the other tab’s season is in the index and readable',
+    (await browserStore.read(INDEX_FILE)).seasons.some((row) => row.id === other.id)
+    && (await readAll(browserStore)).some((one) => one.id === other.id));
+
+  // This tab knows nothing about it, and now writes the index.
+  check('this tab has never heard of it', getSeason(other.id) === null);
+  const mine = createSeason({
+    name: 'This tab', molly: { modelId: 'fake/molly' }, editor: { enabled: false },
+    players: Array.from({ length: 5 }, (_, i) => ({ modelId: 'fake/p' + i })),
+  });
+  await flushSaves();
+
+  const after = await browserStore.read(INDEX_FILE);
+  check('A TAB WRITING THE INDEX KEEPS A SEASON IT DOES NOT KNOW ABOUT (16.1)',
+    after.seasons.some((row) => row.id === other.id));
+  check('and lists its own beside it', after.seasons.some((row) => row.id === mine.id));
+  check('so the other tab’s season is still readable, which is the whole point',
+    (await readAll(browserStore)).some((one) => one.id === other.id));
+  check('the stored order is kept, so the list does not reshuffle per tab',
+    after.seasons.findIndex((row) => row.id === other.id)
+      < after.seasons.findIndex((row) => row.id === mine.id));
+
+  // The other half. This tab adopts the store, so it now *holds* the foreign
+  // season — and then deletes it deliberately.
+  await useStateStore(browserStore);
+  check('adopting the store picks the other tab’s season up',
+    Boolean(getSeason(other.id)));
+  deleteSeason(other.id);
+  await flushSaves();
+  check('deleting it takes its row out of the index',
+    !(await browserStore.read(INDEX_FILE)).seasons.some((row) => row.id === other.id));
+
+  // …and the other tab, still believing in it, writes the old list back. The
+  // next index write from here must not merge it in again.
+  const stale = await browserStore.read(INDEX_FILE);
+  await browserStore.write(INDEX_FILE, {
+    ...stale,
+    seasons: [{ id: other.id, name: 'Other tab', createdAt: 'x', days: 1 }, ...stale.seasons],
+  });
+  updateSeason(mine.id, { name: 'Still here' });
+  await flushSaves();
+  const settledIndex = await browserStore.read(INDEX_FILE);
+  check('A SEASON THIS TAB DELETED STAYS DELETED, HOWEVER IT COMES BACK (16.1)',
+    !settledIndex.seasons.some((row) => row.id === other.id));
+  check('and the write that dropped it carried this tab’s own change',
+    settledIndex.seasons.find((row) => row.id === mine.id)?.name === 'Still here');
+
+  deleteSeason(mine.id);
+  await flushSaves();
+  // Back on the pair of stores the blocks below expect.
+  await useStateStore(browserStore);
+  await useFolderStore(shelf);
+  await flushSaves();
+}
+
+// --- and the merge itself, as arithmetic (section 16 point 1) ------------
+{
+  const row = (id, name = id) => ({ id, name, createdAt: 'x', days: 1 });
+  const held = (id, days = 1) => ({ id, name: id, createdAt: 'x', days: Array.from({ length: days }) });
+
+  check('mergeIndex keeps a stored row this tab does not hold',
+    mergeIndex({ seasons: [row('a')] }, []).seasons.map((one) => one.id).join() === 'a');
+  check('and drops it when this tab deleted it',
+    mergeIndex({ seasons: [row('a')] }, [], { deleted: ['a'] }).seasons.length === 0);
+  check('a season this tab holds wins over the stored row',
+    mergeIndex({ seasons: [row('a', 'old')] }, [held('a', 3)]).seasons[0].name === 'a'
+    && mergeIndex({ seasons: [row('a', 'old')] }, [held('a', 3)]).seasons[0].days === 3);
+  check('a season this tab holds is never dropped, even if it is on the deleted list',
+    mergeIndex({ seasons: [row('a')] }, [held('a')], { deleted: ['a'] }).seasons.length === 1);
+  check('an empty store takes this tab’s list whole',
+    mergeIndex(null, [held('a'), held('b')]).seasons.map((one) => one.id).join() === 'a,b');
+  check('a row with no id, and a duplicate, are dropped rather than written back',
+    mergeIndex({ seasons: [{ name: 'nameless' }, row('a'), row('a')] }, []).seasons.length === 1);
+  check('and it always answers with a record, so the migration’s "booted before" flag stands',
+    mergeIndex(null, []).version === 1 && Array.isArray(mergeIndex(null, []).seasons));
+  check('indexRow carries the list’s four fields and nothing a season record holds',
+    Object.keys(indexRow(held('a', 2))).join() === 'id,name,createdAt,days');
 }
 
 // --- a failed write is a fault, not a console line (6.3) -----------------

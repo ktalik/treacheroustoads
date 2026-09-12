@@ -230,6 +230,47 @@ function transact(db, mode, run) {
   });
 }
 
+/**
+ * Read, change, write — in **one** `readwrite` transaction (section 16 point 1).
+ *
+ * The index is shared state between tabs, and a read-then-write through two
+ * separate transactions has a window in it: both tabs read the same list and
+ * the second write loses the first. IndexedDB serialises transactions on an
+ * object store — across tabs of the same origin, not merely within one page —
+ * so a `get` followed by a `put` inside one transaction closes that window
+ * properly rather than narrowing it.
+ *
+ * `apply` must therefore be **synchronous**. An `await` between the `get` and
+ * the `put` returns to the event loop, and a transaction with no pending
+ * request commits — the `put` then throws `TransactionInactiveError`. That is
+ * why `mergeIndex` is pure and synchronous, and why this takes a function
+ * rather than a value.
+ */
+function transactUpdate(db, path, apply) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(DB_STORE, 'readwrite');
+    const store = tx.objectStore(DB_STORE);
+    const get = store.get(path);
+    get.onerror = () => reject(get.error);
+    get.onsuccess = () => {
+      let next = null;
+      try {
+        next = apply(get.result === undefined ? null : get.result);
+      } catch (err) {
+        // The caller's own fault, not the store's — but a half-applied
+        // transaction must not commit, so it goes back with nothing written.
+        try { tx.abort(); } catch { /* already gone */ }
+        reject(err);
+        return;
+      }
+      const put = store.put(next, path);
+      put.onsuccess = () => resolve(next);
+      put.onerror = () => reject(put.error);
+    };
+    tx.onabort = () => reject(tx.error ?? new Error('the season store rejected the write'));
+  });
+}
+
 /** Every key at or under `path`, which is what removing a season means here. */
 export function keysUnder(path, keys) {
   return keys.map(String).filter((key) => key === path || key.startsWith(`${path}/`));
@@ -255,7 +296,7 @@ export function namesIn(path, keys) {
  * `name` exists so the tests can drive a real IndexedDB of their own without
  * writing into the one the user's seasons live in.
  *
- * @returns {{name, kind, read, write, remove, removeTree, list, close}}
+ * @returns {{name, kind, read, write, update, remove, removeTree, list, close}}
  */
 export function idbStore(name = DB_NAME) {
   let connection = null;
@@ -287,6 +328,16 @@ export function idbStore(name = DB_NAME) {
     async write(path, data) {
       await transact(await db(), 'readwrite', (store) => store.put(data, path));
       return path;
+    },
+
+    /**
+     * The one thing this store can do that a folder cannot: change a record
+     * without another tab getting in between (section 16 point 1). `apply` is
+     * handed the current value, or null, and must return the new one
+     * **synchronously** — see `transactUpdate`.
+     */
+    async update(path, apply) {
+      return transactUpdate(await db(), path, apply);
     },
 
     async remove(path) {

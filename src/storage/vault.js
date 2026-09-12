@@ -87,17 +87,93 @@ export async function writeSeason(store, season, { dayNumber = null } = {}) {
   for (const day of days) await writeDay(store, season.id, day);
 }
 
-export async function writeIndex(store, seasons) {
-  await store.write(INDEX_FILE, {
-    version: VERSION,
-    updatedAt: new Date().toISOString(),
-    seasons: seasons.map((season) => ({
-      id: season.id,
-      name: season.name,
-      createdAt: season.createdAt,
-      days: season.days.length,
-    })),
-  });
+/** One season's row in the index. Everything here is also in its own record. */
+export function indexRow(season) {
+  return {
+    id: season.id,
+    name: season.name,
+    createdAt: season.createdAt,
+    days: season.days.length,
+  };
+}
+
+/**
+ * The index as it should now stand: what is stored, updated by what this tab
+ * holds (section 16 point 1).
+ *
+ * **The index is shared state.** It is the only list there is — `readAll`
+ * follows it and nothing else — and it used to be rewritten whole from
+ * whichever tab wrote last. So a tab that had been open a while still believed
+ * in the old list, and the moment it created, renamed, imported or deleted
+ * anything it wrote that list back and the other tab's new season stopped
+ * being listed. The records stayed in the database; nothing read them.
+ *
+ * The rule, in three clauses, and the third is the one a naive union gets
+ * wrong:
+ *
+ * - **A season this tab holds wins**, because this tab has the season record
+ *   in hand and is writing it in the same batch.
+ * - **A row this tab has never heard of is kept untouched.** That is the whole
+ *   of the fix: another tab put it there.
+ * - **A season this tab deliberately deleted is dropped.** Those two look
+ *   identical from the writer's side — both are "a row I do not have a season
+ *   for" — so the caller has to say which, and `store.js` keeps the set. Keep
+ *   every row the store has and deleting becomes impossible; keep only this
+ *   tab's and the bug is back.
+ *
+ * Pure, and synchronous on purpose: it runs inside an IndexedDB transaction,
+ * where an `await` between the read and the write would commit the transaction
+ * out from under it.
+ *
+ * The stored order is kept for rows that were already there, so the list does
+ * not reshuffle itself every time a different tab writes it; this tab's new
+ * seasons go on the end.
+ */
+export function mergeIndex(stored, seasons, { deleted = [] } = {}) {
+  const gone = new Set(deleted);
+  const mine = new Map(seasons.map((season) => [season.id, indexRow(season)]));
+  const rows = [];
+  const seen = new Set();
+
+  for (const row of stored?.seasons ?? []) {
+    const id = row?.id;
+    // A row with no id names nothing `readAll` could follow, and a duplicate
+    // would be written twice for ever. Neither is reachable from this file;
+    // the index is shared, so neither is this file's to assume away.
+    if (typeof id !== 'string' || !id || seen.has(id)) continue;
+    seen.add(id);
+    if (mine.has(id)) rows.push(mine.get(id));
+    else if (!gone.has(id)) rows.push(row);
+  }
+  for (const [id, row] of mine) if (!seen.has(id)) rows.push(row);
+
+  return { version: VERSION, updatedAt: new Date().toISOString(), seasons: rows };
+}
+
+/**
+ * Writes the index, merged rather than replaced.
+ *
+ * **It always writes, even when nothing changed**: the presence of this record
+ * is what `importLegacyState` reads as "this store has been booted before"
+ * (6.3), so a write skipped because the merge was a no-op would leave a fresh
+ * store looking un-migrated for ever.
+ *
+ * `store.update` is taken where the store offers it, which for IndexedDB means
+ * the read and the write happen in one `readwrite` transaction — genuinely
+ * atomic, and across tabs, because the browser serialises transactions on an
+ * object store. Where it does not, this is read-then-write with a real window
+ * between the two. That degrade is deliberate and is not a gap to be filled:
+ * the File System Access API has no transaction to offer, and an `update` on
+ * the folder store would be this same pair of calls wearing a name that
+ * promises otherwise.
+ */
+export async function writeIndex(store, seasons, { deleted = [] } = {}) {
+  if (typeof store.update === 'function') {
+    await store.update(INDEX_FILE, (stored) => mergeIndex(stored, seasons, { deleted }));
+    return;
+  }
+  const stored = await store.read(INDEX_FILE);
+  await store.write(INDEX_FILE, mergeIndex(stored, seasons, { deleted }));
 }
 
 export async function removeSeason(store, seasonId) {
@@ -116,28 +192,55 @@ export async function removeDay(store, seasonId, dayNumber) {
   await store.remove(logPath(seasonId, dayNumber));
 }
 
+/** The ids the index lists, which is the only list of seasons there is. */
+export async function readIndexIds(store) {
+  const index = await store.read(INDEX_FILE);
+  return (index?.seasons ?? [])
+    .map((entry) => entry?.id)
+    .filter((id) => typeof id === 'string' && id);
+}
+
+/** A season without its days: the cast, the crew, the outcome, the day list. */
+export function readSeasonConfig(store, seasonId) {
+  return store.read(seasonPath(seasonId));
+}
+
+/**
+ * One day, both records. Named separately from `readSeason` because a day's
+ * log is the largest thing this app writes, and re-reading a season after
+ * another tab wrote one of its days (section 16 point 2) must be able to read
+ * that one day rather than every megabyte the season has.
+ */
+export async function readDay(store, seasonId, number) {
+  const episode = await store.read(episodePath(seasonId, number));
+  if (!episode) return null;
+  const log = await store.read(logPath(seasonId, number));
+  return { ...episode, log };
+}
+
+/** One season, whole. A day whose records have gone missing is skipped. */
+export async function readSeason(store, seasonId) {
+  const config = await readSeasonConfig(store, seasonId);
+  if (!config) return null;
+  const numbers = Array.isArray(config.days) ? config.days : [];
+  const days = [];
+  for (const number of numbers) {
+    const day = await readDay(store, seasonId, number);
+    if (day) days.push(day);
+  }
+  return { ...config, days };
+}
+
 /**
  * Reads every season back. The index is the list of what to look for; a season
  * whose files have gone missing is skipped rather than fatal, because the
  * folder is the user's and they may have deleted one by hand.
  */
 export async function readAll(store) {
-  const index = await store.read(INDEX_FILE);
-  const ids = index?.seasons?.map((entry) => entry.id) ?? [];
   const seasons = [];
-
-  for (const id of ids) {
-    const config = await store.read(seasonPath(id));
-    if (!config) continue;
-    const dayNumbers = Array.isArray(config.days) ? config.days : [];
-    const days = [];
-    for (const number of dayNumbers) {
-      const episode = await store.read(episodePath(id, number));
-      if (!episode) continue;
-      const log = await store.read(logPath(id, number));
-      days.push({ ...episode, log });
-    }
-    seasons.push({ ...config, days: days.length ? days : [] });
+  for (const id of await readIndexIds(store)) {
+    const season = await readSeason(store, id);
+    if (season) seasons.push(season);
   }
   return seasons;
 }
