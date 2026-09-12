@@ -3641,8 +3641,8 @@ all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI twea
 `## 6` (Improve the management) points **1–7**, **all of `## 7`** (Interview), **all of
 `## 8`** (Another round of small fixes), **all of `## 9`** (Attempt to resolve silence),
 **all of `## 10`** (Another fixes), **all of `## 11`** (Preset configurations) and **all of
-`## 12`** (Small fixes). `## 13` (Competition time size) and `## 14` (Track the
-interviews and results) are open.
+`## 12`** (Small fixes). `## 13` (Competition time size), `## 14` (Track the interviews and results) and
+`## 15` (Personal notes that last) are open.
 **`PROJECT.md` keeps growing** — points have been added mid-iteration four times now, 30+ arrived while
 iteration 17 was running, and section 4 gained a **new point 12** after iteration 34 landed,
 which pushed "sad looks like angry" to 13 — so re-read it before assuming there is nothing
