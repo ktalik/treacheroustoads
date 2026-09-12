@@ -227,7 +227,22 @@ argument — and only after five minutes, so a run genuinely in flight is left a
 **Nothing else may be called `/tmp/tt-*`.** The sweep matches on that prefix and does not
 care what is inside: a scratch copy of two source files parked in `/tmp/tt-save-47/` while a
 "before" screenshot was taken was deleted by it, and took an hour of `locations.js` and
-`stage.js` with it (5.5). Scratch copies go in the session's scratchpad directory.
+`stage.js` with it (5.5). Scratch copies go in the session's scratchpad directory. The sweep
+now **names** any `tt-*` file that is neither a profile nor an `.err`, and deliberately does
+not delete it — the rule is broken often (server logs, DOM dumps and a set of notes were all
+sitting under the prefix when the reporting was added), every one of them is something the
+sweep could have destroyed, and a broader `rm` here is the one change this file must never
+take.
+
+**And there are two `/tmp`s, which hid six orphaned profiles and 177MB.** Git Bash mounts
+`/tmp` at `C:\Users\<user>\AppData\Local\Temp`, but a `--user-data-dir=/tmp/tt-…` handed to
+Chrome **from PowerShell** is resolved by Windows against the current drive root and lands in
+`C:\tmp\tt-…`, which is a real and entirely different directory. The *kill* has always caught
+those, because it matches the process's command line rather than the filesystem; it was the
+*deleting* half that was half-blind, so a profile made that way was killed and then left on
+disk for ever. `clean-chrome.sh` sweeps both roots now (`ROOTS="/tmp /c/tmp"`). Either shell
+can start a run here, so this is not a rule about which one to use — the sweep simply has to
+know both answers.
 
 `--all` drops the age test. It sweeps the `tt-*.err` files each run captures its console
 output into as well, but at ten minutes rather than five: an unfinished profile is *locked*
