@@ -120,3 +120,72 @@ if [ -n "$strays" ]; then
   printf 'stray tt-* files (not swept — nothing but a profile or an .err may use this prefix):\n'
   for entry in $strays; do printf '    %s\n' "$entry"; done
 fi
+
+# --- Chrome's own leftovers, which are not ours and are swept anyway ----------
+#
+# Every headless run leaves the component updater trying to fetch extensions it
+# cannot install, and it drops two things outside any `--user-data-dir`:
+# `scoped_dir<pid>_<n>/` holding a `CRX_INSTALL` marker and a 2.5MB payload, and
+# the same payload loose as `<uuid>.tmp`. Neither matches `tt-*`, so the sweep
+# above has never touched them. They had reached **1035 directories and 3.5GB**,
+# plus 76 loose files, with the disk at 98% and unrelated commands failing with
+# ENOSPC — the second time this project has filled a disk with Chrome debris.
+#
+# **This widens the filter, which is the one thing the header above says not to
+# do, so the safety argument has to be rebuilt rather than inherited.** It rests
+# on three things instead of one:
+#
+#   1. **The names are Chrome's own generated shapes, matched strictly.** Not
+#      `scoped_dir*` but `scoped_dir<digits>_<digits>`, and not `*.tmp` but a
+#      full 8-4-4-4-12 hex UUID. A profile, a project and a hand-made scratch
+#      directory can none of them be named either of those by accident.
+#   2. **A directory is only removed if its contents are what a CRX leftover's
+#      contents are** — nothing but `CRX_INSTALL` and `.tmp` files. Anything
+#      else in there and it is left alone and reported, because whatever it is,
+#      it is not this.
+#   3. **Age-guarded like everything else**, so a run in flight is untouched;
+#      and the kill above has already released anything wedged.
+#
+# A real browsing profile is still impossible to match, which is the property
+# the header's argument was really protecting.
+crx=0
+crxfiles=0
+crxkept=0
+crxlocked=0
+for root in $ROOTS; do
+  for dir in $(find "$root" -maxdepth 1 -type d -regextype posix-extended \
+      -regex '.*/scoped_dir[0-9]+_[0-9]+' -mmin "+$ERR_AGE_MIN" 2>/dev/null); do
+    [ -d "$dir" ] || continue
+    # Only a CRX leftover: at its **top level**, a CRX_INSTALL directory and/or .tmp
+    # payloads, and nothing else. The `-maxdepth 1` is load-bearing: CRX_INSTALL is a
+    # *directory* of unpacked extension files, not a marker, so an unbounded walk finds
+    # every file inside it and concludes the directory holds something else. That is how
+    # the first version of this swept nothing at all and reported six dirs kept.
+    other=$(find "$dir" -mindepth 1 -maxdepth 1 ! -name 'CRX_INSTALL' ! -name '*.tmp' 2>/dev/null | head -1)
+    if [ -n "$other" ]; then
+      crxkept=$((crxkept + 1))
+      continue
+    fi
+    rm -rf "$dir" 2>/dev/null && [ ! -d "$dir" ] && crx=$((crx + 1))
+  done
+  # **`-regextype` is not optional.** Without it this `find` uses its default
+  # dialect, in which the bracketed repetitions matched nothing at all — it ran
+  # clean and reported nought files while twelve sat in the directory. Any
+  # matcher here has to be *proved* against a real leftover, not eyeballed.
+  for file in $(find "$root" -maxdepth 1 -type f -regextype posix-extended \
+      -regex '.*/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp' \
+      -mmin "+$ERR_AGE_MIN" 2>/dev/null); do
+    if rm -f "$file" 2>/dev/null && [ ! -f "$file" ]; then
+      crxfiles=$((crxfiles + 1))
+    else
+      # Still open by something, exactly as an unfinished profile is. Said out
+      # loud rather than counted as gone: the first version of this reported six
+      # files removed while six others sat there, which reads as success.
+      crxlocked=$((crxlocked + 1))
+    fi
+  done
+done
+printf 'chrome crx leftovers removed: %s dirs, %s files' "$crx" "$crxfiles"
+[ "$crxkept" -gt 0 ] && printf ' (%s dirs left alone — they hold something else)' "$crxkept"
+[ "$crxlocked" -gt 0 ] && printf " (%s files still in use)" "$crxlocked"
+printf '\n'

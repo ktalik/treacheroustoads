@@ -276,6 +276,31 @@ disk for ever. `clean-chrome.sh` sweeps both roots now (`ROOTS="/tmp /c/tmp"`). 
 can start a run here, so this is not a rule about which one to use — the sweep simply has to
 know both answers.
 
+**It also sweeps Chrome's own leftovers now, which are not `tt-*` at all.** Every headless run
+leaves the component updater fetching extensions it cannot install, and it drops them *outside*
+any `--user-data-dir`: a `scoped_dir<pid>_<n>/` holding a `CRX_INSTALL` directory and a 2.5MB
+payload, plus the same payload loose as `<uuid>.tmp`. Nothing matched them, so they accumulated
+to **1035 directories and 3.5GB**, with the disk at 98% and unrelated commands failing with
+ENOSPC — the second time Chrome debris has filled this disk.
+
+**Widening the filter is the one thing the paragraph above says not to do, so the safety
+argument is rebuilt rather than inherited**, and it rests on three things instead of one: the
+names are Chrome's own generated shapes matched strictly (`scoped_dir<digits>_<digits>`, and a
+full 8-4-4-4-12 hex UUID — neither of which a profile, a project or a hand-made scratch
+directory can be called by accident); a directory is removed **only if its top level holds
+nothing but `CRX_INSTALL` and `.tmp` files**, and is otherwise left alone and reported; and it
+is age-guarded like everything else. A real browsing profile is still impossible to match,
+which is the property the original argument was really protecting.
+
+Two bugs in writing that, and **both reported success while doing nothing**, which is the
+failure mode to expect here. `CRX_INSTALL` is a **directory**, not a marker file, so an
+unbounded `find` for "anything that is not CRX_INSTALL or a .tmp" finds the extension's own
+files and concludes the directory holds something else — the `-maxdepth 1` is load-bearing. And
+**`-regex` needs an explicit `-regextype`**: in this `find`'s default dialect the bracketed
+repetitions matched nothing, so it ran clean and reported nought files with twelve sitting in
+the directory. Prove any matcher here against a real leftover rather than reading it. A file
+that will not delete is **reported as still in use** for the same reason.
+
 **And headless Chrome leaks a 2.5MB file into `/tmp` on most runs**, which is not a `tt-*`
 file and so is nothing `clean-chrome.sh` will ever touch. They are component-updater downloads
 (`<uuid>.tmp`, starting with the bytes `Cr24`) that Chrome fails to move into the profile — the
