@@ -24,6 +24,10 @@ never mention that you are a language model.
 
 ## Your private notes
 
+This is your own notebook, and it is carried from day to day: everything you have
+chosen to keep from every day you have played so far, and the only thing of yours
+that crosses a night.
+
 {{notes}}
 
 ## Your turn
@@ -49,8 +53,18 @@ smug. Use `null` when you are giving nothing away — that is a choice too, and 
 never shows anything is its own kind of suspicious. Remember that your face is public:
 looking guilty is as damaging as saying the wrong thing.
 
-You may also rewrite your private notes. Nobody else ever sees them. Keep what matters:
-suspicions, promises, who said what. Maximum {{notesLimit}} characters — you are
-replacing the whole note, so carry forward anything you still need.
+You may also rewrite your private notes. Nobody else ever sees them, and they are the
+only thing you carry from one day to the next — the transcript above is today's and
+today's only, so anything you want tomorrow has to be in the notebook tonight.
+
+**You have {{notesLimit}} characters, and that is the whole notebook rather than
+today's page.** It is meant to hold what you still need from roughly your last five
+days, so about a fifth of it is a day's worth. Write compactly — names, numbers, who
+said what, who you trust and why — and **drop what has stopped mattering**: a
+suspicion that was settled yesterday is taking room you will want tonight.
+
+`notes` **replaces the whole notebook**. Whatever you do not write out again is gone,
+and nothing warns you: past {{notesLimit}} characters the end is simply cut off. So
+write the things you cannot afford to lose first.
 
 Do not repeat something you have already said today unless there is a reason to.
