@@ -312,10 +312,16 @@ Players: 10
 1. [DONE] Raise the personal notes limit from 1000 to 5000 characters, and document what that number is for. It is a budget, not a page size: the notes are meant to hold what a player still needs from roughly the last 5 days, which is about 1000 characters a day. A player has to write compactly and drop what has stopped mattering, and the prompt should say so - tell them how much room they have, that it has to last, and that whatever they leave out is gone.
 2. [DONE] Carry the notes over between days. Today a new day starts with an empty notebook for everybody, so nothing a player worked out on day 1 is available to them on day 2 - they only have the transcript of the day they are in. Notes written on one day must be there the next morning, and every morning after that, until the player edits them or leaves the game.
 
-## 16. Two tabs must not lose a season
+## 16. Two tabs must not lose a season [ITERATION 63]
 
 I want to generate one season in one tab while watching another season in a second tab, on the same server. Watching is fine, and generating writes only its own day records - but index.json is rewritten whole from whichever tab writes it, and a tab loads the season list once at boot and never looks again. So a tab that has been open for a while still believes in the old list, and the moment it writes the index - creating, importing, duplicating or renaming a season, starting a day, removing a day, deleting a season - it writes that old list back and the other tab’s new season stops being listed. The records stay in the database; nothing reads them, because the index is the only list there is.
 
 1. A tab must not be able to drop a season it does not know about. Before writing the index, read what is in the database and merge, rather than replacing it with what this tab happens to remember.
 2. Tell the tabs about each other. When one tab writes, the others should find out and re-read, so a day generated in one tab shows up in the other without a manual reload, and so two tabs stop drifting apart in the first place.
 3. Whatever is left that two tabs still cannot do safely, say so in the UI rather than leaving it to be discovered.
+
+## 17. Remove Agatha Christie effect
+
+The current games generate something what I'd like to call an "Agatha Christie effect". It is often the case that the players, during the breakfast and morning chats of day 2, start interrogating each other like detectives in the famous criminal story writer, Agatha Christie.
+
+1. Review the current prompts, and make sure that the players know that when the Toads select one player for removal from the castle, it happens clearly during a scheduled nighttime "Toads Meeting". Inform the players that the selection happens in secrecy from other players, and then the selected removed player is just simply leaving the castle early in the morning, before breakfast.
