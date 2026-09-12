@@ -255,7 +255,7 @@ Silence is kind of popular, even if there are 10 players
   The point 3. is problematic when Molly asks a question and player is not allowed to answer. Let them answer and then continue the Molly's second question.
 2. [DONE] In "Asked the player with the lowest/highest intent..." make the word "lowest intent" and "highest intent" bold and white. Make the entire text bigger, too.
 
-## 11. Preset configurations
+## 11. Preset configurations [ITERATION 58]
 
 Let's make two preset configurations for episodes - available in the UI during creating a new season.
 
@@ -288,3 +288,9 @@ Players: 10
 8. Ox Alpha
 9. Laguna S 2.1
 10. MiniMax M3
+
+## 12. Small fixes
+
+1. When someone mentions other player in their talk, the player name is outlined with a colored square nicely. Do it the same for thoughts - when thoughts are shared in the "reasoning" box.
+2. Add support for pressing "Spacebar" key to play and pause the video player.
+3. When nobody wants to act, and the query repeats, the ui indicator shows that operation in a colored font. Make that font background blink slowly for indication.
