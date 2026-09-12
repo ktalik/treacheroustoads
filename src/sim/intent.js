@@ -25,7 +25,47 @@ export const MAX_URGENCY = 100;
 /** What a round of intents leaves the leg to do next (`PROJECT.md` section 9). */
 export const ROUND_ACT = 'act';
 export const ROUND_ASK_AGAIN = 'ask-again';
+/** …and since section 12 point 4, Molly asking the room herself. */
+export const ROUND_PLEAD = 'plead';
 export const ROUND_OVER = 'over';
+
+/**
+ * May Molly break this silence herself, out loud? (section 12 point 4)
+ *
+ * > "If the Round Table starts with a silence (twice) then let Molly say a
+ * > fixed line asking everybody if they are sure nobody has anything to say."
+ *
+ * Three clauses, and each of them is one of the sentence's own words:
+ *
+ * - **`pleaPhase`** — "the Round Table". Passed in as a fact rather than tested
+ *   here, because this file has no log, no model, no engine and no schedule in
+ *   it, and that is its whole character. `engine.js` owns the phase ids and is
+ *   the one place the phase is named (`mayPleadIn`), so `estimateCalls` charges
+ *   the same phase the loop spends it on — section 8 point 1's lesson about
+ *   `actionScale`, which the budget reaches through two independent call sites.
+ * - **`silentThroughout`** — "**starts** with a silence". A table that talked
+ *   for four rounds and then ran out has had its discussion; this is for a table
+ *   that has said nothing at all. Read off the log as "every round of this leg
+ *   so far came back empty", which is stronger than counting actions: a round
+ *   that gave the floor to somebody who then left the room takes no action but
+ *   is not a silence, and the log says which.
+ * - **`pleaded`** — the bound, and the only one there is. Read back off the log
+ *   the way section 9 reads `askedAgain`, never kept in a local: a leg resumed
+ *   from a mid-leg checkpoint has to remember that she has already asked. **It
+ *   is what makes firing twice impossible**, and it is deliberately not
+ *   `silentThroughout` doing that job — after the plea the room may still be
+ *   silent, and it is being asked whether it is *sure*, not asked again for
+ *   ever.
+ *
+ * The precedent for the shape is `interviewOver` / `mollyMayComment` (section 10
+ * point 1): the "is it over" rule and the "may she say something" rule are two
+ * pure predicates composed, rather than one with a flag in it.
+ */
+export function mollyMayBreakSilence({
+  pleaPhase = false, silentThroughout = false, pleaded = false,
+} = {}) {
+  return Boolean(pleaPhase) && Boolean(silentThroughout) && !pleaded;
+}
 
 /**
  * What happens after a round: somebody acts, the room is asked once more, or
@@ -53,12 +93,21 @@ export const ROUND_OVER = 'over';
  * `INTENT_URGENCIES` has one zero in eight, so a whole round of stand-in
  * answers never comes back empty. This is where the rule is really checked.
  *
- * @param {{took: number, askedAgain: boolean}} round
- * @returns {'act'|'ask-again'|'over'}
+ * **And since section 12 point 4 there is one more rung below that**: at the
+ * Round Table, a leg that has been silent from its first round gets Molly
+ * herself, once, before it ends. So a silent Round Table is now poll, notice,
+ * poll, plea, poll — and then over, whatever comes back. The ordering of the
+ * two is the whole of it: `askedAgain` is checked first because the room is
+ * told before the host is troubled, and `mayPlead` last because it is the
+ * final thing tried before the leg is over.
+ *
+ * @param {{took: number, askedAgain: boolean, mayPlead: boolean}} round
+ * @returns {'act'|'ask-again'|'plead'|'over'}
  */
-export function roundOutcome({ took = 0, askedAgain = false } = {}) {
+export function roundOutcome({ took = 0, askedAgain = false, mayPlead = false } = {}) {
   if (took > 0) return ROUND_ACT;
-  return askedAgain ? ROUND_OVER : ROUND_ASK_AGAIN;
+  if (!askedAgain) return ROUND_ASK_AGAIN;
+  return mayPlead ? ROUND_PLEAD : ROUND_OVER;
 }
 
 /** A deterministic shuffle, so a re-run of the same day comes out the same. */

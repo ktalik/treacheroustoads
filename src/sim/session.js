@@ -9,7 +9,7 @@ import { createAgents } from './agents.js';
 import { restoreDay, logFromStored } from './checkpoint.js';
 import {
   runDay, DEFAULT_ACTIONS_PER_PHASE, HOST_TASKS, RESULT_PHASE, ENDING_PHASE, INTERVIEW_PHASE,
-  overnightPhaseId, legSizes, legBudgets,
+  overnightPhaseId, legSizes, legBudgets, mayPleadIn,
 } from './engine.js';
 import { interviewCost } from './ceremonies.js';
 import { fakeModel } from './fakeModel.js';
@@ -49,22 +49,35 @@ export function estimateCalls({ season, day, actionsPerPhase = DEFAULT_ACTIONS_P
   let min = 0;
   let exact = true;
   const editor = hasEditor(season);
-  /** Both ends of one **leg's** floor loop, for `present` people and `budget` actions. */
-  const floorCost = (present, budget) => {
+  /**
+   * Both ends of one **leg's** floor loop, for `present` people and `budget`
+   * actions.
+   *
+   * `quiet` is how many rounds a leg may run *beyond* its budget because they
+   * came back empty: **one** everywhere (section 9's "asked once more"), and
+   * **two** at the Round Table, where a leg that opened silent also gets
+   * Molly's plea and one final poll after it (section 12 point 4). Read off
+   * `mayPleadIn` rather than tested here, so the phase that spends the round
+   * and the phase that is charged for it are the same phase by construction —
+   * section 8 point 1's `actionScale` lesson, which is the whole reason this
+   * function takes the number rather than knowing it.
+   */
+  const floorCost = (present, budget, quiet = 1) => {
     if (present <= 0 || budget <= 0) return { min: 0, max: 0 };
     // Each round costs one metaprompt per person; each action costs one turn.
     const mostPerRound = Math.min(present, budget);
     return {
       min: Math.ceil(budget / mostPerRound) * present + budget,
-      // `budget + 1` rounds, not `budget` (section 9). Every round of the loop
-      // either hands out at least one action — and there are at most `budget` of
-      // those — or comes back empty; and since section 9 exactly **one** empty
-      // round in a leg is answered by asking once more instead of ending it. So
-      // the extra round is worth one metaprompt each and no extra turn, and the
-      // ceiling moves by `present` per leg and by nothing else. The floor does
-      // not move at all: it assumes every round fills the budget, which is the
-      // path on which the leg never falls silent and pays nothing for this.
-      max: (budget + 1) * present + budget,
+      // `budget + quiet` rounds, not `budget` (section 9). Every round of the
+      // loop either hands out at least one action — and there are at most
+      // `budget` of those — or comes back empty; and at most `quiet` empty
+      // rounds in a leg are answered by carrying on instead of ending it. So
+      // each extra round is worth one metaprompt each and no extra turn, and
+      // the ceiling moves by `quiet * present` per leg and by nothing else. The
+      // floor does not move at all: it assumes every round fills the budget,
+      // which is the path on which the leg never falls silent and pays nothing
+      // for any of this.
+      max: (budget + quiet) * present + budget,
     };
   };
 
@@ -128,7 +141,7 @@ export function estimateCalls({ season, day, actionsPerPhase = DEFAULT_ACTIONS_P
     const legs = legSizes(phase, present);
     const budgets = legBudgets(phaseActions(phase, actionsPerPhase), legs);
     for (const [legIndex, legPresent] of legs.entries()) {
-      const floor = floorCost(legPresent, budgets[legIndex]);
+      const floor = floorCost(legPresent, budgets[legIndex], mayPleadIn(phase) ? 2 : 1);
       calls += floor.max;
       min += floor.min;
 

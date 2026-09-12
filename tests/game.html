@@ -11,7 +11,8 @@
 <script type="module">
 import { createLog, isInvisible } from '../src/sim/logs.js';
 import { createAgents } from '../src/sim/agents.js';
-import { runDay, passthroughScenes, HOST_TASKS } from '../src/sim/engine.js';
+import { runDay, passthroughScenes, HOST_TASKS, SILENCE_PLEA,
+  VOTE_PHASE } from '../src/sim/engine.js';
 import { fakeModel, resetFakeModel } from '../src/sim/fakeModel.js';
 import { tallyVotes, toadCountFor, applyToadsChoice, winner, livingPlayers, livingToads, livingFrogs, remove, hasEditor,
   shieldHolder, awardShield } from '../src/sim/rules.js';
@@ -657,13 +658,19 @@ const silence = await (async () => {
     rounds: silentLog.entries.filter((e) => e.roomId === 'the-floor'),
     legs: silentLog.entries.filter((e) => e.detail?.floorEnd),
     told: silentLog.entries.filter((e) => e.detail?.silence),
+    pleas: silentLog.entries.filter((e) => e.detail?.plea),
   };
 })();
 check('a silent day never spends a single turn', silence.turnCalls === 0);
+// Two rounds per leg, and **three** at the Round Table since section 12 point
+// 4: poll, notice, poll, Molly, poll, over. Written as the arithmetic rather
+// than as a number, so the phase that gets the extra round is named here too.
+const votePhases = phasesForDay(2).filter((p) => p.id === VOTE_PHASE).length;
 check(`two rounds of asking per leg and then the leg is over, never ten `
   + `(${silence.rounds.length} rounds over ${silence.legs.length} legs)`,
-  silence.legs.length > 0 && silence.rounds.length === silence.legs.length * 2
-  && silence.intentCalls <= silence.phases * silence.cast * 2);
+  silence.legs.length > 0 && votePhases === 1
+  && silence.rounds.length === silence.legs.length * 2 + votePhases
+  && silence.intentCalls <= silence.phases * silence.cast * 3);
 check('every round of such a day really did come back empty',
   silence.rounds.length > 0
   && silence.rounds.every((e) => /nobody wants the floor/.test(e.text)));
@@ -675,6 +682,73 @@ check('the room is told about the silence once per leg (section 9)',
 check('and the leg still closes on the line that says the moment passed',
   silence.log.entries.some((e) => /the moment passes/.test(e.text))
   && silence.legs.every((e) => e.detail.quiet === true));
+
+// --- section 12 point 4: Molly breaks a Round Table that opened in silence --
+//
+// The bound is the whole risk, so it is checked from both sides: exactly one
+// plea in a day where **every** phase fell silent, and the extra round really
+// happening after it.
+check('a wholly silent day gets exactly one plea, at the Round Table',
+  silence.pleas.length === 1 && silence.pleas[0].phaseId === VOTE_PHASE);
+check('…and it is Molly saying it, out loud, to the whole table',
+  silence.pleas[0].kind === 'host' && silence.pleas[0].actorId === 'molly'
+  && silence.pleas[0].text === SILENCE_PLEA
+  && silence.pleas[0].audience.length === silence.cast + 1);
+check('…after the room has been told once and asked once, not instead of it', (() => {
+  const table = silence.log.entries.filter((e) => e.phaseId === VOTE_PHASE);
+  const order = table.filter((e) => e.roomId === 'the-floor' || e.detail?.silence || e.detail?.plea)
+    .map((e) => (e.roomId === 'the-floor' ? 'poll' : (e.detail.plea ? 'plea' : 'told')));
+  return order.join(' ') === 'poll told poll plea poll';
+})());
+check('…and the leg is over after it, whatever the final poll says', (() => {
+  const table = silence.log.entries.filter((e) => e.phaseId === VOTE_PHASE);
+  const last = table.filter((e) => e.roomId === 'the-floor').at(-1);
+  const closing = table.find((e) => e.detail?.floorEnd);
+  return !last.detail?.askAgain && !!closing
+    && table.indexOf(closing) > table.indexOf(last);
+})());
+// The other side of the bound: a table that *talked* and then ran out gets no
+// plea, because the point says "starts with a silence".
+check('a Round Table that talked first and went quiet later gets no plea', await (async () => {
+  const season = {
+    id: 'l', name: 'Late', molly: { modelId: 'fake/molly' }, editor: { enabled: false },
+    players: Array.from({ length: 5 }, (_, i) => ({
+      id: 'l' + i, seat: i + 1, name: 'Frog' + i, color: colorForSeat(i + 1), modelId: 'fake/p' + i,
+    })),
+  };
+  const log = createLog();
+  // Loud for the Round Table's **first** round only, and silent everywhere
+  // else — so this table opens by talking and only afterwards runs out of
+  // things to say, which is the case the point excludes. The phase is read off
+  // the prompt because that is the only thing a stand-in model is handed, and
+  // it has to be the prompt's own header line rather than the words "Round
+  // Table" anywhere in it: the personal log quotes earlier phases, so a bare
+  // match fired 78 times across the day and the loud rounds were all spent
+  // before this table ever sat down.
+  let atTable = 0;
+  const model = async ({ model: m, messages, schema }) => {
+    if (schema?.name === 'player_intent') {
+      const prompt = String(messages?.map((one) => one.content).join('\n'));
+      const here = /Time: \*\*16:00\*\* — Round Table/.test(prompt);
+      const loud = here && (atTable += here ? 1 : 0) <= season.players.length;
+      return {
+        text: '',
+        data: loud
+          ? { act: true, urgency: 50 + (atTable % 5), intent: 'speak', because: 'A thing.' }
+          : { act: false, urgency: 0, intent: 'none', because: 'Nothing.' },
+        model: m,
+      };
+    }
+    return fakeModel({ model: m, messages, schema });
+  };
+  const agents = createAgents({ season, log, callModel: model });
+  const day = { number: 2, status: 'pending', scenes: [] };
+  for await (const _ of runDay({ season, day, log, agents, actionsPerPhase: 4 })) { /* drain */ }
+  const table = log.entries.filter((e) => e.phaseId === VOTE_PHASE);
+  const spoke = table.some((e) => e.roomId === 'the-floor' && !/nobody wants/.test(e.text));
+  // The check cannot pass vacuously: the table did talk, and it did go quiet.
+  return spoke && table.some((e) => e.detail?.silence) && !table.some((e) => e.detail?.plea);
+})());
 
 // --- the Video Editor is optional ---------------------------------------
 check('an editor with a model is on', hasEditor({ editor: { enabled: true, modelId: 'x' } }));

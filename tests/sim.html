@@ -5,7 +5,7 @@ import { createAgents, actionSchema, SCHEMA_FOR_PURPOSE, shortTease,
   MAX_TEASE_WORDS } from '../src/sim/agents.js';
 import { TOAD_RULES, WELCOME_RULES } from '../src/sim/ceremonies.js';
 import { runDay, roomsForPhase, applyAction, toScenes, HOST_TASKS,
-  SILENCE_NOTE } from '../src/sim/engine.js';
+  SILENCE_NOTE, SILENCE_PLEA } from '../src/sim/engine.js';
 import { EMOTIONS } from '../src/emotions.js';
 import { fakeModel, resetFakeModel, setFakeSilence } from '../src/sim/fakeModel.js';
 import { colorForSeat } from '../src/world/palette.js';
@@ -252,6 +252,64 @@ check('boat 2 members are absent from boat 1 talk', (() => {
     && boat[0].detail.askAgain === true && !boat.at(-1).detail.askAgain);
   check('and the room was told once, not twice',
     once.log.entries.filter((e) => e.detail?.silence && e.phaseId === 'arrival').length === 1);
+
+  // --- and Molly breaks a silent Round Table (section 12 point 4) --------
+  //
+  // Day **2**, because day 1's table is `toad-selection` and takes no vote.
+  // Driven wholly quiet, which is the only way to reach this at all, and the
+  // prompts are captured as well as the log: her line enters every player's
+  // personal log, so it reaches every later prompt of the day, and the
+  // "no violent word in any prompt" rule has to hold with it in there. The
+  // page's own sentinel run cannot say that — it plays a day that never falls
+  // silent, so the plea is in none of its prompts.
+  {
+    resetFakeModel();
+    setFakeSilence(() => true);
+    const s = castOf(6);
+    s.players.forEach((player, at) => { player.role = at < 2 ? TOAD : 'Frog'; });
+    const d = { number: 2, status: 'pending', scenes: [] };
+    const l = createLog();
+    const prompts = [];
+    const watched = async (args) => {
+      if (args.schema?.name) prompts.push(String(args.messages?.map((one) => one.content).join('\n')));
+      return fakeModel(args);
+    };
+    const a = createAgents({ season: s, log: l, callModel: watched });
+    for await (const _ of runDay({ season: s, day: d, log: l, agents: a, actionsPerPhase: 10 })) { /* drain */ }
+    resetFakeModel();
+
+    const pleas = l.entries.filter((e) => e.detail?.plea);
+    const table = l.entries.filter((e) => e.phaseId === 'round-table');
+    check(`a wholly silent day 2 pleads exactly once (${pleas.length})`,
+      pleas.length === 1 && pleas[0].phaseId === 'round-table');
+    check('it is Molly, out loud, and it is the authored line',
+      pleas[0].kind === 'host' && pleas[0].actorId === 'molly'
+      && pleas[0].text === SILENCE_PLEA && !isInvisible(pleas[0].roomId));
+    check('…heard by the whole table, and in every one of their personal logs',
+      pleas[0].audience.length === s.players.length + 1
+      && pleas[0].audience.filter((id) => id !== 'molly')
+        .every((id) => personalLog(l, id).some((seen) => seen.id === pleas[0].id)));
+    check('…and it names nobody and gives no count',
+      !/\d/.test(pleas[0].text)
+      && !s.players.some((p) => p.name && pleas[0].text.includes(p.name)));
+    // The shape the point asks for: told, asked, pleaded, asked, over.
+    check('the table is told once, asked again, pleaded with, and then asked a last time', (() => {
+      const beats = table
+        .filter((e) => e.roomId === 'the-floor' || e.detail?.silence || e.detail?.plea)
+        .map((e) => (e.roomId === 'the-floor' ? 'poll' : (e.detail.plea ? 'plea' : 'told')));
+      return beats.join(' ') === 'poll told poll plea poll';
+    })());
+    check('…and only the first of its polls is marked as asking again',
+      table.filter((e) => e.roomId === 'the-floor' && e.detail?.askAgain).length === 1);
+    check('no other phase of that day pleaded at all',
+      l.entries.filter((e) => e.detail?.plea && e.phaseId !== 'round-table').length === 0);
+    // What it costs, said plainly: the line is in every prompt after it.
+    const after = prompts.filter((text) => text.includes(SILENCE_PLEA));
+    check(`her line really does reach the prompts that follow it (${after.length})`,
+      after.length > 0);
+    check('…and no prompt of that day carries a violent word, with the plea in it',
+      prompts.length > 0 && prompts.every((text) => !/kill|murder|harm|dying|dead/i.test(text)));
+  }
 }
 
 check('notes are recorded', season.players.some((p) => getNotes(log, p.id).length > 0));
