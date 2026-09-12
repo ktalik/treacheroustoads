@@ -159,6 +159,59 @@ export const INTERVIEW_QUESTIONS = [
 export const MAX_INTERVIEW_SPEECHES = 3;
 
 /**
+ * The three answers to that second question, as structured output (section 14
+ * point 1).
+ *
+ * > "Every name is updated with players' interview answer — whether they are
+ * > interested in joining the Toads team: 'wants to join', 'doesn't want to
+ * > join', 'no preference'."
+ *
+ * A closed catalogue and a normaliser, which is `emotions.js`' shape exactly
+ * and is here rather than there because these three words are the answer to
+ * the authored question two lines above: the question and the vocabulary of
+ * its answer belong in one place, and `agents.js` already imports this file
+ * for `MAX_INTERVIEW_SPEECHES`.
+ *
+ * **Ids, not the words.** The words are what the panel prints and they are
+ * Konrad's — "doesn't want to join" carries an apostrophe and a contraction
+ * and will be reworded one day; an enum a model is asked to reproduce should
+ * not move when the label does. `PREFERENCE_WORDS` is the one place they are
+ * spelled, the way `boatName` is for a boat.
+ *
+ * **There is no null in it**, unlike `EMOTION_FIELD`, and that is the point's
+ * own doing: "no preference" *is* one of the three answers, so a player who
+ * does not mind has something to say rather than nothing. What is missing is a
+ * different state — see `normalizePreference`.
+ */
+export const TOAD_PREFERENCES = ['wants', 'declines', 'none'];
+
+/** How each of the three reads on screen. */
+export const PREFERENCE_WORDS = {
+  wants: 'wants to join',
+  declines: "doesn't want to join",
+  none: 'no preference',
+};
+
+/**
+ * A model's answer, or **null**, which means "nothing usable" and is drawn as
+ * *not answered yet* rather than as "no preference" (section 14 point 1).
+ *
+ * The two are genuinely different states and conflating them would be on
+ * screen for the whole phase: the Interviews are sequential, so for most of it
+ * most of the cast has not been in the room yet. A day 1 generated before this
+ * iteration is the same state for everybody, for ever.
+ *
+ * A schema is a request rather than a guarantee — the same rule `normalizeEmotion`
+ * and `normalizeIntent` exist for — so a value outside the enum lands here and
+ * becomes null. That reads as "we were not told", which is true.
+ */
+export function normalizePreference(value) {
+  if (typeof value !== 'string') return null;
+  const id = value.trim().toLowerCase();
+  return TOAD_PREFERENCES.includes(id) ? id : null;
+}
+
+/**
  * Whether a visit is over — **one predicate with both of the point's clauses**,
  * and pure, so both can be checked as arithmetic.
  *
@@ -373,11 +426,23 @@ async function* runOneInterview({ log, agents, phase, room, player, abortIfNeede
     const speech = (answer?.speech ?? '').trim();
     if (!speech) return;
 
+    // Where they said they stand on being a Toad (section 14 point 1), in
+    // `detail` and never in the text. `formatForPrompt` reads `entry.text`
+    // alone, so a value here reaches no prompt and no personal log — and the
+    // room it is written in holds exactly Molly and this player, so even the
+    // *line* it rides is private. Molly is shown the transcript of this room
+    // when she picks (`witnessedByMolly`), which is the text and nothing else:
+    // she chooses from what she was told out loud, not from a field.
+    //
+    // Omitted rather than written as null when there is nothing usable, so
+    // "not answered" stays the absence of a value rather than a value.
+    const preference = normalizePreference(answer.toad_preference);
     append(log, {
       roomId: room.id, kind: 'say', actorId: player.id, actorName: agents.names[player.id],
       phaseId: phase.id, time: phase.time,
       emotion: normalizeEmotion(answer.emotion),
       text: speech,
+      ...(preference ? { detail: { preference } } : {}),
     });
     spoken += 1;
     if (question) answered += 1;

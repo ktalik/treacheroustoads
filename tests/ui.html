@@ -5,7 +5,10 @@
 import { createSeason, getSeason, getSeasons, getDay, saveDayProgress, getPref, setPref, deleteSeason,
   addNextDay, useStateStore, flushSaves, saveStatus, useStorageManager } from '../src/store.js';
 import { TOAD, FROG } from '../src/sim/rules.js';
-import { TEAM_COLORS, TEAM_INK, colorForSeat } from '../src/world/palette.js';
+import { TEAM_COLORS, TEAM_INK, PREFERENCE_COLORS, colorForSeat } from '../src/world/palette.js';
+import { preferencesFor, preferencePanel, PREFS_MAX_PX, PREFS_MIN_PX, PREFS_BAND_PX,
+  PREFS_SLACK } from '../src/world/preferences.js';
+import { TOAD_PREFERENCES } from '../src/sim/ceremonies.js';
 import { memoryStore } from '../src/storage/files.js';
 import { dayView, fitFontSize, MIN_TRANSPORT_FONT_PX, sliderToSpeed, speedToSlider, describeSpeed,
   bubbleKind, wordDurations, beatMs, cardMs, CARD_TAIL_MS, debugReport,
@@ -3677,6 +3680,324 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
 
   riverHost.remove();
   deleteSeason(river.id);
+}
+
+// 6f3. Who wants to be a Toad (section 14), on a real stage.
+//
+// Built by hand for the same reason 6f, 6f2 and 6g are: this is about what the
+// player draws from `detail.preference` and from `roleAt`'s own window, not
+// about which answer a stand-in model happened to give. That the Interviews
+// really write the field, and that it reaches no prompt, is `tests/sim.html`'s
+// job.
+{
+  const table = createSeason({
+    name: 'Prefs', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
+    editor: { enabled: false, modelId: '', modelName: '' },
+    players: Array.from({ length: 10 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
+  });
+  const cast = getSeason(table.id).players;
+  const NAMES = ['Bramble', 'Cinder', 'Dill', 'Fennel', 'Gorse', 'Hazel', 'Juniper',
+    'Larkspur', 'Marrow', 'Nettle'];
+  const line = (id, over) => ({
+    id, kind: 'system', text: 'A line', roomId: 'mollys-chamber', phaseId: 'interview',
+    time: '14:00', actorId: null, actorName: null, toId: null, emotion: null,
+    objectIds: [], audience: ['molly'], detail: null, ...over,
+  });
+  // Four of ten have been in the room; the rest are still waiting their turn,
+  // which is what most of this phase looks like.
+  const answers = ['wants', 'declines', 'none', 'wants'];
+  const tableEntries = [
+    line('t0', {
+      text: '14:00 — The Interviews, The Castle',
+      roomId: 'castle-hall',
+      audience: cast.map((p) => p.id).concat('molly'),
+      detail: { location: 'castle-hall', walls: [], objects: ['the long table (furniture)'] },
+    }),
+    ...answers.map((preference, at) => line(`t${at + 1}`, {
+      kind: 'say',
+      actorId: cast[at].id,
+      actorName: NAMES[at],
+      text: `Answer from ${NAMES[at]}, and it is long enough to wrap onto two lines of a bubble.`,
+      audience: ['molly', cast[at].id],
+      detail: { preference },
+    })),
+    // …and then the choosing, where point 2 lands. The markers are exactly the
+    // ones `runToadSelection` writes.
+    line('p0', {
+      kind: 'host', actorId: 'molly', actorName: 'Molly', roomId: 'the-pond',
+      phaseId: 'toad-selection', time: '16:00',
+      text: 'Everyone close your eyes, please.',
+      audience: cast.map((p) => p.id).concat('molly'), detail: { eyes: 'closed' },
+    }),
+    line('p1', {
+      kind: 'plan', actorName: 'Molly', roomId: 'mollys-mind',
+      phaseId: 'toad-selection', time: '16:00',
+      text: 'The Toads are…', audience: [],
+      detail: { toads: [cast[1].id, cast[4].id, cast[7].id] },
+    }),
+    line('p2', {
+      roomId: 'the-pond', phaseId: 'toad-selection', time: '16:00',
+      text: 'A chair goes back. Molly walks slowly around the Round Table, once, and then again.',
+      audience: cast.map((p) => p.id).concat('molly'), detail: { walk: 'round-table' },
+    }),
+    line('p3', {
+      kind: 'host', actorId: 'molly', actorName: 'Molly', roomId: 'the-pond',
+      phaseId: 'toad-selection', time: '16:00',
+      text: 'Open your eyes. Some of you are not what you were a minute ago.',
+      audience: cast.map((p) => p.id).concat('molly'), detail: { eyes: 'open' },
+    }),
+    line('v0', {
+      roomId: 'chimney-room', phaseId: 'evening', time: '17:30',
+      text: 'The fire is lit.', audience: cast.map((p) => p.id),
+    }),
+  ];
+  const visible = tableEntries.filter((one) => one.audience.length);
+  const tableShot = (id, roomId, phaseId, entries) => ({
+    id, phaseId, roomId, camera: 'wide', focusIds: [], caption: phaseId, uncut: true,
+    logIds: entries.map((one) => one.id),
+    beats: entries.map((one) => ({
+      id: one.id, kind: one.kind, text: one.text, actorId: one.actorId,
+      actorName: one.actorName, toId: null, emotion: null, objectIds: [],
+      audience: one.audience,
+    })),
+  });
+  saveDayProgress(table.id, 1, {
+    status: 'generated',
+    log: { entries: tableEntries, notes: {}, occupancy: {}, items: {}, nextId: 12, step: 1 },
+    scenes: [
+      tableShot('s-hall', 'castle-hall', 'interview', [visible[0]]),
+      // One shot per visit, which is what `uncutCut` really produces: the
+      // chamber holds Molly and one player, and a shot spanning two visits
+      // would draw four of them round a two-seat table (section 7 point 1).
+      ...visible.slice(1, 5).map((one, at) => tableShot(
+        `s-chamber-${at}`, 'mollys-chamber', 'interview', [one],
+      )),
+      tableShot('s-pond', 'the-pond', 'toad-selection', visible.slice(5, 8)),
+      tableShot('s-evening', 'chimney-room', 'evening', [visible.at(-1)]),
+    ],
+  });
+
+  const prefsHost = document.createElement('div');
+  document.body.append(prefsHost);
+  prefsHost.append(dayView({ params: { seasonId: table.id, dayNumber: '1' }, rerender() {} }));
+  await sleep(40);
+  const pausePrefs = prefsHost.querySelector('.btn-play');
+  if (/Pause/.test(pausePrefs.textContent)) pausePrefs.click();
+  const toPrefs = async (id) => {
+    prefsHost.querySelector(`.log-row[data-entry="${id}"]`).click();
+    await sleep(40);
+  };
+  const probeColor = (hex) => {
+    const one = document.createElement('span');
+    one.style.color = hex;
+    document.body.append(one);
+    const out = getComputedStyle(one).color;
+    one.remove();
+    return out;
+  };
+
+  await toPrefs('t4');
+  {
+    const panel = prefsHost.querySelector('.stage-prefs');
+    check('the Interviews carry the panel', Boolean(panel));
+    const cells = [...panel.querySelectorAll('.stage-prefs-cell:not(.is-over)')];
+    // **The panel and the stage deliberately disagree about who is on screen**,
+    // and this is the phase that makes the difference: the camera is in a
+    // chamber holding Molly and one player, and the panel has to name the whole
+    // cast, most of whom are next door waiting their turn. That is the one axis
+    // on which this reads the log where the roster reads the labels.
+    check(`it names the whole cast, not the ${
+      prefsHost.querySelectorAll('.iso-frog[data-occupant]').length} the stage draws`,
+      cells.length === 10
+      && prefsHost.querySelectorAll('.iso-frog[data-occupant]').length < 10
+      && cells.every((cell) => /^Player \d+$/
+        .test(cell.querySelector('.stage-prefs-name').textContent)));
+    check('the four who have been in already carry their answer',
+      cells.slice(0, 4).every((cell) => cell.querySelector('.stage-prefs-value'))
+      && cells[0].querySelector('.stage-prefs-value').textContent === 'wants to join');
+    check('and the six still waiting carry a dash rather than an answer',
+      cells.slice(4).every((cell) => !cell.querySelector('.stage-prefs-value')
+        && cell.querySelector('.stage-prefs-waiting')));
+    check('each answer draws in its own colour, and the dash in the muted one',
+      getComputedStyle(cells[0].querySelector('.stage-prefs-value')).color
+        === probeColor(PREFERENCE_COLORS.wants)
+      && getComputedStyle(cells[1].querySelector('.stage-prefs-value')).color
+        === probeColor(PREFERENCE_COLORS.declines)
+      && getComputedStyle(cells[2].querySelector('.stage-prefs-value')).color
+        === probeColor(PREFERENCE_COLORS.none)
+      && getComputedStyle(cells[4].querySelector('.stage-prefs-waiting')).color
+        === probeColor(getComputedStyle(document.body).getPropertyValue('--text-muted').trim()));
+    check('the roster gives the top of the frame up to it',
+      !prefsHost.querySelector('.stage-roster'));
+
+    const frame = prefsHost.querySelector('.stage-frame').getBoundingClientRect();
+    const box = panel.getBoundingClientRect();
+    check(`the strip sits in the frame's own top band (${box.width.toFixed(0)}x${
+      box.height.toFixed(0)} at ${(box.top - frame.top).toFixed(0)} down)`,
+      box.top - frame.top < 4 && box.height <= PREFS_BAND_PX + PREFS_SLACK + 6
+      && box.left >= frame.left && box.right <= frame.right);
+    // The whole placement argument in one number, and it is width-independent:
+    // the band the strip lives in is the frame's own top padding, so a bubble
+    // cannot reach into it however wide the window is. The owner's 1536x760
+    // figures — 12.2px clear in the chamber and 4.5px at the choosing — are in
+    // the iteration record; this page's frame is a different shape, so what is
+    // asserted here is that the clearance is positive at all.
+    const tops = [...prefsHost.querySelectorAll('.iso-bubble')]
+      .map((one) => one.getBoundingClientRect().top);
+    check(`no speech reaches into the strip's band (${
+      (Math.min(...tops) - box.bottom).toFixed(1)}px clear)`,
+      tops.length > 0 && Math.min(...tops) > box.bottom);
+  }
+
+  // Point 2, and `roleAt`'s window is what times it: the walk beat *is* the two
+  // laps, so nothing is labelled on it.
+  await toPrefs('p2');
+  {
+    const panel = prefsHost.querySelector('.stage-prefs');
+    check('the choosing carries the panel too, and it is still the whole cast',
+      Boolean(panel)
+      && panel.querySelectorAll('.stage-prefs-cell:not(.is-over)').length === 10);
+    check('nobody is labelled while the circuit is still going round',
+      panel.querySelectorAll('.stage-prefs-team').length === 0);
+  }
+  await toPrefs('p3');
+  {
+    const panel = prefsHost.querySelector('.stage-prefs');
+    const plates = [...panel.querySelectorAll('.stage-prefs-team')];
+    check('the Toads are labelled once the room can see again',
+      plates.length === 3 && plates.every((one) => one.textContent === 'Toads'));
+    check('and the label is the reasoning card’s own plate',
+      getComputedStyle(plates[0]).backgroundColor === probeColor(TEAM_COLORS[TOAD])
+      && getComputedStyle(plates[0]).color === probeColor(TEAM_INK)
+      && getComputedStyle(plates[0]).textTransform === 'uppercase');
+    check('their own answer is still beside it',
+      Boolean(panel.querySelectorAll('.stage-prefs-cell')[1]
+        .querySelector('.stage-prefs-value')));
+  }
+
+  // "Until the Round Table ends" — and on day 1 the choosing *is* the Round
+  // Table, so the evening has no panel at all.
+  await toPrefs('v0');
+  check('it is gone by the evening, and the roster has its corner back',
+    !prefsHost.querySelector('.stage-prefs')
+    && Boolean(prefsHost.querySelector('.stage-roster')));
+
+  // Once per *cast*, like the floor chart and the roster — and with the one
+  // exception section 12 point 3 needed: `is-settled` means "not arriving", and
+  // the class that says a value has just landed is only ever put on by a render
+  // that moved the playhead, so it is its own guard and must survive.
+  await toPrefs('t3');
+  check('the panel animates when the camera reaches the phase',
+    !prefsHost.querySelector('.stage-prefs').classList.contains('is-settled'));
+  // **The check that proves the exemption written into the settled rule.** The
+  // cast does not change from one beat of the phase to the next, so the panel is
+  // settled on almost every beat of it — and `is-settled *` would therefore
+  // switch off the one thing on this panel that is genuinely arriving. The class
+  // is its own guard (`day.js` only puts it on when the render moved the
+  // playhead), which is why it may outlive settled; section 12 point 3's blink
+  // is the precedent and the reason the exemption is in the rule rather than in
+  // a louder one below it.
+  await toPrefs('t4');
+  check('a later beat of the same phase holds the panel still and still lands its value', (() => {
+    const panel = prefsHost.querySelector('.stage-prefs');
+    const fresh = [...panel.querySelectorAll('.stage-prefs-cell.is-new')];
+    return panel.classList.contains('is-settled')
+      && fresh.length === 1
+      && getComputedStyle(fresh[0].querySelector('.stage-prefs-value')).animationName !== 'none';
+  })());
+  await toPrefs('t4');
+  check('and a re-render of that beat replays nothing at all', (() => {
+    const panel = prefsHost.querySelector('.stage-prefs');
+    return panel.classList.contains('is-settled')
+      && panel.querySelectorAll('.stage-prefs-cell.is-new').length === 0
+      && [panel, ...panel.querySelectorAll('*')]
+        .every((node) => getComputedStyle(node).animationName === 'none');
+  })());
+
+  prefsHost.remove();
+  deleteSeason(table.id);
+}
+
+// 6f4. …and how it is sized, at the owner's own frame.
+//
+// A probe at **1030 x 330** rather than this page's own stage, for the reason
+// section 10 point 2's block has one: this page mounts the day view outside the
+// fixed-height player shell, so its frame is a different shape from the one the
+// strip was measured against. Everything about how many of a cast fit belongs
+// here.
+{
+  const probe = el('div', { class: 'stage-frame' });
+  probe.style.cssText = 'position:relative;width:1030px;height:330px;min-height:330px;padding:0';
+  document.body.append(probe);
+
+  const seats = (count) => Array.from({ length: count }, (_, i) => ({ id: `p${i}`, seat: i + 1 }));
+  const NAMES = ['Bramble', 'Cinder', 'Dill', 'Fennel', 'Gorse', 'Hazel', 'Juniper',
+    'Larkspur', 'Marrow', 'Nettle', 'Osier', 'Pellitory', 'Quince', 'Rowan', 'Sorrel',
+    'Tansy', 'Vervain', 'Willow', 'Yarrow', 'Zedoary'];
+  const answered = (count) => {
+    const players = seats(count);
+    const entries = players.map((player, at) => ({
+      id: `a${at}`, phaseId: 'interview', roomId: 'mollys-chamber', kind: 'say',
+      actorId: player.id, text: 'A line', audience: ['molly', player.id],
+      detail: { preference: TOAD_PREFERENCES[at % 3] },
+    }));
+    return preferencesFor(entries, `a${count - 1}`, {
+      players,
+      phaseOf: () => ({ id: 'interview', preferences: true }),
+      nameOf: (id) => NAMES[players.findIndex((one) => one.id === id)],
+      colorOf: (id) => colorForSeat(players.findIndex((one) => one.id === id) + 1),
+    });
+  };
+  const fitted = (count) => {
+    probe.textContent = '';
+    const node = preferencePanel(answered(count), { animate: false });
+    probe.append(node);
+    node.fit();
+    const cells = [...node.querySelectorAll('.stage-prefs-cell:not(.is-over)')];
+    const box = node.querySelector('.stage-prefs-cells');
+    return {
+      node,
+      shown: cells.filter((one) => !one.hidden).length,
+      hiddenCells: cells.filter((one) => one.hidden),
+      over: node.querySelector('.stage-prefs-cell.is-over'),
+      size: Number.parseFloat(getComputedStyle(cells[0]).fontSize),
+      height: box.getBoundingClientRect().height,
+      rows: Math.round(box.getBoundingClientRect().height
+        / cells[0].getBoundingClientRect().height),
+    };
+  };
+
+  const six = fitted(6);
+  check(`a cast of six is drawn at full size on one row (${six.size}px, ${
+    six.height.toFixed(1)}px tall)`,
+    six.shown === 6 && six.size === PREFS_MAX_PX && six.rows === 1
+    && six.over.hidden);
+  const ten = fitted(10);
+  check(`a cast of ten is named in full, and trades size for a second row (${
+    ten.size}px, ${ten.rows} rows, ${ten.height.toFixed(1)}px tall)`,
+    ten.shown === 10 && ten.over.hidden
+    && ten.size >= PREFS_MIN_PX - 0.01 && ten.size < PREFS_MAX_PX);
+  check('every cast the strip holds fits the band it was solved against',
+    [six, ten].every((one) => one.height <= PREFS_BAND_PX + PREFS_SLACK));
+  // The point the whole two-row design was for: pinned to one row, a cast of ten
+  // shrank to the floor and then dropped two names that had room to be drawn.
+  check('so ten players cost nobody a name', ten.shown === 10);
+
+  const twenty = fitted(20);
+  check(`a cast of twenty spends its last cell on a count (${twenty.shown} shown, "${
+    twenty.over.textContent}")`,
+    twenty.shown < 20 && !twenty.over.hidden
+    && twenty.over.textContent === `and ${20 - twenty.shown} more`
+    && twenty.height <= PREFS_BAND_PX + PREFS_SLACK);
+  // `display: flex` on a cell beats `[hidden]`, which is only `display: none`
+  // from the UA sheet — so without a rule of its own the dropped names stayed on
+  // screen with "and 4 more" underneath them. Only a twenty-player panel shows
+  // it.
+  check('a dropped name is really gone from the strip',
+    twenty.hiddenCells.length > 0
+    && twenty.hiddenCells.every((one) => getComputedStyle(one).display === 'none'));
+
+  probe.remove();
 }
 
 // 6g. The Toads Meeting, on a real stage (2.37, 2.39).

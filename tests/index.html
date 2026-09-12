@@ -33,7 +33,9 @@ import { titleFor, titlePanel, isPhaseHeader, boatCardFor, boatPanel,
 import { namedOccupants, rosterOf, rosterFrom, rosterPanel, rosterFontSize, rosterCapacity,
   ROSTER_MAX_PX, ROSTER_MIN_PX, ROSTER_LINE } from '../src/world/roster.js';
 import { colorForSeat, PLAYER_COLORS, HOST_COLOR, SPOTLIGHT_COLOR,
-  TEAM_COLORS, TEAM_INK, withAlpha } from '../src/world/palette.js';
+  TEAM_COLORS, TEAM_INK, PREFERENCE_COLORS, withAlpha } from '../src/world/palette.js';
+import { preferencesFor, preferencePanel, PREFS_SIZES, PREFS_MAX_PX, PREFS_MIN_PX,
+  PREFS_BAND_PX, PREFS_SLACK } from '../src/world/preferences.js';
 import { getLocation, fitLocation, boatRooms, boatNumberOf, boatName,
   placeOccupants, BOAT_CAPACITY, BOAT_W, BOAT_H,
   LOCATIONS, OBJECT_KINDS, hallPlan, hallSides, hallAnchors, HALL_PER_SIDE,
@@ -88,7 +90,8 @@ import { ROLE_BRIEFS, MAX_TEASE_WORDS, shortTease,
   MAX_INTERVIEW_COMMENT_WORDS } from '../src/sim/agents.js';
 import * as agentsModule from '../src/sim/agents.js';
 import { TOAD_RULES, WELCOME_RULES, INTERVIEW_QUESTIONS, MAX_INTERVIEW_SPEECHES,
-  interviewOver, interviewCost, mollyMayComment } from '../src/sim/ceremonies.js';
+  interviewOver, interviewCost, mollyMayComment,
+  TOAD_PREFERENCES, PREFERENCE_WORDS, normalizePreference } from '../src/sim/ceremonies.js';
 import { applyDefaults, applyPreset, resolveModel, defaultCastModel, presetById,
   DEFAULT_CREW_MODEL, DEFAULT_CAST_MODELS, PRESETS } from '../src/defaults.js';
 import { createLog, setNotes, getNotes, NOTES_LIMIT } from '../src/sim/logs.js';
@@ -5622,6 +5625,203 @@ check('nothing to shorten reads as nothing',
   check('a row a fraction over the band is not dropped for the fraction',
     // The trap this slack exists for: ten rows of 10.05px in a 100px band.
     rosterCapacity(10, 100, 10.05).shown === 10);
+}
+
+// --- who wants to be a Toad (section 14) --------------------------------
+{
+  // Local, because nothing else on this page needs them and the two claims they
+  // hold up — "legible as text" and "none shouts louder" — are the only reasons
+  // `PREFERENCE_COLORS` has the values it has.
+  const channels = (hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
+  const relativeLuminance = (hex) => {
+    const [r, g, b] = channels(hex).map((c) => {
+      const part = c / 255;
+      return part <= 0.03928 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrastRatio = (one, other) => {
+    const [hi, lo] = [relativeLuminance(one), relativeLuminance(other)]
+      .sort((a, b) => b - a);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+  // An inline `style.color` reads back as the browser's own `rgb(...)`.
+  const toRgbStyle = (hex) => `rgb(${channels(hex).join(', ')})`;
+  const cast = [
+    { id: 'a', seat: 1 }, { id: 'b', seat: 2 }, { id: 'c', seat: 3 },
+  ];
+  const names = { a: 'Ash', b: 'Bramble', c: 'Cinder' };
+  const ctx = {
+    players: cast,
+    phaseOf: (id) => (id === 'interview' || id === 'toad-selection'
+      ? { id, preferences: true } : { id }),
+    nameOf: (id) => names[id],
+    colorOf: (id) => colorForSeat(cast.find((one) => one.id === id).seat),
+  };
+  const say = (id, actorId, preference, phaseId = 'interview') => ({
+    id, phaseId, roomId: 'mollys-chamber', kind: 'say', actorId, text: 'A line',
+    audience: ['molly', actorId], ...(preference ? { detail: { preference } } : {}),
+  });
+
+  // The catalogue, and the one place a model's answer is validated.
+  check('the three answers are a closed list, and every one of them has words',
+    TOAD_PREFERENCES.length === 3
+    && TOAD_PREFERENCES.every((id) => typeof PREFERENCE_WORDS[id] === 'string')
+    && Object.keys(PREFERENCE_WORDS).length === 3);
+  check('the words are the point’s own',
+    PREFERENCE_WORDS.wants === 'wants to join'
+    && PREFERENCE_WORDS.declines === "doesn't want to join"
+    && PREFERENCE_WORDS.none === 'no preference');
+  check('a model’s answer is normalised, and nothing outside the list survives',
+    normalizePreference('wants') === 'wants' && normalizePreference(' NONE ') === 'none'
+    && normalizePreference('maybe') === null && normalizePreference(null) === null
+    && normalizePreference(7) === null && normalizePreference('') === null);
+  // "No preference" is an answer; "not asked yet" is the absence of one, and the
+  // panel draws them differently. There is deliberately no null in the enum.
+  check('there is no null answer in the enum',
+    !TOAD_PREFERENCES.includes(null) && !TOAD_PREFERENCES.includes('none of the above'));
+
+  // Which phases it is up for comes off the schedule, never off a pair of ids.
+  const dayOne = phasesForDay(1);
+  check('exactly the Interviews and the choosing carry the panel',
+    dayOne.filter((phase) => phase.preferences).map((phase) => phase.id)
+      .join(',') === 'interview,toad-selection');
+  check('no later day has a phase that carries it',
+    phasesForDay(2).every((phase) => !phase.preferences));
+
+  const base = [
+    { id: 'x0', phaseId: 'afternoon', roomId: 'castle-hall', kind: 'system', text: 'Before', audience: [] },
+    say('x1', 'a', 'wants'),
+    say('x2', 'b', 'declines'),
+  ];
+  check('a beat outside those phases has no panel',
+    preferencesFor(base, 'x0', ctx) === null);
+  check('an entry the log does not have has no panel, and neither has an empty cast',
+    preferencesFor(base, 'nope', ctx) === null
+    && preferencesFor(base, 'x1', { ...ctx, players: [] }) === null
+    && preferencesFor(null, 'x1', ctx) === null);
+
+  const two = preferencesFor(base, 'x2', ctx);
+  check('every player is listed, in seat order, whether they have answered or not',
+    two.rows.map((row) => row.id).join(',') === 'a,b,c');
+  check('an answer is the words the point wrote down, in the seat’s own colour',
+    two.rows[0].preference === 'wants' && two.rows[0].words === 'wants to join'
+    && two.rows[1].words === "doesn't want to join"
+    && two.rows[0].color === colorForSeat(1) && two.rows[0].name === 'Ash');
+  check('a player who has not been in the room yet has no answer at all',
+    two.rows[2].preference === null && two.rows[2].words === null);
+
+  // The latest value wins: every answer of a visit carries the field, so a
+  // player may revise it as the chat goes on.
+  const revised = [...base, say('x3', 'a', 'none')];
+  check('the latest answer is the one shown',
+    preferencesFor(revised, 'x3', ctx).rows[0].preference === 'none'
+    && preferencesFor(revised, 'x2', ctx).rows[0].preference === 'wants');
+  check('an answer arriving is a function of the beat, not of a key',
+    preferencesFor(revised, 'x3', ctx).rows[0].fresh === true
+    && preferencesFor(revised, 'x3', ctx).rows[1].fresh === false
+    && preferencesFor(revised, 'x2', ctx).rows[0].fresh === false);
+
+  // The key is the cast rather than the values: it is what the entrance
+  // animates on, and thirty-odd values land over the Interviews.
+  check('the panel animates once per cast, not once per answer',
+    preferencesFor(revised, 'x3', ctx).key === preferencesFor(base, 'x2', ctx).key
+    && preferencesFor(base, 'x2', { ...ctx, players: cast.slice(0, 2) }).key
+      !== preferencesFor(base, 'x2', ctx).key);
+
+  // Point 2: the label, and `roleAt`'s own window is what times it.
+  const choosing = [
+    ...base,
+    { id: 'c1', phaseId: 'toad-selection', roomId: 'the-pond', kind: 'host',
+      text: 'Eyes closed', audience: ['a', 'b', 'c'], detail: { eyes: 'closed' } },
+    { id: 'c2', phaseId: 'toad-selection', roomId: 'mollys-mind', kind: 'plan',
+      text: 'The Toads are…', audience: [], detail: { toads: ['b'] } },
+    { id: 'c3', phaseId: 'toad-selection', roomId: 'the-pond', kind: 'system',
+      text: 'A chair goes back.', audience: ['a', 'b', 'c'], detail: { walk: 'round-table' } },
+    { id: 'c4', phaseId: 'toad-selection', roomId: 'the-pond', kind: 'host',
+      text: 'Open your eyes.', audience: ['a', 'b', 'c'], detail: { eyes: 'open' } },
+  ];
+  check('nobody is labelled while her hand is still coming down',
+    preferencesFor(choosing, 'c2', ctx).rows.every((row) => row.team === null)
+    // The walk beat is *inside* the eyes-shut window, which is exactly point 2's
+    // "only after Molly did the full 2 laps": that beat is the two laps.
+    && preferencesFor(choosing, 'c3', ctx).rows.every((row) => row.team === null));
+  check('the Toads are labelled the moment the room can see again',
+    preferencesFor(choosing, 'c4', ctx).rows.map((row) => row.team ?? '-')
+      .join(',') === '-,Toads,-');
+  check('and their answer is still on the panel beside the label',
+    preferencesFor(choosing, 'c4', ctx).rows[1].words === "doesn't want to join");
+
+  // The node.
+  {
+    const node = preferencePanel(preferencesFor(choosing, 'c4', ctx));
+    const cells = [...node.querySelectorAll('.stage-prefs-cell:not(.is-over)')];
+    check('one cell per player, and the count cell is built and hidden',
+      cells.length === 3
+      && node.querySelector('.stage-prefs-cell.is-over').hidden === true);
+    check('the name is in the seat’s colour and the answer is not',
+      cells[0].querySelector('.stage-prefs-name').style.color !== ''
+      && cells[0].querySelector('.stage-prefs-value').style.color
+        === toRgbStyle(PREFERENCE_COLORS.wants));
+    check('each of the three answers draws in its own colour',
+      TOAD_PREFERENCES.every((id, at) => {
+        const one = preferencePanel(preferencesFor([say('y', 'a', id)], 'y', ctx));
+        return one.querySelector('.stage-prefs-value').style.color
+          === toRgbStyle(PREFERENCE_COLORS[id]) && at >= 0;
+      }));
+    check('a player with no answer gets a dash rather than a gap',
+      cells[2].querySelector('.stage-prefs-value') === null
+      && cells[2].querySelector('.stage-prefs-waiting').textContent === '—');
+    check('the label is the reasoning card’s own plate, and only the Toads get one',
+      node.querySelectorAll('.stage-prefs-team').length === 1
+      && cells[1].querySelector('.stage-prefs-team').textContent === 'Toads'
+      && cells[1].querySelector('.stage-prefs-team').style.getPropertyValue('--team')
+        === TEAM_COLORS[TOAD]
+      && cells[1].querySelector('.stage-prefs-team').style.getPropertyValue('--team-ink')
+        === TEAM_INK);
+    check('the panel is decoration, so it is hidden from a screen reader',
+      node.getAttribute('aria-hidden') === 'true');
+    check('a render that did not change the cast draws it settled',
+      !preferencePanel(two).classList.contains('is-settled')
+      && preferencePanel(two, { animate: false }).classList.contains('is-settled'));
+    check('only the value that just landed is marked as arriving',
+      preferencePanel(preferencesFor(revised, 'x3', ctx))
+        .querySelectorAll('.stage-prefs-cell.is-new').length === 1
+      && preferencePanel(preferencesFor(revised, 'x3', ctx), { arriving: false })
+        .querySelectorAll('.stage-prefs-cell.is-new').length === 0);
+    check('no data means no layer at all', preferencePanel(null) === null);
+    check('a panel with nothing laid out round it writes no size',
+      !preferencePanel(two).style.getPropertyValue('--prefs-size'));
+  }
+
+  // The ladder, and the colours.
+  check('the sizes tried run from the largest down to the floor',
+    PREFS_SIZES[0] === PREFS_MAX_PX
+    && PREFS_SIZES.at(-1) === PREFS_MIN_PX
+    && PREFS_SIZES.every((px, at) => at === 0 || px < PREFS_SIZES[at - 1]));
+  // The whole layout is solved against this one number: the ladder only works
+  // because one row of the largest type and two rows of the smallest are the
+  // same height, and the rung above the floor has to *not* fit or the strip
+  // would take two rows of 8.5px type and 1.2px more of the band than there is.
+  check('the band is a height, so one large row and two small ones both fit it',
+    PREFS_MAX_PX * 1.2 <= PREFS_BAND_PX
+    && 2 * PREFS_MIN_PX * 1.2 <= PREFS_BAND_PX + PREFS_SLACK
+    && 2 * (PREFS_MIN_PX + 0.5) * 1.2 > PREFS_BAND_PX + PREFS_SLACK);
+  check('none of the three answer colours is anybody’s seat',
+    TOAD_PREFERENCES.every((id) => !PLAYER_COLORS.includes(PREFERENCE_COLORS[id]))
+    && new Set(TOAD_PREFERENCES.map((id) => PREFERENCE_COLORS[id])).size === 3);
+  check('none of them is a team colour either, so a wish cannot read as a fact',
+    TOAD_PREFERENCES.every((id) => PREFERENCE_COLORS[id] !== TEAM_COLORS[TOAD]
+      && PREFERENCE_COLORS[id] !== TEAM_COLORS[FROG]));
+  // They are *text*, so they are held to text contrast against the panel's own
+  // ground — the plate composited over the frame, which is what a viewer sees.
+  check('every answer colour is legible on the panel’s ground',
+    TOAD_PREFERENCES.every((id) => contrastRatio(PREFERENCE_COLORS[id], '#071110') >= 4.5));
+  check('and none of them shouts louder than the others',
+    (() => {
+      const lums = TOAD_PREFERENCES.map((id) => relativeLuminance(PREFERENCE_COLORS[id]));
+      return Math.max(...lums) / Math.min(...lums) < 1.1;
+    })());
 }
 
 // --- who is asked how they feel (2.49) ----------------------------------

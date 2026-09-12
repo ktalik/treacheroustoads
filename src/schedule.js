@@ -215,6 +215,13 @@ export const FIRST_DAY_PHASES = [
     location: 'castle-hall',
     rooms: ['castle-hall', 'mollys-chamber'],
     floor: false,
+    // The preferences panel is up over this phase and the choosing (section 14
+    // point 1: "permanently floating until the Round Table ends"). Data on the
+    // phase for the reason `floor: false` and `actionScale` are — phase
+    // behaviour belongs in this file, not in a view testing two ids — and read
+    // only by `src/world/preferences.js`, through the same `phaseOf` lookup
+    // 5.1's title card already uses.
+    preferences: true,
     time: '14:00',
     title: 'The Interviews',
     summary:
@@ -224,6 +231,10 @@ export const FIRST_DAY_PHASES = [
   {
     id: 'toad-selection',
     location: 'the-pond',
+    // …and it is gone by the evening: this is the Round Table it is up "until
+    // the end of" (section 14 point 1). Day 1 takes no vote, so `toad-selection`
+    // is day 1's Round Table and `round-table` is not on day 1's schedule at all.
+    preferences: true,
     time: '16:00',
     title: 'Round Table — the choosing',
     summary:

@@ -52,3 +52,9 @@ Answer her, out loud, in `speech`.
 - `more` is `true` **only** if there is something else you genuinely want to say before
   you go. If you have said your piece, answer `false` and let her get on — a visit that
   ends is not a visit that went badly.
+- `toad_preference` is where **you** stand on being made one of the Toads, as things
+  stand right now: `wants` if you would like to be picked, `declines` if you would rather
+  stay a Frog, `none` if you genuinely do not mind either way. Answer it every time, and
+  answer it for yourself — it is not part of what you say out loud, it is not a promise,
+  and you may feel differently by the time you leave the room. Nothing in the castle is
+  decided by it.

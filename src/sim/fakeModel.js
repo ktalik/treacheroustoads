@@ -6,6 +6,7 @@
 // the plumbing: rooms, turn order, personal logs, notes, moves and the cut.
 
 import { EMOTIONS } from '../emotions.js';
+import { TOAD_PREFERENCES } from './ceremonies.js';
 
 const NAMES = ['Bramble', 'Cinder', 'Dill', 'Fennel', 'Gorse', 'Hazel', 'Juniper', 'Larkspur',
   'Marrow', 'Nettle', 'Onyx', 'Pike', 'Quill', 'Rush', 'Sorrel', 'Thistle'];
@@ -187,6 +188,10 @@ export async function fakeModel({ model, messages, schema }) {
           + 'which is to say I have no idea what is going on and neither has anybody else.',
         emotion: n % 2 ? EMOTIONS[n % EMOTIONS.length] : null,
         more: (n % 5) < 2,
+        // All three of section 14's answers, so a dry run puts every one of the
+        // panel's colours on screen. A period of three against visits of two or
+        // three calls also means consecutive players rarely agree.
+        toad_preference: TOAD_PREFERENCES[n % TOAD_PREFERENCES.length],
       },
       model,
     };
