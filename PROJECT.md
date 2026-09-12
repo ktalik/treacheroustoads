@@ -289,12 +289,12 @@ Players: 10
 9. Laguna S 2.1
 10. MiniMax M3
 
-## 12. Small fixes [ITERATION 59]
+## 12. Small fixes [DONE]
 
-1. When someone mentions other player in their talk, the player name is outlined with a colored square nicely. Do it the same for thoughts - when thoughts are shared in the "reasoning" box.
-2. Add support for pressing "Spacebar" key to play and pause the video player.
-3. When nobody wants to act, and the query repeats, the ui indicator shows that operation in a colored font. Make that font background blink slowly for indication.
-4. If the Round Table starts with a silence (twice) then let Molly say a fixed line asking everybody if they are sure nobody has anything to say. To encourage them, say that it's their only opportunity, before the game moves forward.
+1. [DONE] When someone mentions other player in their talk, the player name is outlined with a colored square nicely. Do it the same for thoughts - when thoughts are shared in the "reasoning" box.
+2. [DONE] Add support for pressing "Spacebar" key to play and pause the video player.
+3. [DONE] When nobody wants to act, and the query repeats, the ui indicator shows that operation in a colored font. Make that font background blink slowly for indication.
+4. [DONE] If the Round Table starts with a silence (twice) then let Molly say a fixed line asking everybody if they are sure nobody has anything to say. To encourage them, say that it's their only opportunity, before the game moves forward.
 
 ## 13. Competition time size
 

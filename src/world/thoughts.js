@@ -52,7 +52,7 @@ import { FROG, TOAD } from '../sim/rules.js';
 import { frog, FROG_REACH, FROG_RISE, frogScale, speechWords,
   emotionFace, emotionLabelWidth, EMOTION_BADGE_R } from './iso.js';
 import { MAX_BUILD } from './appearance.js';
-import { TEAM_COLORS, TEAM_INK } from './palette.js';
+import { TEAM_COLORS, TEAM_INK, withAlpha } from './palette.js';
 
 // A card's title line is the wording the points ask for, verbatim — and since
 // section 10 point 2 it is **a list of runs rather than a sentence**:
@@ -226,6 +226,117 @@ function cardFor({ key, playerId, title, text, emotion = null }, ctx) {
     emotion,
   };
 }
+
+/**
+ * The bare name inside one karaoke token (section 12 point 1).
+ *
+ * A thought has no addressee. 8.2's chip framed `→ Corvin:`, which is a
+ * *structured field* — `entry.toId` — so the run of text was known before it
+ * was drawn. A reflection or a `because` is free prose, so "the player name is
+ * outlined" here can only mean **finding cast names inside a sentence**, and
+ * that is a mechanism this codebase did not have.
+ *
+ * The tokens are already there: the card splits its text with `speechWords` for
+ * the karaoke, so every candidate is one whitespace-delimited token and there
+ * is no second split to drift from the first. What this does is undress one:
+ *
+ * - **The edges come off.** A name in prose wears quotes, brackets, commas and
+ *   full stops — `"Corvin,` is Corvin. Stripped by category rather than from a
+ *   list of characters, because the models write curly quotes and ellipses.
+ * - **A possessive comes off too**, and it is the one suffix worth handling:
+ *   `Corvin's` is overwhelmingly the commonest way one player names another,
+ *   and leaving it out would mean the marking appeared and vanished depending
+ *   on the grammar of the sentence. Both apostrophes, because the models use
+ *   both. Trailing punctuation is taken off *first*, so `Corvin's."` works.
+ * - **Nothing else comes off.** A plural, a hyphenation or an inflection is not
+ *   a name wearing a suffix, it is a different word.
+ */
+const TOKEN_LEAD = /^[^\p{L}\p{N}]+/u;
+const TOKEN_TAIL = /[^\p{L}\p{N}]+$/u;
+export function splitToken(token) {
+  const whole = String(token ?? '');
+  const lead = TOKEN_LEAD.exec(whole)?.[0] ?? '';
+  const rest = whole.slice(lead.length);
+  const tail = TOKEN_TAIL.exec(rest)?.[0] ?? '';
+  const core = tail ? rest.slice(0, -tail.length) : rest;
+  const owned = /^(.+?)(['’]s)$/.exec(core);
+  return owned
+    ? { before: lead, name: owned[1], after: owned[2] + tail }
+    : { before: lead, name: core, after: tail };
+}
+
+/** Just the name out of one token — `splitToken`'s middle third. */
+export function nameFromToken(token) {
+  return splitToken(token).name;
+}
+
+/**
+ * Which of a card's words are somebody's name, as a Map from word index to the
+ * player (section 12 point 1).
+ *
+ * Takes the **split** rather than the text, so `speechWords` stays the one
+ * place the player, the karaoke and this agree about where the words are.
+ *
+ * Three rules, and each of them is a hazard that would otherwise bite:
+ *
+ * - **Whole tokens only, never a substring.** Players choose their own names,
+ *   so one can be inside another — `Reed` is inside `Reedling` — and a
+ *   substring search would outline half a word. Matching the undressed token
+ *   makes the longest-match question disappear rather than answering it.
+ * - **Case-sensitively, against the name as chosen.** Nothing stops a model
+ *   picking a word that is also ordinary English, and "a sage remark" must not
+ *   light up because somebody is called Sage. The names this game produces are
+ *   capitalised proper nouns and ordinary use is not, so the case is the whole
+ *   of the guard. What it cannot catch is a *sentence-initial* common noun that
+ *   happens to be somebody's name; see "Left out".
+ * - **A multi-token name never matches**, which is exactly the un-named player:
+ *   `nameOf` answers `Player 3` until somebody introduces themselves, and that
+ *   is two tokens. Right answer, and the alternative — matching across spans —
+ *   would put the marking's box across a line break, which is the one thing
+ *   this must not do.
+ *
+ * The card's **own** owner is included deliberately. The marking says "this
+ * token is a player", and a rule that held for five names in a sentence and not
+ * for the sixth would be a rule the viewer has to learn; it also ties the
+ * sentence to the frog already standing beside it in the same colour.
+ *
+ * Each entry carries the token in **three parts**, because the marking goes
+ * round the *name* and not round the punctuation it arrived wearing:
+ * `Fennel's` is a chip on `Fennel` with the `'s` outside it, and `"Reed,` is a
+ * chip on `Reed`. The karaoke's own span is still one per token — the chip is
+ * nested inside it — so `state.word`, `is-now` and `followWord` all keep
+ * counting exactly what they counted before.
+ *
+ * @param {{text: string}[]} words from `speechWords`
+ * @param {{id?: string, name: ?string, color: string}[]} cast
+ * @returns {Map<number, {before: string, name: string, after: string, color: string}>}
+ */
+export function mentionsOf(words, cast) {
+  const out = new Map();
+  const named = (cast ?? []).filter((one) => typeof one?.name === 'string' && one.name.trim()
+    // One token, so a `Player 3` placeholder can never match.
+    && !/\s/.test(one.name.trim()));
+  if (!named.length) return out;
+  const byName = new Map(named.map((one) => [one.name.trim(), one]));
+  (words ?? []).forEach((word, index) => {
+    const parts = splitToken(word.text);
+    const who = byName.get(parts.name);
+    if (who) out.set(index, { ...parts, color: who.color });
+  });
+  return out;
+}
+
+/**
+ * How strong the wash behind a mentioned name is.
+ *
+ * 8.2 measured `.16` for the same marking in a speech bubble, over the bubble's
+ * own dark fill. A card's ground is lighter, so the wash has to be a little
+ * stronger to read at all — and the ceiling is set from the other side: at `.3`
+ * the seat colours at the pale end of the palette start to fight the white of
+ * the lit word (2.17), which is the one signal on this card that must not be
+ * weakened.
+ */
+export const MENTION_WASH = 0.2;
 
 /**
  * Where this beat's **floor loop** began, as an index into the log.
@@ -528,10 +639,23 @@ function faceRow(card) {
  * @param {boolean} [options.animate] false on a render that did not move the
  *   playhead — otherwise the entry animation replays once a second while
  *   generating (2.21, and the chart's `is-settled` after it).
+ * @param {{name: ?string, color: string}[]} [options.cast] everybody a mentioned
+ *   name could belong to (section 12 point 1). An **option rather than a field
+ *   on the card**, because it is not a fact about the card: a card carries the
+ *   seat, the seat's colour and — since 5.12, and only with the argument made
+ *   in writing — the team, and `tests/index.html` pins that list precisely so a
+ *   fourth thing cannot drift onto it. The cast is a rendering input, in the
+ *   same register as `animate`. Omit it and the words are drawn exactly as they
+ *   always were.
  */
-export function thoughtCard(card, { word = null, animate = true } = {}) {
+export function thoughtCard(card, { word = null, animate = true, cast = [] } = {}) {
   if (!card) return null;
   const words = speechWords(card.text);
+
+  // Who is named in this thought (section 12 point 1). Computed once, outside
+  // `paint`: it is a function of the text and the cast and neither of those
+  // changes while the words light up, and `paint` runs five times a second.
+  const mentions = mentionsOf(words, cast);
 
   const line = el('p', { class: 'thought-text' });
   function paint(at) {
@@ -539,6 +663,7 @@ export function thoughtCard(card, { word = null, animate = true } = {}) {
     while (line.firstChild) line.removeChild(line.firstChild);
     words.forEach((one, at2) => {
       if (at2) line.append(document.createTextNode(' '));
+      const mention = mentions.get(at2);
       line.append(el(
         'span',
         {
@@ -546,7 +671,30 @@ export function thoughtCard(card, { word = null, animate = true } = {}) {
             + (at === null || at2 < spoken ? ' is-said' : '')
             + (at !== null && at2 === spoken ? ' is-now' : ''),
         },
-        one.text,
+        // The chip is **inside** the karaoke's span, round the name alone
+        // (section 12 point 1). Nested rather than beside it so that there is
+        // still exactly one `.thought-word` per token — the karaoke counts
+        // those, `is-now` colours one of them and `followWord` measures one of
+        // them, and a token that became two spans would break all three.
+        mention
+          ? [
+            mention.before,
+            el(
+              'span',
+              {
+                class: 'thought-mention',
+                // The *mentioned* player's seat colour, not the thinker's —
+                // 8.2's rule, and the reason `--seat` on the card could not be
+                // reused. Two vars rather than one because HTML has no
+                // `fill-opacity` to separate the outline from the wash the way
+                // an SVG chip does.
+                style: `--mention:${mention.color};--mention-wash:${withAlpha(mention.color, MENTION_WASH)}`,
+              },
+              mention.name,
+            ),
+            mention.after,
+          ]
+          : one.text,
       ));
     });
     // …and then follow the word down the box (3.2). Recomputed after every

@@ -1216,12 +1216,40 @@ body:has(.player-page) { height: 100dvh; overflow: hidden; }
    to say, and the same distinction 6.6's storage line draws applies here. Small
    and clamped to two lines like `.stage-chart-note`, because the floor chart is
    bottom-anchored and everything added to its head is height taken out of the
-   band the speech bubbles live in. */
+   band the speech bubbles live in.
+
+   Since section 12 point 3 the **background** blinks under it, slowly, and
+   three things about that are decisions rather than taste:
+
+   - **The wash peaks at .2 of the gold it is under, and the text stays legible
+     at both ends.** Measured against the panel's own ground composited over the
+     lightest corner of the frame's gradient: 10.2:1 at the trough and 6.8:1 at
+     the peak, both well past 4.5. A wash that went any further toward gold
+     would start washing out the one thing it exists to draw attention to.
+   - **The padding is funded, not spent.** 5.7's measurement of what may be
+     added to this panel's head still stands, so the 4px of vertical padding
+     came out of `margin-bottom` (6px -> 2px) and the panel is exactly as tall
+     as it was. The negative horizontal margin is what keeps that true of the
+     *width* as well: the border box grows 10px and the content box does not, so
+     the label breaks over the same two lines it always did — narrowing the
+     measure would push this sentence to a third line, which the clamp would
+     then cut.
+   - **The keyframe changes only the background.** Not the colour and not the
+     opacity of the whole line: a text that fades is a text you cannot read for
+     half of every cycle, and 5.11's three-way ladder of text strengths is not
+     something a blink may borrow a rung from. */
 .stage-chart-kicker {
-  margin-bottom: 6px; font-size: .62rem; line-height: 1.3;
+  margin: 0 -5px 2px; padding: 2px 5px;
+  font-size: .62rem; line-height: 1.3;
   letter-spacing: .02em; color: var(--gold);
+  border-radius: 3px;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
   overflow: hidden;
+  animation: kicker-blink 2400ms ease-in-out infinite;
+}
+@keyframes kicker-blink {
+  0%, 100% { background: rgba(226, 184, 87, 0); }
+  50% { background: rgba(226, 184, 87, .2); }
 }
 /* The icon rides above the title (5.7), so the head is a column with the title
    row inside it rather than one flex row. Left-aligned with the title beneath
@@ -1300,8 +1328,19 @@ body:has(.player-page) { height: 100dvh; overflow: hidden; }
 }
 
 /* A render that did not move the playhead draws the finished chart and nothing
-   moves — same contract as `.iso-emotion-pop.is-settled`. */
-.stage-chart.is-settled, .stage-chart.is-settled * { animation: none; }
+   moves — same contract as `.iso-emotion-pop.is-settled`.
+
+   With **one** exception, named rather than fought over on specificity (5.13's
+   lesson): the silence label's blink (section 12 point 3). `is-settled` means
+   "this is not arriving", which is true of an entrance and false of an
+   indicator — and the wait ticker renders once a second while a day generates,
+   so a blanket `animation: none` here would leave the label blinking once and
+   then frozen for the whole thirteen seconds it is up. Written as a `:not`
+   rather than as a louder rule further down the file, because a rule that wins
+   only by being written later is the exact accident that let 5.13's boat card
+   keep an entrance it was told to drop. */
+.stage-chart.is-settled,
+.stage-chart.is-settled *:not(.stage-chart-kicker) { animation: none; }
 
 /* ---------- who is who (section 7 point 3) ---------- */
 
@@ -1545,6 +1584,46 @@ body:has(.player-page) { height: 100dvh; overflow: hidden; }
    the whole of the highlight now, and it inherits the slant like every other
    word. */
 .thought-word.is-now { color: #fff; }
+/* A name somebody mentioned, in **that** player's colour (section 12 point 1) —
+   the same marking 8.2 put round the addressee of a spoken line, one box over.
+
+   **It may not change the word's box, and that is the whole of the design.**
+   The card's window is 215px of exactly five line boxes and its scroll is
+   `offsetTop` arithmetic (section 3 bug 2), so anything that moved a word would
+   change which line it lands on and the window would follow the wrong one. So:
+
+   - **`outline`, not `border`.** An outline is drawn outside the box and takes
+     no part in layout at all; a border of any width would push every word after
+     it along. Chrome and Firefox both follow `border-radius` with it, which is
+     what makes it a rounded chip rather than a rectangle.
+   - **The padding is cancelled by an equal negative margin.** On an inline box
+     both contribute to the advance width, so `padding: 0 .18em` with
+     `margin: 0 -.18em` sums to exactly nothing: the wash and the outline reach
+     a fifth of an em either side of the glyphs and the text advances as though
+     neither were there. `tests/ui.html` asserts that by rendering the same
+     thought with and without a cast and comparing every word's `offsetTop` and
+     `offsetLeft`, which is the check this rests on rather than the reasoning.
+   - **It sets no `color`.** 2.17's white lit word, 5.11's three-way ladder of
+     said / being said / not yet said, and 4.10's italic all live on the text;
+     the chip is a separate channel behind it, exactly as 8.2 decided for the
+     bubble. A word wearing a seat colour is a word the reader cannot tell has
+     been said.
+   - **It does not dim with the sentence.** The marking is up for the whole card
+     whether or not the karaoke has reached it, because it is pointing at a
+     name rather than reading one out — 8.2's chip is drawn over its whole run
+     from the first word too.
+   - **It is nested inside the karaoke's span, round the name alone.** So
+     `Fennel's` is a chip on `Fennel` with the `'s` outside it, and there is
+     still exactly one `.thought-word` per token for `state.word`, `is-now` and
+     `followWord` to count. The arithmetic above holds one level in: an inline
+     box's padding and margin both contribute to the advance either way. */
+.thought-mention {
+  padding: 0 .18em; margin: 0 -.18em;
+  border-radius: 4px;
+  background: var(--mention-wash, transparent);
+  outline: 1px solid var(--mention, transparent);
+  outline-offset: 0;
+}
 
 /* Same contract as the chart's and the emotion pop's: a render that did not
    move the playhead draws the finished card and nothing moves. */

@@ -24,15 +24,16 @@ import { estimateNote, presetNote, presetConfirm, MAX_SEATS } from '../src/views
 import { phasesForDay, phaseActions } from '../src/schedule.js';
 import { loadModels, shortModelName, MAX_SHORT_MODEL } from '../src/openrouter.js';
 import { chartFor, chartPanel, chartIcon, barPct, MIN_BAR_PCT, CHART_ICON_SIZE,
-  SILENCE_KICKER } from '../src/world/chart.js';
+  SILENCE_KICKER, KICKER_BLINK_MS, blinkDelay } from '../src/world/chart.js';
 import { thoughtsFor, thoughtCard, innerTitle, askedTitle, titleText, lineScroll,
-  roleAt, teamLabel, CARD_FROG_W, CARD_FROG_H } from '../src/world/thoughts.js';
+  roleAt, teamLabel, CARD_FROG_W, CARD_FROG_H, mentionsOf, nameFromToken, splitToken,
+  MENTION_WASH } from '../src/world/thoughts.js';
 import { titleFor, titlePanel, isPhaseHeader, boatCardFor, boatPanel,
   TITLE_HOST_W, TITLE_HOST_H } from '../src/world/title.js';
 import { namedOccupants, rosterOf, rosterFrom, rosterPanel, rosterFontSize, rosterCapacity,
   ROSTER_MAX_PX, ROSTER_MIN_PX, ROSTER_LINE } from '../src/world/roster.js';
 import { colorForSeat, PLAYER_COLORS, HOST_COLOR, SPOTLIGHT_COLOR,
-  TEAM_COLORS, TEAM_INK } from '../src/world/palette.js';
+  TEAM_COLORS, TEAM_INK, withAlpha } from '../src/world/palette.js';
 import { getLocation, fitLocation, boatRooms, boatNumberOf, boatName,
   placeOccupants, BOAT_CAPACITY, BOAT_W, BOAT_H,
   LOCATIONS, OBJECT_KINDS, hallPlan, hallSides, hallAnchors, HALL_PER_SIDE,
@@ -76,11 +77,13 @@ import { readErrorBody, OpenRouterError, InvalidJsonError, isRetryable, withRetr
   extractJson, buildStructuredRequest, escalationFor, resetLlmMemory,
   MAX_ESCALATION, HOPELESS_AFTER } from '../src/llm.js';
 import { chooseFloor, normalizeIntent, MAX_URGENCY,
-  roundOutcome, ROUND_ACT, ROUND_ASK_AGAIN, ROUND_OVER } from '../src/sim/intent.js';
+  roundOutcome, mollyMayBreakSilence, ROUND_ACT, ROUND_ASK_AGAIN, ROUND_PLEAD,
+  ROUND_OVER } from '../src/sim/intent.js';
 // The schedule and the host tasks have to agree about who attends what (2.28).
 import { HOST_TASKS, toBeat, floorRounds, urgencyTotals, reflectionBands,
   endingText, ENDING_PHASE, INTERVIEW_PHASE, overnightPhaseId,
-  legsOf, legBudgets, legSizes, roomsForPhase, SILENCE_NOTE } from '../src/sim/engine.js';
+  legsOf, legBudgets, legSizes, roomsForPhase, SILENCE_NOTE, SILENCE_PLEA, VOTE_PHASE,
+  mayPleadIn } from '../src/sim/engine.js';
 import { ROLE_BRIEFS, MAX_TEASE_WORDS, shortTease,
   MAX_INTERVIEW_COMMENT_WORDS } from '../src/sim/agents.js';
 import * as agentsModule from '../src/sim/agents.js';
@@ -4231,6 +4234,46 @@ check('nothing to shorten reads as nothing',
     })());
     check('a chart with no label draws no empty box for one',
       chartPanel(chartFor(silent, 's4', ctx)).querySelector('.stage-chart-kicker') === null);
+
+    // --- the blink's arithmetic (section 12 point 3) --------------------
+    //
+    // A CSS keyframe on a node that is rebuilt every second restarts every
+    // second, which would leave a 2.4s blink frozen near the top of its cycle
+    // for the whole time the label is up. A **negative** delay is CSS for "this
+    // animation started that long ago", so the phase comes off the wall clock
+    // and every node built at the same moment is at the same point in the
+    // cycle. Pure, so it is checked as arithmetic here; that it actually
+    // reaches the computed style is `tests/ui.html`.
+    check('blinkDelay is never positive — a positive delay would pause the blink',
+      [0, 1, 999, 2399, 2400, 1e12, Date.now()].every((t) => blinkDelay(t) <= 0));
+    check('…and never further back than one whole cycle',
+      [0, 1, 999, 2399, 2400, 1e12, Date.now()].every((t) => blinkDelay(t) > -KICKER_BLINK_MS));
+    check('a node built one cycle later is at the same phase',
+      blinkDelay(5000) === blinkDelay(5000 + KICKER_BLINK_MS));
+    check('a node built half a cycle later is half a cycle in',
+      Math.abs(blinkDelay(0) - blinkDelay(KICKER_BLINK_MS / 2)) === KICKER_BLINK_MS / 2);
+    check('the start of a cycle is no delay at all', blinkDelay(0) === 0
+      && blinkDelay(KICKER_BLINK_MS * 3) === 0);
+    // `%` keeps the sign of its left operand, so a clock before the epoch would
+    // otherwise hand CSS a positive delay — which stops a blink dead rather
+    // than shifting it.
+    check('a clock before the epoch does not flip the sign', blinkDelay(-100) === -2300);
+    check('a clock that is not a number is treated as the start of a cycle',
+      blinkDelay(NaN) === 0 && blinkDelay(Infinity) === 0);
+    check('the blink is slow, which is what the point asks for', KICKER_BLINK_MS >= 1500);
+    // Markup: the delay is on the label and nowhere else, so nothing about the
+    // rest of the panel moved.
+    check('the delay is written onto the label itself', (() => {
+      const node = chartPanel(chartFor(silent, 's2', ctx));
+      const kicker = node.querySelector('.stage-chart-kicker');
+      return /animation-delay:\s*-?\d/.test(kicker.getAttribute('style') ?? '')
+        && (node.getAttribute('style') ?? '') === '';
+    })());
+    check('a settled panel still carries the delay — a blink is not an entrance', (() => {
+      const node = chartPanel(chartFor(silent, 's2', ctx), { animate: false });
+      return node.classList.contains('is-settled')
+        && /animation-delay:/.test(node.querySelector('.stage-chart-kicker').getAttribute('style') ?? '');
+    })());
   }
 
   check('a chart is up for a line that is not the winner’s, too', (() => {
@@ -4815,6 +4858,164 @@ check('nothing to shorten reads as nothing',
         return frogsCard.querySelector('.thought-team') === before;
       })());
     }
+  }
+
+  // --- section 12 point 1: a mentioned name, marked in that player's colour -
+  //
+  // A thought has no addressee, so unlike 8.2's chip there is no structured
+  // field saying which run of text is a name: this has to find cast names
+  // inside free prose, and that is the mechanism. Pure arithmetic and markup
+  // here; the layout claim — that the marking moves nothing — is the one thing
+  // only a real layout can answer, and it is in `tests/ui.html`.
+  {
+    // Undressing a token. Nothing here is a guess about how models write: the
+    // curly apostrophe, the leading quote and the ellipsis are all in the log.
+    check('a bare name is itself', nameFromToken('Corvin') === 'Corvin');
+    check('a full stop comes off', nameFromToken('Corvin.') === 'Corvin');
+    check('so do quotes and brackets, either side',
+      nameFromToken('"Corvin,') === 'Corvin' && nameFromToken('(Corvin)') === 'Corvin'
+      && nameFromToken('“Corvin”') === 'Corvin' && nameFromToken('Corvin…') === 'Corvin');
+    check('a possessive comes off, with either apostrophe',
+      nameFromToken("Corvin's") === 'Corvin' && nameFromToken('Corvin’s') === 'Corvin');
+    check('…and punctuation after the possessive comes off first',
+      nameFromToken('Corvin’s."') === 'Corvin' && nameFromToken("Corvin's,") === 'Corvin');
+    // The three that must *not* be stripped, because they are different words
+    // rather than a name wearing a suffix.
+    check('a plural is a different word', nameFromToken('Corvins') === 'Corvins');
+    check('a longer name is not shortened to a shorter one',
+      nameFromToken('Reedling') === 'Reedling' && nameFromToken('Bramblewood') === 'Bramblewood');
+    check('a hyphenation keeps its halves', nameFromToken('Corvin-Reed') === 'Corvin-Reed');
+    check('nothing at all is the empty string',
+      nameFromToken('') === '' && nameFromToken('—') === '' && nameFromToken(null) === '');
+    // The chip goes round the name, not round the punctuation it arrived in, so
+    // the token comes back in three parts.
+    check('a token splits into what is before the name, the name, and what is after',
+      JSON.stringify(splitToken('"Corvin’s,'))
+      === JSON.stringify({ before: '"', name: 'Corvin', after: '’s,' }));
+    check('…and the three parts always rebuild the token', ['Corvin', '"Corvin,', "Corvin's.",
+      'Corvins', '—', 'Reed-Fennel'].every((token) => {
+      const parts = splitToken(token);
+      return parts.before + parts.name + parts.after === token;
+    }));
+
+    // Matching, against a cast built to carry every hazard at once.
+    const cast = [
+      { id: 'p1', name: 'Corvin', color: '#111111' },
+      { id: 'p2', name: 'Reed', color: '#222222' },
+      { id: 'p3', name: 'Sage', color: '#333333' },
+      { id: 'p4', name: null, color: '#444444' },
+      { id: 'p5', name: 'Player 6', color: '#555555' },
+      { id: 'molly', name: 'Molly', color: HOST_COLOR },
+    ];
+    const found = (text) => {
+      const words = speechWords(text);
+      return [...mentionsOf(words, cast).entries()]
+        .map(([at, one]) => `${at}:${one.name}:${one.color}`);
+    };
+    check('a name in the middle of a sentence is found',
+      JSON.stringify(found('I think Reed is lying.')) === JSON.stringify(['2:Reed:#222222']));
+    check('Molly counts, because players talk about her constantly',
+      JSON.stringify(found('Molly watched me.')) === JSON.stringify([`0:Molly:${HOST_COLOR}`]));
+    check('several names in one sentence, each in its own colour',
+      JSON.stringify(found('Corvin and Reed both looked at Molly.'))
+      === JSON.stringify(['0:Corvin:#111111', '2:Reed:#222222', `6:Molly:${HOST_COLOR}`]));
+    // The hazard the whole case-sensitivity rule exists for: a chosen name that
+    // is also an ordinary English word.
+    check('an ordinary word that is also somebody’s name is left alone',
+      found('that was a sage remark').length === 0);
+    check('…but the name itself, capitalised as chosen, is found',
+      JSON.stringify(found('Sage said nothing')) === JSON.stringify(['0:Sage:#333333']));
+    check('a name inside a longer word is not a mention',
+      found('Reedling and Corvins said so').length === 0);
+    check('a player with no chosen name cannot be mentioned',
+      found('nobody at all here').length === 0);
+    // `nameOf` answers `Player 6` until somebody introduces themselves, and
+    // that is two tokens. It can never match, which is the right answer — and
+    // the alternative, matching across spans, would put the marking across a
+    // line break.
+    check('a two-token placeholder name never matches',
+      found('Player 6 said nothing').length === 0);
+    check('an empty cast finds nothing, and the card is drawn as it always was',
+      mentionsOf(speechWords('Reed and Corvin'), []).size === 0
+      && mentionsOf(speechWords('Reed and Corvin'), null).size === 0);
+    check('a possessive is found, and the chip is only the name',
+      (() => {
+        const one = mentionsOf(speechWords("Corvin's face said it"), cast).get(0);
+        return one?.name === 'Corvin' && one.after === "'s" && one.before === '';
+      })());
+
+    // The wash. Written here because it is arithmetic on a hex.
+    check('withAlpha turns a six-digit hex into an rgba',
+      withAlpha('#8ad9bd', 0.2) === 'rgba(138, 217, 189, 0.2)');
+    check('…a three-digit one too, and without the hash',
+      withAlpha('#abc', 0.5) === 'rgba(170, 187, 204, 0.5)'
+      && withAlpha('8ad9bd', 0.2) === 'rgba(138, 217, 189, 0.2)');
+    check('anything it cannot read becomes transparent, never an opaque wash',
+      ['rgb(1,2,3)', 'red', '', null, undefined, '#12345'].every((bad) => withAlpha(bad, 0.2) === 'transparent'));
+    check('the wash is a wash, not a fill', MENTION_WASH > 0 && MENTION_WASH <= 0.3);
+
+    // Markup: one `.thought-word` per karaoke token whatever happens, because
+    // the karaoke counts those and `followWord` measures one of them.
+    const mCard = {
+      key: 'm', playerId: 'p9', name: 'Larkspur', model: 'MODEL-A', seat: 2,
+      color: colorForSeat(2), title: innerTitle('Larkspur', 'MODEL-A'),
+      text: "Reed asked, and Corvin's answer was not one. A sage remark is cheap.",
+      emotion: null, role: null,
+    };
+    const words = speechWords(mCard.text);
+    const withCast = thoughtCard(mCard, { word: null, animate: false, cast });
+    const without = thoughtCard(mCard, { word: null, animate: false });
+    check('the marking is nested inside the karaoke’s own span',
+      [...withCast.querySelectorAll('.thought-mention')]
+        .every((chip) => chip.parentElement.classList.contains('thought-word')));
+    check('…so there is still exactly one span per token, marked or not',
+      withCast.querySelectorAll('.thought-word').length === words.length
+      && without.querySelectorAll('.thought-word').length === words.length);
+    check('the chip holds the name and nothing else',
+      JSON.stringify([...withCast.querySelectorAll('.thought-mention')].map((n) => n.textContent))
+      === JSON.stringify(['Reed', 'Corvin']));
+    check('…and the token still reads as it was written',
+      [...withCast.querySelectorAll('.thought-word')].map((n) => n.textContent).join(' ')
+      === words.map((w) => w.text).join(' '));
+    check('the chip carries the mentioned player’s colour, not the thinker’s', (() => {
+      const chips = [...withCast.querySelectorAll('.thought-mention')];
+      const of = (n) => n.style.getPropertyValue('--mention').trim();
+      return of(chips[0]) === '#222222' && of(chips[1]) === '#111111'
+        && chips.every((n) => !n.getAttribute('style').includes(colorForSeat(2)));
+    })());
+    check('…and the wash beside it, so an HTML chip can separate the two',
+      withCast.querySelector('.thought-mention').style
+        .getPropertyValue('--mention-wash').trim() === withAlpha('#222222', MENTION_WASH));
+    check('with no cast the words are exactly the markup they always were',
+      without.querySelector('.thought-text').innerHTML
+      === thoughtCard(mCard, { word: null, animate: false, cast: [] })
+        .querySelector('.thought-text').innerHTML);
+    check('the marking is not on the title line, which already says the name',
+      !withCast.querySelector('.thought-title .thought-mention'));
+    check('the karaoke keeps the marking as it repaints', (() => {
+      withCast.update(1);
+      const after = [...withCast.querySelectorAll('.thought-mention')].map((n) => n.textContent);
+      return JSON.stringify(after) === JSON.stringify(['Reed', 'Corvin']);
+    })());
+    check('…and the lit word’s own chip survives being lit', (() => {
+      withCast.update(0);
+      const lit = withCast.querySelector('.thought-word.is-now');
+      return lit?.textContent === 'Reed' && !!lit.querySelector('.thought-mention');
+    })());
+    // Nothing about this is stored: `thoughtsFor` still answers with the same
+    // fields it did, and the cast is a rendering input.
+    check('a card carries no cast — the marking is a rendering input, not data', (() => {
+      const log = [
+        { id: 'x1', step: 1, phaseId: 'breakfast', roomId: 'the-floor', kind: 'plan',
+          actorId: null, text: 'Round', audience: [],
+          detail: { floor: [{ playerId: 'p1', roomId: 'hall', urgency: 80, intent: 'speak',
+            act: true, because: 'I want the floor.', won: true, canTalk: true, interjecting: false }] } },
+        { id: 'x2', step: 1, phaseId: 'breakfast', roomId: 'hall', kind: 'say',
+          actorId: 'p1', actorName: 'Corvin', text: 'Good morning.', audience: ['p1'] },
+      ];
+      const built = thoughtsFor(log, 'x2', { nameOf: () => 'Corvin', colorOf: () => '#111111' });
+      return built.length === 1 && !('cast' in built[0]);
+    })());
   }
 
   // --- 5.12: which team, and *when* ---------------------------------------
@@ -5793,6 +5994,16 @@ check('the first empty round asks the room once more, it does not end the leg',
   roundOutcome({ took: 0, askedAgain: false }) === ROUND_ASK_AGAIN);
 check('the second empty round is the end of the leg — the anti-babbling rule holds',
   roundOutcome({ took: 0, askedAgain: true }) === ROUND_OVER);
+// …unless Molly may still try, which is section 12 point 4. The two predicates
+// are composed rather than folded into one with a flag in it, which is
+// `interviewOver` / `mollyMayComment`'s shape (section 10 point 1).
+check('…unless Molly may still ask the room herself, which comes first',
+  roundOutcome({ took: 0, askedAgain: true, mayPlead: true }) === ROUND_PLEAD
+  && roundOutcome({ took: 0, askedAgain: true, mayPlead: false }) === ROUND_OVER);
+check('being told still comes before troubling the host',
+  roundOutcome({ took: 0, askedAgain: false, mayPlead: true }) === ROUND_ASK_AGAIN);
+check('and somebody acting beats both of them',
+  roundOutcome({ took: 1, askedAgain: true, mayPlead: true }) === ROUND_ACT);
 // "One last time for them to respond to the silence": the flag is not cleared
 // by somebody speaking, so a leg is asked again **once**, ever. That is both the
 // point's own wording and what makes the cost a number rather than a multiplier
@@ -5802,8 +6013,55 @@ check('speaking in between does not buy a second chance',
   && roundOutcome({ took: 0, askedAgain: true }) === ROUND_OVER);
 check('a missing round reads as silence, not as an error',
   roundOutcome() === ROUND_ASK_AGAIN && roundOutcome({}) === ROUND_ASK_AGAIN);
-check('the three outcomes are three different answers',
-  new Set([ROUND_ACT, ROUND_ASK_AGAIN, ROUND_OVER]).size === 3);
+check('the four outcomes are four different answers',
+  new Set([ROUND_ACT, ROUND_ASK_AGAIN, ROUND_PLEAD, ROUND_OVER]).size === 4);
+
+// --- and Molly breaks a table that opened in silence (section 12 point 4) ---
+//
+// Three clauses, one per phrase of the point, and the third is the bound. Each
+// is checked failing on its own, because a conjunction that is only ever asked
+// with everything true would pass with any one of them missing.
+check('all three clauses together let her ask',
+  mollyMayBreakSilence({ pleaPhase: true, silentThroughout: true, pleaded: false }));
+check('…not in a phase that is not the Round Table',
+  !mollyMayBreakSilence({ pleaPhase: false, silentThroughout: true, pleaded: false }));
+check('…not at a table that talked first — "starts with a silence"',
+  !mollyMayBreakSilence({ pleaPhase: true, silentThroughout: false, pleaded: false }));
+check('…and never twice, which is the whole of the bound',
+  !mollyMayBreakSilence({ pleaPhase: true, silentThroughout: true, pleaded: true }));
+check('a missing answer is no, not an error',
+  !mollyMayBreakSilence() && !mollyMayBreakSilence({}));
+// The phase is named in one place, because the loop that spends the round and
+// the estimate that charges for it both read it — section 8 point 1's lesson
+// about `actionScale`, which the budget reaches through two call sites.
+check('the plea phase is the Round Table, and day 1’s choosing is not it',
+  mayPleadIn({ id: VOTE_PHASE }) && VOTE_PHASE === 'round-table'
+  && !mayPleadIn({ id: 'toad-selection' }) && !mayPleadIn({ id: 'afternoon' })
+  && !mayPleadIn(null) && !mayPleadIn({}));
+check('every phase the schedule has is either the plea phase or not, and exactly one is', (() => {
+  const day2 = phasesForDay(2).filter((phase) => mayPleadIn(phase));
+  const day1 = phasesForDay(1).filter((phase) => mayPleadIn(phase));
+  return day2.length === 1 && day1.length === 0;
+})());
+
+// Her line. Authored, one line, and it has to survive `tests/sim.html`'s
+// "no violent word in any prompt, with no exception list" — this says it again
+// on the constant itself, so a careless rewording fails on the line that
+// caused it rather than sixty checks away.
+check('the plea is one authored line, and it is short',
+  typeof SILENCE_PLEA === 'string' && SILENCE_PLEA.length > 60 && SILENCE_PLEA.length < 260
+  && !/\n/.test(SILENCE_PLEA));
+check('it names nobody and counts nothing',
+  !/\d/.test(SILENCE_PLEA)
+  && !/Bramble|Cinder|Molly|Toad|Frog/.test(SILENCE_PLEA));
+check('it asks whether they are sure, and says it is their one chance',
+  /sure|certain/i.test(SILENCE_PLEA) && /one chance|only chance|last chance/i.test(SILENCE_PLEA));
+check('…and says what happens next rather than what does not (5.8)',
+  /vote|papers/i.test(SILENCE_PLEA)
+  && !/kill|murder|harm|dying|dead/i.test(SILENCE_PLEA)
+  && !/nobody is|no one is|will not be/i.test(SILENCE_PLEA));
+check('it is a different line from the one the room is told',
+  SILENCE_PLEA !== SILENCE_NOTE);
 
 // The line the room is told, which is the whole mechanism: a second poll of the
 // same players with the same logs is the same question, so the silence has to

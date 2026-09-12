@@ -296,6 +296,79 @@ check('the floor of the range rises with the budget too',
       + `competition (${one.calls - one.min})`,
       one.calls - one.min === expected);
   }
+
+  // Section 12 point 4 adds **one more** round, to one phase of one day: the
+  // Round Table, which is day 2 onwards (day 1's table is `toad-selection` and
+  // takes no vote). Day 1 must therefore be charged nothing at all for it, and
+  // day 2 exactly one round of the cast — and both halves are worth asserting,
+  // because a phase test written on the wrong id would be invisible in a total.
+  //
+  // Measured as the difference between **two phases of the same shape**, which
+  // is the only way to say it without enumerating the day: the afternoon and
+  // the Round Table both run one leg over the whole cast with no scale on the
+  // budget, so the width of the estimate's range for each is that leg's quiet
+  // rounds and nothing else, and the difference between the two widths is the
+  // plea's whole cost. Enumerating the phases instead was tried and was wrong
+  // by three — which is exactly the kind of arithmetic a total hides.
+  {
+    const order = phasesForDay(2);
+    const withCast = (n) => {
+      const cast = makeSeason(n);
+      cast.editor = { enabled: false, modelId: '' };
+      return cast;
+    };
+    const width = (id, cast) => {
+      const at = estimateCalls({
+        season: cast, day: { number: 2, status: 'pending', scenes: [] }, actionsPerPhase: 1,
+        fromPhase: order.findIndex((phase) => phase.id === id),
+      });
+      return at.calls - at.min;
+    };
+    const six = withCast(6);
+    // A phase's own width is what it adds to the width of everything after it —
+    // **and `fromPhase` restarts with the whole cast**, so a phase that removes
+    // somebody cannot be isolated by subtraction alone: the Round Table's tail
+    // is priced for five players inside its own estimate and for six inside the
+    // evening's. That cost a failing check reading 11 against an expected 12,
+    // which is the good way round. So the tail is taken from a cast of five.
+    const tableOwn = width('round-table', six) - width('evening', withCast(5));
+    const afternoonOwn = width('afternoon', six) - width('round-table', six);
+    check(`the Round Table is charged one quiet round more than a phase of the `
+      + `same shape (${tableOwn} against ${afternoonOwn})`,
+      tableOwn - afternoonOwn === six.players.length);
+    // And the day that has no vote is charged nothing extra: day 1's table is
+    // `toad-selection`, which `mayPleadIn` is deliberately not about.
+    check('and day 1, which has no vote, has no phase that could pay for a plea',
+      phasesForDay(1).every((phase) => phase.id !== 'round-table')
+      && phasesForDay(2).filter((phase) => phase.id === 'round-table').length === 1);
+  }
+
+  // And the real engine, driven quiet, on a **day 2** — the day the plea is on.
+  {
+    resetFakeModel();
+    setFakeSilence(() => true);
+    const cast = makeSeason(6);
+    cast.editor = { enabled: false, modelId: '' };
+    // Roles, because a day 2 holds a vote and a removal.
+    cast.players.forEach((player, at) => { player.role = at < 2 ? 'Toad' : 'Frog'; });
+    const day2 = { number: 2, status: 'pending', scenes: [] };
+    const estimate = estimateCalls({ season: cast, day: day2, actionsPerPhase: 10 });
+    const log = createLog();
+    const agents = createAgents({ season: cast, log, callModel: fakeModel });
+    for await (const _ of runDay({ season: cast, day: day2, log, agents, actionsPerPhase: 10 })) { /* drain */ }
+    resetFakeModel();
+    const actual = log.entries.filter((entry) => entry.roomId === 'call-log').length;
+    const pleas = log.entries.filter((entry) => entry.detail?.plea);
+    check(`a silent day 2 pleads once and still comes in under the ceiling `
+      + `(${actual} of ${estimate.min}..${estimate.calls})`,
+      pleas.length === 1 && actual <= estimate.calls);
+    // The line itself is authored, so it is not a call. Worth asserting rather
+    // than assuming: a generated plea is the obvious way to have written this
+    // point, and the assertion is what says it was not.
+    check('…and the plea itself cost no model call', log.entries
+      .filter((entry) => entry.roomId === 'call-log' && entry.phaseId === 'round-table')
+      .every((entry) => entry.detail?.purpose !== 'plea'));
+  }
 }
 
 // 5.4: the rules Molly states after the choosing are **authored text**, so they

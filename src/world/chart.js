@@ -114,6 +114,54 @@ export const MAX_CHART_ROWS = 9;
 export const SILENCE_KICKER = 'Nobody wanted the floor — asking once more';
 
 /**
+ * How long one full blink of that label takes (section 12 point 3).
+ *
+ * "Blink slowly": 2.4s is 1.2s up and 1.2s back, which reads as a calm
+ * indicator rather than an alarm. The label is up for exactly one beat — the
+ * announcement — and `SILENCE_NOTE` is twenty-five words, so at 1× that is
+ * about thirteen seconds and five pulses.
+ */
+export const KICKER_BLINK_MS = 2400;
+
+/**
+ * The `animation-delay` a freshly built label needs so its blink carries on
+ * where the last one had got to.
+ *
+ * This is the trap that has caught six animations on this stage, and the
+ * fifteenth thing in this codebase to have to answer it: **the panel is a fresh
+ * node on every render**, and the wait ticker renders once a second while a day
+ * generates, so a CSS animation started by the node's own arrival would restart
+ * every second and sit frozen near the top of a 2.4s cycle for exactly as long
+ * as the label is on screen.
+ *
+ * 4.6a's rule — "no CSS keyframe, compute the value per frame" — is the right
+ * answer for a ceremony, which has a ticker, a `t` and a place in the episode's
+ * pacing. This label has none of those and must not grow them: it is not tied
+ * to the playhead, and a ticker for it would be the ceremony machinery 5.1
+ * deliberately is not. So the freshness question is answered the way 2.50 and
+ * 4.6a answer it — from the animation's own progress rather than from a key —
+ * except that the clock is the **wall clock** rather than a beat's `t`. A
+ * negative delay is how CSS says "this animation started that long ago", so
+ * every node built at the same moment is at the same phase, and a rebuild is
+ * invisible. Nothing to keep in sync, and no view state.
+ *
+ * The price, stated plainly: the blink runs on its own clock and so ignores the
+ * karaoke speed slider, which every *paced* duration in the player obeys. That
+ * is the trade for having no ticker, and it is the right way round for an
+ * indicator — a blink is chrome that says "look here", not part of how fast the
+ * episode is being watched.
+ *
+ * @param {number} [now] milliseconds since the epoch
+ * @returns {number} a delay in ms, `-KICKER_BLINK_MS < d <= 0`
+ */
+export function blinkDelay(now = Date.now()) {
+  const t = Number.isFinite(now) ? now : 0;
+  // `%` keeps the sign of its left operand, and a clock before the epoch is a
+  // thing a test may hand this.
+  return -(((t % KICKER_BLINK_MS) + KICKER_BLINK_MS) % KICKER_BLINK_MS);
+}
+
+/**
  * Chart data -> a node for the stage overlay.
  *
  * HTML rather than SVG on purpose: this rides *over* the scene, not inside it.
@@ -148,11 +196,19 @@ export function chartPanel(data, { animate = true } = {}) {
     // round the engine answered that way — the second empty round of a pair
     // carries no marker, because after it nobody is asked anything.
     //
-    // No animation of its own. The panel's own `chart-in` carries it, which is
-    // what keeps it inside `chartedKey`'s once-per-round rule without a second
-    // thing to keep in sync — and 5.13's lesson is that a rule added under
-    // `.is-settled` is one specificity accident away from animating anyway.
-    data.kicker ? el('div', { class: 'stage-chart-kicker' }, data.kicker) : null,
+    // Its *entrance* is the panel's own `chart-in`, which is what keeps it
+    // inside `chartedKey`'s once-per-round rule with nothing extra to keep in
+    // sync. Its **blink** is the one animation on this stage that deliberately
+    // outlives `is-settled` (section 12 point 3): settled means "this is not
+    // arriving", and a blink is not an arrival. The delay is what makes a
+    // rebuilt node resume rather than restart — see `blinkDelay`.
+    data.kicker
+      ? el(
+        'div',
+        { class: 'stage-chart-kicker', style: `animation-delay: ${blinkDelay()}ms` },
+        data.kicker,
+      )
+      : null,
     // The icon sits *above* the title (5.7), and the title keeps its own row:
     // two halves on one line rather than one long one, because "Who acts next ·
     // round 7" wrapped to two lines in a 240px panel, and a heading that

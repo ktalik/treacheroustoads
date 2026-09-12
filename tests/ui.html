@@ -5,10 +5,11 @@
 import { createSeason, getSeason, getSeasons, getDay, saveDayProgress, getPref, setPref, deleteSeason,
   addNextDay, useStateStore, flushSaves, saveStatus, useStorageManager } from '../src/store.js';
 import { TOAD, FROG } from '../src/sim/rules.js';
-import { TEAM_COLORS, TEAM_INK } from '../src/world/palette.js';
+import { TEAM_COLORS, TEAM_INK, colorForSeat } from '../src/world/palette.js';
 import { memoryStore } from '../src/storage/files.js';
 import { dayView, fitFontSize, MIN_TRANSPORT_FONT_PX, sliderToSpeed, speedToSlider, describeSpeed,
-  bubbleKind, wordDurations, beatMs, cardMs, CARD_TAIL_MS, debugReport } from '../src/views/day.js';
+  bubbleKind, wordDurations, beatMs, cardMs, CARD_TAIL_MS, debugReport,
+  isTypingTarget, isActivatableTarget } from '../src/views/day.js';
 import { seasonFormView } from '../src/views/seasonForm.js';
 import { seasonView } from '../src/views/season.js';
 import { seasonsView, importSummary } from '../src/views/seasons.js';
@@ -19,7 +20,8 @@ import { ROSTER_MIN_PX, ROSTER_MAX_PX } from '../src/world/roster.js';
 import { speechBubble, item as itemGlyph } from '../src/world/iso.js';
 import { ITEM_KINDS } from '../src/world/items.js';
 import { RING_R, RING_CY, RING_MIN_SCALE, RING_MAX_SCALE } from '../src/world/field.js';
-import { chartPanel, SILENCE_KICKER, MAX_CHART_ROWS } from '../src/world/chart.js';
+import { chartPanel, SILENCE_KICKER, MAX_CHART_ROWS, KICKER_BLINK_MS,
+  blinkDelay } from '../src/world/chart.js';
 import { SILENCE_NOTE } from '../src/sim/engine.js';
 import { setFakePace, resetFakeModel } from '../src/sim/fakeModel.js';
 
@@ -1509,20 +1511,136 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
     // speech bubbles live in.
     check('it is clamped to two lines',
       getComputedStyle(kicker).webkitLineClamp === '2');
-    // The one thing that must not have been broken: the panel's own
-    // once-per-round rule. The label is part of the panel, so a settled render
-    // has to leave it settled too.
-    check('a settled chart’s label is settled with it', (() => {
+    // --- and it blinks (section 12 point 3) -----------------------------
+    //
+    // Iteration 56 asserted the opposite of the first check below — "a settled
+    // chart's label is settled with it" — and it was right for a label that
+    // only ever arrived. A blink is not an arrival: settled means "the playhead
+    // did not move", the wait ticker renders once a second while a day
+    // generates, and a label that stopped blinking on the second render would
+    // be frozen for the whole thirteen seconds it is up. So the rule is
+    // reversed here on purpose, and the check reversed with it.
+    //
+    // Every one of these reads what the browser **computed**, never the class
+    // (5.13): `.stage-chart.is-settled *` and a rule on `.stage-chart-kicker`
+    // are one specificity accident apart, and a check on the markup cannot see
+    // which way it went.
+    check('a settled chart still blinks its label — settled is not an arrival', (() => {
       const settled = chartPanel({
         kind: 'floor', key: 'k', title: 'Who acts next', subtitle: 'round 1',
         kicker: SILENCE_KICKER, note: 'Nobody wants the floor, and the moment passes.',
         max: 100, bars: [{ id: 'a', label: 'A', value: 0, valueLabel: 'quiet', color: '#fff', won: false, quiet: true }],
       }, { animate: false });
       showHost.append(settled);
-      const name = getComputedStyle(settled.querySelector('.stage-chart-kicker')).animationName;
+      const style = getComputedStyle(settled.querySelector('.stage-chart-kicker'));
+      const ok = style.animationName === 'kicker-blink'
+        && style.animationIterationCount === 'infinite';
       settled.remove();
-      return name === 'none';
+      return ok;
     })());
+    check('…while everything else in a settled panel is still stopped dead', (() => {
+      const settled = chartPanel({
+        kind: 'floor', key: 'k', title: 'Who acts next', subtitle: 'round 1',
+        kicker: SILENCE_KICKER, note: 'n',
+        max: 100, bars: [{ id: 'a', label: 'A', value: 40, valueLabel: '40', color: '#8ad9bd', won: true, quiet: false }],
+      }, { animate: false });
+      showHost.append(settled);
+      const fill = getComputedStyle(settled.querySelector('.stage-chart-fill')).animationName;
+      const panel = getComputedStyle(settled).animationName;
+      settled.remove();
+      return fill === 'none' && panel === 'none';
+    })());
+    // The duration is written twice — `KICKER_BLINK_MS` for the delay
+    // arithmetic and `2400ms` in the keyframe — so this is the check that stops
+    // the two drifting.
+    check('the stylesheet and KICKER_BLINK_MS agree about how long a blink is',
+      Math.round(parseFloat(getComputedStyle(kicker).animationDuration) * 1000)
+      === KICKER_BLINK_MS);
+    check('…and it is slow: over a second and a half a cycle',
+      KICKER_BLINK_MS >= 1500);
+    // The whole of "a rebuilt node resumes rather than restarts". A negative
+    // delay is how CSS says the animation started that long ago, and the phase
+    // comes off the wall clock, so two nodes built a moment apart are at the
+    // same point in the cycle.
+    check('the label carries a negative animation-delay, so a rebuild resumes mid-cycle', (() => {
+      const ms = parseFloat(getComputedStyle(kicker).animationDelay) * 1000;
+      return ms <= 0 && ms > -KICKER_BLINK_MS - 1;
+    })());
+    check('…and that delay is the wall clock, not a constant', (() => {
+      // Two panels built at the same instant agree; the value tracks
+      // `blinkDelay`, which is the pure half.
+      const want = blinkDelay(Date.now());
+      const one = chartPanel({
+        kind: 'floor', key: 'a', title: 'T', subtitle: '', kicker: SILENCE_KICKER, note: 'n',
+        max: 1, bars: [{ id: 'a', label: 'A', value: 0, valueLabel: 'quiet', color: '#fff', won: false, quiet: true }],
+      });
+      const style = one.querySelector('.stage-chart-kicker').getAttribute('style');
+      const got = parseFloat(/(-?[\d.]+)ms/.exec(style)?.[1] ?? 'NaN');
+      return Number.isFinite(got) && Math.abs(got - want) <= 60;
+    })());
+    // The point asks for a *background*, and the text has to stay readable at
+    // both ends of it. Sampled off the real keyframe rather than off the
+    // constant, by asking the browser what the rule computes to.
+    check('the blink is a background and touches neither the colour nor the opacity', (() => {
+      const rule = [...document.styleSheets]
+        .flatMap((sheet) => { try { return [...sheet.cssRules]; } catch { return []; } })
+        .find((r) => r.type === CSSRule.KEYFRAMES_RULE && r.name === 'kicker-blink');
+      if (!rule) return false;
+      const frames = [...rule.cssRules].map((f) => f.style);
+      const touchesOnlyBackground = frames.every((s) => {
+        const props = [...s].filter((p) => !p.startsWith('background'));
+        return props.length === 0;
+      });
+      const grounds = frames.map((s) => s.background || s.backgroundColor);
+      // Trough transparent, peak a wash: one frame at alpha 0, one above it.
+      const alphas = grounds.map((g) => parseFloat(/rgba?\([^)]*?,\s*([\d.]+)\)/.exec(g)?.[1] ?? '1'));
+      return touchesOnlyBackground && frames.length >= 2
+        && Math.min(...alphas) === 0 && Math.max(...alphas) > 0 && Math.max(...alphas) <= 0.3;
+    })());
+    check('the label stays legible at both ends of the blink', (() => {
+      // The peak wash over the panel's own ground, over the lightest corner of
+      // the frame's own gradient — the worst case for contrast.
+      const lum = (rgb) => {
+        const f = (c) => (c / 255 <= 0.03928 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4);
+        return 0.2126 * f(rgb[0]) + 0.7152 * f(rgb[1]) + 0.0722 * f(rgb[2]);
+      };
+      const ratio = (a, b) => {
+        const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+        return (hi + 0.05) / (lo + 0.05);
+      };
+      const over = (fg, alpha, bg) => fg.map((c, i) => c * alpha + bg[i] * (1 - alpha));
+      const read = (value) => (/(\d+)\D+(\d+)\D+(\d+)/.exec(value) ?? []).slice(1).map(Number);
+      const gold = read(getComputedStyle(kicker).color);
+      const stage = [0x12, 0x24, 0x1e];
+      const ground = over([6, 16, 14], 0.88, stage);
+      const trough = ratio(gold, ground);
+      const peak = ratio(gold, over(gold, 0.2, ground));
+      return gold.length === 3 && trough > 4.5 && peak > 4.5;
+    })());
+    // 5.7's height budget. The padding the wash needs came out of the label's
+    // own bottom margin, so the panel is exactly as tall as it was — and the
+    // negative horizontal margin keeps the *measure* the same too, or the
+    // sentence would break over three lines and the clamp would cut it.
+    check('the blink costs the panel no height: its padding came out of its margin', (() => {
+      const style = getComputedStyle(kicker);
+      const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+      const margin = parseFloat(style.marginBottom);
+      return padding > 0 && Math.abs((padding + margin) - 6) < 0.6;
+    })());
+    check('…and the label still measures the panel’s own inner width', (() => {
+      const style = getComputedStyle(kicker);
+      const inner = kicker.clientWidth
+        - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const panel = quietChart.clientWidth
+        - parseFloat(getComputedStyle(quietChart).paddingLeft)
+        - parseFloat(getComputedStyle(quietChart).paddingRight);
+      return Math.abs(inner - panel) < 0.6;
+    })());
+    check('…so it is still two lines and none of it is clipped',
+      kicker.scrollHeight <= kicker.clientHeight + 0.6
+      && kicker.getBoundingClientRect().height
+        < 3 * parseFloat(getComputedStyle(kicker).lineHeight)
+          + parseFloat(getComputedStyle(kicker).paddingTop) * 2);
     // The floor chart is the one that can wear a label, and nine frogs in one
     // room is a legal cast — so the worst case is nine rows, a label and a note
     // together. It is bottom-anchored, so an overflow climbs into the speech
@@ -2525,6 +2643,140 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
   probe.remove();
 }
 
+// 6d-4d. A mentioned name, marked in that player's colour (section 12 point 1).
+//
+// The mechanism and the markup are in `tests/index.html`. **What only a layout
+// can answer is the one thing this rests on**: the marking must not move a
+// word. The card's window is 215px of exactly five line boxes and its scroll is
+// `offsetTop` arithmetic (section 3 bug 2), so a chip that changed a word's box
+// would change which line words land on and the window would follow the wrong
+// one. The chip is therefore an `outline` (outside the box, no layout) plus
+// `padding: 0 .18em` cancelled by `margin: 0 -.18em` (an inline box's padding
+// and margin both count toward the advance, so they sum to nothing). That is
+// reasoning; the check below is the measurement.
+{
+  const probe = document.createElement('div');
+  probe.className = 'stage-frame';
+  probe.style.cssText = 'position:relative;width:1030px;height:330px;min-height:330px;padding:0';
+  document.body.append(probe);
+
+  const seats = [colorForSeat(1), colorForSeat(2), colorForSeat(3)];
+  const mentionCast = [
+    { id: 'm1', name: 'Reed', color: seats[0] },
+    { id: 'm2', name: 'Fennel', color: seats[1] },
+    { id: 'm3', name: 'Bramble', color: seats[2] },
+    { id: 'm4', name: 'Player 5', color: '#ffffff' },
+  ];
+  // Long enough that the window has to scroll, with names on several lines and
+  // one lowercase common noun that is also a name.
+  const mentionText = 'Reed keeps answering about the rope, which is exactly what somebody '
+    + "with something to hide would do, and Fennel's face said the same thing. I should have "
+    + 'let Bramble talk first; that was a sage remark and it was not Reed who made it. '
+    + 'Tomorrow I say nothing at all until Fennel says my name.';
+  const mentionCard = {
+    key: 'mm', playerId: 'm9', name: 'Larkspur', model: 'FAKE', seat: 4,
+    color: colorForSeat(4), role: null, title: innerTitle('Larkspur', 'FAKE'),
+    text: mentionText, emotion: 'suspicious',
+  };
+  // Deep enough in that the window has to have scrolled to reach it, which is
+  // what makes the `followWord` check below say anything.
+  const LIT = 45;
+  const marked = thoughtCard(mentionCard, { word: LIT, animate: false, cast: mentionCast });
+  const plain = thoughtCard(mentionCard, { word: LIT, animate: false });
+  probe.append(marked);
+  probe.append(plain);
+  marked.follow?.();
+  plain.follow?.();
+
+  const boxesOf = (node) => [...node.querySelectorAll('.thought-word')].map((w) => ({
+    text: w.textContent, top: w.offsetTop, left: w.offsetLeft,
+    marked: !!w.querySelector('.thought-mention'),
+  }));
+  const A = boxesOf(marked);
+  const B = boxesOf(plain);
+
+  check('the same thought splits into the same words, marked or not',
+    A.length === B.length && A.every((a, i) => a.text === B[i].text));
+  check('every marked name really was found in a real layout',
+    A.filter((a) => a.marked).map((a) => a.text).join(' ')
+    === "Reed Fennel's Bramble Reed Fennel");
+  // The measurement this whole design exists for.
+  check('no word moves down: every `offsetTop` is identical to the unmarked card',
+    A.every((a, i) => a.top === B[i].top));
+  check('…and the thought still breaks over exactly the same number of lines',
+    new Set(A.map((a) => a.top)).size === new Set(B.map((b) => b.top)).size);
+  // A marked word's *own* border box starts a fifth of an em earlier — that is
+  // the negative margin, and it is where its padding begins. What must not move
+  // is everything after it.
+  check('…and no unmarked word moves sideways either, to within a rounding unit',
+    A.every((a, i) => a.marked || Math.abs(a.left - B[i].left) <= 1));
+  // The other half of the same claim, read off the thing that consumes it.
+  check('so `followWord` scrolls the window to exactly the same place',
+    marked.querySelector('.thought-text').scrollTop
+    === plain.querySelector('.thought-text').scrollTop);
+  check('…and the window is genuinely scrolled, or the check above is vacuous',
+    marked.querySelector('.thought-text').scrollTop > 0);
+
+  // What the chip actually computes to.
+  {
+    const chip = marked.querySelector('.thought-mention');
+    const style = getComputedStyle(chip);
+    const rgb = (hex) => {
+      const swatch = document.createElement('span');
+      swatch.style.color = hex;
+      document.body.append(swatch);
+      const out = getComputedStyle(swatch).color;
+      swatch.remove();
+      return out;
+    };
+    check('the chip is an outline in the mentioned player’s seat colour',
+      parseFloat(style.outlineWidth) >= 1 && style.outlineStyle === 'solid'
+      && style.outlineColor === rgb(seats[0]));
+    check('…over a wash of the same colour, not an opaque fill', (() => {
+      const alpha = parseFloat(/rgba?\([^)]*?,\s*([\d.]+)\)/.exec(style.backgroundColor)?.[1] ?? '1');
+      return alpha > 0 && alpha <= 0.3;
+    })());
+    check('it is a border of no width, so the box it draws round cannot move it',
+      parseFloat(style.borderTopWidth) === 0 && parseFloat(style.borderLeftWidth) === 0);
+    check('its padding and its margin cancel exactly',
+      Math.abs(parseFloat(style.paddingLeft) + parseFloat(style.marginLeft)) < 0.02
+      && Math.abs(parseFloat(style.paddingRight) + parseFloat(style.marginRight)) < 0.02);
+    check('it is rounded, which is what makes it a chip rather than a box',
+      parseFloat(style.borderTopLeftRadius) > 0);
+    // 2.17 / 5.11 / 4.10: the text's own three states are untouched by it — the
+    // chip is a channel behind the words, exactly as 8.2 decided for the bubble.
+    check('the chip sets no colour of its own, so the karaoke still reads',
+      [...marked.querySelectorAll('.thought-mention')].every((one) =>
+        getComputedStyle(one).color === getComputedStyle(one.parentElement).color));
+    check('…and a lit word inside a chip is still white and still italic', (() => {
+      const litCard = thoughtCard(mentionCard, { word: 0, animate: false, cast: mentionCast });
+      probe.append(litCard);
+      const lit = litCard.querySelector('.thought-word.is-now');
+      const out = !!lit.querySelector('.thought-mention')
+        && getComputedStyle(lit).color === 'rgb(255, 255, 255)'
+        && getComputedStyle(lit).fontStyle === 'italic';
+      litCard.remove();
+      return out;
+    })());
+    // An outline is drawn outside the border box and `.thought-text` clips, so
+    // a chip on the first visible line could in principle lose its top edge.
+    // `line-height: 1.5` is what pays for it, and this is the check.
+    check('a chip’s outline is not clipped by the window it sits in', (() => {
+      const box = marked.querySelector('.thought-text').getBoundingClientRect();
+      return [...marked.querySelectorAll('.thought-mention')]
+        .map((n) => n.getBoundingClientRect())
+        .filter((r) => r.top >= box.top - 1 && r.bottom <= box.bottom + 1)
+        .every((r) => r.top >= box.top && r.bottom <= box.bottom);
+    })());
+  }
+  // 5.12's rule, one marking later: the chip must cost the card no height.
+  check('the marked card is exactly as tall as the unmarked one',
+    Math.abs(marked.querySelector('.thought-card').getBoundingClientRect().height
+      - plain.querySelector('.thought-card').getBoundingClientRect().height) < 0.6);
+
+  probe.remove();
+}
+
 // 6d-5. Play resumes where you paused (`PROJECT.md` section 3, bug 3).
 //
 // Paused on a card, `state.thought` is the card's index: `stopPlayback()`
@@ -2707,6 +2959,159 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
   setPref('karaokeSpeed', wasSpeed);
   keptHost.remove();
   deleteSeason(kept.id);
+}
+
+// 6d-6. Spacebar plays and pauses (section 12 point 2).
+//
+// The key goes through `togglePlay()`, which *is* the Play button's handler, so
+// the observable is the button's own label — if the two ever came apart this is
+// where it would show. Everything else here is the guards: a field, a dialog, a
+// focused button, and the listener not outliving the view.
+{
+  const keys = createSeason({
+    name: 'Keys', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
+    editor: { enabled: false, modelId: '', modelName: '' },
+    players: Array.from({ length: 3 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
+  });
+  const cast = getSeason(keys.id).players;
+  const base = {
+    roomId: 'the-grounds', phaseId: 'competition', time: '10:00', toId: null,
+    emotion: null, objectIds: [], audience: cast.map((p) => p.id), detail: null,
+    actorName: null, actorId: null, step: 1,
+  };
+  const entries = [
+    { ...base, id: 'k1', kind: 'say', actorId: cast[0].id, actorName: 'Bramble', text: 'Hold the far end of it.' },
+    { ...base, id: 'k2', kind: 'say', actorId: cast[1].id, actorName: 'Reed', text: 'I have it, and I am not letting go.' },
+    { ...base, id: 'k3', kind: 'say', actorId: cast[2].id, actorName: 'Fennel', text: 'Then we are ready.' },
+  ];
+  saveDayProgress(keys.id, 1, {
+    status: 'generated',
+    log: { entries, notes: {}, occupancy: {}, items: {}, nextId: 20, step: 1 },
+    scenes: [{
+      id: 'competition-k1', phaseId: 'competition', roomId: 'the-grounds', camera: 'wide',
+      focusIds: [], caption: 'Competition', uncut: true,
+      logIds: entries.map((e) => e.id),
+      beats: entries.map((e) => ({
+        id: e.id, actorId: e.actorId, actorName: e.actorName, toId: null, emotion: null,
+        objectIds: [], kind: e.kind, text: e.text, audience: e.audience,
+      })),
+    }],
+  });
+
+  // The predicates first, on real nodes, because they are the whole of the
+  // "must not fire while somebody is typing" rule and a keystroke cannot say
+  // which clause refused it.
+  check('isTypingTarget: an <input> is typing', isTypingTarget(el('input', { type: 'text' })));
+  check('isTypingTarget: a <textarea> is typing', isTypingTarget(el('textarea', {})));
+  check('isTypingTarget: a <select> is typing (Space opens it)', isTypingTarget(el('select', {})));
+  check('isTypingTarget: a <div> is not', !isTypingTarget(el('div', {})));
+  check('isTypingTarget: null is not', !isTypingTarget(null));
+  {
+    // A `contenteditable` *ancestor* is the case a tag-name list cannot see.
+    const box = el('div', { contenteditable: 'true' }, el('span', {}, 'words'));
+    document.body.append(box);
+    check('isTypingTarget: a node inside contenteditable is typing',
+      isTypingTarget(box.firstChild));
+    box.remove();
+  }
+  check('isActivatableTarget: a <button> keeps its own Space',
+    isActivatableTarget(el('button', {}, 'x')));
+  check('isActivatableTarget: role=button too',
+    isActivatableTarget(el('div', { role: 'button' })));
+  check('isActivatableTarget: a plain <div> does not',
+    !isActivatableTarget(el('div', {})));
+
+  const keysHost = document.createElement('div');
+  document.body.append(keysHost);
+  const keysView = dayView({ params: { seasonId: keys.id, dayNumber: '1' }, rerender() {} });
+  keysHost.append(keysView);
+  await sleep(40);
+
+  const keysPlay = () => keysHost.querySelector('.btn-play');
+  const playing = () => /Pause/.test(keysPlay().textContent);
+  // `key` and `code` are both set because the handler accepts either — a
+  // keyboard layout can send `code: 'Space'` with something else in `key`.
+  const space = (target = document.body) => {
+    const event = new KeyboardEvent('keydown', {
+      key: ' ', code: 'Space', bubbles: true, cancelable: true,
+    });
+    target.dispatchEvent(event);
+    return event;
+  };
+  const wasKeysSpeed = getPref('karaokeSpeed', 1);
+  setPref('karaokeSpeed', 4);
+  if (playing()) keysPlay().click();
+
+  const started = space();
+  await sleep(30);
+  check('Spacebar starts playback', playing());
+  check('…and swallows the key, so the page does not scroll too', started.defaultPrevented);
+
+  const stopped = space();
+  await sleep(30);
+  check('Spacebar again pauses it', !playing());
+  check('…and swallows that key as well', stopped.defaultPrevented);
+
+  // A field wins. The season name is the case that cost this rule to exist: a
+  // space there is a character.
+  {
+    const field = el('input', { type: 'text', value: 'Season' });
+    document.body.append(field);
+    field.focus();
+    const typed = space(field);
+    await sleep(30);
+    check('Spacebar in a text field does not play', !playing());
+    check('…and the field keeps its key', !typed.defaultPrevented);
+    field.remove();
+  }
+
+  // A focused button keeps its own Space, which the browser turns into a click.
+  {
+    const pressed = space(keysPlay());
+    await sleep(30);
+    check('Spacebar on a focused button is left alone', !playing() && !pressed.defaultPrevented);
+  }
+
+  // A dialog wins, whichever dialog it is: they all mount a `.modal-backdrop`.
+  {
+    keysHost.querySelector('.log-row[data-entry="k1"]').click();
+    await sleep(20);
+    const veil = el('div', { class: 'modal-backdrop' }, el('div', { class: 'modal card' }, 'busy'));
+    document.body.append(veil);
+    const behind = space();
+    await sleep(30);
+    check('Spacebar does not start playback behind an open dialog', !playing());
+    check('…and the dialog keeps the key', !behind.defaultPrevented);
+    veil.remove();
+  }
+
+  // And the listener must not outlive the view — the same rule as the divider's
+  // pointermove listeners, which are on `document` for the same reason.
+  space();
+  await sleep(30);
+  check('Spacebar works again once the dialog is gone', playing());
+
+  // Teardown is not a render — the view is on its way out, so the transport's
+  // label is deliberately left saying "Pause" while the clock is already
+  // stopped. So the observable here is the **playhead**, not the button and not
+  // `defaultPrevented`: this page mounts a dozen day views and removes their
+  // hosts without ever dispatching `view:teardown`, so `document` really does
+  // carry every one of their Spacebar listeners and the key is swallowed by
+  // somebody whatever this view does. A live handler *for this view* would call
+  // `togglePlay()` on it and move its playhead; a removed one cannot.
+  const keysRow = () => keysHost.querySelector('.log-row.is-current')?.dataset.entry ?? null;
+  keysView.dispatchEvent(new CustomEvent('view:teardown'));
+  await sleep(30);
+  const parked = keysRow();
+  await sleep(400);
+  check('teardown stops the clock', keysRow() === parked);
+  space();
+  await sleep(400);
+  check('…and the Spacebar handler is gone with the view', keysRow() === parked);
+
+  setPref('karaokeSpeed', wasKeysSpeed);
+  keysHost.remove();
+  deleteSeason(keys.id);
 }
 
 // 6e. The field is replayed from the log, and the props go home (2.30).

@@ -105,3 +105,31 @@ export const TEAM_INK = '#08110e';
 export function colorForSeat(seat) {
   return PLAYER_COLORS[(seat - 1) % PLAYER_COLORS.length];
 }
+
+/**
+ * The same colour at `alpha`, for a wash behind something drawn in it.
+ *
+ * Written for section 12 point 1 — a mentioned name inside a reasoning box gets
+ * the outline and wash 8.2's addressee chip gets — and put here because every
+ * colour in this game comes out of this file, which is what makes "a six-digit
+ * hex" a fact about the input rather than a hope. An SVG chip does not need
+ * this: `fill-opacity` is a separate attribute there, which is exactly what
+ * 8.2 used. HTML has no such split, so the alpha has to be in the colour.
+ *
+ * **Anything it cannot read becomes `transparent`, never the colour itself.**
+ * An opaque wash behind a word would hide the word, which is worse than no
+ * wash at all — and the outline is drawn from the bare colour, so a colour this
+ * cannot parse still marks the name.
+ *
+ * @param {string} color a 3- or 6-digit hex, with or without the `#`
+ * @param {number} alpha 0..1
+ * @returns {string} an `rgba(…)`, or `transparent`
+ */
+export function withAlpha(color, alpha) {
+  const hex = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(color ?? '').trim())?.[1];
+  if (!hex) return 'transparent';
+  const full = hex.length === 3 ? [...hex].map((c) => c + c).join('') : hex;
+  const [r, g, b] = [0, 2, 4].map((at) => parseInt(full.slice(at, at + 2), 16));
+  const a = Math.max(0, Math.min(1, Number(alpha)));
+  return `rgba(${r}, ${g}, ${b}, ${Number.isFinite(a) ? a : 0})`;
+}

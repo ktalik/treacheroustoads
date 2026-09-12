@@ -37,7 +37,8 @@ import {
   WELCOME_RULES,
 } from './ceremonies.js';
 import {
-  chooseFloor, seededShuffle, hashSeed, roundOutcome, ROUND_ASK_AGAIN, ROUND_OVER,
+  chooseFloor, seededShuffle, hashSeed, roundOutcome, mollyMayBreakSilence,
+  ROUND_ASK_AGAIN, ROUND_PLEAD, ROUND_OVER,
 } from './intent.js';
 
 /**
@@ -64,8 +65,65 @@ export const DEFAULT_ACTIONS_PER_PHASE = 10;
 export const SILENCE_NOTE = 'The room goes quiet: nobody speaks, and nobody moves. '
   + 'The silence stretches out, waiting for anyone who wants to break it.';
 
+/**
+ * And what **Molly** says when the Round Table has said nothing at all
+ * (`PROJECT.md` section 12 point 4).
+ *
+ * > "If the Round Table starts with a silence (twice) then let Molly say a
+ * > fixed line asking everybody if they are sure nobody has anything to say.
+ * > To encourage them, say that it's their only opportunity, before the game
+ * > moves forward."
+ *
+ * **Authored**, which by now has four precedents (`TOAD_RULES`,
+ * `WELCOME_RULES`, `INTERVIEW_QUESTIONS`, `SILENCE_NOTE`) and the point's own
+ * word for it: "a fixed line". It costs no call, and `tests/estimate.html`
+ * asserts that rather than assuming it.
+ *
+ * **Here rather than in `ceremonies.js`**, where Molly's other authored text
+ * lives, because this line and `SILENCE_NOTE` are a pair: the same branch of
+ * the same loop writes them, for the same reason, and separating them would put
+ * two halves of one mechanism in two files. `ceremonies.js` holds the text of
+ * *ceremonies*.
+ *
+ * **One line, not a block.** The point says "a fixed line", and every line said
+ * at this table enters every player's personal log and therefore every later
+ * prompt — `WELCOME_RULES`' seven are already the largest block of authored
+ * text any prompt carries.
+ *
+ * It says what happens next rather than what does not (5.8): the papers, the
+ * vote, the day moving on. Naming the alternative in order to rule it out is
+ * what puts the idea of it in the room.
+ */
+export const SILENCE_PLEA = 'Nobody at all? Then be certain of it. This is your one chance '
+  + 'to speak at this table today: say it now, or the papers go round, the vote is counted, '
+  + 'and the day moves on.';
+
 /** The one phase where the field is covered in things to handle (1.17). */
 export const ITEM_PHASE = 'competition';
+
+/**
+ * Where the vote is (point 23, from day 2).
+ *
+ * Named because section 12 point 4 needs it in **two** places that must not
+ * drift — the loop that spends the extra round and the estimate that charges
+ * for it — which is section 8 point 1's lesson about `actionScale` exactly.
+ * Day 1's table is `toad-selection` and is deliberately not this: it takes no
+ * vote and there is nothing for a plea to be the last chance before.
+ */
+export const VOTE_PHASE = 'round-table';
+
+/**
+ * May Molly break an opening silence herself in this phase?
+ * (section 12 point 4)
+ *
+ * The one place the phase is named, so the engine and `estimateCalls` cannot
+ * come to disagree about which phase pays for her. The other two clauses of the
+ * rule — "started silent" and "has not already asked" — are read off the log
+ * and combined by `mollyMayBreakSilence`, which is pure.
+ */
+export function mayPleadIn(phase) {
+  return phase?.id === VOTE_PHASE;
+}
 
 /** Molly comes back with the outcome (2.31). */
 export const RESULT_PHASE = 'competition-result';
@@ -671,6 +729,12 @@ export async function* runDay({
       const legRoomIds = new Set(legRooms.map((room) => room.id));
       let askedAgain = log.entries.some((entry) => entry.phaseId === phase.id
         && entry.detail?.silence && legRoomIds.has(entry.roomId));
+      // …and whether Molly has already asked the room herself (section 12
+      // point 4), read back off the log for exactly the same reason and by
+      // exactly the same test. This is the bound: it is the only thing that
+      // makes her plea fire once rather than on every silence after the first.
+      let pleaded = log.entries.some((entry) => entry.phaseId === phase.id
+        && entry.detail?.plea && legRoomIds.has(entry.roomId));
       while (actions < budget) {
         abortIfNeeded();
         log.step += 1;
@@ -706,7 +770,24 @@ export async function* runDay({
         // answer: the chart's label hangs on `detail.askAgain`, and a marker
         // added to the entry afterwards would be a second place the two could
         // disagree.
-        const outcome = roundOutcome({ took: floor.length, askedAgain });
+        //
+        // Since section 12 point 4 there is one more rung: at the Round Table,
+        // a leg that has been silent from its very first round gets Molly
+        // herself before it ends. "Starts with a silence" is read off the log
+        // rather than counted — **every round of this leg so far came back
+        // empty** — because a round that gave the floor to somebody who then
+        // walked out of the room takes no action but is not a silence, and the
+        // rounds on the record say which.
+        const outcome = roundOutcome({
+          took: floor.length,
+          askedAgain,
+          mayPlead: mollyMayBreakSilence({
+            pleaPhase: mayPleadIn(phase),
+            silentThroughout: floorRounds(log, phase.id, legRoomIds)
+              .every((round) => !round.detail.floor.some((row) => row.won)),
+            pleaded,
+          }),
+        });
 
         // The round on the record, where no player can read it (2.5).
         append(log, {
@@ -786,6 +867,35 @@ export async function* runDay({
               detail: { silence: true },
             });
           }
+          yield* drainEntries();
+          continue;
+        }
+
+        // And the rung below that (section 12 point 4): a Round Table that has
+        // said nothing at all since it opened gets **Molly**, once, before it
+        // ends. She asks whether they are sure and tells them it is their one
+        // chance, and then the room is polled one final time.
+        //
+        // Into `legRooms[0]`, which is the room the engine placed her in and
+        // the one `closeFloor` writes its own line into — a host can only say
+        // something in one room, which is the difference from `SILENCE_NOTE`
+        // above.
+        //
+        // `pleaded` is set here and read back off the log at the top of the leg,
+        // so this is the one and only place it can ever be turned on, and a leg
+        // resumed from a checkpoint remembers that she has already asked.
+        if (outcome === ROUND_PLEAD) {
+          pleaded = true;
+          append(log, {
+            roomId: legRooms[0].id,
+            kind: 'host',
+            actorId: 'molly',
+            actorName: 'Molly',
+            phaseId: phase.id,
+            time: phase.time,
+            text: SILENCE_PLEA,
+            detail: { plea: true },
+          });
           yield* drainEntries();
           continue;
         }
@@ -900,7 +1010,7 @@ export async function* runDay({
         // and not one word of what anybody answered.
         interviews: witnessedByMolly(log, INTERVIEW_PHASE),
       });
-    } else if (phase.id === 'round-table') {
+    } else if (phase.id === VOTE_PHASE) {
       yield* runRoundTable({ season, day, log, agents, phase, rooms, abortIfNeeded, drainEntries });
     } else if (phase.id === 'toads-meeting') {
       yield* runToadsMeeting({ season, day, log, agents, phase, room: rooms[0], abortIfNeeded, drainEntries });

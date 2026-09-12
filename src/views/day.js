@@ -362,6 +362,43 @@ export function bubbleKind(beat) {
   return null;
 }
 
+/**
+ * Is this node somewhere a keystroke means a character rather than a command?
+ * (section 12 point 2)
+ *
+ * The Spacebar shortcut is on `document`, so every field in the app is in its
+ * path — and a shortcut that eats the space out of a season name is worse than
+ * no shortcut. Asked of the event's own target rather than of
+ * `document.activeElement`: a synthetic event is the only way a test can put a
+ * key anywhere, and the two agree for every real keystroke.
+ *
+ * `isContentEditable` covers a `contenteditable` ancestor as well as the node
+ * itself, which is the case a tag-name list cannot see. A `<select>` is on the
+ * list because Space opens it; a checkbox or a button is deliberately **not** —
+ * there the browser's own Space is a click, and `preventDefault` would break it,
+ * which is why the handler checks for that separately.
+ */
+export function isTypingTarget(node) {
+  if (!node || node.nodeType !== 1) return false;
+  if (node.isContentEditable) return true;
+  const tag = node.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+}
+
+/**
+ * Would the browser's own Space on this node do something worth keeping?
+ *
+ * A focused `<button>` (and anything with `role="button"`) is activated by
+ * Space, so swallowing the key there would stop the transport's own buttons
+ * working from the keyboard — press Play with the mouse, then Space, and the
+ * shortcut would fight the focus ring it just left behind. Space on a button is
+ * a click, and a click on the Play button already toggles playback.
+ */
+export function isActivatableTarget(node) {
+  if (!node || node.nodeType !== 1) return false;
+  return node.tagName === 'BUTTON' || node.getAttribute?.('role') === 'button';
+}
+
 export function dayView({ params }) {
   const season = getSeason(params.seasonId);
   const day = season ? getDay(season.id, params.dayNumber) : null;
@@ -620,6 +657,33 @@ export function dayView({ params }) {
     return thoughtsFor(state.entries, beat.id, {
       nameOf, modelOf, colorOf: seatColorOf, seatOf, roleBefore: roleBeforeToday,
     });
+  }
+
+  /**
+   * Everybody a thought could name, with the colour to mark them in
+   * (section 12 point 1).
+   *
+   * The **season's** cast rather than the shot's, and that is the same
+   * distinction `seatColorOf` draws for the addressee chip (8.2): a thought can
+   * name somebody who is not in the room, or who left the game yesterday, and
+   * the marking is about who the word *is*, not about who is on the stage. It
+   * is not `stageCast` and it must not become it.
+   *
+   * `player.removed` is deliberately not filtered either — a card rewatched
+   * from day 2 is about the day the person was still playing, which is
+   * `roleAt`'s trap one field over.
+   *
+   * Molly is on it. She has no seat, so `seatColorOf` answers `HOST_COLOR` for
+   * her, exactly as it does on a line addressed to her; and players talk about
+   * her constantly.
+   */
+  function mentionableCast() {
+    return [
+      ...season.players.map((player) => ({
+        id: player.id, name: nameOf(player.id), color: seatColorOf(player.id),
+      })),
+      { id: 'molly', name: nameOf('molly'), color: seatColorOf('molly') },
+    ];
   }
 
   /**
@@ -893,6 +957,23 @@ export function dayView({ params }) {
     render();
     startKaraoke();
     playTimer = setTimeout(advance, beatRemainingMs(currentBeat()));
+  }
+
+  /**
+   * What the Play button does, and the one path the Spacebar takes too
+   * (section 12 point 2).
+   *
+   * Extracted rather than reimplemented: a key that "also plays" is a second
+   * definition of playing, and the two would drift the first time the button
+   * learned a fourth case. Including the empty-day branch is deliberate — the
+   * button is the primary control on this page and on a day with nothing in it
+   * it asks to generate, which is not destructive (every path that clears a day
+   * still goes through `confirmDiscardDay`, 2.16).
+   */
+  function togglePlay() {
+    if (!state.scenes.length && !state.generating) return openGenerateDialog();
+    if (state.playing) { stopPlayback(); render(); } else play();
+    return undefined;
   }
 
   function goToScene(index, beat = 0) {
@@ -1236,6 +1317,44 @@ export function dayView({ params }) {
     );
   }
 
+  /**
+   * Spacebar plays and pauses (section 12 point 2).
+   *
+   * On `document`, because focus is wherever the user last clicked — the log
+   * list, the divider, nothing at all — and a listener on the stage would only
+   * work while the stage had focus. That makes it the same class of thing as
+   * the divider's pointermove listeners: it has to be **removed on teardown**,
+   * or the next view keeps a Spacebar handler for a player that is gone.
+   *
+   * Four guards, in the order they matter:
+   *
+   * - **A field wins.** `isTypingTarget` — a space in a season name, a paste-in
+   *   key or the actions-per-phase box is a character, not a command.
+   * - **A dialog wins.** Every dialog and popup in the app mounts a
+   *   `.modal-backdrop` on `document.body`, so one selector covers the generate,
+   *   regenerate and no-restart-point dialogs and both title-bar popups. Play
+   *   starting behind a dialog somebody is reading is the bug this prevents, and
+   *   it is a real one: the generate dialog's own `<label>`s are perfectly
+   *   space-able.
+   * - **A focused button keeps its own Space**, which is a click — see
+   *   `isActivatableTarget`. This is what stops the shortcut fighting the
+   *   transport's own buttons after a mouse press leaves one focused.
+   * - **`preventDefault`**, or the browser scrolls as well. The player page sets
+   *   `overflow: hidden`, so there is usually nothing to scroll; the guard is
+   *   about the key's default action rather than about what it currently moves,
+   *   and this view is reachable with the shell scrolled on a short window.
+   */
+  function onKeyDown(event) {
+    if (event.key !== ' ' && event.code !== 'Space') return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (isTypingTarget(event.target)) return;
+    if (document.querySelector('.modal-backdrop')) return;
+    if (isActivatableTarget(event.target)) return;
+    event.preventDefault();
+    togglePlay();
+  }
+  document.addEventListener('keydown', onKeyDown);
+
   // The view must not keep generating or playing once it is gone.
   root.addEventListener('view:teardown', () => {
     stopPlayback();
@@ -1245,6 +1364,7 @@ export function dayView({ params }) {
     state.session?.stop();
     stopWatchingSaves();
     endDrag();
+    document.removeEventListener('keydown', onKeyDown);
   });
 
   // ------------------------------------------------------------------ dialog
@@ -1908,7 +2028,10 @@ export function dayView({ params }) {
       // The card is the whole frame while it is up (2.41). It carries its own
       // `update(word)`, so the karaoke drives it in place exactly as it drives
       // a bubble.
-      thoughtCard(card, { word: state.word, animate: freshCard }),
+      // `cast` is what lets it recognise a name in its own prose and mark it in
+      // that player's colour (section 12 point 1) — a rendering input, not a
+      // fact about the card.
+      thoughtCard(card, { word: state.word, animate: freshCard, cast: mentionableCast() }),
       // An animation whose point is words rather than movement brings its own
       // HTML layer (2.40): the ending card over the turning stair. Optional on
       // the registry, and the ending is the only entry that has one — asking
@@ -2347,10 +2470,7 @@ export function dayView({ params }) {
         'button',
         {
           class: 'btn btn-primary btn-play',
-          onclick: () => {
-            if (!total && !state.generating) return openGenerateDialog();
-            if (state.playing) { stopPlayback(); render(); } else play();
-          },
+          onclick: () => togglePlay(),
         },
         state.playing ? '⏸ Pause' : '▶ Play',
       ),
