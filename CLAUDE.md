@@ -4048,7 +4048,7 @@ all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI twea
 **all of `## 10`** (Another fixes), **all of `## 11`** (Preset configurations), **all of
 `## 12`** (Small fixes), **all of `## 13`** (Competition time size), **all of `## 14`**
 (Track the interviews and results) and **all of `## 15`** (Personal notes that last).
-Nothing in `PROJECT.md` is open.
+`## 16` (Two tabs must not lose a season) is open.
 **`PROJECT.md` keeps growing** — points have been added mid-iteration four times now, 30+ arrived while
 iteration 17 was running, and section 4 gained a **new point 12** after iteration 34 landed,
 which pushed "sad looks like angry" to 13 — so re-read it before assuming there is nothing
