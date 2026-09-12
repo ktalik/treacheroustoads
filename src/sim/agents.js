@@ -720,12 +720,40 @@ export const SCHEMA_FOR_PURPOSE = {
  * says the same thing out loud at the choosing (`TOAD_RULES` in
  * `ceremonies.js`) — the difference is that hers is what the room hears and
  * this is what each player is told privately, and the two must agree.
+ *
+ * **Section 17 named the night and said what the morning is for**, which is the
+ * other half of the same problem: 5.8 stopped a model reaching for the language
+ * of a killing, and this stops it reaching for the *genre*. Players were
+ * spending day 2's breakfast interrogating each other like detectives, and the
+ * audit found the facts were almost all there and still not enough — "the Toads
+ * meet in secret each evening" is a habit, where what a player needs is a
+ * **fixture**: a named meeting, at an hour, in a room of its own, with the name
+ * sealed until breakfast and the departure done before the table is laid.
+ *
+ * Two sentences were added and neither forbids anything, which is 5.8's rule
+ * carried forward one register. "Do not act like detectives", "this is not a
+ * murder mystery" and "there is no crime here" all name the frame in order to
+ * rule it out, which is how the frame gets installed. The positive form of
+ * "there is nothing to investigate" is a statement of what *is* known — **the
+ * only thing the castle ever learns about a night is the name Molly reads out**
+ * — and the positive form of "stop interrogating" is a statement of what the
+ * day is actually for: the vote is a judgement about the living, made on how
+ * people are today. That second sentence is the one this iteration is really
+ * about; a player told only to stop has nothing to do instead.
+ *
+ * The cost is tokens rather than calls, on the most expensive prompt there is —
+ * see "Cost" in `CLAUDE.md` and the iteration record for the arithmetic.
  */
 const REMOVAL_NOTE =
-  '\n  A removal is a departure. The Toads meet in secret each evening and settle on one\n'
-  + '  Frog, and the next morning that player leaves the castle and is out of the game. The\n'
-  + '  Round Table does the same thing by vote in the afternoon. Everyone goes home safe and\n'
-  + '  well; what they lose is the game. Write about it as leaving, and as being out.';
+  '\n  A removal is a departure. The Toads Meeting is a fixture of every evening, at seven:\n'
+  + '  the Toads gather in a room of their own, agree on one Frog, and seal that name in an\n'
+  + '  envelope for Molly to open at breakfast. That player packs and leaves the castle at\n'
+  + '  first light, before the table is laid. The Round Table does the same thing by vote in\n'
+  + '  the afternoon. Everyone goes home safe and well; what they lose is the game. Write\n'
+  + '  about it as leaving, and as being out.\n'
+  + '  The only thing the castle ever learns about a night is the name Molly reads out in the\n'
+  + '  morning. So what the afternoon’s vote is decided on is the living: how people talk\n'
+  + '  today, what they choose to do, and what they are like to be in a room with.';
 
 export const ROLE_BRIEFS = {
   Frog:

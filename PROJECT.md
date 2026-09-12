@@ -320,7 +320,7 @@ I want to generate one season in one tab while watching another season in a seco
 2. Tell the tabs about each other. When one tab writes, the others should find out and re-read, so a day generated in one tab shows up in the other without a manual reload, and so two tabs stop drifting apart in the first place.
 3. Whatever is left that two tabs still cannot do safely, say so in the UI rather than leaving it to be discovered.
 
-## 17. Remove Agatha Christie effect [ITERATION 64]
+## 17. Remove Agatha Christie effect [DONE]
 
 The current games generate something what I'd like to call an "Agatha Christie effect". It is often the case that the players, during the breakfast and morning chats of day 2, start interrogating each other like detectives in the famous criminal story writer, Agatha Christie.
 

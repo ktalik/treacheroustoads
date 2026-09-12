@@ -52,8 +52,12 @@ export const TOAD_RULES = [
   + 'as there are of them.',
   'Frogs: you win by voting the Toads out at this table, one name at a time, until none '
   + 'are left.',
+  // Section 17: "their meeting at night" is now "the Toads Meeting, at seven",
+  // so all three authored texts and the log's own announcement call the same
+  // fixture the same thing. She has just this second chosen them, and it is
+  // two hours away.
   'A name is read out and that player leaves the castle — this table in the afternoon, '
-  + 'the Toads in their meeting at night.',
+  + 'the Toads Meeting at seven in the evening.',
   'The first vote is tomorrow. Sleep well.',
 ];
 
@@ -114,8 +118,15 @@ export const WELCOME_RULES = [
   + 'of you writes one name down in private.',
   'The name with the most votes is read out, and that player tells the room what they were '
   + 'on their way to the door. I have the last word on that.',
-  'And every night the Toads meet on their own and settle on one Frog. That name goes into '
-  + 'an envelope, and I open it at breakfast.',
+  // Section 17. This said "every night the Toads meet on their own", which is a
+  // habit; the point asks for a **scheduled** meeting with a name, and for the
+  // departure to be placed before breakfast. Both are stated here as part of
+  // the day's shape, beside the competition and the Round Table, which is where
+  // a fixture belongs. No digit: `tests/index.html` holds every one of these
+  // lines to none, so the hour is spelled out.
+  'And every evening, at seven, there is the Toads Meeting. They go off on their own and '
+  + 'settle on one Frog, that name goes into an envelope, and I open it at breakfast — by '
+  + 'which time that player has packed and gone, before any of you are down.',
   'Either way it is a departure. You pack, you say goodbye, and you go home safe and well; '
   + 'what you lose is the game. Today is the one exception — no vote today, and the first '
   + 'one is tomorrow.',

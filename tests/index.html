@@ -1118,6 +1118,36 @@ check('the two blocks of rules agree about how each side wins', (() => {
     && bothSay(/leaves the castle|go home safe and well|that player leaves/);
 })());
 
+// --- and all three texts call the night the same thing (section 17) ------
+// Three authored texts describe the same night — the welcome, the choosing and
+// the private brief — plus the log's own announcement, which is the line every
+// player actually reads on day 2. Before this they called it "the Toads meet
+// in secret each evening", "the Toads in their meeting at night" and nothing
+// at all: three names for one fixture, none of them the one on the schedule.
+// `phasesForDay` is the authority for both halves, so the texts cannot come to
+// promise an hour the schedule does not keep.
+check('the welcome and the choosing both name the Toads Meeting and its hour', (() => {
+  const welcome = WELCOME_RULES.join(' ');
+  const toads = TOAD_RULES.join(' ');
+  return /the Toads Meeting/.test(welcome) && /the Toads Meeting/.test(toads)
+    && /at seven/.test(welcome) && /at seven/.test(toads);
+})());
+check('and that hour is the hour the schedule actually holds it at', (() => {
+  const meeting = phasesForDay(2).find((p) => p.id === 'toads-meeting');
+  return meeting.time === '19:00' && meeting.title === 'The Toads Meeting'
+    && /at seven/.test(WELCOME_RULES.join(' '));
+})());
+// "before breakfast" is the point's own phrasing and is the fact nothing in
+// the game had ever stated: the announcement is at eight, so a departure at
+// first light is one nobody was at the table for.
+check('the welcome places the departure before anybody is at the table',
+  /packed and gone, before any of you are down/.test(WELCOME_RULES.join(' ')));
+// Neither block may name the genre in order to rule it out, exactly as the
+// briefs may not — same pairing, same reason.
+check('and neither block names the genre in order to forbid it',
+  [...WELCOME_RULES, ...TOAD_RULES].every((line) =>
+    !/detective|murder|mystery|crime|investigat|interrogat|whodunnit/i.test(line)));
+
 // --- the Interviews (section 7 point 1) ----------------------------------
 // A new phase has broken this project twice in silence — 2.31 inserted one and
 // dropped the whole afternoon, 2.40 inserted one and knocked over four checks
@@ -1297,11 +1327,44 @@ check('with no answer given, the phase still decides',
   }).occupants.some((one) => one.kind === 'host'));
 
 // --- what a removal is, told to both sides in the same words (5.8) -------
+// The brief is wrapped prose, so a sentence that reads as one line in the
+// prompt is two in the source with an indent between them: every regex here
+// goes through `flat`, or it silently tests nothing. That cost two failing
+// checks rather than a green run, which is the right way round.
+const flat = (text) => String(text).replace(/\s+/g, ' ');
 check('both role briefs say what a removal is',
-  [ROLE_BRIEFS.Frog, ROLE_BRIEFS.Toad].every((brief) =>
+  [ROLE_BRIEFS.Frog, ROLE_BRIEFS.Toad].map(flat).every((brief) =>
     /a removal is a departure/i.test(brief)
-    && /leaves the castle and is out of the game/i.test(brief)
+    && /leaves the castle at first light/i.test(brief)
     && /as leaving, and as being out/i.test(brief)));
+// --- and the night is a fixture rather than a habit (section 17) ---------
+// The audit behind this point found the facts were nearly all present and
+// still not enough: "the Toads meet in secret each evening" is a habit, and a
+// player interrogating the breakfast table needs a **fixture** — a named
+// meeting, at an hour, with the name sealed until morning and the departure
+// done before the table is laid. All four go in one paragraph, because all
+// four are the same fact about the same night.
+check('the briefs name the meeting, give its hour, and place the departure',
+  [ROLE_BRIEFS.Frog, ROLE_BRIEFS.Toad].map(flat).every((brief) =>
+    /The Toads Meeting is a fixture of every evening, at seven/.test(brief)
+    && /seal that name in an envelope/i.test(brief)
+    && /before the table is laid/i.test(brief)));
+// The half the point does not ask for in words and is the whole of it in
+// practice: a player told to stop investigating has nothing to do instead.
+check('and they say what the morning is for, rather than what it is not',
+  [ROLE_BRIEFS.Frog, ROLE_BRIEFS.Toad].map(flat).every((brief) =>
+    /the only thing the castle ever learns about a night is the name/i.test(brief)
+    && /vote is decided on is the living/i.test(brief)));
+// 5.8's rule, one register up: that paragraph says what a removal *is* rather
+// than denying a killing, and this says what the day *is for* rather than
+// forbidding a genre. "Do not act like detectives", "this is not a murder
+// mystery" and "there is no crime here" all name the frame in order to rule it
+// out, which is exactly how it gets installed — so the briefs may not contain
+// any of that vocabulary either, and the check is the positive one above
+// paired with this.
+check('and never name the genre in order to forbid it',
+  [ROLE_BRIEFS.Frog, ROLE_BRIEFS.Toad].map(flat).every((brief) =>
+    !/detective|whodunnit|\bcrime|interrogat|alibi|culprit|mystery|\bsuspect\b/i.test(brief)));
 // Said positively, at Konrad's request, the same way Molly's own statement is
 // (5.4): naming the danger in order to deny it is what puts it in the room. So
 // the briefs describe the departure and the game's whole vocabulary has no
