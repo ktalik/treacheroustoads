@@ -54,13 +54,56 @@ import { frog, FROG_REACH, FROG_RISE, frogScale, speechWords,
 import { MAX_BUILD } from './appearance.js';
 import { TEAM_COLORS, TEAM_INK } from './palette.js';
 
-/** The wording the points ask for, verbatim. */
+// A card's title line is the wording the points ask for, verbatim — and since
+// section 10 point 2 it is **a list of runs rather than a sentence**:
+//
+// > "In 'Asked the player with the lowest/highest intent...' make the word
+// > 'lowest intent' and 'highest intent' bold and white."
+//
+// Two words inside a string cannot be emphasised, and the two ways of reaching
+// them from one are both wrong in the way 6.2a's `estimateNote` is written down
+// to avoid. Building markup into the string puts HTML somewhere a `textContent`
+// reads it; matching the band back out of the finished sentence is a regex over
+// your own prose, which breaks on the next rewording. So the parts are what the
+// title *is*, `titleText` is the one place they are joined, and the view maps
+// them.
+//
+// A run is `{ text, strong? }`. A list generalises where named slots would not —
+// a later title wanting two emphasised runs needs no new shape — and the
+// renderer is one `map` with no branch about which sort of title it has.
+
+/** The 2.42 title: no emphasised run, because nothing in it is a band. */
 export function innerTitle(name, model) {
-  return `Showing the internal thoughts of ${name}${model ? ` (${model})` : ''}.`;
+  return [{ text: `Showing the internal thoughts of ${name}${model ? ` (${model})` : ''}.` }];
 }
 
+/** The 2.49 title, with the band itself as the emphasised run. */
 export function askedTitle(band) {
-  return `Asked the player with the ${band} intent what they are thinking.`;
+  return [
+    { text: 'Asked the player with the ' },
+    { text: `${band} intent`, strong: true },
+    { text: ' what they are thinking.' },
+  ];
+}
+
+/**
+ * A title as runs, whatever it arrives as — the one normaliser, so the joiner
+ * below and the renderer cannot come to disagree about what a title is.
+ */
+export function titleRuns(title) {
+  if (Array.isArray(title)) return title;
+  return title ? [{ text: String(title) }] : [];
+}
+
+/**
+ * The same line as one string.
+ *
+ * For anything that wants the sentence rather than the drawing — a check on the
+ * wording, a caption, a log — so that no second copy of the words exists and
+ * nothing has to re-parse the rendered node to get them back.
+ */
+export function titleText(title) {
+  return titleRuns(title).map((run) => run.text).join('');
 }
 
 /**
@@ -517,7 +560,17 @@ export function thoughtCard(card, { word = null, animate = true } = {}) {
   const box = el(
     'div',
     { class: 'thought-card', style: `--seat:${card.color}` },
-    el('div', { class: 'thought-title' }, card.title),
+    // One run at a time, the band in its own `<span>` (section 10 point 2).
+    // A plain run is a bare text node rather than a wrapper, so the 2.42 card,
+    // which has no emphasised run at all, draws exactly the markup it always
+    // did.
+    el(
+      'div',
+      { class: 'thought-title' },
+      titleRuns(card.title).map((run) => (run.strong
+        ? el('span', { class: 'thought-title-strong' }, run.text)
+        : run.text)),
+    ),
     el(
       'div',
       { class: 'thought-body' },

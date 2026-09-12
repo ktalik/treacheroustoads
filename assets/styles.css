@@ -1372,10 +1372,40 @@ body:has(.player-page) { height: 100dvh; overflow: hidden; }
   background: rgba(7, 19, 16, .97);
   animation: thought-in .32s cubic-bezier(.2, .9, .3, 1) both;
 }
+/* Bigger, and the band bold and full strength (section 10 point 2).
+   ".8rem" and "line-height: 1.2" are both measured rather than picked, and the
+   two numbers answer different questions.
+
+   **The size is bounded by the wrap, not by the height.** The card is
+   `min(860px, 92%)` and its padding leaves the title 812px of measure; the
+   longest line the game produces — "Asked the player with the highest intent
+   what they are thinking." — measures 618.1px at the old .66rem, **768.9px at
+   .8rem** with the band bold, and **817.0px at .85rem**, which does not fit. So
+   .8rem is the largest size that keeps this on one line, and the emphasis is
+   what decides it: at .85rem the plain sentence fits (796.0px) and the bold one
+   does not. Two lines would be worse than small type — it is the thing 4.7's
+   wider card was bought to stop, because a second line pushes the card into its
+   own cap.
+
+   **And the 21% of size is funded out of the leading, not taken.** Measured at
+   the owner's 1030x330 frame, a long reflection with a face on it already wants
+   317px inside a `max-height` of 298 — the card has **nought** pixels of slack,
+   which is 4.7's note one step worse for 4.9's identity row and 5.12's chip. So
+   the same lever `.stage-chart-title` pulled for 5.7: a heading of one uppercase
+   line does not want the body's 1.6 of leading. At 1.2 the line box goes
+   25.5px -> 24.0px, so the title is a fifth larger and the card is 1.5px
+   *shorter* than before. Nothing else on it moved. */
 .thought-title {
-  font-size: .66rem; letter-spacing: .06em; text-transform: uppercase;
+  font-size: .8rem; line-height: 1.2; letter-spacing: .06em; text-transform: uppercase;
   color: var(--text-muted); text-align: center;
 }
+/* "Bold and white" — `var(--text)` is what this stylesheet calls full-strength
+   text, and what 5.7 gave the ballot's own title for the same reason. Not
+   `#fff`: that literal belongs to the karaoke's lit word (2.17), where white is
+   one rung of a three-way ladder and means "this word, now". Here the muted
+   remainder of the sentence is what makes the band stand out at all, so
+   restyling `--text-muted` is exactly the thing 5.11 forbids. */
+.thought-title-strong { color: var(--text); font-weight: 800; }
 .thought-body {
   display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px; align-items: center;
 }

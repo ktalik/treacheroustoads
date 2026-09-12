@@ -16,6 +16,7 @@ import { fakeModel, resetFakeModel } from '../src/sim/fakeModel.js';
 import { tallyVotes, toadCountFor, applyToadsChoice, winner, livingPlayers, livingToads, livingFrogs, remove, hasEditor,
   shieldHolder, awardShield } from '../src/sim/rules.js';
 import { estimateCalls } from '../src/sim/session.js';
+import { INTERVIEW_QUESTIONS } from '../src/sim/ceremonies.js';
 import { isInvisible as invisible } from '../src/sim/logs.js';
 import { colorForSeat } from '../src/world/palette.js';
 import { phasesForDay, phaseActions } from '../src/schedule.js';
@@ -160,6 +161,47 @@ check('the meeting was closed to Frogs', (() => {
   })());
   check('the phase ran no floor loop at all',
     !log.entries.some((e) => e.roomId === 'the-floor' && e.phaseId === 'interview'));
+
+  // --- section 10 point 1: every comment of hers is answered --------------
+  // "Let them answer and then continue the Molly's second question." Her
+  // comment is often a question and nobody used to answer it, because the loop
+  // went straight back to the top and her next scripted question came out on
+  // top of it. Checked on the real day rather than argued: a comment is any
+  // `host` line in the chamber that is not one of the two authored questions,
+  // and the very next thing said in the room has to be the player.
+  {
+    const scripted = new Set(INTERVIEW_QUESTIONS);
+    const comments = chamber.filter((e) => e.kind === 'host' && !scripted.has(e.text));
+    check(`Molly commented in the chamber at all (${comments.length} times)`, comments.length > 0);
+    check('and the next line after every comment of hers is the player answering it',
+      comments.every((entry) => {
+        const next = chamber[chamber.indexOf(entry) + 1];
+        return next && next.kind === 'say';
+      }));
+    // The other half, and the one the bound protects: a comment that falls
+    // between the two questions must be answered *and* must not swallow the
+    // second question. Read per visit — a visit is a run of chamber lines from
+    // one first question to the next — because the interesting case is a
+    // comment that lands early, and "the next line is a say" alone cannot tell
+    // an early comment from a late one.
+    check('a comment between her questions is answered, and the question still follows', (() => {
+      const visits = [];
+      for (const entry of chamber) {
+        if (entry.text === INTERVIEW_QUESTIONS[0]) visits.push([]);
+        visits.at(-1)?.push(entry);
+      }
+      const early = visits.filter((visit) => {
+        const q2 = visit.findIndex((e) => e.text === INTERVIEW_QUESTIONS[1]);
+        return q2 > 0 && visit.slice(0, q2).some((e) => e.kind === 'host' && !scripted.has(e.text));
+      });
+      // Non-vacuous: a dry run has to produce the shape the point is about.
+      return early.length > 0 && early.every((visit) => {
+        const at = visit.findIndex((e) => e.kind === 'host' && !scripted.has(e.text));
+        const q2 = visit.findIndex((e) => e.text === INTERVIEW_QUESTIONS[1]);
+        return visit[at + 1]?.kind === 'say' && q2 === at + 2;
+      });
+    })());
+  }
   // And nothing about it reached the players who were not in the room.
   check('no interview line reaches a third player’s own log', (() => {
     const ids = new Set(chamber.flatMap((e) => e.audience));

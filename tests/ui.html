@@ -13,7 +13,8 @@ import { seasonFormView } from '../src/views/seasonForm.js';
 import { seasonView } from '../src/views/season.js';
 import { seasonsView, importSummary } from '../src/views/seasons.js';
 import { seasonFileText } from '../src/storage/transfer.js';
-import { thoughtCard } from '../src/world/thoughts.js';
+import { thoughtCard, innerTitle, askedTitle, titleText } from '../src/world/thoughts.js';
+import { el } from '../src/dom.js';
 import { ROSTER_MIN_PX, ROSTER_MAX_PX } from '../src/world/roster.js';
 import { speechBubble, item as itemGlyph } from '../src/world/iso.js';
 import { ITEM_KINDS } from '../src/world/items.js';
@@ -2028,6 +2029,112 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
     check('the card still fits inside the frame it is drawn over',
       box.height <= frame.height + 1);
   }
+
+  // --- section 10 point 2: the band, bold and full strength, and bigger -----
+  //
+  // "Make the word 'lowest intent' and 'highest intent' bold and white. Make
+  // the entire text bigger, too." Computed style and a layout, so it lives
+  // here; the runs themselves are checked as data in `tests/index.html`.
+  //
+  // The probe is **1030 x 330** rather than this page's own frame, because that
+  // is the owner's real one (CLAUDE.md, "Fitting the window") and both of this
+  // point's ceilings are measured against it: the card is `min(860px, 92%)`, so
+  // the frame's width is what decides whether the title takes one line or two,
+  // and the frame's height is what the card has to fit inside.
+  {
+    const probe = el('div', { class: 'stage-frame' });
+    probe.style.cssText = 'position:relative;width:1030px;height:330px';
+    document.body.append(probe);
+    const long = 'I keep turning the same thing over and I cannot make it sit still, and '
+      + 'everyone at that table has a reason to say what they said, and half of those '
+      + 'reasons would be the same whether they were telling the truth or not, which is '
+      + 'the whole problem with listening hard to people who know you are listening.';
+    const mk = (title) => {
+      const node = thoughtCard({
+        key: 'k', playerId: 'p', name: 'Willowmere', model: 'CLAUDE-SONNET-4.5', seat: 3,
+        color: '#7fd4b0', role: null, title, text: long, emotion: 'thoughtful',
+      }, { word: 4, animate: false });
+      probe.append(node);
+      node.follow();
+      return node;
+    };
+    // The widest title the game produces: the longer of the two bands, with the
+    // emphasis on, which is what actually decides the size.
+    const widest = mk(askedTitle('highest'));
+    const titleOf = (node) => node.querySelector('.thought-title');
+    const style = getComputedStyle(titleOf(widest));
+    const band = widest.querySelector('.thought-title-strong');
+
+    check('the band is its own node and says the band’s own words',
+      Boolean(band) && band.textContent === 'highest intent');
+    check(`it is bold and full-strength text, against a muted remainder (${getComputedStyle(band).color})`,
+      (() => {
+        const probeColor = (value) => {
+          const span = el('span');
+          span.style.color = value;
+          document.body.append(span);
+          const out = getComputedStyle(span).color;
+          span.remove();
+          return out;
+        };
+        return Number(getComputedStyle(band).fontWeight) >= 700
+          && getComputedStyle(band).color === probeColor('var(--text)')
+          && style.color === probeColor('var(--text-muted)')
+          && getComputedStyle(band).color !== style.color;
+      })());
+    // 5.11's rule from the other side: the way to make two words stand out is
+    // not to darken every caption in the app.
+    check('and `--text-muted` itself is what it always was', (() => {
+      const root = getComputedStyle(document.documentElement)
+        .getPropertyValue('--text-muted').trim();
+      return root === '#8aa79c';
+    })());
+
+    // "Bigger" — 21% of type, funded out of the leading rather than out of the
+    // card, which has none to give.
+    const px = parseFloat(style.fontSize);
+    check(`the title is bigger than the .66rem it was (${px.toFixed(1)}px)`, px > 18);
+    check(`and its leading is a label’s 1.2, not the body's 1.6 (${style.lineHeight})`,
+      Math.abs(parseFloat(style.lineHeight) / px - 1.2) < 0.02);
+    // The size's real ceiling. Two lines is what 4.7's wider card was bought to
+    // stop, because a second line pushes the card into its own cap.
+    const lineBox = parseFloat(style.lineHeight);
+    check(`the widest title still lands on one line (${titleOf(widest).getBoundingClientRect().height.toFixed(1)} / ${lineBox.toFixed(1)})`,
+      titleOf(widest).getBoundingClientRect().height < lineBox * 1.5);
+    check('and its ink really is close to the measure it has, so this is not a free pass', (() => {
+      // A `nowrap` clone of the same node: if the sentence were tiny against the
+      // box the one-line check above would pass however big the type got.
+      const clone = titleOf(widest).cloneNode(true);
+      clone.style.cssText = 'white-space:nowrap;position:absolute;left:-9999px';
+      document.body.append(clone);
+      const want = clone.getBoundingClientRect().width;
+      clone.remove();
+      const have = titleOf(widest).clientWidth;
+      return want > have * 0.9 && want <= have;
+    })());
+
+    // …and the card is no taller for any of it, which is the whole of "funded
+    // out of the leading". Compared as **line boxes** rather than by rebuilding
+    // a historical card: the row's height is all the card sees of the title, and
+    // the old metrics were .66rem at the body's own leading (this rule carried
+    // no `line-height` of its own before).
+    check(`the bigger title is a shorter row than the smaller one was (${lineBox.toFixed(1)} against the old leading)`,
+      (() => {
+        const clone = titleOf(widest).cloneNode(true);
+        clone.style.cssText = 'font-size:.66rem;line-height:inherit;position:absolute;left:-9999px;width:812px';
+        document.body.append(clone);
+        const was = clone.getBoundingClientRect().height;
+        clone.remove();
+        return was > 0 && lineBox <= was;
+      })());
+    // The 2.42 card has no band in it and must be untouched by all of this.
+    const plain = mk(innerTitle('Willowmere', 'CLAUDE-SONNET-4.5'));
+    check('the 2.42 card carries no emphasised run at all',
+      plain.querySelectorAll('.thought-title-strong').length === 0
+      && titleOf(plain).textContent
+        === titleText(innerTitle('Willowmere', 'CLAUDE-SONNET-4.5')));
+    probe.remove();
+  }
   // Guards, so nothing below can pass vacuously: the box really is a window,
   // and the thought really is longer than it.
   check('the thought box is a scroll window with more text than fits',
@@ -2112,7 +2219,7 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
     await sleep(40);
     const short = thoughtCard({
       key: 'k', playerId: cast[0].id, name: 'Bramble', model: 'p0', seat: 1,
-      color: '#8fd6b4', title: 'Showing the internal thoughts of Bramble (p0).',
+      color: '#8fd6b4', title: innerTitle('Bramble', 'p0'),
       text: 'I would rather keep it that way.', emotion: null,
     }, { word: 0 });
     wideHost.querySelector('.stage-frame').append(short);
@@ -2371,7 +2478,7 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
   probe.append(svg);
   const cardNode = thoughtCard({
     key: 'k', playerId: 'p', name: 'Hazel', model: 'FAKE', seat: 1, color: '#4fd1a5',
-    role: null, title: 'Showing the internal thoughts of Hazel (FAKE).',
+    role: null, title: innerTitle('Hazel', 'FAKE'),
     text: 'one two three four five', emotion: null,
   }, { word: 1 });
   probe.append(cardNode);

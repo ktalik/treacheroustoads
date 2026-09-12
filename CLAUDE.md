@@ -50,7 +50,14 @@ of them.
 
 **A floor loop shows exactly three reasoning cards** (5.10): the one player who took the
 floor and spoke in its first round, and the two who were asked how they feel as it ends. It
-used to show six. See "A frog thinks out loud, on a card".
+used to show six. See "A frog thinks out loud, on a card" — where the title line now says
+**which** band in bold full-strength text, a fifth larger than it was and still on one line
+(section 10 point 2).
+
+**And Molly's comment in an interview is answered** (section 10 point 1). A visit is
+question, answer, comment, the answer to that, question, answer, out — her comment is often
+a question and nobody used to answer it. `mollyMayComment` is what keeps that bounded; see
+"The Interviews".
 
 **And a room that falls silent is told so and asked once more** (section 9). A round nobody
 wanted no longer ends a leg on the spot: the first one buys one more round, the second one
@@ -994,6 +1001,46 @@ The chip is **20px** and deliberately the smallest thing that holds two words: t
 already sets the card's height (4.7) and the card is within a few pixels of its own
 `max-height` at the owner's viewport. `tests/ui.html` measures it and asserts the card still
 fits its frame.
+
+**A title is runs, not a sentence, and the band is one of them** (section 10 point 2).
+`innerTitle` and `askedTitle` return a list of `{text, strong?}`; `titleRuns` is the one
+normaliser and `titleText` the one joiner. 6.2a's `estimateNote` is the precedent and its
+reasoning transfers whole — building markup into the string puts HTML where a `textContent`
+reads it, and matching the band back out of the finished sentence is a regex over your own
+prose. A **list** rather than named slots, so a later title wanting two emphasised runs
+needs no new shape; a plain run is a bare text node, so the 2.42 card draws exactly the
+markup it always did. Anything that wants the words goes through `titleText` — four test
+pages did, and one of them (`tests/sim.html`, inside 5.10's per-leg tally) threw at check
+245 and reported as `CUT OFF` rather than `FAIL`.
+
+**"Bold and white" is `var(--text)`, and "bigger" is `.8rem` with `line-height: 1.2`** —
+both settled by precedent and measurement rather than taste.
+
+- **The colour is 5.7's**, which gave the ballot's own title full-strength text for the same
+  reason. Not `#fff`: that literal belongs to the karaoke's lit word (2.17), one rung of a
+  three-way ladder meaning "this word, now". `--text-muted` is untouched, which is 5.11 —
+  the muted remainder is what makes the band stand out, and darkening every caption in the
+  app to emphasise two words is the trade that point forbids.
+- **The size is bounded by the wrap, not by the height.** The card is `min(860px, 92%)` and
+  its padding leaves the title **812px** of measure; the longest line the game produces
+  measures 618.1px at the old .66rem, **768.9px at .8rem** with the band bold, and
+  **817.0px at .85rem**, which wraps. So .8rem is the ceiling, and the *emphasis* is what
+  decides it — at .85rem the plain sentence fits and the bold one does not. Two lines is
+  what 4.7's wider card was bought to stop.
+- **And the 21% of size is funded out of the leading.** This rule carried no `line-height`
+  of its own, so it inherited the body's 1.6 — ten pixels a single uppercase label cannot
+  use, exactly what `.stage-chart-title` gave up for 5.7. At 1.2 the line box goes
+  25.5px → **24.0px**, so the title is a fifth larger and the card is 1.5px *shorter*.
+  **There is nothing left to pay with**: .85rem wraps and the leading is now spent, so a
+  further increase has to come out of the text window, the frog column or the card's cap.
+- **Measure at 1030 × 330, not on `tests/ui.html`'s own frame.** That page mounts the day
+  view outside the fixed-height player shell, so its frame is **670px** and its "the card
+  fits its frame" checks have far more room than the owner does. The new block builds a
+  probe at the owner's real geometry; everything measured about this card belongs there.
+- **The card is over its own cap and was before this** (4.7's note, one step worse for 4.9's
+  identity row and 5.12's chip). A long reflection with a face wants **315px** inside a
+  `max-height` of 298, so the emotion badge is drawn about 17px below the card's bottom
+  border. It was 317px before; this iteration made it 2px better, not worse.
 
 **A reflection wears a face.** `REFLECTION_SCHEMA` asks for an emotion and the card draws it
 with the stage's own `emotionFace()`, bottom-right. It is the one private moment in this game
@@ -2553,6 +2600,13 @@ only figure here that describes what the code actually does. Day 1 at 10 actions
 at ten with one, 620 / 316..1287 without. Any figure quoted in either iteration's own record
 is that iteration alone.
 
+**Section 10 point 1 moved every one of those by exactly one, and the bracket by nothing** —
+507 / 496 at six, 632 / 621 at ten, all four brackets unchanged. `interviewCost` is still
+3..5 (the reply is paid for out of the three-speech cap), so the estimate could not move;
+the measured +1 is `fakeModel`'s cycle landing differently, with three of six visits now
+ending on the other stop clause. **A measured count is only ever true for one tree**, and
+this is the cheapest possible illustration of it.
+
 **Tripling the competition is the largest single increase anyone has made, and the only
 thing on this list that scales with the budget** (section 8 point 1). At 10 actions a phase,
 no editor, day 1 went **415 -> 495** at six players and **520 -> 620** at ten. The
@@ -2977,6 +3031,41 @@ the one that changes nothing and is the longest phase in the day:
     something else to say, which is the only reading under which both questions are always
     asked. Pure and exported; both clauses are checked, and so is each half of the
     conjunction failing on its own.
+  - **Her comment is answered, and `mollyMayComment` is what bounds that** (section 10 point
+    1). A visit is question, answer, comment, **the answer to that**, question, answer, out.
+    The comment used to be the last thing in the loop's iteration, so the loop went straight
+    back to the top and her next scripted question came out on top of it — and when the
+    comment was itself a question, which is most of the time, nobody ever answered it.
+    `replyTo` is the fix: a turn is either one of her scripted questions or the player
+    answering her last comment, never both, and the player's prompt has a **third** case for
+    it that quotes the comment the way a scripted question is quoted.
+
+    The bound is the whole risk, and it is why this is a predicate rather than a flag.
+    `interviewOver` returns **false** for as long as a question is unasked — which is what
+    makes "both questions are always asked" true rather than likely — so **the three-speech
+    cap cannot fire in that window**. A comment that earned a reply which earned a comment
+    would chat for ever between question one and question two, bounded by nothing.
+    `mollyMayComment({spoken, answered, answeredQuestion})` has two clauses: a **reply never
+    earns a comment** (one reply, then back to the script, which is literally what the point
+    asks for), and **the reply and the questions still to come both have to fit the cap** —
+    `spoken + 1 + (questions - answered) <= maxSpeeches`. A reply *is* a speech and spends
+    the cap, so `maxSpeeches` must be at least `questions + 1`; derived here rather than
+    asserted elsewhere, so tightening either constant suppresses the comment instead of
+    quietly pushing a visit past its own limit. Inert at the real constants — `1+1+1` and
+    `2+1+0` both land exactly on 3 — which is why the longest visit is still three speeches.
+
+    **`interviewCost` still says 3..5, and its derivation had to change anyway.** The reply
+    is paid for out of the cap rather than added to it, but the old sentence ("one comment
+    before each answer after the first") is now false, because a reply is an answer with no
+    comment before it. It is two bounds now: `questions + (questions - 1)` and
+    `max(questions, maxSpeeches) + questions`. **A number not moving while its reasoning
+    does is worth writing down** — the two forms disagree the moment `questions` and
+    `maxSpeeches` stop being adjacent.
+
+    Measured on a dry run, day 1 at ten actions a phase, no editor: **495 → 496** at six
+    players and **620 → 621** at ten, with the estimate's bracket unmoved. That +1 is
+    `fakeModel`'s cycle landing differently — three of six visits now end on the other stop
+    clause — not the shape costing more.
   - **Privacy is the audience mechanism and nothing else.** A chamber holding exactly Molly
     and one player writes entries only those two can read. But the *camera* needs the visible
     hall line per visit as much as the room does: a shot is grouped by room and `stageCast`
@@ -3283,8 +3372,8 @@ Milestone 1 is finished, and so are milestone 2 points **1–42**, **49** and **
 all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI tweaks),
 **all of `## 5`** (Improving the experience),
 `## 6` (Improve the management) points **1–7**, **all of `## 7`** (Interview), **all of
-`## 8`** (Another round of small fixes) and **all of `## 9`** (Attempt to resolve silence).
-`## 10` (Another fixes) and `## 11` (Preset configurations) are open.
+`## 8`** (Another round of small fixes), **all of `## 9`** (Attempt to resolve silence) and
+**all of `## 10`** (Another fixes). `## 11` (Preset configurations) is open.
 **`PROJECT.md` keeps growing** — points have been added mid-iteration four times now, 30+ arrived while
 iteration 17 was running, and section 4 gained a **new point 12** after iteration 34 landed,
 which pushed "sad looks like angry" to 13 — so re-read it before assuming there is nothing
@@ -3297,6 +3386,28 @@ each of the last four merges that touched it, and twice it was declared fixed wh
 still doubled. A merge joins the two lists cleanly, so no conflict marker ever appears —
 check it by eye after every merge rather than trusting a grep.
 
+- **The thought card overflows its own `max-height` at the owner's viewport, and did before
+  section 10 point 2 as well.** A long reflection with a face wants **315px** against a cap
+  of 298 (317 before), so the emotion badge is drawn about 17px below the card's bottom
+  border. It is legible and reads almost as a deliberate hanging badge, which is presumably
+  why nobody has reported it. The levers are the 215px text window (four line boxes instead
+  of five gives back 43px), the face row, or 4.9's identity row. `CLAUDE.md` said "within a
+  few pixels of its own max-height" for three iterations; the slack is negative.
+- **In a frame narrower than about 883px the card's title takes two lines** (section 10
+  point 2). The card is `min(860px, 92%)`, so below that the measure drops under the 813px
+  the bold line needs. The owner's frame is 1030px and a narrower one is a dragged log
+  column. Same shape as 5.13's "narrower than about 780px the two cards touch"; making the
+  title responsive would be a change to every card in the game.
+- **Nothing measures whether the reply is a reply** (section 10 point 1). The prompt quotes
+  her comment and asks for an answer to it; whether the model answers the question or
+  changes the subject is prose. Same standing gap as 2.24, 5.1 and the rest of 7.1.
+- **A day 1 already on disk has her comments unanswered** (section 10 point 1), because
+  that is what its log says happened. Regenerating the day is the only fix, exactly as after
+  3.1, 3.7, 5.9 and 7.1. **The card's title needs no regeneration at all**, by contrast — it
+  is derived at render time, so every day on disk shows the new one on the next reload.
+- **A visit is up to two lines longer and still cannot be resumed part-way** (7.1, section
+  10 point 1). Ceremonies emit no action checkpoints, so the whole phase is replayed; the
+  replay is marginally more expensive and no less correct.
 - **The competition is now the most expensive phase in the game** (section 8 point 1), and at
   ten players it is 154 of day 1's 620 calls — a quarter of the day, on one phase. That is
   what the point asks for and it is a *multiplier*, so the lever is the number in the field:

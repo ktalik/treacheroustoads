@@ -16,7 +16,7 @@ import { setKeyOverride } from '../src/env.js';
 import { TOAD } from '../src/sim/rules.js';
 // A private thought that is not a card (2.50) is a claim about `thoughts.js`,
 // so it is checked against the real thing rather than against its marker.
-import { thoughtsFor } from '../src/world/thoughts.js';
+import { thoughtsFor, titleText } from '../src/world/thoughts.js';
 
 const out = [];
 // Written through on every line: a suite that stalls still shows how far it got.
@@ -1755,7 +1755,7 @@ for (const [label, payload] of badAnswers) {
         const key = `${phase}#${closed.get(phase) ?? 0}`;
         if (!isInvisible(entry.roomId)) {
           for (const card of thoughtsFor(log.entries, entry.id, {})) {
-            const kind = card.title.startsWith('Asked') ? 'asked' : 'opening';
+            const kind = titleText(card.title).startsWith('Asked') ? 'asked' : 'opening';
             const row = tally.get(key) ?? { opening: 0, asked: 0 };
             row[kind] += 1;
             tally.set(key, row);

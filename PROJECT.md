@@ -248,12 +248,12 @@ Silence is kind of popular, even if there are 10 players
 
 ## 10. Another fixes
 
-1. [ITERATION 57] During The Interviews phase, it usually looks like this:
+1. [DONE] During The Interviews phase, it usually looks like this:
    1. Molly asks the player how they like the game
    2. The player answers
    3. Molly comments, or ask question.
   The point 3. is problematic when Molly asks a question and player is not allowed to answer. Let them answer and then continue the Molly's second question.
-2. [ITERATION 57] In "Asked the player with the lowest/highest intent..." make the word "lowest intent" and "highest intent" bold and white. Make the entire text bigger, too.
+2. [DONE] In "Asked the player with the lowest/highest intent..." make the word "lowest intent" and "highest intent" bold and white. Make the entire text bigger, too.
 
 ## 11. Preset configurations
 

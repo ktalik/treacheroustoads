@@ -918,7 +918,9 @@ export function createAgents({ season, log, callModel, retryDelayMs }) {
      * `talk` beat, and the thing that keeps a visit short is the stop rule
      * rather than a word budget.
      */
-    async interviewAnswer({ player, phase, roomName, locationName, question, chatLog, spoken }) {
+    async interviewAnswer({
+      player, phase, roomName, locationName, question, replyTo = null, chatLog, spoken,
+    }) {
       const entries = log.entries.filter((entry) => entry.audience.includes(player.id));
       const prompt = await renderPrompt('player-interview', {
         playerName: names[player.id],
@@ -927,10 +929,17 @@ export function createAgents({ season, log, callModel, retryDelayMs }) {
         phaseTitle: phase.title,
         roomName,
         locationName,
+        // Three cases, and the middle one is section 10 point 1: her comment is
+        // often a question, and the turn after it exists so that it gets an
+        // answer. It is in `chatLog` as well — so is a scripted question — and
+        // quoting it here is what says *this* is the thing to answer.
         question: question
           ? `Molly has just asked you:\n\n> ${question}`
-          : 'Molly has asked you everything she wanted to ask. The room is quiet and she is '
-            + 'waiting to see whether you have anything else.',
+          : replyTo
+            ? `Molly has just said to you:\n\n> ${replyTo}\n\nShe is waiting. Answer her — and if `
+              + 'that was a question, answer the question.'
+            : 'Molly has asked you everything she wanted to ask. The room is quiet and she is '
+              + 'waiting to see whether you have anything else.',
         chatLog: chatLog.length ? formatForPrompt(chatLog, { names }) : '_Nothing yet._',
         speechNote: `You have spoken ${spoken} time(s) in this room so far, and you may speak `
           + `at most ${MAX_INTERVIEW_SPEECHES} times before she sends you back out.`,
