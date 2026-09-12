@@ -1720,6 +1720,49 @@ for (const [label, payload] of badAnswers) {
       return at > 0 && Boolean(panel)
         && panel.rows.every((row) => row.preference === null);
     })());
+
+    // --- who is in the room, in both directions (section 18 point 1) ------
+    //
+    // A player asked Molly a question in the morning chats, where she is not.
+    // The peer list was already right and these are the checks that say so —
+    // she is listed where she is and absent where she is not — and then the one
+    // thing that was weak: her absence was implied by a line she was missing
+    // from, while the transcript below it has her name on nine to eleven lines
+    // and nothing says she left. So it is **stated**.
+    const promptOf = (phaseId, purpose) => day1Calls
+      .find((entry) => entry.phaseId === phaseId && entry.detail.purpose === purpose)
+      ?.detail.prompt ?? '';
+    const peerLine = (prompt) => prompt.split('\n')
+      .find((one) => /^- (Also in this room|Present):/.test(one.trim())) ?? '';
+    const ABSENT = 'Molly is not here and cannot hear you.';
+    for (const [phaseId, attends] of [
+      ['molly-introduction', true], ['competition', true],
+      ['morning-chats', false], ['afternoon', false],
+    ]) {
+      for (const purpose of ['intent', 'turn']) {
+        const prompt = promptOf(phaseId, purpose);
+        const peers = peerLine(prompt);
+        check(`${phaseId} tells a player ${
+          attends ? 'that Molly is in the room' : 'that Molly is not'} (${purpose})`,
+          Boolean(peers)
+          && /molly/.test(peers) === attends
+          && peers.includes(ABSENT) === !attends);
+      }
+    }
+    // The other end, and the reason the clause is a room fact rather than a
+    // phase fact: her own turn is asked about the room she is standing in.
+    check('her own prompt never says she is not here',
+      !promptOf('molly-introduction', 'host').includes(ABSENT)
+      && promptOf('molly-introduction', 'host').length > 0);
+    // And the consequence the clause states is true by the same mechanism that
+    // fires it: audience comes from occupancy, so nothing said in those rooms
+    // ever reaches her.
+    check('nothing said in those rooms is in her audience at all',
+      ['morning-chats', 'afternoon'].every((phaseId) => {
+        const lines = leakLog1.entries.filter((entry) => entry.phaseId === phaseId
+          && entry.audience.length);
+        return lines.length > 0 && lines.every((entry) => !entry.audience.includes('molly'));
+      }));
   }
 
   // --- and a Toad's name never reaches a player either (2.36) -----------

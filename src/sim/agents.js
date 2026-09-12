@@ -833,10 +833,46 @@ export function createAgents({ season, log, callModel, retryDelayMs }) {
     }
   }
 
+  /**
+   * Who else is in a room, and — since section 18 point 1 — **whether Molly is
+   * not**.
+   *
+   * > "During the morning chats, one player asked a question to Molly, but Molly
+   * > is not present in the room. … In the Afternoon chats, that same player
+   * > again asks Molly."
+   *
+   * The peer list was already right, in both directions, and that was checked
+   * on a real generated day before anything was changed: in the morning chats
+   * and the afternoon it lists the five players and **not** Molly, and in the
+   * phases she attends it lists her as `Molly (id: molly)`. `host: false` keeps
+   * her out of occupancy and occupancy is what this reads, so there was no gap
+   * to close there.
+   *
+   * What was weak is that her absence was **negative information** — one line
+   * she is missing from — while the transcript twenty lines below it has her
+   * name on nine to eleven lines of a morning-chats prompt (her welcome, the
+   * seven rules, her tease) and **nothing anywhere says she then left**. A model
+   * reading that reasonably concludes she is still about. So the absence is
+   * stated rather than implied, which is the smallest thing that answers the
+   * point, costs no call, and adds seven words to the two prompts that read
+   * this.
+   *
+   * **"…and cannot hear you" is the half that matters**, because it is the
+   * consequence rather than the fact: the entry a player is about to write gets
+   * its audience from occupancy, so a question put to her here really does reach
+   * nobody. It is true by the same mechanism that makes the clause fire.
+   *
+   * Never in **her own** prompt: `mollyTurn` asks for the room she is standing
+   * in, and "Molly is not here" on Molly's own turn is nonsense.
+   */
   function peersIn(roomId, exceptId) {
-    const ids = occupantsOf(log, roomId).filter((id) => id !== exceptId);
-    if (!ids.length) return 'nobody else';
-    return ids.map((id) => `${names[id]} (id: ${id})`).join(', ');
+    const here = occupantsOf(log, roomId);
+    const ids = here.filter((id) => id !== exceptId);
+    const absent = exceptId !== 'molly' && !here.includes('molly')
+      ? ' Molly is not here and cannot hear you.'
+      : '';
+    if (!ids.length) return `nobody else.${absent}`;
+    return `${ids.map((id) => `${names[id]} (id: ${id})`).join(', ')}.${absent}`;
   }
 
   return {
