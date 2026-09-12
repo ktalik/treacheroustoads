@@ -6,7 +6,7 @@
 
 import { createLog } from './logs.js';
 import { createAgents } from './agents.js';
-import { restoreDay, logFromStored } from './checkpoint.js';
+import { restoreDay, logFromStored, carriedNotes } from './checkpoint.js';
 import {
   runDay, DEFAULT_ACTIONS_PER_PHASE, HOST_TASKS, RESULT_PHASE, ENDING_PHASE, INTERVIEW_PHASE,
   overnightPhaseId, legSizes, legBudgets, mayPleadIn,
@@ -210,7 +210,16 @@ export function createSession({
   // stopped, which is the day's own checkpoint (1.10).
   const checkpoint = from ?? (resume ? day.checkpoint : null);
   const rewinding = Boolean(from) || resume;
-  const log = rewinding ? logFromStored(day.log) : createLog();
+  // A fresh day opens with the notebooks the day before it ended on (section 15
+  // point 2), read off that day's own log. **Only a fresh day**: a resume or a
+  // rewind is the *same* day, and `logFromStored` already has the notes it had
+  // reached — seeding on top of that would throw away everything written since
+  // the morning. And a day regenerated from scratch starts from the previous
+  // day's log again, so it opens with the notebooks it opened with the first
+  // time rather than with whatever the run it is replacing had got to.
+  const log = rewinding
+    ? logFromStored(day.log)
+    : createLog({ notes: carriedNotes(season, day.number) });
   const restored = rewinding
     ? restoreDay({ season, day, log, scenes, checkpoint })
     : { scenes: [], phaseIndex: 0, actionsDone: 0, legIndex: 0 };

@@ -91,6 +91,9 @@ import { TOAD_RULES, WELCOME_RULES, INTERVIEW_QUESTIONS, MAX_INTERVIEW_SPEECHES,
   interviewOver, interviewCost, mollyMayComment } from '../src/sim/ceremonies.js';
 import { applyDefaults, applyPreset, resolveModel, defaultCastModel, presetById,
   DEFAULT_CREW_MODEL, DEFAULT_CAST_MODELS, PRESETS } from '../src/defaults.js';
+import { createLog, setNotes, getNotes, NOTES_LIMIT } from '../src/sim/logs.js';
+import { carriedNotes } from '../src/sim/checkpoint.js';
+import { actionSchema } from '../src/sim/agents.js';
 
 // These run against the real store, and since 6.3 that is IndexedDB. So the
 // page takes a store of its own before the first check: what it writes cannot
@@ -6108,6 +6111,74 @@ check('the introduction prompt asks for a name and a profession', (() => {
   const [, text] = loaded.find(([name]) => name === 'player-introduction');
   return /name/i.test(text) && /profession/i.test(text);
 })());
+
+// --- the notebook, and what it is a budget for (section 15) --------------
+//
+// The limit is a **budget** rather than a page size: roughly the last five days
+// at about a thousand characters a day, now that the notebook survives the
+// night. `setNotes` clamps to it silently, so the prompt has to say all three
+// things in words — how much room there is, that it has to last, and that
+// whatever is left out is gone — and the number has to reach the prose from the
+// constant rather than being written down twice.
+{
+  const [, actionText] = loaded.find(([name]) => name === 'player-action');
+  check(`the notebook holds ${NOTES_LIMIT} characters`, NOTES_LIMIT === 5000);
+  check('the limit reaches the prompt as a placeholder, never as a literal',
+    actionText.includes('{{notesLimit}}') && !/\b5000\b/.test(actionText));
+  check('the filled prompt states the number', (() => {
+    const filled = fill(actionText.replace(/\{\{(?!notesLimit)\w+\}\}/g, 'x'),
+      { notesLimit: NOTES_LIMIT }, 'player-action');
+    return filled.includes(String(NOTES_LIMIT));
+  })());
+  check('the prompt says the notebook has to last beyond today',
+    // Whitespace-tolerant: the prompt is wrapped prose and "five days" really
+    // does straddle a line break, which a `/five days/` would silently miss.
+    /from\s+one\s+day\s+to\s+the\s+next/i.test(actionText)
+    && /five\s+days/i.test(actionText));
+  check('the prompt says what is left out is gone',
+    /gone/i.test(actionText) && /cut off/i.test(actionText));
+  check('the prompt says to drop what has stopped mattering',
+    /stopped mattering/i.test(actionText));
+  check('the schema field says the limit and that the notebook carries over', (() => {
+    const field = actionSchema().schema.properties.notes;
+    return field.description.includes(String(NOTES_LIMIT))
+      && /carries into every later day/.test(field.description);
+  })());
+  check('setNotes clamps to the limit rather than refusing',
+    setNotes(createLog(), 'p1', 'x'.repeat(NOTES_LIMIT + 500)).length === NOTES_LIMIT);
+
+  // The carry-over itself, as arithmetic over day records (section 15 point 2).
+  const withDays = (notes) => ({ days: [{ number: 1, log: { notes } }] });
+  check('day 1 has no day before it to take notes from',
+    carriedNotes(withDays({ p1: 'a' }), 1) === null);
+  check('day 2 takes the notebooks day 1 ended on', (() => {
+    const got = carriedNotes(withDays({ p1: 'a', p2: 'b' }), 2);
+    return JSON.stringify(got) === JSON.stringify({ p1: 'a', p2: 'b' });
+  })());
+  check('a day whose predecessor was never generated carries nothing',
+    carriedNotes({ days: [{ number: 1, log: null }] }, 2) === null
+    && carriedNotes({ days: [] }, 3) === null);
+  check('nothing is filtered: a removed player’s notebook comes across too', (() => {
+    const season = { days: [{ number: 1, log: { notes: { p1: 'a', p2: 'b' } } }] };
+    season.players = [{ id: 'p1' }, { id: 'p2', removed: { day: 1, reason: 'toads' } }];
+    return carriedNotes(season, 2).p2 === 'b';
+  })());
+  check('the notebooks are copied, so two days never share one object', (() => {
+    const source = { p1: 'first' };
+    const got = carriedNotes(withDays(source), 2);
+    got.p1 = 'second';
+    return source.p1 === 'first';
+  })());
+  check('createLog with nothing to carry still starts blank',
+    Object.keys(createLog().notes).length === 0
+    && Object.keys(createLog({ notes: null }).notes).length === 0);
+  check('createLog copies what it is handed', (() => {
+    const seed = { p1: 'kept' };
+    const made = createLog({ notes: seed });
+    made.notes.p1 = 'changed';
+    return seed.p1 === 'kept' && getNotes(made, 'p1') === 'changed';
+  })());
+}
 
 // --- the interview prompts (section 7 point 1) ---------------------------
 // The player's side carries **no role**, and that is the same property 2.50

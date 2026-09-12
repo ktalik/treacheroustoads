@@ -32,7 +32,8 @@ import { seasonFile, seasonFileText, seasonFileName, readSeasonFile } from '../s
 import { createLog } from '../src/sim/logs.js';
 import { createAgents } from '../src/sim/agents.js';
 import { runDay } from '../src/sim/engine.js';
-import { snapshotDay, restoreDay, logFromStored, checkpointForEntry, entryNumber } from '../src/sim/checkpoint.js';
+import { snapshotDay, restoreDay, logFromStored, checkpointForEntry, entryNumber,
+  carriedNotes } from '../src/sim/checkpoint.js';
 import { createSession } from '../src/sim/session.js';
 import { fakeModel, resetFakeModel } from '../src/sim/fakeModel.js';
 import { colorForSeat } from '../src/world/palette.js';
@@ -77,7 +78,9 @@ function makeSeason(name = 'Files') {
 
 /** Runs a day with the scripted model, stopping after `phases` of them. */
 async function generate(season, day, { stopAfter = Infinity, actionsPerPhase = 8 } = {}) {
-  const log = createLog();
+  // The same seeding `createSession` does (section 15 point 2), so the three-day
+  // rollback below plays days that really do open with yesterday's notebooks.
+  const log = createLog({ notes: carriedNotes(season, day.number) });
   const agents = createAgents({ season, log, callModel: fakeModel });
   const scenes = [];
   // Every checkpoint, action-scope included, is what a regenerate-from-line
@@ -198,6 +201,62 @@ check('restoring undoes a declared winner', mutated.winner === null);
 check('restoring says which phase to start at', rewound.phaseIndex === snap.phaseIndex);
 check('restoring nothing starts at the beginning',
   restoreDay({ season: mutated, day: mutatedDay, log: mutatedLog, scenes: [], checkpoint: null }).phaseIndex === 0);
+
+// --- what a run *starts* with: the notebooks (section 15 point 2) -------
+//
+// `createSession` is the one seam the app itself goes through, so this is where
+// the carry-over is checked end to end rather than through a hand-seeded log.
+// The season is the only input: `carriedNotes` reads the previous day's own log
+// off `season.days`, which is what `readAll` has already loaded into memory.
+{
+  const kept = { p0: 'Day one: p1 lied about the rope.', p2: 'Watch p3.' };
+  const carrySeason = {
+    ...makeSeason('Carry'),
+    days: [
+      { number: 1, status: 'generated', scenes: [], log: { entries: [], notes: kept, occupancy: {}, items: {}, step: 0, nextId: 1 } },
+      { number: 2, status: 'pending', scenes: [], log: null },
+    ],
+  };
+  const fresh = createSession({
+    season: carrySeason, day: carrySeason.days[1], dryRun: true, actionsPerPhase: 2,
+  });
+  check('a fresh day 2 opens with day 1’s notebooks, through createSession alone',
+    JSON.stringify(fresh.log.notes) === JSON.stringify(kept));
+  check('and with nobody else’s', Object.keys(fresh.log.notes).length === 2);
+  fresh.stop();
+
+  // Writing into the new day must not reach back into the old day's record.
+  const fresh2 = createSession({
+    season: carrySeason, day: carrySeason.days[1], dryRun: true, actionsPerPhase: 2,
+  });
+  fresh2.log.notes.p0 = 'today';
+  check('what day 2 writes never reaches day 1’s own log', kept.p0.startsWith('Day one'));
+  fresh2.stop();
+
+  // A resume is the *same* day: its stored log already holds the notes it had
+  // reached, and re-seeding from the day before would throw the morning away.
+  const midDay = {
+    number: 2, status: 'generating', scenes: [],
+    checkpoint: null,
+    log: { entries: [], notes: { p0: 'rewritten at lunchtime' }, occupancy: {}, items: {}, step: 0, nextId: 1 },
+  };
+  const carried = { ...carrySeason, days: [carrySeason.days[0], midDay] };
+  const resumed = createSession({
+    season: carried, day: midDay, dryRun: true, actionsPerPhase: 2, resume: true, scenes: [],
+  });
+  check('a RESUMED day keeps the notebooks it had reached, not the ones it opened with',
+    resumed.log.notes.p0 === 'rewritten at lunchtime' && !('p2' in resumed.log.notes));
+  resumed.stop();
+
+  check('day 1 has no day before it to ask', (() => {
+    const first = createSession({
+      season: carrySeason, day: carrySeason.days[0], dryRun: true, actionsPerPhase: 2,
+    });
+    const empty = Object.keys(first.log.notes).length === 0;
+    first.stop();
+    return empty;
+  })());
+}
 
 // --- stop, reload from "disk", carry on ---------------------------------
 // The whole point of 1.10: what a restarted app does with a part-generated day.
