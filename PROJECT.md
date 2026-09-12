@@ -296,7 +296,7 @@ Players: 10
 3. [DONE] When nobody wants to act, and the query repeats, the ui indicator shows that operation in a colored font. Make that font background blink slowly for indication.
 4. [DONE] If the Round Table starts with a silence (twice) then let Molly say a fixed line asking everybody if they are sure nobody has anything to say. To encourage them, say that it's their only opportunity, before the game moves forward.
 
-## 13. Competition time size
+## 13. Competition time size [ITERATION 60]
 
 1. Let's increase the amount of max beats of the Competition from 3 times the base value to 5 times the base value.
 2. Make sure that the Competition phase ends when players met the victory conditions, before the budget of "5 times the base value" is used.
