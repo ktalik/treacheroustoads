@@ -3,7 +3,8 @@
 <body><pre id="out">running…</pre><div id="host"></div><div id="host2"></div><div id="host3"></div><div id="host4"></div>
 <script type="module">
 import { createSeason, getSeason, getSeasons, getDay, saveDayProgress, getPref, setPref, deleteSeason,
-  addNextDay, useStateStore, flushSaves, saveStatus, useStorageManager } from '../src/store.js';
+  addNextDay, useStateStore, flushSaves, saveStatus, useStorageManager,
+  useTabChannel } from '../src/store.js';
 import { TOAD, FROG } from '../src/sim/rules.js';
 import { TEAM_COLORS, TEAM_INK, PREFERENCE_COLORS, colorForSeat } from '../src/world/palette.js';
 import { preferencesFor, preferencePanel, PREFS_MAX_PX, PREFS_MIN_PX, PREFS_BAND_PX,
@@ -5731,6 +5732,56 @@ check('the copy screen creates rather than edits',
     renders === settled && settled <= 8);
 
   useStorageManager(null);
+}
+
+// --- what two tabs cannot do, on screen (section 16 point 3) -------------
+//
+// The wording is `describeTabs`' and is checked as a string in
+// `tests/storage.html`. What only this page can show is the coupling: that the
+// line reaches the DOM, that it is `.storage-room`'s quiet register and **not**
+// 6.3's `.save-fault` card, and that it says nothing at all when there is
+// nothing to say.
+{
+  const host10 = document.createElement('div');
+  document.body.append(host10);
+  const drawTabs = () => {
+    host10.textContent = '';
+    host10.append(seasonsView({ rerender: drawTabs }));
+  };
+
+  // No other tab: nothing is drawn. A permanent warning about a situation that
+  // is not happening is how a notice stops being read.
+  useTabChannel({ postMessage() {}, close() {} });
+  drawTabs();
+  check('with no other tab open the seasons page says nothing about tabs',
+    host10.querySelector('.tab-notice') === null);
+
+  const channel = { postMessage() {}, close() {} };
+  useTabChannel(channel);
+  channel.onmessage({ data: { app: 'treacheroustoads', v: 1, tab: 'tab_elsewhere', type: 'hello' } });
+  drawTabs();
+  const notice = host10.querySelector('.tab-notice');
+  check('another tab turning up is said on the seasons page (16.3)',
+    Boolean(notice) && /Another tab has this app open/.test(notice.textContent));
+  check('and the one thing two tabs must not do is in it',
+    /must not generate at the same time/.test(notice.textContent));
+  check('it is the storage bar’s register, never the save-fault card',
+    notice.classList.contains('storage-room') && !host10.querySelector('.save-fault')
+    && !notice.classList.contains('save-fault'));
+  check('the warning half is the same gold as 6.6’s, not --danger',
+    getComputedStyle(notice.querySelector('strong')).color
+      === getComputedStyle(document.documentElement).getPropertyValue('--gold').trim()
+      || /226, 184, 87/.test(getComputedStyle(notice.querySelector('strong')).color));
+  check('and a tab that missed a message has a way back',
+    Boolean([...notice.querySelectorAll('button')].find((one) => /Catch up/.test(one.textContent))));
+
+  useTabChannel(null);
+  drawTabs();
+  check('a browser with no channel at all says that instead, still quietly',
+    /cannot tell tabs about each other/.test(host10.querySelector('.tab-notice').textContent)
+    && !host10.querySelector('.save-fault'));
+  host10.remove();
+  useTabChannel({ postMessage() {}, close() {} });
 }
 
 // --- a season in a file: where the two controls live (6.7) ---------------
