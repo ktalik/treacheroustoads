@@ -62,9 +62,17 @@ a question and nobody used to answer it. `mollyMayComment` is what keeps that bo
 **And a room that falls silent is told so and asked once more** (section 9). A round nobody
 wanted no longer ends a leg on the spot: the first one buys one more round, the second one
 ends it, and the chart over the announcement says in gold that nobody wanted the floor and
-they are being asked again. See "One more chance to break the silence" — it is the first
-thing in the file whose cost a dry run cannot show, because a scripted round never comes back
-empty.
+they are being asked again — in gold on a background that **blinks slowly**, on the wall
+clock so a rebuilt panel resumes mid-cycle (section 12 point 3). See "One more chance to break
+the silence" — it is the first thing in the file whose cost a dry run cannot show, because a
+scripted round never comes back empty. **And at the Round Table there is one rung below
+that**: a vote that opens silent gets Molly herself, once, with a fixed line saying it is
+their one chance, and then a last poll (section 12 point 4).
+
+**Small things, all four of section 12.** A mentioned name inside a reasoning box is marked in
+that player's own colour (see "A frog thinks out loud, on a card") — found in free prose,
+because a thought has no addressee for 8.2's chip to frame. **Spacebar plays and pauses**, and
+it goes through the Play button's own handler rather than a second definition of playing.
 
 **The top-left corner says who is who** (7.3): one line per player on the stage, their name in
 their seat colour and the model behind them beside it — read off the stage's own name tags, so
@@ -469,7 +477,7 @@ Views are **functions returning a DOM node**, not components. `src/app.js` mount
 | `src/storage/state.js` | The store always written: IndexedDB, and the one-time import off `localStorage` |
 | `src/storage/vault.js` | The on-disk layout, and reading a whole vault back |
 | `src/storage/transfer.js` | A season in a file: the download, and reading one back |
-| `src/world/palette.js` | The fixed per-seat player colours |
+| `src/world/palette.js` | The fixed per-seat player colours, and the same colour at an alpha |
 | `src/world/chart.js` | The two vote charts: derived from the log, drawn over the stage |
 | `src/world/ceremony.js` | The registry of stage animations: one contract, one ticker |
 | `src/world/thoughts.js` | The inner-thought cards: which beat gets one, and the card itself |
@@ -544,6 +552,30 @@ every render, because the whole layout is rebuilt on each beat. The pointermove/
 listeners go on `document`, not the handle — the handle the drag started on is gone by the
 next beat. The width persists through `getPref`/`setPref` in `store.js` (key
 `treacheroustoads.prefs.v1`), which is kept apart from season data.
+
+**Spacebar plays and pauses** (section 12 point 2), and the listener is on `document` for the
+divider's reason — focus is wherever the user last clicked — which makes it the same class of
+thing: it is **removed on `view:teardown`** in `views/day.js`, or the next view keeps a
+Spacebar handler for a player that is gone.
+
+- **It goes through `togglePlay()`, which *is* the Play button's handler**, extracted rather
+  than reimplemented: a key that "also plays" is a second definition of playing, and the two
+  would drift the first time the button learned a fourth case. The button's empty-day branch
+  comes with it, so Space on a day with nothing in it asks to generate — not destructive,
+  because every path that clears a day still passes `confirmDiscardDay` (2.16).
+- **Four guards, in the order they matter.** A **field** wins (`isTypingTarget`, read off the
+  event's own target, and `isContentEditable` is what covers a `contenteditable` *ancestor*; a
+  `<select>` is on the list because Space opens it). A **dialog** wins — every dialog and
+  popup in the app mounts a `.modal-backdrop` on `document.body`, so one selector covers all
+  of them, and this is a real fault rather than a hypothetical: the generate dialog's own
+  labels are perfectly space-able. A focused **button** keeps its own Space, which the browser
+  turns into a click, or the shortcut fights the transport after a mouse press leaves one
+  focused. And only then `preventDefault`, or the browser scrolls as well.
+- **Teardown is not a render**, so the transport's label still reads "Pause" afterwards. The
+  honest observable for "the handler is gone" is therefore the **playhead**, not the label —
+  and not `defaultPrevented` either, because `tests/ui.html` mounts a dozen day views and
+  removes their hosts without ever dispatching `view:teardown`, so `document` really does
+  carry every one of their listeners. That is a leak in the test page, not in the app.
 
 ### Layout and type scale
 
@@ -800,7 +832,8 @@ Five rules:
   identical in their own data and the label is true of only the first. It is the one thing
   drawn above the icon; `.stage-chart-kicker` is clamped to two lines like the note, because
   the floor chart is bottom-anchored and everything added to its head is height taken out of
-  the band the bubbles live in.
+  the band the bubbles live in. **And since section 12 point 3 its background blinks** — see
+  "The silence label blinks, on the wall clock" below.
 - **It animates once per *round*, not once per render or once per beat.** Same trap as the
   emotion pop (2.21), but keyed on `chart.key` in `chartedKey`, because a continuous chart on
   a beat key would replay its bars on every line of the round. `is-settled` turns it off.
@@ -1062,6 +1095,55 @@ both settled by precedent and measurement rather than taste.
   identity row and 5.12's chip). A long reflection with a face wants **315px** inside a
   `max-height` of 298, so the emotion badge is drawn about 17px below the card's bottom
   border. It was 317px before; this iteration made it 2px better, not worse.
+
+**And it marks a name it mentions, in that player's colour** (section 12 point 1). 8.2's chip
+framed `→ Corvin:`, which is a **structured field** — `entry.toId` — so the run of text was
+known before it was drawn. A thought has no addressee, so "the player name is outlined" here
+can only mean **finding cast names inside free prose**, which is a mechanism this codebase did
+not have. `mentionsOf(words, cast)` is it, over the split `speechWords` already made for the
+karaoke, so there is no second split to drift from the first.
+
+- **The marking may not change a word's box, and that is the whole of the design.** The card's
+  window is 215px of exactly five line boxes and its scroll is `offsetTop` arithmetic (section
+  3 bug 2), so anything that moved a word would change which line it lands on and the window
+  would follow the wrong one. So the chip is an **`outline`** — drawn outside the box, no part
+  in layout, and Chrome follows `border-radius` with it — plus `padding: 0 .18em` **cancelled
+  by `margin: 0 -.18em`**, because on an inline box both contribute to the advance width and
+  so sum to nothing. A `border` of any width pushes every word after it along.
+  **Measured, not argued**: `tests/ui.html` renders the same thought with and without a cast
+  in a real 1030 × 330 frame and asserts every `offsetTop` is identical, the line count is
+  identical and `followWord` scrolls to the same pixel. One unmarked word drifts sideways by
+  1px, which the check allows as a rounding unit.
+- **The chip is nested inside the karaoke's span, round the name alone.** `splitToken` returns
+  `{before, name, after}`, so `Fennel's` is a chip on `Fennel` with the `'s` outside it and
+  `"Reed,` a chip on `Reed` — and there is still exactly **one `.thought-word` per token**,
+  which is what `state.word`, `is-now` and `followWord` all count.
+- **Three matching rules, each a hazard.** *Whole tokens only*, so `Reed` inside `Reedling`
+  cannot match and the longest-match question disappears rather than being answered.
+  *Case-sensitively, against the name as chosen*, because players pick their own names and
+  "a sage remark" must not light up for somebody called Sage — the names this game produces
+  are capitalised proper nouns and ordinary use is not. *A multi-token name never matches*,
+  which is exactly `nameOf`'s `Player 3` placeholder; the alternative, matching across spans,
+  would put the marking's box across a line break.
+- **It sets no `color`.** 2.17's white lit word, 5.11's ladder of said / being said / not yet
+  said and 4.10's italic all live on the text; the chip is a channel behind it, exactly as 8.2
+  decided for the bubble. A word wearing a seat colour is a word the reader cannot tell has
+  been said. It does not dim with the sentence either — it is pointing at a name rather than
+  reading one out.
+- **The cast is an option on `thoughtCard`, not a field on the card.** A card carries the
+  seat, the seat's colour and — with the argument made in writing — the team (5.12), and
+  `tests/index.html` pins that key list exactly so a fourth thing cannot drift onto it. The
+  cast is a rendering input, in the same register as `animate`; `mentionableCast()` in
+  `day.js` builds it from the **season**, not from `stageCast`, because a thought can name
+  somebody who is not in the room or who left yesterday. Molly is on it (`seatColorOf` already
+  answers `HOST_COLOR` for her) and `player.removed` is deliberately not filtered, which is
+  `roleAt`'s trap one field over.
+- **`withAlpha` is in `palette.js`**, because every colour in this game comes out of that file
+  and that is what makes "a six-digit hex" a fact about the input rather than a hope. An SVG
+  chip needed nothing like it — `fill-opacity` is a separate attribute, which is what 8.2
+  used; HTML has no such split. Anything it cannot read becomes `transparent`, **never the
+  colour itself**: an opaque wash would hide the word the wash exists to point at, and the
+  outline still marks the name.
 
 **A reflection wears a face.** `REFLECTION_SCHEMA` asks for an emotion and the card draws it
 with the stage's own `emotionFace()`, bottom-right. It is the one private moment in this game
@@ -1665,6 +1747,18 @@ another key: there is nothing to keep in sync and it is self-correcting across r
 The field's ring (4.6a) is the same shape taken all the way — its whole existence, not just
 its entrance, is `ringPose(p)` of the label's own progress, so the node is created and
 removed by the frame and a rebuilt stage comes back with the pulse exactly where it was.
+
+**And the eighth answers it from the wall clock, which is the shape for a thing with no
+ticker** (section 12 point 3). The silence label's blink is the first animation here that is
+neither an entrance nor part of a ceremony: it is not tied to the playhead, so there is no `t`
+to read its progress off and a ticker for it would be the machinery 5.1 deliberately is not.
+So it is a CSS keyframe — 4.6a forbids one *for a ceremony*, and the reason is that a keyframe
+runs on a clock of its own and restarts on every rebuild — with a **negative
+`animation-delay` computed from `Date.now()`**, which is CSS for "this started that long ago".
+Every node built at the same moment is at the same phase, so a rebuild is invisible; and it is
+the one animation that deliberately outlives `is-settled`, because settled means "not
+arriving" and a blink is not an arrival. The price it pays for having no ticker is that it
+ignores the karaoke speed slider, which is right for an indicator and wrong for anything paced.
 
 The ceremony animations are the ones that also have a *position*, so they follow the
 karaoke's other half as well: `state.animT` lives in view state beside `state.word`, and a
@@ -2551,10 +2645,11 @@ Four things this rests on:
   rounded and nothing is capped: the field allows 40 and 40 × 3 = 120 is what somebody
   typing 40 asked for. `competition-result` is deliberately **not** scaled — the point names
   "Competition", and the result is its own phase with its own loop (2.31).
-- **Two rounds where nobody wants the floor end the phase.** That is the anti-babbling
-  mechanism, not an edge case: a quiet phase is meant to be quiet and to cost one round —
-  since section 9, two. Since 5.9 it ends the **leg** — see below; for eight phases out of
-  nine those are the same sentence. See "One more chance to break the silence".
+- **Two rounds where nobody wants the floor end the phase — three at the Round Table.** That
+  is the anti-babbling mechanism, not an edge case: a quiet phase is meant to be quiet and to
+  cost one round — since section 9, two, and since section 12 point 4 a *vote* that opens
+  silent gets Molly and one more poll. Since 5.9 it ends the **leg** — see below; for eight
+  phases out of nine those are the same sentence. See "One more chance to break the silence".
 - **`canTalk: false` is enforced twice.** `actionSchema({canTalk})` drops `talk` from the
   enum, and `applyAction` refuses it anyway — a JSON schema is a request, not a guarantee,
   and a provider ignoring the enum would put two voices in one room.
@@ -2605,6 +2700,83 @@ to be: the path is unreachable in a dry run, so this is where the rule is really
   label is true of only the first. `chart.js` draws `SILENCE_KICKER` above the panel on it —
   and the chart being continuous is what puts that panel on screen for exactly one beat, the
   announcement, so it needs no freshness key of its own.
+
+**And below that rung, at the Round Table only, there is Molly** (section 12 point 4). A leg
+that has been silent from its very first round gets her, once, before it ends: a silent Round
+Table is **poll, notice, poll, Molly, poll — and then over**, whatever comes back.
+`roundOutcome` gains `ROUND_PLEAD` and the ordering is the whole of it — `askedAgain` first,
+because the room is told before the host is troubled, and `mayPlead` last, because she is the
+final thing tried.
+
+- **The bound is `pleaded`, and nothing else.** `detail.plea` on her line, read back off the
+  log in this leg's own rooms exactly as `askedAgain` is, never kept in a local — so a leg
+  resumed from a mid-leg checkpoint remembers she has already asked, and there is exactly one
+  place in the file that can turn it on. It is deliberately **not** `silentThroughout` doing
+  that job: after the plea the room may still be silent, and it is being asked whether it is
+  *sure* rather than asked again for ever.
+- **`mayPleadIn(phase)` in `engine.js` is the one place `round-table` is named**, because the
+  loop that spends the extra round and `estimateCalls`, which charges for it, both read it —
+  section 8 point 1's `actionScale` lesson, where a number written at one of two call sites is
+  a silent disagreement about money. `floorCost` therefore takes `quiet` (1 everywhere, 2 at
+  the table) rather than knowing it. Day 1's table is `toad-selection` and is deliberately not
+  it: it takes no vote, so there is nothing for a plea to be the last chance before.
+- **"Starts with a silence" is read off the log**, as "every round of this leg so far came
+  back empty" — which is stronger than counting actions, the obvious version: a round that
+  gave the floor to somebody who then walked out of the room takes no action but is not a
+  silence, and `detail.floor`'s `won` rows say which.
+- **`mollyMayBreakSilence` is a pure predicate composed with `roundOutcome`**, not a flag
+  inside it — `interviewOver` / `mollyMayComment`'s shape (section 10 point 1). It takes
+  `pleaPhase` as a fact rather than a phase id, which keeps `intent.js` free of the schedule:
+  no log, no model, no engine is that file's whole character.
+- **`SILENCE_PLEA` is authored**, one line, and lives in `engine.js` **beside
+  `SILENCE_NOTE`** rather than in `ceremonies.js` where Molly's other authored text is: the
+  two are a pair written by the same branch of the same loop for the same reason, and
+  `ceremonies.js` holds the text of *ceremonies*. It says what happens next rather than what
+  does not (5.8) — the papers, the vote, the day moving on. `tests/sim.html` drives a silent
+  day 2 and asserts **no prompt of it carries a violent word with the plea in every one of
+  them**; the page's own sentinel run plays a day that never falls silent, so it could not
+  have said that.
+- **It goes into `legRooms[0]`**, which is where the engine placed her and where `closeFloor`
+  writes its own line. That is the difference from `SILENCE_NOTE`, which goes into *every*
+  room of the leg that has somebody in it: a host can only say something in one room.
+
+### The silence label blinks, on the wall clock (section 12 point 3)
+
+The gold label's **background** pulses from nothing to `rgba(226,184,87,.2)` and back over
+`KICKER_BLINK_MS` (2400). Four things, and the first is the trap this stage has now hit seven
+times:
+
+- **A negative `animation-delay` from the wall clock, so a rebuilt node resumes rather than
+  restarts.** The panel is a fresh node on every render and the wait ticker renders once a
+  second while a day generates, so an animation started by the node's own arrival would
+  restart every second and sit frozen near the top of a 2.4s cycle for the whole thirteen
+  seconds the label is up. 4.6a's rule — no keyframe, compute the value per frame — needs a
+  **ticker**, and this label has none and must not grow one: it is not tied to the playhead,
+  and a ticker for it would be the ceremony machinery 5.1 deliberately is not. So the
+  freshness question is answered from the animation's own progress the way 2.50 and 4.6a
+  answer it, except that the clock is the wall clock: `blinkDelay(now)` is `-(now % 2400)`,
+  which is CSS for "this started that long ago", so every node built at the same moment is at
+  the same phase. Nothing to keep in sync and no view state. **The price**: the blink ignores
+  the karaoke speed slider, which every *paced* duration in the player obeys. That is the
+  right way round for an indicator — a blink is chrome saying "look here", not part of how
+  fast the episode is watched.
+- **It is the one animation on this panel that deliberately outlives `is-settled`**, and that
+  reverses a check iteration 56 wrote. Settled means "this is not arriving", which is true of
+  an entrance and false of an indicator. The exception is written into the settled rule as
+  `*:not(.stage-chart-kicker)` rather than as a louder rule further down the file: **a rule
+  that wins only by being written later is the accident that let 5.13's boat card keep an
+  entrance it was told to drop.** Every check here reads `getComputedStyle`, never the class.
+- **The text stays legible at both ends**, measured against the panel's own ground composited
+  over the lightest corner of the frame's gradient: 10.2:1 at the trough and 6.8:1 at the
+  peak. The keyframe touches **only** the background — not the colour and not the opacity of
+  the line, because a text that fades is a text you cannot read for half of every cycle and
+  5.11's three-way ladder of text strengths is not something a blink may borrow a rung from.
+- **The padding is funded, not spent.** 5.7's height budget for this panel still stands, so
+  the 4px of vertical padding came out of the label's own `margin-bottom` (6 → 2) and the
+  panel is exactly as tall as it was; `margin: 0 -5px` beside `padding: 0 5px` keeps the
+  **content box** the width it was, or the sentence would break over three lines and the clamp
+  would cut it. The duration is written twice — the constant and the keyframe — and a check
+  asserts the two agree.
 
 ### A phase is legs, and the arrival is the one with more than one (5.9)
 
@@ -2714,6 +2886,18 @@ pays.
 `fakeModel`'s `player_intent` counter is one cycle for the whole day, so sixty extra intent
 calls *do* shift it; the later phases came out identical at six players and at ten, which is
 luck rather than structure.
+
+**Section 12 point 4 is the same kind of cost, on one phase of one day, and day 1 does not
+move at all**: 507 / 496 calls at six players with and without an editor and 632 / 621 at ten,
+with all four brackets byte-identical (316..856, 305..845, 327..1298, 316..1287). That is
+structural rather than lucky — day 1's table is `toad-selection` and has no `round-table`
+phase for `mayPleadIn` to answer about. A **silent day 2** spends one more round of
+metaprompts at the table and nothing else: the table runs 3 rounds instead of 2, which is
+**18 intent calls instead of 12** at six players and **30 instead of 20** at ten, and the
+ceiling moved by exactly the same 6 and 10 (249..732 → 249..738 and 251..1124 → 251..1134 on a
+roles-pinned silent fixture). The floor did not move, and the plea itself is free.
+**Day 2's *totals* are not comparable run to run** (see below), which is why the quotable
+figures here are that fixture and the table's own intent count.
 
 **Day 2's counts are not reproducible and never were.** `ceremonies.js` falls back to
 `Math.random()` when a model's answer names nobody legal, so who the Round Table removes
@@ -3456,8 +3640,8 @@ all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI twea
 **all of `## 5`** (Improving the experience),
 `## 6` (Improve the management) points **1–7**, **all of `## 7`** (Interview), **all of
 `## 8`** (Another round of small fixes), **all of `## 9`** (Attempt to resolve silence),
-**all of `## 10`** (Another fixes) and **all of `## 11`** (Preset configurations).
-`## 12` (Small fixes), `## 13` (Competition time size) and `## 14` (Track the
+**all of `## 10`** (Another fixes), **all of `## 11`** (Preset configurations) and **all of
+`## 12`** (Small fixes). `## 13` (Competition time size) and `## 14` (Track the
 interviews and results) are open.
 **`PROJECT.md` keeps growing** — points have been added mid-iteration four times now, 30+ arrived while
 iteration 17 was running, and section 4 gained a **new point 12** after iteration 34 landed,
@@ -3471,6 +3655,59 @@ each of the last four merges that touched it, and twice it was declared fixed wh
 still doubled. A merge joins the two lists cleanly, so no conflict marker ever appears —
 check it by eye after every merge rather than trusting a grep.
 
+- **A spoken line still frames only its addressee, not names it mentions** (section 12 point
+  1) — **a question for Konrad.** The point's premise is half true today: 8.2's chip frames the
+  person being *addressed*, and reading it the other way would mark mentioned names inside
+  every speech bubble in the game. The card was chosen because it is HTML with real line
+  boxes; a bubble lays its own text out by measuring characters in SVG, so `frameTo()` needs a
+  mounted layout and a chip per mentioned word would be one rect per word per visible line.
+  `mentionsOf` is pure and exported and would be re-used whole.
+- **A sentence-initial common noun that is also somebody's name is still marked** (section 12
+  point 1). The case guard cannot tell "Sage said nothing" from "Sage remarks are cheap" at
+  the start of a sentence. Sentence position *is* on the token, so it could be used — but a
+  name genuinely can open a sentence, which is the commonest way one is used, so the fix would
+  cost more than the bug.
+- **A multi-token name is never marked** (section 12 point 1), which today means only
+  `Player 3` — right, because matching across spans would put the marking's box across a line
+  break. A chosen name of two words would be missed too; nothing has produced one.
+- **The card's title line is not marked** (section 12 point 1). "Showing the internal thoughts
+  of Bramble" already says whose head it is, in the seat colour, under the frog (4.9).
+- **The chip cannot be turned off**, like the title card, the boat card, the roster, the
+  silence label and the thought cards before it.
+- **The blink runs on the wall clock and so ignores the speed slider** (section 12 point 3),
+  which is the trade for having no ticker — see "The silence label blinks". And
+  `prefers-reduced-motion` is not honoured, here or anywhere else in this codebase: the
+  karaoke, every ceremony and every entrance ignore it too. It would be one media query per
+  animation and a decision about what a paused stage looks like.
+- **Spacebar is the only key** (section 12 point 2). No `k`, no arrow keys — the point asks
+  for one. `stepLine` and `goToScene` are the obvious next two and would want the same four
+  guards. And Space on a focused button deliberately does nothing new (the browser clicks it),
+  which does mean the shortcut appears not to work immediately after a mouse press on the
+  transport.
+- **A day already on disk has no plea** (section 12 point 4). Its legs ended on their second
+  silence, and nothing in the log could stand in for a round that was never asked.
+  Regenerating the day is the only fix, exactly as after 3.1, 3.7, 5.9, 7.1 and section 9.
+- **An editor can cut the plea** (section 12 point 4), which leaves the viewer watching three
+  identical empty charts with nothing between two of them. With no editor — the default —
+  `uncutCut` keeps it. Same standing limitation as every ceremony line.
+- **Only the Round Table gets a plea** (section 12 point 4). The competition is the longest
+  loop in the day and falls silent the same way with Molly in the room — but the point names
+  the Round Table, and "this is your one chance" is only true where a vote follows.
+- **A leg is pleaded with once, ever, not once per opening silence** (section 12 point 4). A
+  table that opens silent, is pleaded with, talks, and falls quiet again at round seven ends
+  there. Same reading as section 9's `askedAgain` and for the same two reasons: "their only
+  opportunity" is false of something that can happen twice, and it keeps the cost a number
+  rather than a multiplier.
+- **Nothing measures whether the plea works** (section 12 point 4). That her line reaches
+  every waiting player's personal log and therefore every later prompt is asserted; whether a
+  model that said "nothing to say" twice says something on the third ask is prose, and only a
+  live run can say. Same standing gap as 2.24, 5.4 and section 9.
+- **`tests/ui.html` mounts a dozen day views and never tears them down.** Found while writing
+  section 12 point 2's teardown check: every one of them holds a live `keydown` listener on
+  `document`, and before that iteration they held live timers. Nothing about the app is wrong —
+  `app.js` always dispatches `view:teardown` before swapping — but it is why that check watches
+  the playhead rather than `defaultPrevented`. Fixing it is a dozen `dispatchEvent` calls and a
+  pass over what each block still reads afterwards.
 - **A preset is a snapshot of the catalogue, taken once** (section 11). Every one of the
   twenty-one ids was resolved against the live list on the day it was written; a model
   retired tomorrow empties its seat, names itself in the note and is never substituted —
