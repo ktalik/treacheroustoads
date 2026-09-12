@@ -188,18 +188,74 @@ export function interviewOver({ spoken, answered, more, questions = INTERVIEW_QU
 }
 
 /**
- * What one visit costs in model calls, both ends of it (section 7 point 1).
+ * Whether Molly gets her chance to say something back now, rather than going
+ * straight on to her next question (section 10 point 1).
+ *
+ * > "The point 3. is problematic when Molly asks a question and player is not
+ * > allowed to answer. Let them answer and then continue the Molly's second
+ * > question."
+ *
+ * So a comment is answered, and this is the rule that keeps that bounded. Two
+ * clauses, and the first one is the whole safety argument:
+ *
+ * - **A reply never earns a comment.** `interviewOver` returns false for as
+ *   long as a question of hers is unasked — which is what makes "both questions
+ *   are always asked" true rather than likely — so the three-speech cap cannot
+ *   fire in that window. If every comment earned a reply *and* every reply
+ *   earned a comment, a visit could chat for ever between question one and
+ *   question two, bounded by nothing at all. One reply per comment, and then
+ *   back to the script.
+ * - **There has to be room for the reply and for the questions still to come.**
+ *   A reply is a speech and it spends the cap, so `maxSpeeches` must be at
+ *   least `questions + 1` for the shape to fit at all. Derived here rather than
+ *   asserted somewhere, so tightening either constant suppresses the comment
+ *   instead of quietly pushing a visit past its own cap. At the real numbers
+ *   (three speeches, two questions) it is inert: 1 + 1 + 1 and 2 + 1 + 0 both
+ *   land exactly on 3.
+ *
+ * @param {object} state
+ * @param {number} state.spoken    times the player has spoken, counting the
+ *   speech just made
+ * @param {number} state.answered  questions of hers they have answered
+ * @param {boolean} state.answeredQuestion  whether that speech was an answer to
+ *   one of her questions, rather than a reply to her last comment
+ */
+export function mollyMayComment({ spoken, answered, answeredQuestion,
+  questions = INTERVIEW_QUESTIONS.length, maxSpeeches = MAX_INTERVIEW_SPEECHES }) {
+  if (!answeredQuestion) return false;
+  return spoken + 1 + Math.max(0, questions - answered) <= maxSpeeches;
+}
+
+/**
+ * What one visit costs in model calls, both ends of it (section 7 point 1,
+ * re-derived for section 10 point 1).
  *
  * Derived from the script rather than written down as a pair of numbers, so
- * `estimateCalls` cannot drift from the loop below: the player answers between
- * `questions` and `maxSpeeches` times, and Molly gets one chance to respond
- * before each answer after the first. So `calls = 2 * answers - 1`.
+ * `estimateCalls` cannot drift from the loop below.
+ *
+ * - **The cheapest visit** answers each question once and no more: she gets her
+ *   chance to comment after every answer but the last, which is the one that
+ *   ends it. `questions + (questions - 1)`.
+ * - **The dearest** spends the whole speech cap and takes every chance she has
+ *   to comment — and there are exactly `questions` of those, because a comment
+ *   is only ever offered after an answer to a question (`mollyMayComment`).
+ *   `max(questions, maxSpeeches) + questions`.
+ *
+ * At the real constants that is **3..5**, which is what it was before section
+ * 10 point 1: the reply the player now gets is paid for out of the three-speech
+ * cap rather than added to it. The *derivation* had to change even though the
+ * numbers did not — the old one was `2 * answers - 1`, "one comment before each
+ * answer after the first", and a reply is now an answer with no comment before
+ * it.
  *
  * The questions themselves are free, being authored.
  */
 export function interviewCost({ questions = INTERVIEW_QUESTIONS.length,
   maxSpeeches = MAX_INTERVIEW_SPEECHES } = {}) {
-  return { min: 2 * questions - 1, max: 2 * Math.max(questions, maxSpeeches) - 1 };
+  return {
+    min: 2 * questions - 1,
+    max: Math.max(questions, maxSpeeches) + questions,
+  };
 }
 
 /**
@@ -252,7 +308,15 @@ export async function* runInterviews({ season, log, agents, phase, rooms, abortI
 }
 
 /**
- * One visit: question, answer, maybe a word from her, question, answer, and out.
+ * One visit: question, answer, maybe a word from her, **the answer to that**,
+ * question, answer, and out (section 10 point 1).
+ *
+ * The comment used to be the last thing in the iteration, so the loop went
+ * straight back to the top and her next scripted question came out on top of
+ * it — and when the comment was itself a question, as it often is, nobody ever
+ * answered it. `replying` is the whole of the fix: the turn after a comment is
+ * the player answering *her*, with no question of her own attached to it.
+ * `mollyMayComment` is what stops that becoming a conversation with no end.
  *
  * A failed answer ends that visit rather than the day — the same rule as a
  * failed reflection or a failed title line. An abort is the user pressing Stop
@@ -280,9 +344,16 @@ async function* runOneInterview({ log, agents, phase, room, player, abortIfNeede
 
   let spoken = 0;
   let answered = 0;
+  /** Her last comment, when this turn is the player answering it. */
+  let replyTo = null;
 
   for (;;) {
-    const question = answered < INTERVIEW_QUESTIONS.length ? INTERVIEW_QUESTIONS[answered] : null;
+    // A turn is either one of her scripted questions or the player's answer to
+    // the comment she has just made — never both, which is what gives the
+    // comment a turn of its own to be answered in.
+    const question = !replyTo && answered < INTERVIEW_QUESTIONS.length
+      ? INTERVIEW_QUESTIONS[answered]
+      : null;
     if (question) {
       molly(question);
       yield* drainEntries();
@@ -293,7 +364,7 @@ async function* runOneInterview({ log, agents, phase, room, player, abortIfNeede
     try {
       answer = await agents.interviewAnswer({
         player, phase, roomName: room.name, locationName: room.locationName,
-        question, chatLog: chat(), spoken,
+        question, replyTo, chatLog: chat(), spoken,
       });
     } catch (err) {
       if (err?.name === 'AbortError') throw err;
@@ -310,9 +381,14 @@ async function* runOneInterview({ log, agents, phase, room, player, abortIfNeede
     });
     spoken += 1;
     if (question) answered += 1;
+    const answeredQuestion = Boolean(question);
+    replyTo = null;
     yield* drainEntries();
 
     if (interviewOver({ spoken, answered, more: answer.more === true })) return;
+    // A reply is answered and then she carries on with her script — so the next
+    // turn is her next question, not another word from her.
+    if (!mollyMayComment({ spoken, answered, answeredQuestion })) continue;
 
     // "Molly may comment if she wants (prompt)" — a model decision, not an
     // authored line, and the only free-form thing she says in this room.
@@ -326,6 +402,9 @@ async function* runOneInterview({ log, agents, phase, room, player, abortIfNeede
     }
     if (comment?.comment) {
       molly(comment.comment, normalizeEmotion(comment.emotion));
+      // Nothing is said back to silence, so a `null` comment leaves the loop
+      // exactly where it was: on to her next question.
+      replyTo = comment.comment;
       yield* drainEntries();
     }
   }

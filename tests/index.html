@@ -85,7 +85,7 @@ import { ROLE_BRIEFS, MAX_TEASE_WORDS, shortTease,
   MAX_INTERVIEW_COMMENT_WORDS } from '../src/sim/agents.js';
 import * as agentsModule from '../src/sim/agents.js';
 import { TOAD_RULES, WELCOME_RULES, INTERVIEW_QUESTIONS, MAX_INTERVIEW_SPEECHES,
-  interviewOver, interviewCost } from '../src/sim/ceremonies.js';
+  interviewOver, interviewCost, mollyMayComment } from '../src/sim/ceremonies.js';
 import { applyDefaults, resolveModel, defaultCastModel, DEFAULT_CREW_MODEL,
   DEFAULT_CAST_MODELS } from '../src/defaults.js';
 
@@ -1088,6 +1088,28 @@ check('and the cost follows the script if the script ever changes',
   && interviewCost({ questions: 3, maxSpeeches: 4 }).max === 7);
 check('Molly’s comment is clamped to one sentence, generously',
   MAX_INTERVIEW_COMMENT_WORDS > MAX_TEASE_WORDS);
+
+// --- a comment is answered, and that has to stay bounded (section 10 pt 1) --
+// `interviewOver` returns false for as long as a question is unasked, which is
+// what makes "both questions are always asked" true rather than likely — so
+// the three-speech cap cannot fire in that window and nothing else would stop
+// a visit chatting for ever between question one and question two.
+check('a reply to her comment never earns another comment',
+  mollyMayComment({ spoken: 2, answered: 1, answeredQuestion: false }) === false);
+check('but an answer to a question does',
+  mollyMayComment({ spoken: 1, answered: 1, answeredQuestion: true }) === true);
+check('and so does the answer to her last question',
+  mollyMayComment({ spoken: 2, answered: 2, answeredQuestion: true }) === true);
+// The other clause is arithmetic, and it is inert at the real constants: the
+// reply is a speech and it spends the cap, so a tighter cap must suppress the
+// comment rather than quietly push a visit past its own limit.
+check('the reply and the questions still to come both have to fit',
+  mollyMayComment({ spoken: 1, answered: 1, answeredQuestion: true,
+    questions: 2, maxSpeeches: 2 }) === false
+  && mollyMayComment({ spoken: 1, answered: 1, answeredQuestion: true,
+    questions: 2, maxSpeeches: 3 }) === true);
+check('so the cap has room for a reply at the real constants',
+  MAX_INTERVIEW_SPEECHES >= INTERVIEW_QUESTIONS.length + 1);
 
 // --- her chamber, built for two (section 7 point 1) ----------------------
 // The first location in the castle that is not a ring, a row or a bench. The
