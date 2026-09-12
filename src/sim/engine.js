@@ -37,7 +37,7 @@ import {
   WELCOME_RULES,
 } from './ceremonies.js';
 import {
-  chooseFloor, seededShuffle, hashSeed, roundOutcome, mollyMayBreakSilence,
+  chooseFloor, seededShuffle, hashSeed, roundOutcome, mollyMayBreakSilence, mayJudgeTask,
   ROUND_ASK_AGAIN, ROUND_PLEAD, ROUND_OVER,
 } from './intent.js';
 
@@ -794,6 +794,16 @@ export async function* runDay({
       // makes her plea fire once rather than on every silence after the first.
       let pleaded = log.entries.some((entry) => entry.phaseId === phase.id
         && entry.detail?.plea && legRoomIds.has(entry.roomId));
+      // How many actions were on the record the last time Molly was asked
+      // whether the task is finished (section 13 point 2). **Not read back off
+      // the log**, unlike the two above, and that is a decision rather than an
+      // oversight: those two gate a once-ever *visible* event, where being
+      // wrong says the same line to the room twice, so they have to survive a
+      // mid-leg resume. This gates a private call that is *meant* to fire every
+      // round, and being wrong costs one extra call and one duplicate line in
+      // a room no player can read. A field on the log to carry it would be
+      // machinery bought for that.
+      let judgedAt = -1;
       while (actions < budget) {
         abortIfNeeded();
         log.step += 1;
@@ -802,6 +812,74 @@ export async function* runDay({
           .map((id) => ({ room, player: alive.find((player) => player.id === id) }))
           .filter((seat) => seat.player));
         if (!present.length) break;
+
+        // Has the task been finished? (`PROJECT.md` section 13 point 2)
+        //
+        // Point 1 takes the competition to five times anybody else's budget,
+        // and this is what makes that affordable: a field that is done stops
+        // being a field. **There are no victory conditions to test** — nothing
+        // in this codebase knows whether the rope went round the post — so the
+        // phase ends on a *judgement*, made by the one person entitled to make
+        // it, which is 2.31 asked earlier and more often. `mayJudgeTask` is the
+        // rule; see it for why each of its three clauses is there.
+        //
+        // **At the top of the round, before the metaprompts.** The log she is
+        // shown holds every action of every round before this one, which is
+        // complete, and a `finished` answer then saves the whole round rather
+        // than coming one round too late. It is also what keeps her out of the
+        // way of the loop: she is asked about the field, never about the
+        // conversation she is standing in.
+        //
+        // **Shown `witnessedByMolly`, never `log.entries`.** That is the entire
+        // Pond Shield defence and it needs no list of secrets: the invisible
+        // rooms have no audience, and a frog finding the Shield was appended
+        // with an audience of one. She cannot stop the phase over something she
+        // was never shown.
+        if (mayJudgeTask({
+          judgePhase: mayJudgeIn(phase), actionsDone: actions, askedAt: judgedAt,
+        })) {
+          // Marked asked *before* the call, so a failure is not retried against
+          // the identical field on the next round — it would fail again for the
+          // same reason, once per round, for the rest of the phase.
+          judgedAt = actions;
+          abortIfNeeded();
+          let verdict = null;
+          try {
+            verdict = await agents.competitionCheck({
+              phase,
+              plan: day.competition ?? null,
+              fieldLog: witnessedByMolly(log, phase.id),
+            });
+          } catch (err) {
+            // A failed judgement is skipped, not fatal — the same rule as a
+            // failed reflection or a failed title line. The day has never
+            // stopped for something that decorates it, and a phase that cannot
+            // be judged simply runs to its budget, which is what it did before
+            // this point existed. An `AbortError` is the user pressing Stop.
+            if (err?.name === 'AbortError') throw err;
+            verdict = null;
+          }
+          if (verdict) {
+            append(log, {
+              roomId: 'mollys-mind',
+              kind: 'plan',
+              actorName: 'Molly',
+              phaseId: phase.id,
+              time: phase.time,
+              text: verdict.finished
+                ? `They have done it. ${verdict.because}`
+                : `Not yet. ${verdict.because}`,
+              detail: { taskDone: verdict.finished, because: verdict.because },
+            });
+            yield* drainEntries();
+            // And out through the same door a spent budget leaves by: the
+            // leg's own `closeFloor` below, and then the phase's epilogue,
+            // where `returnEquipment` takes the props out of everybody's hands
+            // (2.30). Leaving the phase any other way would put a rope back in
+            // the afternoon.
+            if (verdict.finished) break;
+          }
+        }
 
         // Nobody hears an intent, so the whole round is asked at once — which is
         // where the wall-clock cost of metaprompting everybody goes.

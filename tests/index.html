@@ -885,6 +885,65 @@ check('Molly still hosts the greeting',
     && phaseActions(interview, 10) === 10);
 }
 
+// --- the competition can end early, and who decides (section 13 point 2) ---
+// There are no victory conditions in this codebase to test, so the phase ends
+// on Molly's judgement. `mayJudgeTask` is the half of that which is arithmetic,
+// and the path it guards is unreachable in a dry run unless `setFakeTaskDone`
+// is turned on — so this is where the rule is really checked.
+{
+  const judged = { judgePhase: true, actionsDone: 3, askedAt: 1 };
+  check('she is asked once something has been done', mayJudgeTask(judged) === true);
+  // Each clause failing on its own, because a predicate that passes for the
+  // wrong reason is the thing three clauses are there to prevent.
+  check('…but never outside the phase that pays for it',
+    mayJudgeTask({ ...judged, judgePhase: false }) === false);
+  check('…never before the first action, which is a phase nothing could have won',
+    mayJudgeTask({ ...judged, actionsDone: 0 }) === false);
+  check('…and never twice about the same field',
+    mayJudgeTask({ ...judged, askedAt: 3 }) === false);
+  // The default is "no", so a caller that forgot an argument asks nobody
+  // anything rather than spending a call a round for the rest of the day.
+  check('she is asked nothing by default', mayJudgeTask() === false
+    && mayJudgeTask({ judgePhase: true }) === false);
+  // Counted in **actions**, not rounds: section 9's silent rounds change
+  // nothing on the field, so a second ask about them is the first answer bought
+  // again. This is the clause that keeps the cost a number.
+  check('a round that took no action buys no second judgement',
+    mayJudgeTask({ judgePhase: true, actionsDone: 2, askedAt: 2 }) === false
+    && mayJudgeTask({ judgePhase: true, actionsDone: 3, askedAt: 2 }) === true);
+
+  // And which phase pays, named in one place for `mayPleadIn`'s reason: the
+  // loop that spends the call and `estimateCalls`, which charges for it, are
+  // two readings in two files.
+  const both = [1, 2].flatMap((n) => phasesForDay(n));
+  const judging = [...new Set(both.filter(mayJudgeIn).map((phase) => phase.id))];
+  check(`exactly one phase in the schedule is judged (${judging.join(', ')})`,
+    judging.length === 1 && judging[0] === 'competition');
+  // The result phase is its own loop a moment later (2.31) with no task running
+  // in it, and the point names the Competition.
+  check('the result phase is not judged while it runs',
+    mayJudgeIn(phasesForDay(2).find((p) => p.id === 'competition-result')) === false
+    && mayJudgeIn(undefined) === false);
+
+  // The finish line is a field on the morning plan, so it costs no call at all
+  // — the same argument as every other field on that schema. Required, or a
+  // model that skipped it would leave her judging against a task with no end.
+  const plan = agentsModule.SCHEMA_FOR_PURPOSE['competition plan'];
+  check('the morning plan asks for a finish line, and requires it',
+    plan.schema.required.includes('done_when')
+    && plan.schema.properties.done_when.type === 'string');
+  // And the judging schema is the smallest thing that answers the question: it
+  // is deliberately not `competition_result`, which would pre-empt 2.31's
+  // verdict from round three.
+  const checkSchema = agentsModule.SCHEMA_FOR_PURPOSE['competition check'];
+  check('the judging asks two things and no prize', (() => {
+    const keys = Object.keys(checkSchema.schema.properties).sort();
+    return keys.join(',') === 'because,finished'
+      && checkSchema.schema.properties.finished.type === 'boolean'
+      && checkSchema.schema.required.length === 2;
+  })());
+}
+
 // --- and Molly says how long they have (section 13 point 3) -------------
 // The note is the only place a number is spoken to the field, and the number is
 // the one the loop spends. Asserted against `phaseActions` rather than against

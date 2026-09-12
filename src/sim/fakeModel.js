@@ -74,10 +74,35 @@ export function setFakeSilence(predicate) {
   silentIntent = typeof predicate === 'function' ? predicate : null;
 }
 
+/**
+ * When Molly decides the field has finished the task (`PROJECT.md` section 13
+ * point 2).
+ *
+ * The third knob, and it has the same contract as the two above: **null by
+ * default, and null means the branch is never reached**, so `finished` is
+ * always false and no dry run ever leaves the competition early. That is not a
+ * limitation of the stand-in but the thing it has to be — a scripted model has
+ * no idea whether a rope went round a post, and one that guessed would make the
+ * length of every competition in the suite depend on its guess.
+ *
+ * So the early exit is **unreachable in a dry run** unless a test asks for it,
+ * exactly as section 9's silence is. A predicate over the `competition_check`
+ * counter rather than a count, for `setFakeSilence`'s reason: the two things
+ * worth driving are "done at the first opportunity" (does the phase really stop
+ * on her word?) and "done at the fifth" (does it stop where she said and not
+ * before?), and one number cannot say both.
+ */
+let taskDone = null;
+
+export function setFakeTaskDone(predicate) {
+  taskDone = typeof predicate === 'function' ? predicate : null;
+}
+
 export function resetFakeModel() {
   counters.clear();
   setFakePace(0);
   setFakeSilence(null);
+  setFakeTaskDone(null);
 }
 
 /** Drop-in replacement for llm.chat with the same `{model, messages, schema}` shape. */
@@ -248,7 +273,25 @@ export async function fakeModel({ model, messages, schema }) {
           { kind: 'barrel', name: 'the water barrel' },
           { kind: 'lantern', name: 'the signal lantern' },
         ],
+        done_when: 'The load is at the far post and nobody has let it touch the grass.',
         hide_shield: !/already carrying The Pond Shield/.test(prompt),
+      },
+      model,
+    };
+  }
+
+  if (schema?.name === 'competition_check') {
+    // Never finished unless a test asked for it (section 13 point 2), so the
+    // competition runs its whole budget in every dry run and the call count of
+    // the phase is a number rather than a guess. See `setFakeTaskDone`.
+    const finished = taskDone?.(n) === true;
+    return {
+      text: '',
+      data: {
+        finished,
+        because: finished
+          ? `Stand-in verdict ${n}: the load is at the far post and it never touched the grass.`
+          : `Stand-in verdict ${n}: the load is still halfway and nobody has hold of the far end.`,
       },
       model,
     };

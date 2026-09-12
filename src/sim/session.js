@@ -9,7 +9,7 @@ import { createAgents } from './agents.js';
 import { restoreDay, logFromStored } from './checkpoint.js';
 import {
   runDay, DEFAULT_ACTIONS_PER_PHASE, HOST_TASKS, RESULT_PHASE, ENDING_PHASE, INTERVIEW_PHASE,
-  overnightPhaseId, legSizes, legBudgets, mayPleadIn,
+  overnightPhaseId, legSizes, legBudgets, mayPleadIn, mayJudgeIn,
 } from './engine.js';
 import { interviewCost } from './ceremonies.js';
 import { fakeModel } from './fakeModel.js';
@@ -145,6 +145,18 @@ export function estimateCalls({ season, day, actionsPerPhase = DEFAULT_ACTIONS_P
       calls += floor.max;
       min += floor.min;
 
+      // And, in the competition alone, Molly's "have they finished?" once a
+      // round (section 13 point 2). `mayJudgeIn` is the engine's own, so the
+      // phase that spends the call and the phase that is charged for it are the
+      // same phase by construction — the same coupling `mayPleadIn` above and
+      // `phaseActions` below it already have, and section 8 point 1 is the
+      // record of what it costs when two readings of one number drift.
+      if (mayJudgeIn(phase)) {
+        const judge = judgeCost(legPresent, budgets[legIndex]);
+        calls += judge.max;
+        min += judge.min;
+      }
+
       // And each leg's two reflections (2.49): the player who wanted the floor
       // most and the one who wanted it least, asked how they feel. One call, not
       // two, when there is only one person in the leg to ask — they are both
@@ -191,6 +203,40 @@ export function estimateCalls({ season, day, actionsPerPhase = DEFAULT_ACTIONS_P
 
   // The floor loop makes every day a range, whatever the cast does.
   return { calls, min, exact: false, castKnown: exact };
+}
+
+/**
+ * What Molly's "have they finished?" costs one leg (`PROJECT.md` section 13
+ * point 2), for `present` people and `budget` actions.
+ *
+ * Exported for `interviewCost`'s reason: the number is derived from the loop it
+ * counts rather than pasted in from a run, and a check can then hold the real
+ * spend against it without restating the arithmetic. It is a **bound on both
+ * sides**, and it is exact rather than approximate:
+ *
+ * She is asked at the top of a round, and `mayJudgeTask` only lets that happen
+ * when the number of completed actions is positive *and* has moved since she
+ * was last asked. So an ask is exactly one distinct positive value of
+ * `actionsDone` seen at a round's top. Those values live in `1..budget`, and
+ * `budget` itself is never seen at a round's top because the loop's `while`
+ * has already ended — hence at most `budget - 1`. And on the cheapest path
+ * every round fills the whole budget at once, so there are
+ * `ceil(budget / mostPerRound)` rounds and she is asked on all but the first.
+ *
+ * **Neither end moves for the early exit itself**, and that is deliberate.
+ * `min` is a lower bound on the walk, not a prediction: a phase that stops
+ * early comes in under it, exactly as a phase that falls silent already does
+ * (see this function's own header). Lowering the floor for an exit that may
+ * never happen would quote a day cheaper than it is, which is the one direction
+ * an estimate must never be wrong in.
+ */
+export function judgeCost(present, budget) {
+  if (present <= 0 || budget <= 0) return { min: 0, max: 0 };
+  const mostPerRound = Math.min(present, budget);
+  return {
+    min: Math.max(0, Math.ceil(budget / mostPerRound) - 1),
+    max: Math.max(0, budget - 1),
+  };
 }
 
 /**

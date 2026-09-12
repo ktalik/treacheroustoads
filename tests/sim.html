@@ -8,7 +8,7 @@ import { runDay, roomsForPhase, applyAction, toScenes, HOST_TASKS,
   SILENCE_NOTE, SILENCE_PLEA } from '../src/sim/engine.js';
 import { phasesForDay, phaseActions } from '../src/schedule.js';
 import { EMOTIONS } from '../src/emotions.js';
-import { fakeModel, resetFakeModel, setFakeSilence } from '../src/sim/fakeModel.js';
+import { fakeModel, resetFakeModel, setFakeSilence, setFakeTaskDone } from '../src/sim/fakeModel.js';
 import { colorForSeat } from '../src/world/palette.js';
 import { chat, schemaViolations, InvalidJsonError, CALL_ATTEMPTS,
   withRetry, resetLlmMemory, escalationFor, MAX_ESCALATION } from '../src/llm.js';
@@ -313,6 +313,105 @@ check('boat 2 members are absent from boat 1 talk', (() => {
   }
 }
 
+// --- and the field really does stop when she says so (section 13 point 2) ---
+//
+// The early exit is **unreachable in a dry run** on its own: a scripted model
+// has no idea whether a rope went round a post, so `fakeModel` answers
+// `finished: false` for ever unless a test asks otherwise. `setFakeTaskDone` is
+// the instrument, in `setFakeSilence`'s shape — null by default, and null means
+// the branch is never reached — so this is the only place the path is walked.
+{
+  const cast = (n) => ({
+    id: 's13', name: 'Done', molly: { modelId: 'stub/model' },
+    editor: { enabled: false, modelId: null },
+    players: Array.from({ length: n }, (_, i) => ({
+      id: 'w' + i, seat: i + 1, name: null, color: colorForSeat(i + 1), modelId: 'stub/model',
+    })),
+  });
+  const playTo = async (done, actionsPerPhase = 4) => {
+    resetFakeModel();
+    setFakeTaskDone(done);
+    const s = cast(5);
+    const d = { number: 1, status: 'pending', scenes: [] };
+    const l = createLog();
+    const a = createAgents({ season: s, log: l, callModel: fakeModel });
+    for await (const _ of runDay({ season: s, day: d, log: l, agents: a, actionsPerPhase })) { /* drain */ }
+    resetFakeModel();
+    return { log: l, season: s, day: d, budget: phaseActions(
+      phasesForDay(1).find((phase) => phase.id === 'competition'), actionsPerPhase,
+    ) };
+  };
+  const fieldOf = (run) => {
+    const rounds = run.log.entries.filter((e) => e.roomId === 'the-floor'
+      && e.phaseId === 'competition');
+    return {
+      rounds,
+      spent: rounds.reduce((sum, e) => sum + e.detail.acting.length, 0),
+      asks: run.log.entries.filter((e) => e.roomId === 'call-log'
+        && e.detail?.purpose === 'competition check'),
+      notes: run.log.entries.filter((e) => e.roomId === 'mollys-mind'
+        && e.phaseId === 'competition' && e.detail?.taskDone !== undefined),
+      closer: run.log.entries.find((e) => e.phaseId === 'competition' && e.detail?.floorEnd),
+    };
+  };
+
+  // Done at the second time of asking. She is not asked before the first
+  // action, so that is the top of round three: two rounds of the field, two
+  // judgements, and out.
+  const early = await playTo((n) => n >= 1);
+  const one = fieldOf(early);
+  check(`the competition stops the round she says it is done (${one.rounds.length} rounds, `
+    + `${one.asks.length} judgements)`,
+    one.rounds.length === 2 && one.asks.length === 2);
+  check(`…well short of the budget it was given (${one.spent} of ${early.budget})`,
+    one.spent > 0 && one.spent < early.budget);
+  check('…and exactly one of her judgements said so, the last one',
+    one.notes.filter((e) => e.detail.taskDone).length === 1
+    && one.notes.at(-1).detail.taskDone === true);
+
+  // **The epilogue must still run**, and it leaves by the same door a spent
+  // budget leaves by: the leg's own closing line, and then `returnEquipment`
+  // (2.30). Leaving the phase any other way puts a rope in the afternoon, the
+  // Round Table and the Toads Meeting — a bug this codebase has already had
+  // once, and the standing reason that region is unguarded.
+  check('the leg still closes on a line, so 2.49’s cards have a beat to hang on',
+    !!one.closer && one.closer.detail.quiet === false);
+  check('and the props still go back on the field', (() => {
+    const gathered = early.log.entries.filter((e) => e.detail?.itemMoves);
+    return gathered.length === 1 && gathered[0].phaseId === 'competition';
+  })());
+  check('so no equipment follows anybody out of the grounds', (() => {
+    const rooms = new Set(early.log.entries.map((e) => e.roomId)
+      .filter((id) => id !== 'the-grounds' && !isInvisible(id)));
+    return rooms.size > 1 && [...rooms].every((roomId) => itemsIn(early.log, roomId).length === 0)
+      && Object.values(early.log.items).every((item) => !item.holderId);
+  })());
+  // And the day carries on: the result phase is still there to judge what she
+  // stopped, which is 2.31's own call and a different one.
+  check('the result is still given, over the equipment she stopped them using',
+    ['yes', 'partly', 'no'].includes(early.day.competitionResult?.succeeded)
+    && early.log.entries.some((e) => e.kind === 'host' && e.phaseId === 'competition-result'));
+
+  // Stopped **where she said** and not before. Driven done at the fifth ask
+  // rather than the second, the phase runs longer — so the length of it really
+  // is her answer and not something the loop decided for itself.
+  const later = fieldOf(await playTo((n) => n >= 4, 10));
+  check(`asked to finish later, it runs longer (${later.rounds.length} rounds against `
+    + `${one.rounds.length})`,
+    later.asks.length === 5 && later.rounds.length > one.rounds.length
+    && later.notes.filter((e) => e.detail.taskDone).length === 1);
+
+  // The control: with the knob off, nothing ever finishes early and the phase
+  // spends its whole budget, which is what every other measurement in the suite
+  // assumes. A stand-in that guessed would make the length of every competition
+  // in this suite depend on its guess.
+  const never = fieldOf(await playTo(null));
+  check(`with the knob off she never says they are done (${never.asks.length} judgements, `
+    + `${never.spent} of ${never.rounds.length > 0 ? 'the budget' : 'nothing'})`,
+    never.asks.length > 1 && never.notes.every((e) => e.detail.taskDone === false)
+    && never.rounds.length > one.rounds.length);
+}
+
 check('notes are recorded', season.players.some((p) => getNotes(log, p.id).length > 0));
 check('notes respect the limit', season.players.every((p) => getNotes(log, p.id).length <= NOTES_LIMIT));
 
@@ -402,10 +501,15 @@ check('call log keeps prompt and response', log.entries.filter((e) => e.roomId =
       // its schema, the call spends its three attempts and its backoff, and the
       // window below closes before a round is ever outstanding. A fixture.
       phase_title: { line: 'Morning, then.' },
+      // `done_when` is required since section 13 point 2, and a fixture short
+      // of the contract costs three attempts and a backoff — which is exactly
+      // what closed this window and reported a peak of nought.
       competition_plan: {
         title: 'The Long Haul', plan: 'They pull.', hint: 'Bring rope.',
+        done_when: 'The rope is round the far post.',
         equipment: [{ kind: 'rope', name: 'the long red rope' }], hide_shield: false,
       },
+      competition_check: { finished: false, because: 'Not yet.' },
     };
     const answer = answers[schemaName] ?? { speech: 'x', emotion: null };
     return Promise.resolve(new Response(JSON.stringify({
@@ -761,6 +865,72 @@ check('the field she is shown never mentions The Pond Shield', (() => {
 })());
 check('a standout who is not in the game is dropped',
   !!verdict && !verdict.detail.standouts.includes('nobody-by-that-name'));
+
+// --- and she is asked, during it, whether they have finished (13.2) -----
+// There are no victory conditions in this codebase to test — a competition is
+// still won by talking about it — so the phase ends on a judgement rather than
+// a check, made by the one person entitled to make it. What is asserted here is
+// the *shape* of that; whether the phase really stops on her word needs the
+// stand-in driven, which is the block further down.
+{
+  const asks = log.entries.filter((e) => e.roomId === 'call-log'
+    && e.detail?.purpose === 'competition check');
+  const notes = log.entries.filter((e) => e.roomId === 'mollys-mind'
+    && e.phaseId === 'competition' && e.detail?.taskDone !== undefined);
+  const rounds = log.entries.filter((e) => e.roomId === 'the-floor'
+    && e.phaseId === 'competition');
+  check(`she is asked whether the field is done, more than once (${asks.length} of `
+    + `${rounds.length} rounds)`,
+    asks.length > 1 && notes.length === asks.length);
+  // Her own notebook, like the morning's plan and the result's verdict. No
+  // player may read that she is thinking about stopping it.
+  check('every judgement is in an invisible room with nobody in the audience',
+    notes.length > 0 && notes.every((e) => isInvisible(e.roomId) && e.audience.length === 0
+      && typeof e.detail.taskDone === 'boolean'));
+  check('and nothing about it reaches any player’s own log',
+    notes.length > 0 && season.players.every((player) =>
+      personalLog(log, player.id).every((seen) =>
+        notes.every((note) => seen.id !== note.id))));
+  // A phase cannot be won in its first round: `mayJudgeTask` wants an action on
+  // the record, so the first round of the phase is never preceded by an ask.
+  check('she is not asked before anything has happened', (() => {
+    const first = rounds[0];
+    const firstAsk = asks[0];
+    return !!first && !!firstAsk
+      && log.entries.indexOf(firstAsk) > log.entries.indexOf(first);
+  })());
+  // …and never twice about the same field, which is what makes the cost a
+  // number: at most one ask per round, and none at all for a round that took
+  // nothing.
+  check('she is asked at most once a round, and never more often than there are rounds',
+    asks.length <= rounds.length);
+  // She judges the field, not the conversation: `witnessedByMolly` is the whole
+  // Pond Shield defence and it needs no list of secrets. The finder's line has
+  // an audience of one, the floor's record has none at all.
+  const asked = asks[0];
+  check('she is shown the field and not the floor’s record',
+    !!asked && /## What has happened out there so far/.test(asked.detail.prompt)
+    && !/Round \d+: /.test(asked.detail.prompt));
+  check('the field she is shown never mentions The Pond Shield', (() => {
+    if (!asked) return false;
+    const field = asked.detail.prompt.split('## What has happened out there so far')[1] ?? '';
+    return !/Pond Shield/.test(field.split('## How to decide')[0]);
+  })());
+  check('and she is told to leave it out anyway, because a prompt is a request',
+    !!asked && /Never mention The Pond Shield/i.test(asked.detail.prompt));
+  // The finish line is hers, written this morning in the same call as the plan,
+  // and it reaches both the judging and the room.
+  check('she judges against the finish line she wrote down', (() => {
+    const line = day.competition?.doneWhen;
+    return !!line && !!asked && asked.detail.prompt.includes(line);
+  })());
+  check('and the room was told what it was aiming at', (() => {
+    const said = log.entries.find((e) => e.roomId === 'call-log'
+      && e.detail?.purpose === 'host' && e.phaseId === 'competition');
+    return !!said && !!day.competition?.doneWhen
+      && said.detail.prompt.includes(day.competition.doneWhen);
+  })());
+}
 check('the result is kept on the day so a replay need not judge it twice',
   ['yes', 'partly', 'no'].includes(day.competitionResult?.succeeded));
 
@@ -1326,7 +1496,8 @@ for (const [label, payload] of badAnswers) {
   check('the sentinel really is the model behind every call',
     models.length > 40 && models.every((id) => id.includes(SENTINEL)));
   check('every kind of call was exercised',
-    ['intent', 'turn', 'introduction', 'host', 'competition plan', 'competition result',
+    ['intent', 'turn', 'introduction', 'host', 'competition plan', 'competition check',
+      'competition result',
       'cut', 'vote', 'choose toads', 'exit statement', 'toad reaction', 'toads decision',
       'reflection', 'passing', 'phase title', 'interview answer', 'interview comment']
       .every((purpose) => purposes.has(purpose)));

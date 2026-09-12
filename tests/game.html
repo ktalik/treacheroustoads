@@ -13,7 +13,7 @@ import { createLog, isInvisible } from '../src/sim/logs.js';
 import { createAgents } from '../src/sim/agents.js';
 import { runDay, passthroughScenes, HOST_TASKS, SILENCE_PLEA,
   VOTE_PHASE } from '../src/sim/engine.js';
-import { fakeModel, resetFakeModel } from '../src/sim/fakeModel.js';
+import { fakeModel, resetFakeModel, setFakeTaskDone } from '../src/sim/fakeModel.js';
 import { tallyVotes, toadCountFor, applyToadsChoice, winner, livingPlayers, livingToads, livingFrogs, remove, hasEditor,
   shieldHolder, awardShield } from '../src/sim/rules.js';
 import { estimateCalls } from '../src/sim/session.js';
@@ -616,6 +616,56 @@ check('the competition runs far more rounds than any other phase', (() => {
   const others = [...rounds].filter(([id]) => id !== 'competition').map(([, n]) => n);
   return field > 0 && others.length > 0 && field >= Math.max(...others) * 2;
 })());
+// --- a competition that ends early still plays the rest of the day (13.2) ---
+// The one thing this page is for that `tests/sim.html` is not: whether the
+// *schedule* survives. A phase that leaves by a new door is how you lose the
+// phases behind it — and the epilogue with them, which is bug 2.30 exactly. So
+// a whole day is played with the exit driven at the first opportunity and the
+// day's own phase sequence is asserted, id by id, against the schedule.
+{
+  resetFakeModel();
+  setFakeTaskDone(() => true);
+  const s = {
+    id: 'early', name: 'Early', molly: { modelId: 'fake/molly' },
+    editor: { enabled: false, modelId: null },
+    players: Array.from({ length: 6 }, (_, i) => ({
+      id: 'q' + i, seat: i + 1, name: null, color: colorForSeat(i + 1), modelId: 'fake/p' + i,
+    })),
+  };
+  const d = { number: 1, status: 'pending', scenes: [] };
+  const l = createLog();
+  const a = createAgents({ season: s, log: l, callModel: fakeModel });
+  let done = false;
+  for await (const event of runDay({ season: s, day: d, log: l, agents: a, actionsPerPhase: 8 })) {
+    if (event.type === 'done') done = true;
+  }
+  resetFakeModel();
+
+  const seen = [];
+  for (const entry of l.entries) {
+    if (entry.phaseId && seen.at(-1) !== entry.phaseId && !seen.includes(entry.phaseId)) {
+      seen.push(entry.phaseId);
+    }
+  }
+  check('a day whose competition ended early still played every phase, in order',
+    done && seen.join(' ') === phasesForDay(1).map((phase) => phase.id).join(' '));
+  check('…and it really did end early, on her word', (() => {
+    const rounds = l.entries.filter((e) => e.roomId === 'the-floor'
+      && e.phaseId === 'competition');
+    const spent = rounds.reduce((sum, e) => sum + e.detail.acting.length, 0);
+    const said = l.entries.filter((e) => e.roomId === 'mollys-mind'
+      && e.phaseId === 'competition' && e.detail?.taskDone === true);
+    return said.length === 1
+      && spent < phaseActions(phasesForDay(1).find((p) => p.id === 'competition'), 8);
+  })());
+  // The epilogue ran, which is the whole reason the early exit had to leave by
+  // the same door: `returnEquipment` is unguarded and idempotent, and a phase
+  // that broke out past it would put a rope in the Round Table (2.30).
+  check('…and the epilogue still ran, so nothing is left in anybody’s hands',
+    Object.keys(l.items).length > 0
+    && Object.values(l.items).every((item) => !item.holderId));
+}
+
 check('frogs do interject each other when they tie',
   log.entries.some((e) => e.roomId === 'the-floor' && /interrupting/.test(e.text)));
 check('somebody acted in a round without holding the floor',
