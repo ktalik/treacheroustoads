@@ -20,7 +20,8 @@ import { ROSTER_MIN_PX, ROSTER_MAX_PX } from '../src/world/roster.js';
 import { speechBubble, item as itemGlyph } from '../src/world/iso.js';
 import { ITEM_KINDS } from '../src/world/items.js';
 import { RING_R, RING_CY, RING_MIN_SCALE, RING_MAX_SCALE } from '../src/world/field.js';
-import { chartPanel, SILENCE_KICKER, MAX_CHART_ROWS } from '../src/world/chart.js';
+import { chartPanel, SILENCE_KICKER, MAX_CHART_ROWS, KICKER_BLINK_MS,
+  blinkDelay } from '../src/world/chart.js';
 import { SILENCE_NOTE } from '../src/sim/engine.js';
 import { setFakePace, resetFakeModel } from '../src/sim/fakeModel.js';
 
@@ -1510,20 +1511,136 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
     // speech bubbles live in.
     check('it is clamped to two lines',
       getComputedStyle(kicker).webkitLineClamp === '2');
-    // The one thing that must not have been broken: the panel's own
-    // once-per-round rule. The label is part of the panel, so a settled render
-    // has to leave it settled too.
-    check('a settled chart’s label is settled with it', (() => {
+    // --- and it blinks (section 12 point 3) -----------------------------
+    //
+    // Iteration 56 asserted the opposite of the first check below — "a settled
+    // chart's label is settled with it" — and it was right for a label that
+    // only ever arrived. A blink is not an arrival: settled means "the playhead
+    // did not move", the wait ticker renders once a second while a day
+    // generates, and a label that stopped blinking on the second render would
+    // be frozen for the whole thirteen seconds it is up. So the rule is
+    // reversed here on purpose, and the check reversed with it.
+    //
+    // Every one of these reads what the browser **computed**, never the class
+    // (5.13): `.stage-chart.is-settled *` and a rule on `.stage-chart-kicker`
+    // are one specificity accident apart, and a check on the markup cannot see
+    // which way it went.
+    check('a settled chart still blinks its label — settled is not an arrival', (() => {
       const settled = chartPanel({
         kind: 'floor', key: 'k', title: 'Who acts next', subtitle: 'round 1',
         kicker: SILENCE_KICKER, note: 'Nobody wants the floor, and the moment passes.',
         max: 100, bars: [{ id: 'a', label: 'A', value: 0, valueLabel: 'quiet', color: '#fff', won: false, quiet: true }],
       }, { animate: false });
       showHost.append(settled);
-      const name = getComputedStyle(settled.querySelector('.stage-chart-kicker')).animationName;
+      const style = getComputedStyle(settled.querySelector('.stage-chart-kicker'));
+      const ok = style.animationName === 'kicker-blink'
+        && style.animationIterationCount === 'infinite';
       settled.remove();
-      return name === 'none';
+      return ok;
     })());
+    check('…while everything else in a settled panel is still stopped dead', (() => {
+      const settled = chartPanel({
+        kind: 'floor', key: 'k', title: 'Who acts next', subtitle: 'round 1',
+        kicker: SILENCE_KICKER, note: 'n',
+        max: 100, bars: [{ id: 'a', label: 'A', value: 40, valueLabel: '40', color: '#8ad9bd', won: true, quiet: false }],
+      }, { animate: false });
+      showHost.append(settled);
+      const fill = getComputedStyle(settled.querySelector('.stage-chart-fill')).animationName;
+      const panel = getComputedStyle(settled).animationName;
+      settled.remove();
+      return fill === 'none' && panel === 'none';
+    })());
+    // The duration is written twice — `KICKER_BLINK_MS` for the delay
+    // arithmetic and `2400ms` in the keyframe — so this is the check that stops
+    // the two drifting.
+    check('the stylesheet and KICKER_BLINK_MS agree about how long a blink is',
+      Math.round(parseFloat(getComputedStyle(kicker).animationDuration) * 1000)
+      === KICKER_BLINK_MS);
+    check('…and it is slow: over a second and a half a cycle',
+      KICKER_BLINK_MS >= 1500);
+    // The whole of "a rebuilt node resumes rather than restarts". A negative
+    // delay is how CSS says the animation started that long ago, and the phase
+    // comes off the wall clock, so two nodes built a moment apart are at the
+    // same point in the cycle.
+    check('the label carries a negative animation-delay, so a rebuild resumes mid-cycle', (() => {
+      const ms = parseFloat(getComputedStyle(kicker).animationDelay) * 1000;
+      return ms <= 0 && ms > -KICKER_BLINK_MS - 1;
+    })());
+    check('…and that delay is the wall clock, not a constant', (() => {
+      // Two panels built at the same instant agree; the value tracks
+      // `blinkDelay`, which is the pure half.
+      const want = blinkDelay(Date.now());
+      const one = chartPanel({
+        kind: 'floor', key: 'a', title: 'T', subtitle: '', kicker: SILENCE_KICKER, note: 'n',
+        max: 1, bars: [{ id: 'a', label: 'A', value: 0, valueLabel: 'quiet', color: '#fff', won: false, quiet: true }],
+      });
+      const style = one.querySelector('.stage-chart-kicker').getAttribute('style');
+      const got = parseFloat(/(-?[\d.]+)ms/.exec(style)?.[1] ?? 'NaN');
+      return Number.isFinite(got) && Math.abs(got - want) <= 60;
+    })());
+    // The point asks for a *background*, and the text has to stay readable at
+    // both ends of it. Sampled off the real keyframe rather than off the
+    // constant, by asking the browser what the rule computes to.
+    check('the blink is a background and touches neither the colour nor the opacity', (() => {
+      const rule = [...document.styleSheets]
+        .flatMap((sheet) => { try { return [...sheet.cssRules]; } catch { return []; } })
+        .find((r) => r.type === CSSRule.KEYFRAMES_RULE && r.name === 'kicker-blink');
+      if (!rule) return false;
+      const frames = [...rule.cssRules].map((f) => f.style);
+      const touchesOnlyBackground = frames.every((s) => {
+        const props = [...s].filter((p) => !p.startsWith('background'));
+        return props.length === 0;
+      });
+      const grounds = frames.map((s) => s.background || s.backgroundColor);
+      // Trough transparent, peak a wash: one frame at alpha 0, one above it.
+      const alphas = grounds.map((g) => parseFloat(/rgba?\([^)]*?,\s*([\d.]+)\)/.exec(g)?.[1] ?? '1'));
+      return touchesOnlyBackground && frames.length >= 2
+        && Math.min(...alphas) === 0 && Math.max(...alphas) > 0 && Math.max(...alphas) <= 0.3;
+    })());
+    check('the label stays legible at both ends of the blink', (() => {
+      // The peak wash over the panel's own ground, over the lightest corner of
+      // the frame's own gradient — the worst case for contrast.
+      const lum = (rgb) => {
+        const f = (c) => (c / 255 <= 0.03928 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4);
+        return 0.2126 * f(rgb[0]) + 0.7152 * f(rgb[1]) + 0.0722 * f(rgb[2]);
+      };
+      const ratio = (a, b) => {
+        const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+        return (hi + 0.05) / (lo + 0.05);
+      };
+      const over = (fg, alpha, bg) => fg.map((c, i) => c * alpha + bg[i] * (1 - alpha));
+      const read = (value) => (/(\d+)\D+(\d+)\D+(\d+)/.exec(value) ?? []).slice(1).map(Number);
+      const gold = read(getComputedStyle(kicker).color);
+      const stage = [0x12, 0x24, 0x1e];
+      const ground = over([6, 16, 14], 0.88, stage);
+      const trough = ratio(gold, ground);
+      const peak = ratio(gold, over(gold, 0.2, ground));
+      return gold.length === 3 && trough > 4.5 && peak > 4.5;
+    })());
+    // 5.7's height budget. The padding the wash needs came out of the label's
+    // own bottom margin, so the panel is exactly as tall as it was — and the
+    // negative horizontal margin keeps the *measure* the same too, or the
+    // sentence would break over three lines and the clamp would cut it.
+    check('the blink costs the panel no height: its padding came out of its margin', (() => {
+      const style = getComputedStyle(kicker);
+      const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+      const margin = parseFloat(style.marginBottom);
+      return padding > 0 && Math.abs((padding + margin) - 6) < 0.6;
+    })());
+    check('…and the label still measures the panel’s own inner width', (() => {
+      const style = getComputedStyle(kicker);
+      const inner = kicker.clientWidth
+        - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const panel = quietChart.clientWidth
+        - parseFloat(getComputedStyle(quietChart).paddingLeft)
+        - parseFloat(getComputedStyle(quietChart).paddingRight);
+      return Math.abs(inner - panel) < 0.6;
+    })());
+    check('…so it is still two lines and none of it is clipped',
+      kicker.scrollHeight <= kicker.clientHeight + 0.6
+      && kicker.getBoundingClientRect().height
+        < 3 * parseFloat(getComputedStyle(kicker).lineHeight)
+          + parseFloat(getComputedStyle(kicker).paddingTop) * 2);
     // The floor chart is the one that can wear a label, and nine frogs in one
     // room is a legal cast — so the worst case is nine rows, a label and a note
     // together. It is bottom-anchored, so an overflow climbs into the speech

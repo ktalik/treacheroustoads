@@ -24,7 +24,7 @@ import { estimateNote, presetNote, presetConfirm, MAX_SEATS } from '../src/views
 import { phasesForDay, phaseActions } from '../src/schedule.js';
 import { loadModels, shortModelName, MAX_SHORT_MODEL } from '../src/openrouter.js';
 import { chartFor, chartPanel, chartIcon, barPct, MIN_BAR_PCT, CHART_ICON_SIZE,
-  SILENCE_KICKER } from '../src/world/chart.js';
+  SILENCE_KICKER, KICKER_BLINK_MS, blinkDelay } from '../src/world/chart.js';
 import { thoughtsFor, thoughtCard, innerTitle, askedTitle, titleText, lineScroll,
   roleAt, teamLabel, CARD_FROG_W, CARD_FROG_H } from '../src/world/thoughts.js';
 import { titleFor, titlePanel, isPhaseHeader, boatCardFor, boatPanel,
@@ -4231,6 +4231,46 @@ check('nothing to shorten reads as nothing',
     })());
     check('a chart with no label draws no empty box for one',
       chartPanel(chartFor(silent, 's4', ctx)).querySelector('.stage-chart-kicker') === null);
+
+    // --- the blink's arithmetic (section 12 point 3) --------------------
+    //
+    // A CSS keyframe on a node that is rebuilt every second restarts every
+    // second, which would leave a 2.4s blink frozen near the top of its cycle
+    // for the whole time the label is up. A **negative** delay is CSS for "this
+    // animation started that long ago", so the phase comes off the wall clock
+    // and every node built at the same moment is at the same point in the
+    // cycle. Pure, so it is checked as arithmetic here; that it actually
+    // reaches the computed style is `tests/ui.html`.
+    check('blinkDelay is never positive — a positive delay would pause the blink',
+      [0, 1, 999, 2399, 2400, 1e12, Date.now()].every((t) => blinkDelay(t) <= 0));
+    check('…and never further back than one whole cycle',
+      [0, 1, 999, 2399, 2400, 1e12, Date.now()].every((t) => blinkDelay(t) > -KICKER_BLINK_MS));
+    check('a node built one cycle later is at the same phase',
+      blinkDelay(5000) === blinkDelay(5000 + KICKER_BLINK_MS));
+    check('a node built half a cycle later is half a cycle in',
+      Math.abs(blinkDelay(0) - blinkDelay(KICKER_BLINK_MS / 2)) === KICKER_BLINK_MS / 2);
+    check('the start of a cycle is no delay at all', blinkDelay(0) === 0
+      && blinkDelay(KICKER_BLINK_MS * 3) === 0);
+    // `%` keeps the sign of its left operand, so a clock before the epoch would
+    // otherwise hand CSS a positive delay — which stops a blink dead rather
+    // than shifting it.
+    check('a clock before the epoch does not flip the sign', blinkDelay(-100) === -2300);
+    check('a clock that is not a number is treated as the start of a cycle',
+      blinkDelay(NaN) === 0 && blinkDelay(Infinity) === 0);
+    check('the blink is slow, which is what the point asks for', KICKER_BLINK_MS >= 1500);
+    // Markup: the delay is on the label and nowhere else, so nothing about the
+    // rest of the panel moved.
+    check('the delay is written onto the label itself', (() => {
+      const node = chartPanel(chartFor(silent, 's2', ctx));
+      const kicker = node.querySelector('.stage-chart-kicker');
+      return /animation-delay:\s*-?\d/.test(kicker.getAttribute('style') ?? '')
+        && (node.getAttribute('style') ?? '') === '';
+    })());
+    check('a settled panel still carries the delay — a blink is not an entrance', (() => {
+      const node = chartPanel(chartFor(silent, 's2', ctx), { animate: false });
+      return node.classList.contains('is-settled')
+        && /animation-delay:/.test(node.querySelector('.stage-chart-kicker').getAttribute('style') ?? '');
+    })());
   }
 
   check('a chart is up for a line that is not the winner’s, too', (() => {
