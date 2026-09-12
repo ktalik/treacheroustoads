@@ -119,6 +119,16 @@ is still in front of them on day 4. The notes stay **day-scoped**, which is 5.12
 trap avoided rather than a filing choice; see "The notebook is a budget, and it survives the
 night". It costs no calls and a great many tokens.
 
+**And two tabs no longer lose a season** (section 16). `index.json` is the only list of
+seasons there is, and it was rewritten whole from whichever tab wrote last — so a tab open for
+a while wrote its stale list back and the other tab's new season stopped being listed, records
+intact and unreachable. It is **merged** now, with the one thing a merge cannot work out for
+itself (did this tab delete that season, or has it never heard of it?) handed to it; and the
+tabs tell each other over a `BroadcastChannel`, so each re-reads what the other wrote — never
+replacing a season object, and never while a run is in flight. What is left unsafe is said on
+screen rather than left to be discovered. See "The index is shared state" under
+**Persistence**.
+
 A new day carries `status: 'pending'` and no scenes until it is generated. A day that
 stopped part-way carries a `checkpoint` and can be carried on rather than re-run. The
 **last** day can also be taken back (6.1) — which undoes everything it did to the season,
@@ -527,7 +537,7 @@ Views are **functions returning a DOM node**, not components. `src/app.js` mount
 | `src/sim/intent.js` | Who acts next: urgency, one voice per room, the tie that interrupts |
 | `src/storage/files.js` | The folder on disk: FSA store, remembered handle, `memoryStore` |
 | `src/storage/state.js` | The store always written: IndexedDB, and the one-time import off `localStorage` |
-| `src/storage/vault.js` | The on-disk layout, and reading a whole vault back |
+| `src/storage/vault.js` | The on-disk layout, reading a whole vault back, and the merge two tabs share |
 | `src/storage/transfer.js` | A season in a file: the download, and reading one back |
 | `src/world/palette.js` | The fixed per-seat player colours, and the same colour at an alpha |
 | `src/world/chart.js` | The two vote charts: derived from the log, drawn over the stage |
@@ -2385,11 +2395,127 @@ rather than a slice of one enormous one. Six things hold it up:
   three test pages that touch `store.js` each take a `memoryStore()` through it before their
   first check. `flushSaves()` waits for the queues, which the app never does.
 
+### The index is shared state, and two tabs write it (section 16)
+
+**`index.json` is the only list of seasons there is.** `readAll` follows it and nothing else,
+so a season whose row is missing is invisible however intact its records are. And it used to
+be rewritten **whole** from whichever tab wrote last: a tab that had been open a while still
+believed in the old list, and the moment it created, renamed, imported, duplicated, started a
+day, removed a day or deleted a season it wrote that list back and the other tab's new season
+stopped being listed.
+
+**The merge rule is three clauses and the third is the one a naive union gets wrong.**
+`mergeIndex(stored, seasons, {deleted})` in `vault.js` is pure and synchronous:
+
+- **a season this tab holds wins**, because it has the record in hand and is writing it in the
+  same batch;
+- **a row it has never heard of is kept untouched** — another tab put it there;
+- **a season it deliberately deleted is dropped.** From inside the merge those last two are
+  the same thing ("a row I have no season for"), so `store.js` keeps a `deletedSeasons` set,
+  added to by `deleteSeason` and **never cleared** for the life of the tab, and hands it to
+  every index write. Keep every stored row and deleting becomes impossible; keep only this
+  tab's and the bug is back. **The check is the pair** — a foreign season survives *and* a
+  deleted one stays deleted — because either alone passes while the other rots.
+
+The stored order is kept for rows that were already there, so the list does not reshuffle
+itself every time a different tab writes it, and **`writeIndex` always writes even when the
+merge changed nothing**: the presence of that record is `importLegacyState`'s "this store has
+been booted before" flag, so a write skipped as a no-op would leave a fresh store looking
+un-migrated for ever.
+
+**`idbStore.update(path, apply)` is the atomicity**, and it is genuine rather than narrowed:
+the `get` and the `put` are one `readwrite` transaction, which the browser serialises across
+tabs of the same origin. `apply` must be **synchronous** — an `await` inside a transaction
+returns to the event loop and a transaction with no pending request commits, so the next
+`put` throws `TransactionInactiveError`. That is why `mergeIndex` is pure and why `update`
+takes a function rather than a value. `tests/live-store.html` races two index writes and both
+survive.
+
+**Only IndexedDB has one, and that is a decision.** `writeIndex` falls back to read-then-write
+for a store without `update`, which is what the folder actually is — the File System Access
+API has no transaction to offer, and an `update` on the folder store would be that same pair of
+calls wearing a name that promises otherwise. `memoryStore` takes the fallback too, so the
+suite exercises it.
+
+**Tabs tell each other, over a `BroadcastChannel`** (`treacheroustoads.tabs.v1`). The primary
+mirror posts what it *actually wrote* once the batch is on the store — the queue already knows
+which seasons and which days moved — and the other tab re-reads those records and no others.
+"Re-read everything" was never available: `readAll` reads every day log of every season and a
+generating tab writes one every phase boundary. `hello` / `here` / `wrote` / `bye`, a tab id on
+every message, and **a tab never acts on its own id** — the spec says a message is not
+delivered to the object that posted it and `tests/live-store.html` confirms it (sender heard 0,
+the other object in the same page heard 1), but a file that must not resurrect a deleted season
+does not rest on a sentence it can check.
+
+**Two rules govern the re-read, and the second was chosen out of three.**
+
+- **It merges in place and never replaces a season or a day object.** A generation run holds
+  the very objects `getSeason` and `getDay` handed over — `runDay` writes roles onto
+  `season.players` and the envelope onto `day.overnight`, and the day view reads them back — so
+  swapping them would leave the log and the writes pointing at different objects, which is
+  section 3 point 1's bug. `absorbFields` assigns changed keys and **deletes** ones the store
+  no longer has, because `rollbackField` (6.1) deletes rather than nulling and a `winner` left
+  behind would put a finished season back in play. `tests/storage.html` asserts the identity
+  with `===`.
+- **A tab re-reads only when it is quiet**: no generation run in flight and nothing queued.
+  `holdReload()` is the first half — the day view takes one around `runMode`, which is the one
+  thing in this app that writes into a season object across many awaits — and the write queue
+  is the second: a re-read in front of a queued write would overwrite memory and the pump would
+  then write *that* back out, losing the local change it was queued for. The deferral ends by
+  itself; the hold's release and `drain`'s own completion both take it, so nothing polls.
+
+  The two candidates not taken: **"merge only what this tab does not have"**, which cannot show
+  a day another tab *generated* and so does not do what the point asks; and **"tell the user and
+  re-read on their say-so"**, which turns a consistency mechanism into a dialog.
+
+**A season or a day the other tab removed is removed here too**, and that is the one
+destructive thing a message may do. The records are already gone from the store, so keeping the
+season in memory achieves nothing except that this tab's next index write puts its row back —
+the tombstones only cover *this* tab's own deletions — and a ghost that resurrects itself is
+worse than a list that agrees with the other tab.
+
+**`onExternalChange(listener)` is the notification, and it is deliberately not `subscribe()`.**
+That one fires on every `persist()` — hundreds of times over a generated day — and **nothing
+has ever listened to it**; a view that re-rendered on it would re-render on every beat. This is
+`onSaveError`'s shape instead: the store telling the UI something it could not have worked out,
+rarely. `seasons.js` and `season.js` take it and call the app's `rerender`; `day.js` calls its
+**own** `render`, so nothing about the playhead moves.
+
+**And the rest is said on screen rather than discovered** (point 3). `describeTabs` is beside
+`describeStorage` in `storage/state.js`, pure, and in 6.5's register: two tabs open is normal
+and nothing has failed, so **nothing here may raise `setFault`**. It answers `null` when there
+is nothing to say, a no-channel line when the browser cannot tell tabs apart at all, and
+otherwise what holds plus the one thing that does not — *two tabs must not generate at the same
+time*, because a save writes a whole season back from what that tab remembers, so the last one
+decides its day list, and a season deleted in one tab comes back if the other is still
+generating it. A `.tab-notice` line under the storage bar with a **Catch up** button
+(`catchUp()`, the whole-store re-read for a tab that missed a message), and on the day view
+**only while a run is in flight** — that page is a fixed 100dvh and every line there is height
+taken out of the stage.
+
+**A lost-write race in the mirror's own queue came out of this, and it had been reachable since
+6.3.** `pump` decides to stop by evaluating `queued()` synchronously, but `running` is cleared
+a microtask later when its promise settles — so a `mark()` landing in that window found
+`running` still truthy, joined a pump that had already decided it had nothing left to do, and
+its work sat in the queue for ever. `flushSaves` would have noticed and the app never calls it.
+The extra await turn the index merge adds was enough to hit it on the very next existing check.
+`drain` re-drains, and `tests/storage.html` has a check for the window.
+
 **IndexedDB cannot be exercised under virtual time, so there is a seventh page.** Neither
 IndexedDB nor OPFS nor the Cache API answers a single request when
 `--virtual-time-budget` is set — `open()` fires neither `onsuccess` nor `onerror`, in
 `--headless=new` and `--headless=old` alike — which is why `STORE_OPEN_TIMEOUT_MS` exists at
 all, and why the suite, which is dumped that way, drives `store.js` over `memoryStore()`.
+A real `BroadcastChannel` is the same shape of problem one API over: it needs a second page,
+which a check cannot have — so the suite drives a **stub** through `useTabChannel`, which is
+`useStateStore`'s twin and reaches every branch, and that page drives two real ones.
+
+**And that page's own readout had a silent cliff in it.** Its only channel out is a URL in the
+dev server's access log, and the payload was sliced at 2000 characters: section 16's checks
+pushed the list past it and `run-live-store.sh` reported "26 checks" counted from a truncated
+list, with the tail and any failure in it simply gone. The tally now goes **in front** of the
+slice, where a cut cannot reach it, and the script reports those numbers rather than counting
+what arrived.
 
 **It is virtual time, not headlessness** (2.45). Iteration 40 recorded the broader claim and
 41 had to correct half of it; the narrow one is: with no budget flag, headless Chrome opens
@@ -4047,8 +4173,8 @@ all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI twea
 `## 8`** (Another round of small fixes), **all of `## 9`** (Attempt to resolve silence),
 **all of `## 10`** (Another fixes), **all of `## 11`** (Preset configurations), **all of
 `## 12`** (Small fixes), **all of `## 13`** (Competition time size), **all of `## 14`**
-(Track the interviews and results) and **all of `## 15`** (Personal notes that last).
-`## 16` (Two tabs must not lose a season) is open.
+(Track the interviews and results), **all of `## 15`** (Personal notes that last) and **all of
+`## 16`** (Two tabs must not lose a season). `## 17` (Remove Agatha Christie effect) is open.
 **`PROJECT.md` keeps growing** — points have been added mid-iteration four times now, 30+ arrived while
 iteration 17 was running, and section 4 gained a **new point 12** after iteration 34 landed,
 which pushed "sad looks like angry" to 13 — so re-read it before assuming there is nothing
@@ -4061,6 +4187,53 @@ each of the last four merges that touched it, and twice it was declared fixed wh
 still doubled. A merge joins the two lists cleanly, so no conflict marker ever appears —
 check it by eye after every merge rather than trusting a grep.
 
+- **A season deleted in one tab comes back if the other is still generating it** (section 16).
+  The tombstones only cover the tab that pressed Delete; a generating tab defers its re-read,
+  keeps the season in memory, and its next `writeSeason` recreates the records and its next
+  index write the row. This is the one thing the `.tab-notice` line exists to warn about, and
+  closing it means tombstones in the **store** rather than in a tab — a `deleted/<id>` record
+  every tab reads and honours, plus a rule for when one may be cleared, which is a second kind
+  of shared state and a decision to put to Konrad.
+- **Two tabs generating at once still lose a day list** (section 16). Only the **index** is
+  merged; `writeSeason` still writes a season's whole day list from memory, so the last save
+  decides it. The re-read makes that rare rather than impossible, and in precisely the wrong
+  direction: a tab that is generating is the tab that will not re-read. Merging the season
+  record the way the index is merged would mean deciding, per field, which tab is right about
+  a cast and a day list — a much larger change than point 1.
+- **A re-read is deferred for as long as a run is in flight** (section 16), which for a
+  whole-day run is twenty minutes. The tab is exactly as stale as it was before this
+  iteration, and the line says so ("This one is busy, so it will re-read as soon as it is
+  not"). That is the price of never replacing a season object under a run, and it is the right
+  way round.
+- **Nothing re-reads the folder** (section 16). Point 1 covers both stores — the folder's index
+  is merged too — but only the browser's own store is announced and re-read, so two tabs
+  mirroring to one folder pick each other's seasons up on a reconnect and not before. The
+  folder also has no transaction, so its index write is read-then-write with a real window in
+  it.
+- **`others` counts tabs that have spoken, not tabs that exist** (section 16). `hello`/`here`
+  makes them find each other in practice and a `pagehide` `bye` takes a closed one off the
+  list, but a tab killed without a `pagehide` — or one in a browser with no
+  `BroadcastChannel` — is counted wrongly until this tab reloads. `describeTabs` says the
+  no-channel case for *this* browser and cannot know about another one.
+- **A remote removal is taken without a gate** (section 16), where removing a day locally
+  needs 6.4's typed phrase. The argument is that the user already typed it, in their other
+  tab, in this browser — and that keeping the season would resurrect it. It is still the one
+  destructive thing a message can do.
+- **An index row for a season whose records have gone is kept for ever** (section 16).
+  `mergeIndex` runs inside a transaction and so cannot read records to check; `readAll` skips
+  such a row, so it is invisible rather than harmful, but nothing sweeps it. Same family as
+  "a store that has been reloaded from the folder leaves orphan records behind".
+- **`catchUp()` re-reads every day log of every season** (section 16) — tens of megabytes on
+  one click. Acceptable as an explicit act, and it is exactly why the *message* path is narrow
+  instead.
+- **The tab notice cannot be turned off**, like the title card, the boat card, the roster, the
+  silence label and the thought cards before it.
+- **On the seasons page the notice is below the fold** (section 16). It sits under the storage
+  bar and the `.storage-room` line, which is where its register lives — measured in a
+  screenshot at the owner's 1536 × 718 with one season, it starts at about 689px and its
+  **Catch up** button is off screen until you scroll. Same shape as "the preset card pushes
+  the Cast card below the fold" (section 11), and the half that matters while it matters is on
+  the day view instead.
 - **A notebook cut at the limit says nothing to anybody** (section 15 point 1). `setNotes`
   slices silently, as it always has; the model is told the number in the prompt, told the
   notebook is replaced whole, told the end is cut off, and told again in the schema

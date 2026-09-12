@@ -95,7 +95,11 @@ i=0
 while [ "$i" -lt 120 ]; do
   sleep 1
   i=$((i + 1))
-  result=$(grep -a -o 'GET /LIVE-RESULT/[^ ]*' "$LOG" | head -1 | sed 's|GET /LIVE-RESULT/||')
+  # `<checks>/<failures>/<payload>`. The two numbers come first so that the
+  # slice the page has to take cannot hide either of them — it counted 26 of a
+  # truncated list once, with the tail missing and nothing saying so.
+  result=$(grep -a -o 'GET /LIVE-RESULT/[0-9]*/[0-9]*/[^ ]*' "$LOG" | head -1 \
+    | sed 's|GET /LIVE-RESULT/||')
   [ -n "$result" ] && break
 done
 
@@ -108,25 +112,26 @@ if [ -z "$result" ]; then
   exit 1
 fi
 
-# Percent-decoded with py, which is already what serves the page.
+# Percent-decoded with py, which is already what serves the page. The payload
+# may have been cut off; the two numbers in front of it cannot have been, so
+# they are what gets reported and the printed list says how much arrived.
+total=$(printf '%s' "$result" | cut -d/ -f1)
+failures=$(printf '%s' "$result" | cut -d/ -f2)
 printf '%s' "$result" | py -c "
 import sys, urllib.parse
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-for line in urllib.parse.unquote(sys.stdin.read().strip()).split(' || '):
+raw = sys.stdin.read().strip().split('/', 2)
+shown = 0
+for line in urllib.parse.unquote(raw[2] if len(raw) > 2 else '').split(' || '):
     if line:
         print('    ' + line)
+        if line.startswith(('PASS ', 'FAIL ')):
+            shown += 1
+expected = int(raw[0])
+if shown != expected:
+    print('    (%d of %d lines arrived; the rest did not fit the access log)'
+          % (shown, expected))
 "
-
-failures=$(printf '%s' "$result" | py -c "
-import sys, urllib.parse
-lines = urllib.parse.unquote(sys.stdin.read().strip()).split(' || ')
-print(sum(1 for line in lines if line.startswith('FAIL')))
-")
-total=$(printf '%s' "$result" | py -c "
-import sys, urllib.parse
-lines = urllib.parse.unquote(sys.stdin.read().strip()).split(' || ')
-print(sum(1 for line in lines if line.startswith(('PASS ', 'FAIL '))))
-")
 
 if [ "$failures" -eq 0 ]; then
   printf '%-10s %-9s %5s checks   (real IndexedDB, %s)\n' live-store PASS "$total" \

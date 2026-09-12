@@ -162,6 +162,52 @@ export function describePersistence({ state } = {}) {
 }
 
 /**
+ * What two tabs can and cannot do, as a sentence (section 16 point 3).
+ *
+ * Pure and beside `describeStorage`/`describePersistence` for their reason:
+ * the wording is then checked as a string rather than by looking at a page.
+ * And in their **register** too — this is information, not a fault. Nothing
+ * here may raise 6.3's `.save-fault` card: two tabs being open is normal, and
+ * the list is now merged rather than replaced (16.1), so nothing has gone
+ * wrong. What is left to say is what is still not safe.
+ *
+ * Three answers, and `null` is one of them:
+ *
+ * - **No channel.** The browser cannot tell tabs about each other, so a second
+ *   tab is invisible and stays stale until it is reloaded. Said always, because
+ *   without a channel this tab cannot know whether there is another one.
+ * - **No other tab has spoken.** Nothing to say: `null`, like
+ *   `describePersistence` before an answer has come back. A permanent warning
+ *   about a situation that is not happening is how a notice stops being read.
+ * - **Another tab is there.** What holds, and then the one thing that does not.
+ *
+ * @returns {?{known: boolean, others: number, text: string, advice: ?string}}
+ */
+export function describeTabs({ channel = false, others = 0, deferred = false } = {}) {
+  if (!channel) {
+    return {
+      known: false,
+      others: 0,
+      text: 'This browser cannot tell tabs about each other, so a second tab open on these'
+        + ' seasons will not see what this one writes until it is reloaded.',
+      advice: null,
+    };
+  }
+  if (!others) return null;
+  return {
+    known: true,
+    others,
+    text: (others === 1 ? 'Another tab has' : `${others} other tabs have`)
+      + ' this app open. Neither can drop a season the other made, and each re-reads when'
+      + ' the other writes.'
+      + (deferred ? ' This one is busy, so it will re-read as soon as it is not.' : ''),
+    advice: 'Two tabs must not generate at the same time: a save writes a whole season back'
+      + ' from what that tab remembers, so the last one decides its day list — and a season'
+      + ' deleted in one tab comes back if the other is still generating it.',
+  };
+}
+
+/**
  * Asks, once, that this origin's storage be exempt from automatic eviction.
  *
  * `persisted()` comes first, so an origin that is already persistent never
@@ -230,6 +276,47 @@ function transact(db, mode, run) {
   });
 }
 
+/**
+ * Read, change, write — in **one** `readwrite` transaction (section 16 point 1).
+ *
+ * The index is shared state between tabs, and a read-then-write through two
+ * separate transactions has a window in it: both tabs read the same list and
+ * the second write loses the first. IndexedDB serialises transactions on an
+ * object store — across tabs of the same origin, not merely within one page —
+ * so a `get` followed by a `put` inside one transaction closes that window
+ * properly rather than narrowing it.
+ *
+ * `apply` must therefore be **synchronous**. An `await` between the `get` and
+ * the `put` returns to the event loop, and a transaction with no pending
+ * request commits — the `put` then throws `TransactionInactiveError`. That is
+ * why `mergeIndex` is pure and synchronous, and why this takes a function
+ * rather than a value.
+ */
+function transactUpdate(db, path, apply) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(DB_STORE, 'readwrite');
+    const store = tx.objectStore(DB_STORE);
+    const get = store.get(path);
+    get.onerror = () => reject(get.error);
+    get.onsuccess = () => {
+      let next = null;
+      try {
+        next = apply(get.result === undefined ? null : get.result);
+      } catch (err) {
+        // The caller's own fault, not the store's — but a half-applied
+        // transaction must not commit, so it goes back with nothing written.
+        try { tx.abort(); } catch { /* already gone */ }
+        reject(err);
+        return;
+      }
+      const put = store.put(next, path);
+      put.onsuccess = () => resolve(next);
+      put.onerror = () => reject(put.error);
+    };
+    tx.onabort = () => reject(tx.error ?? new Error('the season store rejected the write'));
+  });
+}
+
 /** Every key at or under `path`, which is what removing a season means here. */
 export function keysUnder(path, keys) {
   return keys.map(String).filter((key) => key === path || key.startsWith(`${path}/`));
@@ -255,7 +342,7 @@ export function namesIn(path, keys) {
  * `name` exists so the tests can drive a real IndexedDB of their own without
  * writing into the one the user's seasons live in.
  *
- * @returns {{name, kind, read, write, remove, removeTree, list, close}}
+ * @returns {{name, kind, read, write, update, remove, removeTree, list, close}}
  */
 export function idbStore(name = DB_NAME) {
   let connection = null;
@@ -287,6 +374,16 @@ export function idbStore(name = DB_NAME) {
     async write(path, data) {
       await transact(await db(), 'readwrite', (store) => store.put(data, path));
       return path;
+    },
+
+    /**
+     * The one thing this store can do that a folder cannot: change a record
+     * without another tab getting in between (section 16 point 1). `apply` is
+     * handed the current value, or null, and must return the new one
+     * **synchronously** — see `transactUpdate`.
+     */
+    async update(path, apply) {
+      return transactUpdate(await db(), path, apply);
     },
 
     async remove(path) {

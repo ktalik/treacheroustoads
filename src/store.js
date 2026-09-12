@@ -20,9 +20,10 @@
 import { colorForSeat } from './world/palette.js';
 import { winner as winnerOf } from './sim/rules.js';
 import { filesSupported, pickFolder, restoreFolder, forgetFolder } from './storage/files.js';
-import { readAll, writeSeason, writeIndex, removeSeason, removeDay } from './storage/vault.js';
+import { readAll, writeSeason, writeIndex, removeSeason, removeDay,
+  readIndexIds, readSeasonConfig, readDay, readSeason } from './storage/vault.js';
 import { idbStore, importLegacyState, askPersistence, readEstimate,
-  describeStorage, describePersistence } from './storage/state.js';
+  describeStorage, describePersistence, describeTabs } from './storage/state.js';
 import { readSeasonFile, uniqueName } from './storage/transfer.js';
 
 const EMPTY_STATE = { version: 1, seasons: [] };
@@ -60,6 +61,25 @@ export function subscribe(listener) {
   return () => listeners.delete(listener);
 }
 
+/**
+ * Seasons **this tab** has deliberately deleted (section 16 point 1).
+ *
+ * The index is shared: since a write merges rather than replaces, a row this
+ * tab does not have a season for is kept, because another tab probably put it
+ * there. That is right for a season this tab has never heard of and exactly
+ * wrong for one it just threw away — and from inside the merge those two are
+ * the same thing. So the intent is recorded here, where the deletion happens,
+ * and handed to every index write afterwards.
+ *
+ * It is **never cleared**. The queue's own `removals` set is drained by the
+ * pump, and an index written later — a rename, a new season, a day started —
+ * would then merge the deleted row straight back out of the store if another
+ * tab had meanwhile written it back from *its* stale list. Ids are minted
+ * fresh and never reused (`newId`), so nothing can collide with a name on this
+ * list, and it is bounded by how many seasons one sitting deletes.
+ */
+const deletedSeasons = new Set();
+
 // --- one write queue per store ----------------------------------------------
 
 /** The always-on store (6.3), and the opt-in folder (1.10). */
@@ -90,6 +110,25 @@ function createMirror(store, where) {
   const dayRemovals = [];
   let indexDirty = false;
   let running = null;
+  /**
+   * What this pump has actually written, or null while it has written nothing
+   * (section 16 point 2). It is the message the other tabs are sent: the queue
+   * already knows exactly which seasons and which days moved, so a tab hearing
+   * about it can re-read those records and no others — and a day's log is the
+   * largest thing this app writes, so "re-read everything" was never an option.
+   */
+  let wrote = null;
+
+  function summary() {
+    wrote = wrote ?? { seasons: {}, index: false, removed: [], removedDays: [] };
+    return wrote;
+  }
+
+  function noteDays(id, days) {
+    const seasons = summary().seasons;
+    if (days === null || seasons[id] === null) seasons[id] = null;
+    else seasons[id] = [...new Set([...(seasons[id] ?? []), ...days])];
+  }
 
   function queued() {
     return Boolean(removals.size || dayRemovals.length || dirty.size || indexDirty);
@@ -116,10 +155,12 @@ function createMirror(store, where) {
         for (const id of [...removals]) {
           removals.delete(id);
           await removeSeason(store, id);
+          summary().removed.push(id);
         }
         while (dayRemovals.length) {
           const gone = dayRemovals.shift();
           await removeDay(store, gone.seasonId, gone.dayNumber);
+          summary().removedDays.push([gone.seasonId, gone.dayNumber]);
         }
         for (const [id, days] of [...dirty]) {
           dirty.delete(id);
@@ -127,13 +168,27 @@ function createMirror(store, where) {
           if (!season) continue;
           if (days === null) await writeSeason(store, season);
           else for (const number of days) await writeSeason(store, season, { dayNumber: number });
+          noteDays(id, days === null ? null : [...days]);
         }
         if (indexDirty) {
           indexDirty = false;
-          await writeIndex(store, state.seasons);
+          // Merged with what is in the store rather than replacing it, so a
+          // season another tab created is not dropped from the only list there
+          // is (section 16 point 1). `deletedSeasons` is the half a merge
+          // cannot work out for itself — see its own comment.
+          await writeIndex(store, state.seasons, { deleted: [...deletedSeasons] });
+          summary().index = true;
         }
       }
       setFault(mirror, null);
+      // Only once everything queued is actually on the store, and only when
+      // something was: a tab told to re-read before the write landed would
+      // read the old records (section 16 point 2).
+      if (wrote) {
+        const said = wrote;
+        wrote = null;
+        announceWrite(mirror, said);
+      }
     } catch (err) {
       setFault(mirror, err?.message || String(err));
       console.error(`[store] could not save to ${where}`, err);
@@ -170,9 +225,38 @@ function createMirror(store, where) {
       mirror.drain();
     },
 
+    /**
+     * Starts the pump, or joins the one that is running.
+     *
+     * **The re-drain at the end is not belt and braces; without it a write can
+     * be dropped outright.** `pump` decides to stop by evaluating `queued()`
+     * synchronously, but `running` is only cleared a microtask later, when its
+     * promise settles. A `mark()` landing in that window finds `running` still
+     * truthy, joins a pump that has already decided it has nothing left to do,
+     * and its work sits in the queue for ever — `flushSaves` would notice, and
+     * the app never calls it.
+     *
+     * Found by section 16: merging the index (16.1) reads before it writes, and
+     * that one extra turn was enough to hit the window on the very next check.
+     * It has been reachable since 6.3 and is exactly the shape of failure that
+     * file is about — a write that is never made and never complained about.
+     */
     drain() {
-      if (!running) running = pump().finally(() => { running = null; });
+      if (!running) {
+        running = pump().finally(() => {
+          running = null;
+          if (queued()) mirror.drain();
+          // Nothing of this tab's own is outstanding, so a re-read another tab
+          // asked for while this was running can be taken now (16.2).
+          else reloadWhenQuiet();
+        });
+      }
       return running;
+    },
+
+    /** Whether anything is queued or in flight — see `quietForReload`. */
+    busy() {
+      return Boolean(running) || queued();
     },
 
     /** Waits for what is queued. The app never does this; the tests do. */
@@ -372,6 +456,11 @@ async function openPrimary(store, { migrate = true } = {}) {
  */
 export async function useStateStore(store) {
   state = structuredClone(EMPTY_STATE);
+  // The store is the truth and what is in memory is discarded — and a record
+  // of what this tab deleted is memory (section 16 point 1). So is a re-read
+  // another tab asked for, which was about the store being replaced (16.2).
+  deletedSeasons.clear();
+  reloadPending = null;
   await openPrimary(store, { migrate: false });
   return { seasons: state.seasons.length };
 }
@@ -379,6 +468,431 @@ export async function useStateStore(store) {
 // The boot goes last in this section, after every binding it reads. See
 // `STORE_OPEN_TIMEOUT_MS` above for what a call placed earlier costs.
 const booted = boot();
+
+// --- two tabs, one store (section 16 point 2) -------------------------------
+//
+// Point 1 stops a tab dropping a season it does not know about. This is the
+// other half, and the point's own words for why it matters more: "so two tabs
+// stop drifting apart in the first place." A tab that re-reads when the other
+// writes is a tab whose next write is *correct* rather than merely
+// non-destructive — the index is not the only whole-list write there is, and
+// `writeSeason` puts a season's day list back from memory every time.
+//
+// `BroadcastChannel` is in Chrome and Firefox alike, needs no permission, and
+// carries nothing but a few ids. It is **not** the store: a tab that missed a
+// message is exactly a tab as it behaved before this, so nothing may depend on
+// delivery.
+//
+// The section sits at the bottom of the file's own rule — the channel is opened
+// after every binding it reads, for `boot()`'s temporal-dead-zone reason.
+
+const TAB_CHANNEL = 'treacheroustoads.tabs.v1';
+const TAB_APP = 'treacheroustoads';
+/** How long a burst of writes is allowed to settle before a re-read. */
+const RELOAD_SETTLE_MS = 250;
+
+/** This tab, for the life of the page. Ids are minted the same way as ever. */
+const TAB_ID = newId('tab');
+
+let tabChannel = null;
+let channelError = null;
+/** Other tabs that have said something, id -> when. */
+const otherTabs = new Map();
+let lastRemoteWrite = null;
+
+const changeListeners = new Set();
+
+/**
+ * Called when the seasons changed **because another tab wrote them**, or when
+ * this tab learns another one is there.
+ *
+ * Deliberately not `subscribe()`, which fires on every `persist()` — hundreds
+ * of times over a generated day — and which nothing has ever listened to. A
+ * view that re-rendered on that would re-render on every beat. This is
+ * `onSaveError`'s shape instead: the store telling the UI something it could
+ * not have worked out for itself, rarely.
+ */
+export function onExternalChange(listener) {
+  changeListeners.add(listener);
+  return () => changeListeners.delete(listener);
+}
+
+function notifyExternal(detail) {
+  for (const listener of [...changeListeners]) {
+    // Same guard as `notifyFaults`: a view that throws while redrawing must not
+    // take the store down with it.
+    try {
+      listener(detail);
+    } catch (err) {
+      console.error('[store] an external-change listener threw', err);
+    }
+  }
+}
+
+/**
+ * What this tab knows about the others, for the UI to say (section 16 point 3).
+ *
+ * `others` is how many tabs have spoken, not how many exist: a tab that has
+ * been open since before this one and has written nothing says `hello` on load
+ * and is answered, so in practice they find each other — but a tab that never
+ * loaded the channel (no `BroadcastChannel`, an old browser) is invisible, and
+ * the wording on screen has to be true of that too.
+ */
+export function tabStatus() {
+  return {
+    id: TAB_ID,
+    channel: Boolean(tabChannel),
+    error: channelError,
+    others: otherTabs.size,
+    lastRemoteWrite,
+    /** A re-read another tab asked for that this tab is not quiet enough to take. */
+    deferred: Boolean(reloadPending),
+  };
+}
+
+/**
+ * The same thing as a sentence, for a page to draw (section 16 point 3).
+ * Null when there is nothing to say — `describeTabs` decides, not the view.
+ */
+export function tabReport() {
+  return describeTabs(tabStatus());
+}
+
+function post(message) {
+  if (!tabChannel) return;
+  try {
+    tabChannel.postMessage({ app: TAB_APP, v: 1, tab: TAB_ID, ...message });
+  } catch (err) {
+    channelError = err?.message || String(err);
+  }
+}
+
+/** Posted by the primary mirror once a batch is genuinely on the store. */
+function announceWrite(mirror, said) {
+  if (mirror !== primaryMirror) return;
+  post({ type: 'wrote', ...said });
+}
+
+function onTabMessage(event) {
+  const message = event?.data;
+  if (!message || message.app !== TAB_APP || typeof message.tab !== 'string') return;
+  // A `BroadcastChannel` is not delivered to the object that posted it — but
+  // two objects in one page do hear each other, which is how the tests drive
+  // this, and a file that must not resurrect a deleted season should not rest
+  // on a spec detail it can simply check. So: never act on our own id.
+  if (message.tab === TAB_ID) return;
+
+  if (message.type === 'bye') {
+    if (otherTabs.delete(message.tab)) notifyExternal({ reason: 'tabs', tabs: otherTabs.size });
+    return;
+  }
+  const isNew = !otherTabs.has(message.tab);
+  otherTabs.set(message.tab, Date.now());
+  // A newcomer is answered, so both sides know about each other rather than
+  // only the one that arrived last.
+  if (message.type === 'hello') post({ type: 'here' });
+  if (message.type === 'wrote') {
+    lastRemoteWrite = Date.now();
+    askReload(message);
+    return;
+  }
+  if (isNew) notifyExternal({ reason: 'tabs', tabs: otherTabs.size });
+}
+
+/**
+ * Swaps the channel — `useStateStore`'s twin, and the tests are what need it.
+ * A real `BroadcastChannel` can only be driven from a second page; a stub can
+ * be driven from a check. `null` detaches, which is what a test page that is
+ * not about tabs wants.
+ */
+export function useTabChannel(channel) {
+  try {
+    tabChannel?.close?.();
+  } catch { /* already gone */ }
+  tabChannel = channel ?? null;
+  channelError = null;
+  otherTabs.clear();
+  lastRemoteWrite = null;
+  reloadPending = null;
+  clearTimeout(reloadTimer);
+  reloadTimer = null;
+  if (tabChannel) {
+    tabChannel.onmessage = onTabMessage;
+    post({ type: 'hello' });
+  }
+  return tabChannel;
+}
+
+// --- re-reading, and the one thing that must not happen while it does -------
+//
+// **A re-read may never replace a season or a day object.** A generation run
+// holds the very objects `getSeason`/`getDay` returned — `runDay` writes roles
+// onto `season.players` and the envelope onto `day.overnight`, and the day view
+// reads them back — so swapping them underneath would leave the writes and the
+// log pointing at different objects. That is section 3 point 1's bug, where the
+// stage and the prompts disagreed about who was still playing, and it cost an
+// iteration to find.
+//
+// So two rules, and the second is the one that was chosen out of three:
+//
+// - **Merge in place.** Fields are copied onto the objects already in memory,
+//   days are spliced into the array that is already there, and nothing is
+//   replaced. A view holding a season keeps the season it is holding.
+// - **A tab re-reads only when it is quiet**: no generation run in flight and
+//   nothing queued to be written. The other two candidates were "merge only
+//   what this tab does not have", which cannot show a day another tab
+//   *generated* and so does not do what the point asks, and "ask the user",
+//   which turns a consistency mechanism into a dialog. Deferring is what makes
+//   this one safe, and the deferral ends by itself: the release of the hold and
+//   the end of the write queue both take it.
+//
+// The "nothing queued" half is not caution. A re-read in front of a queued
+// write would overwrite memory with the store and the pump would then write
+// *that* back out, losing the local change it was queued for.
+
+/** The last thing another tab said it wrote, waiting to be taken. */
+let reloadPending = null;
+let reloadTimer = null;
+let reloadHolds = 0;
+
+function quietForReload() {
+  return reloadHolds === 0 && !mirrors().some((mirror) => mirror.busy());
+}
+
+/**
+ * Keeps re-reads off until the returned function is called.
+ *
+ * The day view takes one around a generation run, which is the only thing in
+ * this app that writes into a season object across many awaits. Counted rather
+ * than a boolean, so two of them cannot cancel each other.
+ */
+export function holdReload() {
+  reloadHolds += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    reloadHolds = Math.max(0, reloadHolds - 1);
+    reloadWhenQuiet();
+  };
+}
+
+function askReload(message) {
+  const before = reloadPending;
+  reloadPending = mergeSummaries(before, message);
+  if (!before) notifyExternal({ reason: 'tabs', tabs: otherTabs.size });
+  reloadWhenQuiet();
+}
+
+/** Two tabs' worth of "what changed", so a burst is taken as one re-read. */
+function mergeSummaries(a, b) {
+  if (!a) return b;
+  const seasons = { ...a.seasons };
+  for (const [id, days] of Object.entries(b.seasons ?? {})) {
+    if (days === null || seasons[id] === null) seasons[id] = null;
+    else seasons[id] = [...new Set([...(seasons[id] ?? []), ...days])];
+  }
+  return {
+    seasons,
+    index: Boolean(a.index || b.index),
+    removed: [...new Set([...(a.removed ?? []), ...(b.removed ?? [])])],
+    removedDays: [...(a.removedDays ?? []), ...(b.removedDays ?? [])],
+  };
+}
+
+function reloadWhenQuiet() {
+  if (!reloadPending || reloadTimer) return;
+  reloadTimer = setTimeout(() => {
+    reloadTimer = null;
+    if (!reloadPending) return;
+    // Not quiet: nothing is scheduled from here. The hold's release and the
+    // write queue finishing both call back in, so this needs no polling.
+    if (!quietForReload()) return;
+    const taking = reloadPending;
+    reloadPending = null;
+    applyRemote(taking).catch((err) => {
+      // A store that will not answer a re-read is not a save that failed, so
+      // it must not raise 6.3's card. The tab is simply as stale as it was.
+      console.warn('[store] could not re-read what another tab wrote', err);
+    });
+  }, RELOAD_SETTLE_MS);
+}
+
+/** Fields, in place: changed ones written, ones the store no longer has removed. */
+function absorbFields(target, source, skip = []) {
+  let moved = false;
+  for (const key of Object.keys(source)) {
+    if (skip.includes(key)) continue;
+    if (JSON.stringify(target[key]) === JSON.stringify(source[key])) continue;
+    target[key] = source[key];
+    moved = true;
+  }
+  // A rollback in the other tab *deletes* fields (`rollbackField`), so
+  // assigning alone would leave a winner on a season back in play.
+  for (const key of Object.keys(target)) {
+    if (skip.includes(key) || key in source) continue;
+    delete target[key];
+    moved = true;
+  }
+  return moved;
+}
+
+/** Per id, in place. A cast never shrinks, so nobody is ever taken out. */
+function absorbPlayers(held, players) {
+  let moved = false;
+  for (const fresh of players ?? []) {
+    const player = held.players?.find((one) => one.id === fresh.id);
+    if (!player) {
+      held.players = [...(held.players ?? []), fresh];
+      moved = true;
+      continue;
+    }
+    moved = absorbFields(player, fresh) || moved;
+  }
+  return moved;
+}
+
+/**
+ * One season, re-read. `days` is the list another tab said it wrote, or null
+ * for "all of them"; a day this tab has never seen is always read, because a
+ * day that is not here cannot be merged in place.
+ */
+async function absorbSeason(store, id, days) {
+  const config = await readSeasonConfig(store, id);
+  if (!config) return false;
+  const numbers = (Array.isArray(config.days) ? config.days : []).map(Number);
+  const held = getSeason(id);
+
+  if (!held) {
+    const season = await readSeason(store, id);
+    if (!season) return false;
+    state.seasons.push(season);
+    return true;
+  }
+
+  const wanted = new Set(days === null ? numbers : days.map(Number).filter((n) => numbers.includes(n)));
+  for (const number of numbers) {
+    if (!held.days.some((day) => day.number === number)) wanted.add(number);
+  }
+  const fresh = new Map();
+  for (const number of numbers) {
+    if (!wanted.has(number)) continue;
+    const day = await readDay(store, id, number);
+    if (day) fresh.set(number, day);
+  }
+
+  let moved = absorbFields(held, config, ['days', 'players']);
+  moved = absorbPlayers(held, config.players) || moved;
+
+  // The day list comes from the season record, so a day removed in the other
+  // tab goes; a day it added arrives; a day either of them still has keeps its
+  // own object, so a view or a session holding one is not left detached.
+  const kept = [];
+  for (const number of numbers) {
+    const here = held.days.find((day) => day.number === number);
+    const now = fresh.get(number);
+    if (here && now) {
+      moved = absorbFields(here, now, ['log']) || moved;
+      // The log is compared by reference rather than by value on purpose: it
+      // is the largest object in the app and `JSON.stringify` on it would cost
+      // more than the read that fetched it.
+      if (now.log !== undefined) { here.log = now.log; moved = true; }
+      kept.push(here);
+    } else if (here) kept.push(here);
+    else if (now) { kept.push(now); moved = true; }
+  }
+  if (kept.length !== held.days.length) moved = true;
+  held.days.length = 0;
+  held.days.push(...kept);
+  return moved;
+}
+
+/**
+ * Takes what another tab said it wrote.
+ *
+ * A season or a day it **removed** is removed here too, and that is the one
+ * destructive thing a message may do. The argument: the records are already
+ * gone from the store, so keeping the season in memory achieves nothing except
+ * that this tab's next index write would put its row back (16.1's tombstones
+ * only cover *this* tab's own deletions) — a ghost that resurrects itself is
+ * worse than a list that agrees with the other tab. It is the user's own act,
+ * in their own browser, and it is deferred exactly as everything else here is
+ * while this tab is generating.
+ */
+async function applyRemote(said) {
+  const mirror = primaryMirror;
+  if (!mirror) return null;
+  const store = mirror.store;
+  let moved = false;
+
+  for (const id of said.removed ?? []) {
+    const at = state.seasons.findIndex((season) => season.id === id);
+    if (at !== -1) {
+      state.seasons.splice(at, 1);
+      moved = true;
+    }
+  }
+  for (const [id, number] of said.removedDays ?? []) {
+    const season = getSeason(id);
+    if (!season) continue;
+    const at = season.days.findIndex((day) => day.number === Number(number));
+    if (at !== -1) {
+      season.days.splice(at, 1);
+      moved = true;
+    }
+  }
+  for (const [id, days] of Object.entries(said.seasons ?? {})) {
+    if (deletedSeasons.has(id)) continue;
+    moved = (await absorbSeason(store, id, days)) || moved;
+  }
+  // The index is how a season created in the other tab is found at all.
+  if (said.index) {
+    for (const id of await readIndexIds(store)) {
+      if (getSeason(id) || deletedSeasons.has(id)) continue;
+      moved = (await absorbSeason(store, id, null)) || moved;
+    }
+  }
+
+  if (moved) notify();
+  notifyExternal({ reason: 'reload', moved, tabs: otherTabs.size });
+  return { moved };
+}
+
+/**
+ * Re-reads everything the store has, for the UI's "catch up" button.
+ *
+ * Deliberately not what a message triggers: a message names what moved and a
+ * narrow read is what keeps this affordable — a day's log is tens of megabytes
+ * and a generating tab writes one every phase. This is the whole-store version,
+ * for a tab that has been told it is behind and wants to be sure.
+ */
+export async function catchUp() {
+  if (!primaryMirror) return null;
+  if (!quietForReload()) return { moved: false, deferred: true };
+  const store = primaryMirror.store;
+  let moved = false;
+  const ids = await readIndexIds(store);
+  for (const id of ids) {
+    if (deletedSeasons.has(id)) continue;
+    moved = (await absorbSeason(store, id, null)) || moved;
+  }
+  if (moved) notify();
+  notifyExternal({ reason: 'reload', moved, tabs: otherTabs.size });
+  return { moved, deferred: false, seasons: ids.length };
+}
+
+// The channel is opened last, below every binding it reads — `boot()`'s rule.
+// A browser without `BroadcastChannel` simply has no channel, and `tabStatus`
+// says so rather than pretending the tabs are in step.
+if (typeof globalThis.BroadcastChannel === 'function') {
+  try {
+    useTabChannel(new BroadcastChannel(TAB_CHANNEL));
+    // So a tab that closes stops being counted by the ones still open.
+    globalThis.addEventListener?.('pagehide', () => post({ type: 'bye' }));
+  } catch (err) {
+    channelError = err?.message || String(err);
+  }
+}
 
 // --- how much room is left (6.5, 6.6) ---------------------------------------
 //
@@ -1006,6 +1520,10 @@ export function deleteSeason(id) {
   const index = state.seasons.findIndex((season) => season.id === id);
   if (index === -1) return false;
   state.seasons.splice(index, 1);
+  // Remembered for the life of the tab: the index is merged rather than
+  // replaced now, and without this a deleted season's row would be kept as
+  // though another tab had created it (section 16 point 1).
+  deletedSeasons.add(id);
   persist({ removedId: id, index: true });
   return true;
 }

@@ -4,6 +4,7 @@
 import { el } from '../dom.js';
 import { getSeasons, deleteSeason, folderStatus, connectFolder, reloadFolder, disconnectFolder,
   saveStatus, retrySave, storageReport, refreshStorage, requestPersistence,
+  onExternalChange, tabReport, catchUp,
   importSeasonFile } from '../store.js';
 import { downloadSeason } from '../storage/transfer.js';
 import { navigate } from '../router.js';
@@ -317,7 +318,49 @@ function storageRoom(rerender) {
   );
 }
 
+/**
+ * What two tabs can and cannot do (section 16 point 3).
+ *
+ * A line under the storage bar, in `.storage-room`'s register and never
+ * `.save-fault`'s: two tabs being open is normal and the list is merged now,
+ * so nothing has failed. The wording is `describeTabs`', not this view's, and
+ * it says nothing at all when there is nothing to say.
+ *
+ * The button is for the case the channel cannot cover — a browser without
+ * `BroadcastChannel`, or a message that was missed while this tab was busy.
+ */
+function tabNotice(rerender) {
+  const report = tabReport();
+  if (!report) return null;
+  return el(
+    'p',
+    { class: 'storage-room tab-notice small' },
+    report.text,
+    report.advice ? el('strong', {}, ` ${report.advice}`) : null,
+    ' ',
+    el(
+      'button',
+      {
+        class: 'btn btn-ghost btn-sm',
+        title: 'Re-read every season from this browser’s own store',
+        onclick: async () => { await catchUp(); rerender(); },
+      },
+      'Catch up',
+    ),
+  );
+}
+
 export function seasonsView({ rerender }) {
+  const node = seasonsPage(rerender);
+  // Another tab wrote, or turned up (section 16 point 2). A whole re-render is
+  // what every button on this page already does, and the season list is
+  // precisely what the point is about.
+  const stopWatchingTabs = onExternalChange(() => rerender());
+  node.addEventListener('view:teardown', stopWatchingTabs);
+  return node;
+}
+
+function seasonsPage(rerender) {
   const seasons = getSeasons();
 
   const header = el(
@@ -357,6 +400,7 @@ export function seasonsView({ rerender }) {
       importResult(rerender),
       storageBar(rerender),
       storageRoom(rerender),
+      tabNotice(rerender),
       importBar(rerender),
     );
   }
@@ -370,6 +414,7 @@ export function seasonsView({ rerender }) {
     importResult(rerender),
     storageBar(rerender),
     storageRoom(rerender),
+    tabNotice(rerender),
     importBar(rerender),
   );
 }

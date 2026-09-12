@@ -15,7 +15,7 @@
 import { memoryStore } from '../src/storage/files.js';
 import {
   readAll, writeSeason, writeIndex, removeSeason, removeDay,
-  seasonPath, episodePath, logPath, INDEX_FILE,
+  seasonPath, episodePath, logPath, INDEX_FILE, mergeIndex, indexRow,
 } from '../src/storage/vault.js';
 // 6.1 goes through the real store, because the whole point of removing a day is
 // that *both* stores have to agree about it.
@@ -25,6 +25,8 @@ import {
   useStateStore, flushSaves, saveStatus, retrySave, STORE_OPEN_TIMEOUT_MS,
   useStorageManager, requestPersistence, persistenceStatus, refreshStorage, storageReport,
   updateSeason,
+  // Section 16: two tabs on one store.
+  useTabChannel, tabStatus, tabReport, holdReload, catchUp, onExternalChange,
 } from '../src/store.js';
 // 6.7: a season in a file, which is the only second copy a browser without the
 // File System Access API can have.
@@ -843,6 +845,30 @@ check('removeDay on a day that is not there is not an error', !missingThrew);
 deleteSeason(rollback.id);
 check('deleting the whole season still takes its folder with it',
   await settled(async () => (await shelf.read(seasonPath(rollback.id))) === null));
+// The window that check fell into while section 16 was being written: the pump
+// clears `running` a microtask *after* it decides it has nothing left to do, so
+// a `mark()` arriving in between joined a pump that was already finishing and
+// its work was never written at all. `drain` re-drains for exactly this.
+check('a write queued in the instant the pump is finishing is not dropped',
+  await (async () => {
+    const late = memoryStore('late-queue');
+    await useFolderStore(late);
+    await flushSaves();
+    const racer = createSeason({
+      name: 'Late', molly: { modelId: 'fake/molly' }, editor: { enabled: false },
+      players: Array.from({ length: 5 }, (_, i) => ({ modelId: 'fake/p' + i })),
+    });
+    // Nothing is awaited between the two, so the second `mark` lands while the
+    // first pump is somewhere inside itself — which is the only way to reach it.
+    updateSeason(racer.id, { name: 'Late again' });
+    const got = await settled(async () =>
+      (await late.read(seasonPath(racer.id)))?.name === 'Late again');
+    deleteSeason(racer.id);
+    await flushSaves();
+    await useFolderStore(shelf);
+    await flushSaves();
+    return got;
+  })());
 
 // --- a day far too big for the old store (6.3) ---------------------------
 //
@@ -1060,6 +1086,278 @@ check('deleting the whole season still takes its folder with it',
   })());
 
   deleteSeason(renamed.id);
+  await flushSaves();
+}
+
+// --- two tabs share one index (section 16 point 1) -----------------------
+//
+// `store.js` is a module singleton, so a second tab cannot be instantiated.
+// What can be done is better than a mock: `useStateStore` injected the store,
+// so writing a season and an index row **straight into it, behind the app's
+// back**, is exactly what another tab looks like from here.
+//
+// The check that matters is the *pair*. A foreign season has to survive this
+// tab's index write, and a season this tab deleted has to stay deleted — a
+// naive union passes the first and fails the second, and keeping only this
+// tab's list passes the second and is the bug.
+{
+  const other = makeSeason('Other tab');
+  other.id = 'season-from-another-tab';
+  await writeSeason(browserStore, other);
+  // The other tab's own index write: merged against what is there, which at
+  // this point is every season the blocks above left behind.
+  await writeIndex(browserStore, [...getSeasons(), other]);
+  check('the other tab’s season is in the index and readable',
+    (await browserStore.read(INDEX_FILE)).seasons.some((row) => row.id === other.id)
+    && (await readAll(browserStore)).some((one) => one.id === other.id));
+
+  // This tab knows nothing about it, and now writes the index.
+  check('this tab has never heard of it', getSeason(other.id) === null);
+  const mine = createSeason({
+    name: 'This tab', molly: { modelId: 'fake/molly' }, editor: { enabled: false },
+    players: Array.from({ length: 5 }, (_, i) => ({ modelId: 'fake/p' + i })),
+  });
+  await flushSaves();
+
+  const after = await browserStore.read(INDEX_FILE);
+  check('A TAB WRITING THE INDEX KEEPS A SEASON IT DOES NOT KNOW ABOUT (16.1)',
+    after.seasons.some((row) => row.id === other.id));
+  check('and lists its own beside it', after.seasons.some((row) => row.id === mine.id));
+  check('so the other tab’s season is still readable, which is the whole point',
+    (await readAll(browserStore)).some((one) => one.id === other.id));
+  check('the stored order is kept, so the list does not reshuffle per tab',
+    after.seasons.findIndex((row) => row.id === other.id)
+      < after.seasons.findIndex((row) => row.id === mine.id));
+
+  // The other half. This tab adopts the store, so it now *holds* the foreign
+  // season — and then deletes it deliberately.
+  await useStateStore(browserStore);
+  check('adopting the store picks the other tab’s season up',
+    Boolean(getSeason(other.id)));
+  deleteSeason(other.id);
+  await flushSaves();
+  check('deleting it takes its row out of the index',
+    !(await browserStore.read(INDEX_FILE)).seasons.some((row) => row.id === other.id));
+
+  // …and the other tab, still believing in it, writes the old list back. The
+  // next index write from here must not merge it in again.
+  const stale = await browserStore.read(INDEX_FILE);
+  await browserStore.write(INDEX_FILE, {
+    ...stale,
+    seasons: [{ id: other.id, name: 'Other tab', createdAt: 'x', days: 1 }, ...stale.seasons],
+  });
+  updateSeason(mine.id, { name: 'Still here' });
+  await flushSaves();
+  const settledIndex = await browserStore.read(INDEX_FILE);
+  check('A SEASON THIS TAB DELETED STAYS DELETED, HOWEVER IT COMES BACK (16.1)',
+    !settledIndex.seasons.some((row) => row.id === other.id));
+  check('and the write that dropped it carried this tab’s own change',
+    settledIndex.seasons.find((row) => row.id === mine.id)?.name === 'Still here');
+
+  deleteSeason(mine.id);
+  await flushSaves();
+  // Back on the pair of stores the blocks below expect.
+  await useStateStore(browserStore);
+  await useFolderStore(shelf);
+  await flushSaves();
+}
+
+// --- and the merge itself, as arithmetic (section 16 point 1) ------------
+{
+  const row = (id, name = id) => ({ id, name, createdAt: 'x', days: 1 });
+  const held = (id, days = 1) => ({ id, name: id, createdAt: 'x', days: Array.from({ length: days }) });
+
+  check('mergeIndex keeps a stored row this tab does not hold',
+    mergeIndex({ seasons: [row('a')] }, []).seasons.map((one) => one.id).join() === 'a');
+  check('and drops it when this tab deleted it',
+    mergeIndex({ seasons: [row('a')] }, [], { deleted: ['a'] }).seasons.length === 0);
+  check('a season this tab holds wins over the stored row',
+    mergeIndex({ seasons: [row('a', 'old')] }, [held('a', 3)]).seasons[0].name === 'a'
+    && mergeIndex({ seasons: [row('a', 'old')] }, [held('a', 3)]).seasons[0].days === 3);
+  check('a season this tab holds is never dropped, even if it is on the deleted list',
+    mergeIndex({ seasons: [row('a')] }, [held('a')], { deleted: ['a'] }).seasons.length === 1);
+  check('an empty store takes this tab’s list whole',
+    mergeIndex(null, [held('a'), held('b')]).seasons.map((one) => one.id).join() === 'a,b');
+  check('a row with no id, and a duplicate, are dropped rather than written back',
+    mergeIndex({ seasons: [{ name: 'nameless' }, row('a'), row('a')] }, []).seasons.length === 1);
+  check('and it always answers with a record, so the migration’s "booted before" flag stands',
+    mergeIndex(null, []).version === 1 && Array.isArray(mergeIndex(null, []).seasons));
+  check('indexRow carries the list’s four fields and nothing a season record holds',
+    Object.keys(indexRow(held('a', 2))).join() === 'id,name,createdAt,days');
+}
+
+// --- telling the tabs about each other (section 16 point 2) --------------
+//
+// A real `BroadcastChannel` needs a second page, which a check cannot have —
+// `tests/live-store.html` drives two real ones and reports what the browser
+// actually delivered. What can be driven from here is the store's own side of
+// it, and completely: `useTabChannel` is `useStateStore`'s twin, so a stub
+// channel **is** the other tab and every branch is reachable from a check.
+//
+// The sharpest claim in this block is the one about **object identity**. A
+// generation run holds the very objects `getSeason` and `getDay` handed over,
+// so a re-read that replaced them would leave the log and the writes pointing
+// at different objects — section 3 point 1's bug. Merging in place is the whole
+// of the defence, and it is asserted with `===`.
+{
+  const posted = [];
+  const channel = { postMessage: (message) => posted.push(message), close() {} };
+  const shared = memoryStore('two-tabs');
+  await useStateStore(shared);
+  useTabChannel(channel);
+  // The re-read waits for a burst of writes to settle. Virtual time makes the
+  // wait free, so this is a pause on the clock and nothing on the stopwatch.
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 500));
+  const OTHER = 'tab_next_door';
+  const deliver = (said) => channel.onmessage({
+    data: { app: 'treacheroustoads', v: 1, tab: OTHER, type: 'wrote',
+      seasons: {}, index: false, removed: [], removedDays: [], ...said },
+  });
+
+  check('opening the channel says hello, so an older tab learns of this one',
+    posted[0]?.type === 'hello' && typeof posted[0].tab === 'string');
+  channel.onmessage({ data: { app: 'treacheroustoads', v: 1, tab: OTHER, type: 'hello' } });
+  check('a hello from another tab is answered and counted',
+    tabStatus().others === 1 && posted.at(-1)?.type === 'here');
+  channel.onmessage({
+    data: { app: 'treacheroustoads', v: 1, tab: tabStatus().id, type: 'wrote', seasons: {} },
+  });
+  check('a tab never acts on its own message, whatever the channel delivers',
+    tabStatus().lastRemoteWrite === null);
+  check('an unrelated message on the same channel is ignored',
+    (() => {
+      channel.onmessage({ data: { app: 'something.else', tab: 'x', type: 'wrote' } });
+      channel.onmessage({ data: 'not even an object' });
+      return tabStatus().others === 1;
+    })());
+
+  // The other tab creates a season: records straight into the store, then the
+  // index, then the message it would have posted.
+  const theirs = makeSeason('Made next door');
+  theirs.id = 'season-next-door';
+  await writeSeason(shared, theirs);
+  await writeIndex(shared, [...getSeasons(), theirs]);
+  let told = 0;
+  const stopWatching = onExternalChange(() => { told += 1; });
+  deliver({ index: true });
+  await pause();
+  check('A SEASON MADE IN ANOTHER TAB TURNS UP WITHOUT A RELOAD (16.2)',
+    Boolean(getSeason(theirs.id)) && getSeason(theirs.id).name === 'Made next door');
+  check('and the view is told, so it redraws', told > 0);
+
+  const held = getSeason(theirs.id);
+  const heldDay = held.days[0];
+  theirs.days[0].status = 'generated';
+  theirs.days.push({ number: 2, status: 'pending', generatedAt: null, scenes: [], log: null, checkpoint: null });
+  await writeSeason(shared, theirs);
+  deliver({ seasons: { [theirs.id]: null }, index: true });
+  await pause();
+  check('A DAY STARTED IN ANOTHER TAB SHOWS UP IN THIS ONE (16.2)',
+    getSeason(theirs.id).days.length === 2);
+  check('THE SEASON OBJECT THIS TAB WAS HOLDING IS THE SAME OBJECT',
+    getSeason(theirs.id) === held);
+  check('and so is the day it already had, updated in place',
+    getSeason(theirs.id).days[0] === heldDay && heldDay.status === 'generated');
+
+  theirs.name = 'Renamed next door';
+  theirs.winner = 'Toad';
+  await writeSeason(shared, theirs);
+  deliver({ seasons: { [theirs.id]: null } });
+  await pause();
+  check('a rename and an outcome next door reach this tab',
+    held.name === 'Renamed next door' && held.winner === 'Toad');
+  delete theirs.winner;
+  await writeSeason(shared, theirs);
+  deliver({ seasons: { [theirs.id]: null } });
+  await pause();
+  check('and a field the other tab rolled back is deleted, not left standing',
+    !('winner' in held));
+
+  // The hazard, and the rule chosen for it.
+  const release = holdReload();
+  theirs.name = 'Changed while this tab was busy';
+  await writeSeason(shared, theirs);
+  deliver({ seasons: { [theirs.id]: null } });
+  await pause();
+  check('A TAB THAT IS GENERATING DOES NOT RE-READ',
+    held.name === 'Renamed next door' && tabStatus().deferred === true);
+  release();
+  await pause();
+  check('AND TAKES THE RE-READ THE MOMENT IT IS FREE',
+    held.name === 'Changed while this tab was busy' && tabStatus().deferred === false);
+
+  // A day removed next door, then the whole season.
+  await removeDay(shared, theirs.id, 2);
+  theirs.days.pop();
+  await writeSeason(shared, theirs);
+  deliver({ seasons: { [theirs.id]: null }, removedDays: [[theirs.id, 2]], index: true });
+  await pause();
+  check('a day taken back next door goes here too', held.days.length === 1);
+  await removeSeason(shared, theirs.id);
+  await writeIndex(shared, getSeasons().filter((one) => one.id !== theirs.id),
+    { deleted: [theirs.id] });
+  deliver({ removed: [theirs.id], index: true });
+  await pause();
+  check('and a season deleted next door stops being listed here',
+    getSeason(theirs.id) === null);
+  check('none of it raised a save fault — two tabs are normal (6.5’s register)',
+    saveStatus().ok === true);
+  stopWatching();
+
+  // A tab that missed a message has a way back, which is also the only way
+  // back for a browser with no channel at all.
+  const silent = makeSeason('Never announced');
+  silent.id = 'season-silent';
+  await writeSeason(shared, silent);
+  await writeIndex(shared, [...getSeasons(), silent]);
+  check('nothing arrives without a message', getSeason(silent.id) === null);
+  const caught = await catchUp();
+  check('Catch up re-reads the whole store for a tab that missed one',
+    caught.moved === true && Boolean(getSeason(silent.id)));
+  check('and it refuses while the tab is busy rather than doing it anyway',
+    await (async () => {
+      const busy = holdReload();
+      const answer = await catchUp();
+      busy();
+      return answer.deferred === true && answer.moved === false;
+    })());
+
+  // --- and what the UI is told to say (section 16 point 3) --------------
+  check('with another tab there, the page is told so in words',
+    (() => {
+      channel.onmessage({ data: { app: 'treacheroustoads', v: 1, tab: OTHER, type: 'here' } });
+      const said = tabReport();
+      return said.known === true && said.others === 1
+        && /Another tab has this app open/.test(said.text)
+        && /re-reads when the other writes/.test(said.text);
+    })());
+  check('and told the one thing two tabs must not do',
+    /must not generate at the same time/.test(tabReport().advice)
+    && /last one decides its day list/.test(tabReport().advice));
+  check('two other tabs are counted, not pluralised wrongly',
+    (() => {
+      channel.onmessage({ data: { app: 'treacheroustoads', v: 1, tab: 'tab_third', type: 'here' } });
+      return /2 other tabs have this app open/.test(tabReport().text);
+    })());
+  check('a tab that closes stops being counted',
+    (() => {
+      channel.onmessage({ data: { app: 'treacheroustoads', v: 1, tab: 'tab_third', type: 'bye' } });
+      return tabStatus().others === 1;
+    })());
+  check('a browser that cannot tell tabs about each other says that instead',
+    (() => {
+      useTabChannel(null);
+      const said = tabReport();
+      return said.known === false && /cannot tell tabs about each other/.test(said.text)
+        && said.advice === null;
+    })());
+  check('and a tab with nothing to report says nothing at all',
+    (() => { useTabChannel(channel); return tabReport() === null; })());
+
+  // Back to the pair of stores, and no channel, for the blocks below.
+  useTabChannel(null);
+  await useStateStore(browserStore);
+  await useFolderStore(shelf);
   await flushSaves();
 }
 
