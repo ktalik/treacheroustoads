@@ -102,6 +102,62 @@ export const SILENCE_PLEA = 'Nobody at all? Then be certain of it. This is your 
 export const ITEM_PHASE = 'competition';
 
 /**
+ * May Molly stop this phase the moment she judges the task finished?
+ * (`PROJECT.md` section 13 point 2)
+ *
+ * The competition, and only the competition — which is `ITEM_PHASE` under
+ * another name, because the field covered in things to handle and the field
+ * with a task to finish are the same field. Named as its own function for
+ * `mayPleadIn`'s reason and no other: the loop that spends the judging call and
+ * `estimateCalls`, which charges for it, are two independent readings in two
+ * files, and section 8 point 1 is the record of what that costs when they
+ * disagree.
+ *
+ * `competition-result` is deliberately not this. It is its own phase with its
+ * own loop (2.31), there is no task running in it, and the point names the
+ * Competition.
+ */
+export function mayJudgeIn(phase) {
+  return phase?.id === ITEM_PHASE;
+}
+
+/**
+ * What Molly must tell the field about the clock (`PROJECT.md` section 13
+ * point 3).
+ *
+ * > "Make sure that Molly always informs players that the competition time is
+ * > limited — let her say specifically how much number of actions they have."
+ *
+ * Three things this has to get right, and each of them is a way of being
+ * wrong that is easy to reach:
+ *
+ * - **The number is the real one.** `phaseActions(phase, actionsPerPhase)` is
+ *   the single source of the budget (section 8 point 1) and the caller hands
+ *   the result in, so her line cannot say a number the loop does not spend.
+ *   Nothing here multiplies anything.
+ * - **It is the room's total, not an allowance each.** `legBudgets` divides a
+ *   phase's budget between its legs and the competition has exactly one, so the
+ *   whole number belongs to the whole field — and a host who said "five each"
+ *   to ten players would have promised five times what there is.
+ * - **It is a maximum, not a promise.** Since point 2 the phase can end sooner,
+ *   so a line saying "you have exactly fifty" would be false the first time she
+ *   judged a task finished on round nine. She tells them the limit and that she
+ *   may call it before they reach it.
+ *
+ * Handed to her as a **fact she is performing**, which is `hostTaskFor`'s
+ * standing rule (3.1, 2.31): the announcement must be the thing the log already
+ * says, never a question the model works out for itself.
+ */
+export function actionBudgetNote(actions) {
+  return 'The field is on a clock and they must be told so before they start. There is room '
+    + `out there for **${actions}** things to be done or said in all — that is the whole `
+    + `group’s total between them, not ${actions} each — and when it runs out you call `
+    + 'time on whatever state the task is in. Say the number itself, plainly and once, so '
+    + 'nobody can say afterwards that they did not know. Say as well that it may finish '
+    + 'sooner: the moment you judge the task done, you stop it there.';
+}
+
+/**
  * Where the vote is (point 23, from day 2).
  *
  * Named because section 12 point 4 needs it in **two** places that must not
@@ -585,7 +641,10 @@ export async function* runDay({
         roomId: rooms[0].id,
         roomName: rooms[0].name,
         phase,
-        task: hostTaskFor(phase, day, agents.names, overnight),
+        // The run's own budget goes with it, so she can tell the field how long
+        // it has (section 13 point 3). `hostTaskFor` scales it through
+        // `phaseActions`, which is the one place any scaling happens.
+        task: hostTaskFor(phase, day, agents.names, overnight, actionsPerPhase),
       });
       append(log, {
         roomId: rooms[0].id,
@@ -1451,7 +1510,14 @@ export const HOST_TASKS = {
     + 'group and ask how they are feeling. This is small talk, not a briefing. End by '
     + 'dropping today’s competition tease — the teasing words alone, and nothing more '
     + 'about it.',
-  competition: 'Announce the competition and explain the rules you planned this morning.',
+  // Three things, and the last two are section 13. She has always announced the
+  // game and explained it; she now also says what will count as finished — the
+  // criterion she wrote down this morning, which point 2 judges them against —
+  // and how long they have on the field, which is point 3. Both arrive as facts
+  // through `hostTaskFor`; neither is anything the model works out for itself.
+  competition: 'Announce the competition and explain the rules you planned this morning. '
+    + 'Tell them what will count as having finished it, and how long they have out there. '
+    + 'Then send them off.',
   'competition-result':
     'The competition is over and they are all still out on the grounds. Walk back onto the '
     + 'field and tell them how it went: whether they did it, what it turned on, and what they '
@@ -1494,8 +1560,13 @@ export const HOST_TASKS = {
  *
  * @param {?object} [overnight]  what `applyToadsChoice` decided this morning,
  *   when this is the phase that opened the envelope; null otherwise.
+ * @param {number} [actionsPerPhase]  the run's configured budget, so the
+ *   competition's own limit can be stated to the field (section 13 point 3).
+ *   Passed as the configured number rather than the scaled one, because
+ *   `phaseActions` is the one place the scale is applied and this is one of the
+ *   places that must not grow a second copy of it.
  */
-function hostTaskFor(phase, day, names = {}, overnight = null) {
+function hostTaskFor(phase, day, names = {}, overnight = null, actionsPerPhase = DEFAULT_ACTIONS_PER_PHASE) {
   const task = HOST_TASKS[phase.id];
 
   // The night, handed to her as a fact she has just performed rather than as a
@@ -1537,6 +1608,25 @@ function hostTaskFor(phase, day, names = {}, overnight = null) {
       + 'anyone found one.';
   }
   const plan = day.competition;
+  // The field, and it is the one branch that fires whether or not the morning's
+  // plan survived. The clock (section 13 point 3) is a fact about the *phase*,
+  // read off the schedule and the run's own configuration, so a day whose plan
+  // is missing still has its limit stated — the phase is budgeted either way,
+  // and a room that was not told is a room judged against a limit it never
+  // heard.
+  if (phase.id === ITEM_PHASE) {
+    return [
+      task,
+      plan ? `Today’s game is "${plan.title}". ${plan.plan}\n\n`
+        + `On the field: ${plan.equipment.map((entry) => entry.name).join(', ')}.` : null,
+      // What you wrote down this morning as the finish line (section 13 point
+      // 2). She is judged against it round by round, so the room has to be told
+      // it — and it is *her own* criterion handed back to her, not a second one
+      // invented at the edge of the field.
+      plan?.doneWhen ? `What counts as having finished it: ${plan.doneWhen}` : null,
+      actionBudgetNote(phaseActions(phase, actionsPerPhase)),
+    ].filter(Boolean).join('\n\n');
+  }
   if (!plan) return task;
   if (phase.id === 'molly-greeting' || phase.id === 'molly-introduction') {
     return plan.hint
@@ -1552,10 +1642,6 @@ function hostTaskFor(phase, day, names = {}, overnight = null) {
         + 'what they will have to do. One plain sentence and one mysterious line is the whole of '
         + 'it — the mystery is the point, and you enjoy leaving them with it.'
       : task;
-  }
-  if (phase.id === 'competition') {
-    return `${task}\n\nToday's game is "${plan.title}". ${plan.plan}\n\n`
-      + `On the field: ${plan.equipment.map((entry) => entry.name).join(', ')}.`;
   }
   return task;
 }

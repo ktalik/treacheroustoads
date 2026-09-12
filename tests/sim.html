@@ -6,6 +6,7 @@ import { createAgents, actionSchema, SCHEMA_FOR_PURPOSE, shortTease,
 import { TOAD_RULES, WELCOME_RULES } from '../src/sim/ceremonies.js';
 import { runDay, roomsForPhase, applyAction, toScenes, HOST_TASKS,
   SILENCE_NOTE, SILENCE_PLEA } from '../src/sim/engine.js';
+import { phasesForDay, phaseActions } from '../src/schedule.js';
 import { EMOTIONS } from '../src/emotions.js';
 import { fakeModel, resetFakeModel, setFakeSilence } from '../src/sim/fakeModel.js';
 import { colorForSeat } from '../src/world/palette.js';
@@ -879,6 +880,32 @@ check('the competition itself still gets the whole plan', (() => {
     && e.detail?.purpose === 'host'
     && e.phaseId === 'competition');
   return !!said && /On the field:/.test(said.detail.prompt);
+})());
+
+// --- and it is told how long the field has (section 13 point 3) ----------
+// The number in her prompt has to be the number the loop actually spends, and
+// that is the whole of the check: this day ran at 8 actions a phase, the
+// competition is scaled, and the only honest source of the product is
+// `phaseActions` — the same function the engine and the estimate read.
+check('her competition prompt names the real action budget', (() => {
+  const said = log.entries.find((e) => e.roomId === 'call-log'
+    && e.detail?.purpose === 'host'
+    && e.phaseId === 'competition');
+  const budget = phaseActions(phasesForDay(1).find((p) => p.id === 'competition'), 8);
+  return !!said && said.detail.prompt.includes(`**${budget}**`);
+})());
+check('and it tells her the limit is shared and may end early', (() => {
+  const said = log.entries.find((e) => e.roomId === 'call-log'
+    && e.detail?.purpose === 'host'
+    && e.phaseId === 'competition');
+  return !!said && /not \d+ each/.test(said.detail.prompt) && /sooner/.test(said.detail.prompt);
+})());
+// No other phase is told a number, because no other phase's budget is
+// announced to the room: point 3 names the Competition.
+check('no other host prompt in the day carries an action budget', (() => {
+  const others = log.entries.filter((e) => e.roomId === 'call-log'
+    && e.detail?.purpose === 'host' && e.phaseId !== 'competition');
+  return others.length > 2 && others.every((e) => !/things to be done or said/.test(e.detail.prompt));
 })());
 
 // A schema description is a request, not a guarantee — so the tease is clamped.

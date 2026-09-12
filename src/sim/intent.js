@@ -68,6 +68,53 @@ export function mollyMayBreakSilence({
 }
 
 /**
+ * Is Molly asked, this round, whether the task has been finished?
+ * (`PROJECT.md` section 13 point 2)
+ *
+ * > "Make sure that the Competition phase ends when players met the victory
+ * > conditions, before the budget of 5 times the base value is used."
+ *
+ * **There are no victory conditions to test**, and that is the whole problem
+ * the point sets: nothing in this codebase knows whether the rope went round
+ * the post — a competition is still won by talking about it, and 2.31 does not
+ * change that, it only asks Molly to *read* the talk afterwards. So the phase
+ * cannot end on a check. It ends on a **judgement**, made during the phase by
+ * the one person entitled to make it, which is exactly 2.31 asked earlier and
+ * more often.
+ *
+ * This is the half of that which is arithmetic, and it has three clauses:
+ *
+ * - **`judgePhase`** — the competition, and nothing else. Passed in as a fact
+ *   rather than tested here, because this file has no log, no model, no engine
+ *   and no schedule in it. `engine.js` owns the phase ids (`mayJudgeIn`) and is
+ *   the one place the phase is named, so `estimateCalls` charges the same phase
+ *   the loop spends it in — section 8 point 1's `actionScale` lesson, where a
+ *   number written at one of two call sites is a silent disagreement about
+ *   money.
+ * - **`actionsDone > 0`** — a phase cannot be won in its first round. Nothing
+ *   has happened when the loop opens, so there is nothing for her to judge and
+ *   the answer could only be "no"; asking is a call spent on a foregone
+ *   conclusion. **Counted in actions rather than in rounds**, which is the
+ *   stronger reading of the same sentence: a first round that came back silent
+ *   (section 9) has also done nothing.
+ * - **`askedAt`** — how many actions were on the record the last time she was
+ *   asked. She is not asked twice about the same field: a round that took no
+ *   action leaves the log exactly as she has already judged it, so the second
+ *   answer is the first one bought again. This is what makes section 9's two
+ *   silent rounds free, and it is the clause that makes the cost a number.
+ *
+ * The precedent for the shape is `mollyMayBreakSilence` and, behind it,
+ * `interviewOver` / `mollyMayComment` (section 10 point 1): the "may she say
+ * something" rule is a pure predicate composed with the loop, never a flag
+ * inside it. Pure and exported, because the path it guards is unreachable in a
+ * dry run unless `setFakeTaskDone` is turned on — so this is where the rule is
+ * really checked.
+ */
+export function mayJudgeTask({ judgePhase = false, actionsDone = 0, askedAt = -1 } = {}) {
+  return Boolean(judgePhase) && actionsDone > 0 && actionsDone !== askedAt;
+}
+
+/**
  * What happens after a round: somebody acts, the room is asked once more, or
  * the leg is over (`PROJECT.md` section 9).
  *
