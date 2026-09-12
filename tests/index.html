@@ -31,11 +31,10 @@ import { thoughtsFor, thoughtCard, innerTitle, askedTitle, titleText, lineScroll
 import { titleFor, titlePanel, isPhaseHeader, boatCardFor, boatPanel,
   TITLE_HOST_W, TITLE_HOST_H } from '../src/world/title.js';
 import { namedOccupants, rosterOf, rosterFrom, rosterPanel, rosterFontSize, rosterCapacity,
-  ROSTER_MAX_PX, ROSTER_MIN_PX, ROSTER_LINE } from '../src/world/roster.js';
+  rosterWidthSize, ROSTER_MAX_PX, ROSTER_MIN_PX, ROSTER_LINE } from '../src/world/roster.js';
 import { colorForSeat, PLAYER_COLORS, HOST_COLOR, SPOTLIGHT_COLOR,
   TEAM_COLORS, TEAM_INK, PREFERENCE_COLORS, withAlpha } from '../src/world/palette.js';
-import { preferencesFor, preferencePanel, PREFS_SIZES, PREFS_MAX_PX, PREFS_MIN_PX,
-  PREFS_BAND_PX, PREFS_SLACK } from '../src/world/preferences.js';
+import { preferencesFor } from '../src/world/preferences.js';
 import { getLocation, fitLocation, boatRooms, boatNumberOf, boatName,
   placeOccupants, BOAT_CAPACITY, BOAT_W, BOAT_H,
   LOCATIONS, OBJECT_KINDS, hallPlan, hallSides, hallAnchors, HALL_PER_SIDE,
@@ -5645,6 +5644,37 @@ check('nothing to shorten reads as nothing',
   check('a row a fraction over the band is not dropped for the fraction',
     // The trap this slack exists for: ten rows of 10.05px in a 100px band.
     rosterCapacity(10, 100, 10.05).shown === 10);
+
+  // …and since section 18 point 3 the type gives ground on the **width** too,
+  // because the preference is a third thing on a row. Measured at the owner's
+  // 1536x760 (frame 1030x277, column 288px): a cast of six wants 346px at 14px
+  // and lands at about 11.5px; a cast of ten at 1536x718 never reaches the
+  // column at all, because its band has already taken the type to 8.7px.
+  check('a row that fits the column is not shrunk at all',
+    rosterWidthSize(14, 200, 288) === 14 && rosterWidthSize(14, 288, 288) === 14);
+  check('a row that overflows takes the type down in proportion',
+    Math.abs(rosterWidthSize(14, 346, 288) - 14 * (288 / 346)) < 1e-9);
+  check('and never below the floor, because a clipped row beats an illegible one',
+    rosterWidthSize(9, 900, 288) === ROSTER_MIN_PX);
+  check('nothing to measure leaves the size alone',
+    rosterWidthSize(14, 0, 288) === 14 && rosterWidthSize(14, 346, 0) === 14);
+
+  // The column is a third and fourth thing on a row, and null everywhere else.
+  check('a preference reaches the row it belongs to, and nobody else’s', (() => {
+    const ctx = {
+      ...rosterCtx,
+      preferenceOf: (id) => (id === six[1].id
+        ? { preference: 'wants', words: 'wants to join', team: 'Toads', fresh: true }
+        : null),
+    };
+    const rows = rosterOf([six[0].id, six[1].id], ctx).rows;
+    return rows[0].words === null && rows[0].team === null && rows[0].fresh === false
+      && rows[1].words === 'wants to join' && rows[1].team === 'Toads'
+      && rows[1].fresh === true;
+  })());
+  check('and with no lookup at all a row is the two parts it always was',
+    rosterOf([six[0].id], rosterCtx).rows[0].words === null
+    && rosterOf([six[0].id], rosterCtx).rows[0].team === null);
 }
 
 // --- who wants to be a Toad (section 14) --------------------------------
@@ -5739,10 +5769,14 @@ check('nothing to shorten reads as nothing',
   const two = preferencesFor(base, 'x2', ctx);
   check('every player is listed, in seat order, whether they have answered or not',
     two.rows.map((row) => row.id).join(',') === 'a,b,c');
-  check('an answer is the words the point wrote down, in the seat’s own colour',
+  check('an answer is the words the point wrote down',
     two.rows[0].preference === 'wants' && two.rows[0].words === 'wants to join'
-    && two.rows[1].words === "doesn't want to join"
-    && two.rows[0].color === colorForSeat(1) && two.rows[0].name === 'Ash');
+    && two.rows[1].words === "doesn't want to join");
+  // A row is the answer and nothing else since section 18 point 3: the name and
+  // the colour are the roster's, which already had them, and duplicating them
+  // here would be two lookups of one fact.
+  check('a row carries the answer and not the player',
+    Object.keys(two.rows[0]).sort().join(',') === 'fresh,id,preference,team,words');
   check('a player who has not been in the room yet has no answer at all',
     two.rows[2].preference === null && two.rows[2].words === null);
 
@@ -5779,12 +5813,12 @@ check('nothing to shorten reads as nothing',
     && preferencesFor(revised, 'x3', ctx).rows[1].fresh === false
     && preferencesFor(revised, 'x2', ctx).rows[0].fresh === false);
 
-  // The key is the cast rather than the values: it is what the entrance
-  // animates on, and thirty-odd values land over the Interviews.
-  check('the panel animates once per cast, not once per answer',
-    preferencesFor(revised, 'x3', ctx).key === preferencesFor(base, 'x2', ctx).key
-    && preferencesFor(base, 'x2', { ...ctx, players: cast.slice(0, 2) }).key
-      !== preferencesFor(base, 'x2', ctx).key);
+  // There is no key here any more: the values ride the roster's rows, so the
+  // roster's own cast key is what the entrance animates on and a value arriving
+  // is answered by `fresh`. A key of its own would be a second thing to keep in
+  // step with that one.
+  check('the lookup answers with rows and nothing else',
+    Object.keys(preferencesFor(revised, 'x3', ctx)).join(',') === 'rows');
 
   // Point 2: the label, and `roleAt`'s own window is what times it.
   const choosing = [
@@ -5809,72 +5843,78 @@ check('nothing to shorten reads as nothing',
   check('and their answer is still on the panel beside the label',
     preferencesFor(choosing, 'c4', ctx).rows[1].words === "doesn't want to join");
 
-  // The node.
+  // The node — which since section 18 point 3 is the **roster's** row rather
+  // than a strip of its own, so these are checks about `rosterPanel` drawing a
+  // third and fourth thing on a line it was already drawing.
   {
-    const node = preferencePanel(preferencesFor(choosing, 'c4', ctx));
-    const cells = [...node.querySelectorAll('.stage-prefs-cell:not(.is-over)')];
-    check('one cell per player, and the count cell is built and hidden',
-      cells.length === 3
-      && node.querySelector('.stage-prefs-cell.is-over').hidden === true);
+    const rosterFor = (data, ids, over = {}) => rosterPanel(rosterOf(ids, {
+      players: cast,
+      nameOf: (id) => names[id],
+      modelOf: () => 'gpt-5',
+      colorOf: (id) => colorForSeat(cast.find((one) => one.id === id).seat),
+      preferenceOf: (id) => data?.rows.find((row) => row.id === id) ?? null,
+    }), over);
+    const all = cast.map((one) => one.id);
+    const node = rosterFor(preferencesFor(choosing, 'c4', ctx), all);
+    const rows = [...node.querySelectorAll('.stage-roster-row:not(.is-over)')];
+    check('a row carries the name, the model and the answer, in that order',
+      rows.length === 3
+      && rows[0].textContent === 'Ash is gpt-5wants to join');
     check('the name is in the seat’s colour and the answer is not',
-      cells[0].querySelector('.stage-prefs-name').style.color !== ''
-      && cells[0].querySelector('.stage-prefs-value').style.color
+      rows[0].querySelector('.stage-roster-name').style.color !== ''
+      && rows[0].querySelector('.stage-roster-pref').style.color
         === toRgbStyle(PREFERENCE_COLORS.wants));
     check('each of the three answers draws in its own colour',
-      TOAD_PREFERENCES.every((id, at) => {
-        const one = preferencePanel(preferencesFor(
+      TOAD_PREFERENCES.every((id) => {
+        const one = rosterFor(preferencesFor(
           [ask('y0', 0, 'a'), ask('y1', 1, 'a'), say('y', 'a', id)], 'y', ctx,
-        ));
-        return one.querySelector('.stage-prefs-value').style.color
-          === toRgbStyle(PREFERENCE_COLORS[id]) && at >= 0;
+        ), ['a']);
+        return one.querySelector('.stage-roster-pref').style.color
+          === toRgbStyle(PREFERENCE_COLORS[id]);
       }));
-    check('a player with no answer gets a dash rather than a gap',
-      cells[2].querySelector('.stage-prefs-value') === null
-      && cells[2].querySelector('.stage-prefs-waiting').textContent === '—');
+    // The strip drew a dash, because it listed the whole cast and most of them
+    // were waiting next door; a row here is somebody the camera is looking at,
+    // so an unanswered row is the row this panel has always drawn.
+    check('a player who has not answered draws the row they always did',
+      !rows[2].querySelector('.stage-roster-pref')
+      && rows[2].textContent === 'Cinder is gpt-5');
     check('the label is the reasoning card’s own plate, and only the Toads get one',
-      node.querySelectorAll('.stage-prefs-team').length === 1
-      && cells[1].querySelector('.stage-prefs-team').textContent === 'Toads'
-      && cells[1].querySelector('.stage-prefs-team').style.getPropertyValue('--team')
+      node.querySelectorAll('.stage-roster-team').length === 1
+      && rows[1].querySelector('.stage-roster-team').textContent === 'Toads'
+      && rows[1].querySelector('.stage-roster-team').style.getPropertyValue('--team')
         === TEAM_COLORS[TOAD]
-      && cells[1].querySelector('.stage-prefs-team').style.getPropertyValue('--team-ink')
+      && rows[1].querySelector('.stage-roster-team').style.getPropertyValue('--team-ink')
         === TEAM_INK);
-    check('the panel is decoration, so it is hidden from a screen reader',
-      node.getAttribute('aria-hidden') === 'true');
-    check('a render that did not change the cast draws it settled',
-      !preferencePanel(two).classList.contains('is-settled')
-      && preferencePanel(two, { animate: false }).classList.contains('is-settled'));
+    // Outside the two phases that carry a preference there is nothing to draw,
+    // and the row is byte-identical to the one this panel drew before section 14
+    // existed — which is the claim that says the column costs nothing anywhere
+    // else in the game.
+    check('a beat with no preference draws exactly the row it always drew',
+      rosterFor(preferencesFor(base, 'x0', ctx), all).innerHTML
+        === rosterPanel(rosterOf(all, {
+          players: cast,
+          nameOf: (id) => names[id],
+          modelOf: () => 'gpt-5',
+          colorOf: (id) => colorForSeat(cast.find((one) => one.id === id).seat),
+        })).innerHTML);
     check('only the value that just landed is marked as arriving',
-      preferencePanel(preferencesFor(revised, 'x3', ctx))
-        .querySelectorAll('.stage-prefs-cell.is-new').length === 1
-      && preferencePanel(preferencesFor(revised, 'x3', ctx), { arriving: false })
-        .querySelectorAll('.stage-prefs-cell.is-new').length === 0);
-    check('no data means no layer at all', preferencePanel(null) === null);
-    check('a panel with nothing laid out round it writes no size',
-      !preferencePanel(two).style.getPropertyValue('--prefs-size'));
+      rosterFor(preferencesFor(revised, 'x3', ctx), all)
+        .querySelectorAll('.stage-roster-row.is-new').length === 1
+      && rosterFor(preferencesFor(revised, 'x3', ctx), all, { arriving: false })
+        .querySelectorAll('.stage-roster-row.is-new').length === 0);
   }
 
-  // The ladder, and the colours.
-  check('the sizes tried run from the largest down to the floor',
-    PREFS_SIZES[0] === PREFS_MAX_PX
-    && PREFS_SIZES.at(-1) === PREFS_MIN_PX
-    && PREFS_SIZES.every((px, at) => at === 0 || px < PREFS_SIZES[at - 1]));
-  // The whole layout is solved against this one number: the ladder only works
-  // because one row of the largest type and two rows of the smallest are the
-  // same height, and the rung above the floor has to *not* fit or the strip
-  // would take two rows of 8.5px type and 1.2px more of the band than there is.
-  check('the band is a height, so one large row and two small ones both fit it',
-    PREFS_MAX_PX * 1.2 <= PREFS_BAND_PX
-    && 2 * PREFS_MIN_PX * 1.2 <= PREFS_BAND_PX + PREFS_SLACK
-    && 2 * (PREFS_MIN_PX + 0.5) * 1.2 > PREFS_BAND_PX + PREFS_SLACK);
+  // The colours.
   check('none of the three answer colours is anybody’s seat',
     TOAD_PREFERENCES.every((id) => !PLAYER_COLORS.includes(PREFERENCE_COLORS[id]))
     && new Set(TOAD_PREFERENCES.map((id) => PREFERENCE_COLORS[id])).size === 3);
   check('none of them is a team colour either, so a wish cannot read as a fact',
     TOAD_PREFERENCES.every((id) => PREFERENCE_COLORS[id] !== TEAM_COLORS[TOAD]
       && PREFERENCE_COLORS[id] !== TEAM_COLORS[FROG]));
-  // They are *text*, so they are held to text contrast against the panel's own
-  // ground — the plate composited over the frame, which is what a viewer sees.
-  check('every answer colour is legible on the panel’s ground',
+  // They are *text*, and the roster has no plate of its own — every line carries
+  // its own shadow instead — so they are held to text contrast against the
+  // darkest ground the frame offers, which is what a viewer reads them on.
+  check('every answer colour is legible on the frame’s own ground',
     TOAD_PREFERENCES.every((id) => contrastRatio(PREFERENCE_COLORS[id], '#071110') >= 4.5));
   check('and none of them shouts louder than the others',
     (() => {

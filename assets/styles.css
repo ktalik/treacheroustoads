@@ -1397,128 +1397,55 @@ body:has(.player-page) { height: 100dvh; overflow: hidden; }
 .stage-roster-name { font-weight: 700; }
 .stage-roster-is { color: var(--text-muted); opacity: .8; }
 .stage-roster-model { color: #cadfd6; text-transform: uppercase; letter-spacing: .04em; }
+/* Where they stand on being a Toad, on the two phases of day 1 that carry one
+   (section 18 point 3, taking iteration 61's strip over). `PREFERENCE_COLORS`
+   is set inline, because it sits directly beside a name in a seat colour and
+   the two sets have to come from different places (section 14). The middot is
+   drawn by the rule rather than put in the markup: it is punctuation between two
+   things, not a word either of them says, so nothing has to keep a text node in
+   step with whether there is a value to separate. */
+.stage-roster-pref { font-weight: 600; }
+/* The gap is a margin rather than spaces inside the generated content: white
+   space in `content` is subject to the parent's white-space processing, and
+   this row is `nowrap`, so a literal " · " is a width nothing can predict. */
+.stage-roster-pref::before {
+  content: '·'; margin: 0 .35em; color: var(--text-muted); font-weight: 400;
+}
+/* The plate, once she has chosen — `.thought-team`'s own look, which is what
+   section 14 point 2 asked for and is unchanged by the move. Smaller than the
+   row and with a leading under it, so a row that has one is no taller than a row
+   that has not: the band this panel lives in is measured in rows. */
+.stage-roster-team {
+  margin-left: 5px; padding: 0 5px; border-radius: 999px;
+  background: var(--team, var(--accent)); color: var(--team-ink, #08110e);
+  font-size: .8em; font-weight: 800; letter-spacing: .06em; text-transform: uppercase;
+  line-height: 1.1;
+}
 
 @keyframes roster-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes roster-row-in {
   from { opacity: 0; transform: translateX(-6px); }
   to { opacity: 1; transform: none; }
 }
-/* Same contract as the chart's: a render that did not change the cast draws the
-   finished list and nothing moves. */
-.stage-roster.is-settled, .stage-roster.is-settled * { animation: none; }
-
-/* ---------- who wants to be a Toad (section 14) ---------- */
-
-/* Top centre, which is the hardest corner on this stage and the one the point
-   asks for. The horizontal centre of the frame belongs to the speech bubbles —
-   measured across a whole generated day 1 at 1536x760, they span 30.0%..69.9%
-   of the frame in Molly's chamber and 32.8%..69.2% at the choosing — so the
-   only thing that can live here is a band **above** them. That band is the
-   frame's own top padding: the highest bubble top in those two phases is
-   28.2px.
-
-   So the numbers are the design, and the budget is a **height** rather than a
-   row count: `PREFS_BAND_PX` is 19, the plate's own chrome is 5 more, and the
-   bottom edge therefore lands at 24 — 4.2px clear of the worst bubble in these
-   two phases. One row of 12px type and two rows of 8px type are both 19, so the
-   strip is allowed to wrap and `fitPrefs` picks the largest type that fits.
-
-   A plate, unlike the roster's bare lines, and for the roster's own reason
-   turned round: it is up for two phases rather than all day, it sits over the
-   brightest part of the frame's gradient, and a strip of names across the top
-   of the scene has to read as an instrument rather than as something in the
-   room. */
-.stage-prefs {
-  position: absolute; top: 0; left: 50%; z-index: 2;
-  transform: translateX(-50%);
-  /* `width: max-content` is load-bearing, and its absence cost an hour. An
-     absolutely positioned box with `left: 50%` and no `right` has only the half
-     of the frame to the right of that point as its *available* width, and a
-     wrapping flex container's shrink-to-fit width is bounded by it — so the
-     strip came out 515px wide, wrapped a cast of six onto two rows and a cast of
-     ten onto three. `max-content` is every cell on one line, which is then
-     clamped by the `max-width` below; so a small cast gets a plate the width of
-     its own names and a large one gets the frame, and the wrapping happens
-     inside that. */
-  width: max-content;
-  max-width: calc(100% - 24px);
-  padding: 1px 9px;
-  border-radius: var(--radius-sm);
-  border: 1px solid rgba(122, 168, 150, .28);
-  background: rgba(6, 16, 14, .88);
-  pointer-events: none;
-  /* Opacity only. The rule above owns `transform`, and an entrance that touched
-     it would drop the panel's own centring for the length of the animation. */
-  animation: prefs-in .3s ease-out both;
-}
-/* Nothing is clipped here — `fitPrefs` hides whole cells and puts the count in
-   the last one, so what is drawn always fits. `overflow: hidden` is the belt
-   against a frame narrower than anything measured. */
-/* Wrapping is allowed and `row-gap: 0` is why it is affordable: two rows of the
-   smallest type are the same height as one row of the largest, so `fitPrefs`
-   trades size for rows inside one budget. */
-.stage-prefs-cells {
-  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center;
-  column-gap: 11px; row-gap: 0;
-  overflow: hidden;
-}
-/* **In px from `--prefs-size`, not in rem**, and `flex: 0 0 auto` is the other
-   half: a shrinkable cell makes `scrollWidth` equal `clientWidth` and there is
-   then nothing for `fitPrefs` to measure. Same lever as the roster's rows and
-   `fitTransportText` (2.22) before it. */
-.stage-prefs-cell {
-  flex: 0 0 auto;
-  display: flex; align-items: baseline; gap: 5px;
-  font-size: var(--prefs-size, 12px); line-height: 1.2; white-space: nowrap;
-}
-/* **`display: flex` above beats `[hidden]`**, which is only `display: none` from
-   the UA sheet — so without this the cells `fitPrefs` drops stay on screen and
-   the strip shows a full cast with "and 19 more" underneath it. Found by
-   looking at a twenty-player panel, which is the only way it shows. */
-.stage-prefs-cell[hidden] { display: none; }
-.stage-prefs-cell.is-over { color: var(--text-muted); font-style: italic; }
-/* The name is in the seat's own colour — the one thing on this stage that says
-   who somebody is (2.34) — which is exactly why the answer beside it comes from
-   outside the player palette (`PREFERENCE_COLORS`). */
-.stage-prefs-name { font-weight: 700; }
-.stage-prefs-value { font-weight: 600; }
-/* "Not asked yet" is not "no preference", and the Interviews are sequential, so
-   for most of that phase most of the cast is this. A dash says the panel is
-   waiting; an empty space says it is broken. */
-.stage-prefs-waiting { color: var(--text-muted); }
-/* The label, once Molly has chosen (section 14 point 2): a red plate with black
-   type, which is `.thought-team`'s own look because the point asks for the look
-   of the reasoning box's badge. The *words* are on it for 5.12's reason — red
-   and green alone are no distinction to a viewer who cannot tell them apart. */
-/* Small, with no vertical padding and a leading under the cell's own: the plate
-   must not be the tallest thing on its line, or three Toads would push the strip
-   out of its band on the one phase it matters most. */
-.stage-prefs-team {
-  padding: 0 5px; border-radius: 999px;
-  background: var(--team, var(--accent)); color: var(--team-ink, #08110e);
-  font-size: .8em; font-weight: 800; letter-spacing: .06em; text-transform: uppercase;
-  line-height: 1.1;
-}
-
-@keyframes prefs-in { from { opacity: 0; } to { opacity: 1; } }
-/* A value landing is the one thing on this panel that is worth noticing, and it
-   is announced by the cell it lands in rather than by the panel: thirty-odd
-   values arrive over the Interviews, and a plate that faded itself in on each of
-   them would flicker at the top of the frame for half the day. */
-@keyframes prefs-value-in {
+/* A value landing is the one thing on this panel worth noticing, and it is
+   announced by the value rather than by the panel: the cast on screen does not
+   change while she talks to one player, so the panel is settled on almost every
+   beat a value arrives on. */
+@keyframes roster-pref-in {
   from { opacity: 0; transform: translateY(-3px); }
   to { opacity: 1; transform: none; }
 }
-.stage-prefs-cell.is-new .stage-prefs-value { animation: prefs-value-in .32s ease-out both; }
-/* Same contract as the chart's and the roster's — and with the same one
-   exception the silence label needed (section 12 point 3): the class that says
-   "this value has just arrived" is only ever put on by a render that moved the
-   playhead, so it is its own guard and must not be switched off by a panel that
-   is merely not new. Written **into** the settled rule rather than as a louder
-   rule further down the file, because a rule that wins by being written later is
-   the accident that let 5.13's boat card keep an entrance it was told to drop. */
-.stage-prefs.is-settled,
-.stage-prefs.is-settled *:not(.stage-prefs-value) { animation: none; }
+.stage-roster-row.is-new .stage-roster-pref { animation: roster-pref-in .32s ease-out both; }
+/* Same contract as the chart's: a render that did not change the cast draws the
+   finished list and nothing moves — with the one exception the silence label
+   needed (section 12 point 3). `is-new` is only ever put on by a render that
+   moved the playhead, so it is its own guard and must not be switched off by a
+   panel that is merely not new. Written **into** the settled rule rather than as
+   a louder rule further down the file, because a rule that wins by being written
+   later is the accident that let 5.13's boat card keep an entrance it had been
+   told to drop. */
+.stage-roster.is-settled,
+.stage-roster.is-settled *:not(.stage-roster-pref) { animation: none; }
 
 /* ---------- thinking out loud (2.41, 2.42, 2.49) ---------- */
 

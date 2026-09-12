@@ -40,8 +40,35 @@
 //     roster is continuous like the floor chart, so it is keyed on who is in it
 //     — see `data.key` — and `is-settled` turns the entrance off on every other
 //     render.
+//
+// ## …and, on two phases of day 1, where they stand on being a Toad
+//
+// Section 18 point 3: *"The tracking of the players preference — apply the
+// tracking information on the existing top-left UI instead — remove the
+// top-aligned position UI."* So iteration 61's strip across the top of the
+// frame is gone and its two values — the preference and the Toads plate — are a
+// third and fourth thing on a row here.
+//
+// **The rows are still the stage's**, which is the one thing that could not
+// give way: a roster built from `built.occupants` would name three hooded Toads
+// (see above), and the preference is a *column* rather than a new source of
+// rows. What that costs is the strip's one real advantage — it read the log, so
+// it could name the whole cast while the camera sat in a chamber holding two
+// people. Here, during the Interviews, the roster names the player in the room
+// with her and nobody else, which is the camera's own answer to "who is this"
+// and is a different offer from the strip's. The payoff moment is unchanged:
+// at the choosing the whole cast is in the ring, so the whole cast is listed,
+// with their answers and the plates.
+//
+// The **values** still come off the log — `preferencesFor` in `preferences.js`
+// is untouched as a lookup — and reach this module as one function of a player
+// id. Who is on screen and what they said are two different questions with two
+// different sources, and composing them is `day.js`'s job, exactly as it
+// composes every other overlay.
 
 import { el } from '../dom.js';
+import { TEAM_COLORS, TEAM_INK, PREFERENCE_COLORS } from './palette.js';
+import { TOAD } from '../sim/rules.js';
 
 /**
  * How large a row is drawn, and how small it is allowed to get.
@@ -163,24 +190,44 @@ export function namedOccupants(svg) {
  * missing name tag also keeps this independent of the standing bug that she has
  * no name tag at all.
  *
+ * **The preference is a column, not a row source** (section 18 point 3).
+ * `preferenceOf` answers for a player who is on the stage *and* has told Molly
+ * something, and null for everybody else and on every beat outside the two
+ * phases that carry one — so outside the Interviews and the choosing a row is
+ * exactly the two parts it has always been. It carries the row's own `fresh`
+ * (2.50's and 4.6a's shape: whether *this beat* is the one that set the value),
+ * which is the one thing on this panel that animates off the data rather than
+ * off the panel's key.
+ *
  * @param {string[]} ids
  * @param {object} ctx
  * @param {Array}  ctx.players  the season's cast, in seat order
  * @param {function} ctx.nameOf  id -> the name the rest of the player uses
  * @param {function} ctx.modelOf id -> `shortModelName` of the seat's model
  * @param {function} ctx.colorOf id -> the seat's colour
+ * @param {function} [ctx.preferenceOf] id -> `{words, preference, team, fresh}`
+ *   from `preferencesFor`, or null
  * @returns {?{key: string, rows: Array}}
  */
-export function rosterOf(ids, { players = [], nameOf, modelOf, colorOf } = {}) {
+export function rosterOf(ids, { players = [], nameOf, modelOf, colorOf, preferenceOf } = {}) {
   const named = new Set(ids ?? []);
   const all = players
     .filter((player) => named.has(player.id))
-    .map((player) => ({
-      id: player.id,
-      name: nameOf?.(player.id) ?? `Player ${player.seat}`,
-      model: modelOf?.(player.id) ?? null,
-      color: colorOf?.(player.id) ?? null,
-    }));
+    .map((player) => {
+      const said = preferenceOf?.(player.id) ?? null;
+      return {
+        id: player.id,
+        name: nameOf?.(player.id) ?? `Player ${player.seat}`,
+        model: modelOf?.(player.id) ?? null,
+        color: colorOf?.(player.id) ?? null,
+        // Null on every beat of every phase that does not carry a preference,
+        // which is all but two of day 1's and all of every other day's.
+        preference: said?.preference ?? null,
+        words: said?.words ?? null,
+        team: said?.team ?? null,
+        fresh: said?.fresh === true,
+      };
+    });
   if (!all.length) return null;
   return {
     // What the panel animates on. The roster is continuous — it is up for every
@@ -210,12 +257,25 @@ export function rosterFrom(svg, ctx) {
  * null" — a validated season cannot have an empty slot, but an imported or
  * hand-edited one can (6.7).
  *
+ * On the two phases that carry one, a third part: what the player last told
+ * Molly about joining the Toads, in red, green or blue — and once she has
+ * chosen, a red plate reading "Toads" (section 18 point 3, carrying section
+ * 14's two points over). A player on the stage who has not been asked yet gets
+ * **nothing** rather than a dash: the strip drew one because it listed the
+ * whole cast and most of them were waiting their turn next door, and a gap in a
+ * list of ten reads as broken; a row here is somebody the camera is looking at,
+ * and a bare "Hazel is GLM-5.3" is the row this panel has always drawn.
+ *
  * @param {?object} data from `rosterOf`
  * @param {object} [options]
  * @param {boolean} [options.animate] false on a render that did not change the
  *   cast. The stage is rebuilt on every render and the wait ticker renders once
  *   a second while a day generates, so an unguarded CSS entrance replays every
  *   second and reads as a loop — six animations here have been caught by it.
+ * @param {boolean} [options.arriving] whether this render moved the playhead.
+ *   A row's own `fresh` says *which* value has just landed; this says whether
+ *   the viewer is seeing that beat for the first time. Both, or the one new
+ *   value would pulse once a second for as long as the beat is on screen.
  *
  * The node carries a `fit()`, the way `thoughtCard` carries a `follow()` and for
  * exactly the same reason: the panel is built off-document, where there is no
@@ -223,7 +283,7 @@ export function rosterFrom(svg, ctx) {
  * module does has to happen after the view has mounted. `day.js` calls it at the
  * tail of `render()`, beside `followThought()`.
  */
-export function rosterPanel(data, { animate = true } = {}) {
+export function rosterPanel(data, { animate = true, arriving = true } = {}) {
   if (!data) return null;
   const rows = el(
     'div',
@@ -232,10 +292,33 @@ export function rosterPanel(data, { animate = true } = {}) {
       'div',
       // Rows arrive one after another rather than all at once, exactly as the
       // chart's bars do; the stylesheet reads this as the animation delay.
-      { class: 'stage-roster-row', style: `--row:${index}` },
+      {
+        class: `stage-roster-row${arriving && row.fresh ? ' is-new' : ''}`,
+        style: `--row:${index}`,
+      },
       el('span', { class: 'stage-roster-name', style: row.color ? `color:${row.color}` : null }, row.name),
       row.model ? el('span', { class: 'stage-roster-is' }, ' is ') : null,
       row.model ? el('span', { class: 'stage-roster-model' }, row.model) : null,
+      // The answer, in its own colour — which comes from `PREFERENCE_COLORS`
+      // rather than from the seat, because it sits directly beside a name drawn
+      // in a seat colour and a wish tinted with somebody's seat would read as a
+      // second name (section 14's argument, unchanged by the move).
+      row.words
+        ? el('span', {
+            class: 'stage-roster-pref',
+            style: `color:${PREFERENCE_COLORS[row.preference] ?? 'inherit'}`,
+          }, row.words)
+        : null,
+      // …and the fact, once she has chosen: a plate rather than coloured words,
+      // so a wish and a fact never look like the same kind of thing even on the
+      // row of a Toad who asked to be one. 5.12's own tokens, which is what
+      // "similar look to the thoughts box" asked for.
+      row.team
+        ? el('span', {
+            class: 'stage-roster-team',
+            style: `--team:${TEAM_COLORS[TOAD]};--team-ink:${TEAM_INK}`,
+          }, row.team)
+        : null,
     )),
     // The line that says how many did not fit. Built always and **hidden until
     // `fitRoster` has something to put in it**, because how many fit is a
@@ -287,19 +370,56 @@ export function rosterBand(panel) {
 }
 
 /**
- * Sizes the rows to the band and decides how many of them there is room for.
+ * How many times the width pass may re-measure.
+ *
+ * A row's width is *nearly* linear in its font size and not exactly: the
+ * middot's margins and the Toads plate's padding are in px and do not scale, so
+ * one proportional step can land a pixel or two over. Three passes is more than
+ * enough to converge — the second one is already within a pixel — and a bound
+ * rather than a `while` is what keeps a layout read out of an unbounded loop.
+ */
+const ROSTER_WIDTH_PASSES = 3;
+
+/**
+ * The size a row of `widest` px may be drawn at to fit `clip` px of column,
+ * given that it is `size` px now.
+ *
+ * Pure, for `rosterFontSize`'s reason: it is arithmetic rather than layout.
+ * Never larger than the size handed in — the height pass has already had its
+ * say and this one may only take away — and never below the floor, because
+ * below that there is nothing left to give and a clipped row is better than an
+ * illegible one.
+ */
+export function rosterWidthSize(size, widest, clip, { min = ROSTER_MIN_PX } = {}) {
+  if (!(widest > clip) || !clip || !widest) return size;
+  return Math.max(min, Math.min(size, size * (clip / widest)));
+}
+
+/**
+ * Sizes the rows to the band and to the column, and decides how many of them
+ * there is room for.
  *
  * The one layout read in this module, and it is idempotent — which matters,
  * because it runs at the tail of every render and the wait ticker renders once a
  * second while a day generates.
  *
- * Two passes, and they are not interchangeable. The **size** is chosen first
- * from the number of names there are, so a small cast is drawn large; the
- * **capacity** is then measured from the row the browser actually laid out,
+ * Three passes, and they are not interchangeable.
+ *
+ * The **size** is chosen first from the number of names there are, so a small
+ * cast is drawn large. Then, since section 18 point 3, it is taken down again
+ * if the widest row does not fit the column — **the type gives ground on both
+ * axes now**, which is the same lever (2.22's `fitFontSize`) answering a second
+ * question. It had to: the preference is a third thing on a row, and it is at a
+ * *small* cast that the width binds, because that is where the type is largest.
+ * Measured at 1536x760 (frame 1030x277, column 288px): a cast of six wants
+ * 346px at 14px and comes out at about 11.6px; a cast of ten wants 302px at the
+ * 12.1px its band allows and comes out at about 11.6px too. Neither is near the
+ * floor, and neither loses a name.
+ *
+ * The **capacity** is measured last, from the row the browser actually laid out,
  * because `size * ROSTER_LINE` is only what the row asked for and a tenth of a
- * pixel the wrong way costs a whole line. When the size is at its floor — the
- * only case where names have to be dropped — the first pass has no say anyway,
- * so the two cannot disagree.
+ * pixel the wrong way costs a whole line — and because the width pass may have
+ * changed the size it is a function of.
  */
 export function fitRoster(panel) {
   const band = rosterBand(panel);
@@ -309,7 +429,27 @@ export function fitRoster(panel) {
   const over = box?.querySelector('.stage-roster-row.is-over') ?? null;
   if (!names.length) return;
 
-  panel.style.setProperty('--roster-size', `${rosterFontSize(names.length, band).toFixed(2)}px`);
+  // Everything back to full visibility first, or a second render measures the
+  // rows the first one hid and the list ratchets shut.
+  names.forEach((row) => { row.hidden = false; });
+
+  let size = rosterFontSize(names.length, band);
+  panel.style.setProperty('--roster-size', `${size.toFixed(2)}px`);
+  for (let pass = 0; pass < ROSTER_WIDTH_PASSES; pass += 1) {
+    // **The column is the box's own width**, re-read each pass, and that is what
+    // makes this self-limiting rather than a target to aim at: the panel is
+    // shrink-to-fit under a `max-width`, so `clientWidth` is the cap while the
+    // rows overflow it and the content's own width the moment they do not. So
+    // the loop takes the type down until the widest row fits and then stops,
+    // and a panel that was never too wide is never touched.
+    const clip = box.clientWidth;
+    const widest = Math.max(...names.map((row) => row.scrollWidth));
+    const next = rosterWidthSize(size, widest, clip);
+    if (next >= size) break;
+    size = next;
+    panel.style.setProperty('--roster-size', `${size.toFixed(2)}px`);
+  }
+
   const rowPx = names[0].getBoundingClientRect().height || 1;
   const { shown } = rosterCapacity(names.length, band, rowPx);
 

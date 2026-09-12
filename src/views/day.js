@@ -20,7 +20,7 @@ import { ceremonyFor, ceremonyMs } from '../world/ceremony.js';
 import { thoughtsFor, thoughtCard } from '../world/thoughts.js';
 import { titleFor, titlePanel, boatCardFor, boatPanel } from '../world/title.js';
 import { rosterFrom, rosterPanel } from '../world/roster.js';
-import { preferencesFor, preferencePanel } from '../world/preferences.js';
+import { preferencesFor } from '../world/preferences.js';
 import { HOST_COLOR } from '../world/palette.js';
 import { shortModelName } from '../openrouter.js';
 import { createSession, estimateCalls } from '../sim/session.js';
@@ -525,15 +525,11 @@ export function dayView({ params }) {
    * still for every line of a shot.
    */
   let rosteredKey = null;
-  /**
-   * …and which cast the preferences panel last animated for (section 14). Keyed
-   * on the cast rather than on the values it shows: a value lands thirty-odd
-   * times over the Interviews, and a plate that faded itself in on each of them
-   * would flicker at the top of the frame for half the day. A value arriving is
-   * announced by its own cell, from `row.fresh` — which is a function of the
-   * playhead, so it needs no key at all (2.50, 4.6a).
-   */
-  let prefsKey = null;
+  // There is no key for the preferences (section 14, moved onto the roster by
+  // section 18 point 3): they are a column on the roster's own rows now, so
+  // `rosteredKey` is the key they animate against, and a value *arriving* is
+  // answered by `row.fresh` — a function of the playhead, which needs no key at
+  // all (2.50, 4.6a).
   /** Steps the speech bubble's highlight from word to word (2.8). */
   let wordTimer = null;
   /**
@@ -2027,38 +2023,43 @@ export function dayView({ params }) {
     //    same band would make that measurement false, and the card is up for one
     //    beat per boat where the roster is up all day, so the roster is what
     //    yields.
-    //  - **and the preferences strip** (section 14), which is the first thing it
-    //    yields to for a whole *phase* rather than for a beat. Both want the top
-    //    of the frame; that one names the same players with their own answers on
-    //    them, and it is up for two phases of day 1 against the roster's every
-    //    scene in the game.
-    // Where everybody stands on being a Toad, and who she chose (section 14).
     //
-    // It follows the **floor chart's** rule rather than the roster's: up for
-    // every beat of the two phases that carry `preferences: true`, and yielding
-    // only to a thought card, which is the whole frame while it is up (2.41).
-    // It does not yield to a title card — "permanently floating" is the point's
-    // own instruction, the chart does not yield to one either, and being
-    // written *after* the title layer in this tree at the same z-index is what
-    // keeps the strip readable over that card's veil.
+    // It no longer yields to a fourth thing: iteration 61's preferences strip
+    // wanted the same band for two whole phases of day 1, and section 18 point
+    // 3 folds its two values into these rows instead.
+    //
+    // Where everybody stands on being a Toad, and who she chose (section 14) —
+    // **a column on the roster's rows since section 18 point 3**, where it used
+    // to be a strip of its own across the top of the frame. So the two panels
+    // that both wanted the top of the frame are one panel, and the roster no
+    // longer yields to anything for a whole phase.
+    //
+    // The values come off the **log** and the rows off the **stage**, which is
+    // the division of labour rather than a disagreement: a hooded Toad has no
+    // label to read (2.37) and so cannot be a row, and a player next door
+    // waiting their turn has an answer but is not on camera. Composed here,
+    // which is where every other overlay is composed.
     const prefs = card
       ? null
       : preferencesFor(state.entries, beat?.id, {
           players: season.players,
           phaseOf: (phaseId) => phaseById.get(phaseId) ?? null,
-          nameOf,
-          colorOf: seatColorOf,
           // `roleBefore` is deliberately not passed: it exists for a day whose
-          // log does not hold the choosing, and this panel is only ever up on
-          // day 1, whose choosing is in its own evening. The log alone decides,
-          // which is what makes 5.12's rule safe here.
+          // log does not hold the choosing, and these values are only ever read
+          // on day 1, whose choosing is in its own evening. The log alone
+          // decides, which is what makes 5.12's rule safe here.
         });
-    const freshPrefs = Boolean(prefs) && prefs.key !== prefsKey;
-    prefsKey = prefs?.key ?? null;
+    const saidBy = prefs ? new Map(prefs.rows.map((row) => [row.id, row])) : null;
 
-    const roster = card || title || boat || prefs
+    const roster = card || title || boat
       ? null
-      : rosterFrom(svg, { players: season.players, nameOf, modelOf, colorOf: seatColorOf });
+      : rosterFrom(svg, {
+          players: season.players,
+          nameOf,
+          modelOf,
+          colorOf: seatColorOf,
+          preferenceOf: (id) => saidBy?.get(id) ?? null,
+        });
     const freshRoster = Boolean(roster) && roster.key !== rosteredKey;
     rosteredKey = roster?.key ?? null;
 
@@ -2101,13 +2102,11 @@ export function dayView({ params }) {
       // reason the phase card uses it: a card is up for exactly one beat.
       boat,
       // Top-left, over the empty left band the boat card measured (5.13), and
-      // never at the same time as it.
-      rosterPanel(roster, { animate: freshRoster }),
-      // Top centre, in the one band the speech bubbles leave (section 14).
-      // `animate` is the cast's own key; `arriving` is whether this render moved
-      // the playhead, which together with a cell's `fresh` puts the entrance on
-      // the one value that has just landed and on nothing else.
-      preferencePanel(prefs, { animate: freshPrefs, arriving: freshBeat }),
+      // never at the same time as it. `animate` is the cast's own key;
+      // `arriving` is whether this render moved the playhead, which together
+      // with a row's `fresh` puts the entrance on the one preference that has
+      // just landed and on nothing else (section 18 point 3).
+      rosterPanel(roster, { animate: freshRoster, arriving: freshBeat }),
       // The card is the whole frame while it is up (2.41). It carries its own
       // `update(word)`, so the karaoke drives it in place exactly as it drives
       // a bubble.
@@ -3063,7 +3062,6 @@ export function dayView({ params }) {
     restoreTimelineScroll();
     followThought();
     fitRoster();
-    fitPrefs();
     frameAddressee();
   }
 
@@ -3093,18 +3091,6 @@ export function dayView({ params }) {
    */
   function fitRoster() {
     root.querySelector('.stage-roster')?.fit?.();
-  }
-
-  /**
-   * Scales the preferences strip to the frame (section 14 point 1).
-   *
-   * Fifth thing at the tail of `render()`, same shape and same reason as the
-   * four above it: the panel is built off-document, where there is no frame to
-   * measure, and the width it has is the only thing that decides how large its
-   * type can be and how many of the cast fit on one row.
-   */
-  function fitPrefs() {
-    root.querySelector('.stage-prefs')?.fit?.();
   }
 
   /**
