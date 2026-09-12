@@ -255,7 +255,7 @@ Silence is kind of popular, even if there are 10 players
   The point 3. is problematic when Molly asks a question and player is not allowed to answer. Let them answer and then continue the Molly's second question.
 2. [DONE] In "Asked the player with the lowest/highest intent..." make the word "lowest intent" and "highest intent" bold and white. Make the entire text bigger, too.
 
-## 11. Preset configurations [ITERATION 58]
+## 11. Preset configurations [DONE]
 
 Let's make two preset configurations for episodes - available in the UI during creating a new season.
 
