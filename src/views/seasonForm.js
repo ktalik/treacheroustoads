@@ -7,7 +7,7 @@ import { modelPicker } from '../components/modelPicker.js';
 import { loadModels } from '../openrouter.js';
 import { createSeason, validateSeasonConfig, MIN_PLAYERS, getSeason, configDraftFrom } from '../store.js';
 import { colorForSeat } from '../world/palette.js';
-import { applyDefaults } from '../defaults.js';
+import { applyDefaults, applyPreset, PRESETS } from '../defaults.js';
 import { estimateEpisodes } from '../sim/rules.js';
 import { navigate } from '../router.js';
 
@@ -51,6 +51,49 @@ export function estimateNote(playerCount) {
 }
 
 /**
+ * What applying a preset did (section 11). Pure and exported, for
+ * `estimateNote()`'s reason: the wording is then checked rather than looked at.
+ *
+ * A sentence rather than parts, because unlike the estimate there is no one
+ * number in it a reader is hunting for — and the half that matters most is the
+ * one naming what could *not* be placed, which has to read as prose.
+ */
+export function presetNote(preset, { seats, filled, molly, missing }) {
+  const cast = filled === seats ? `all ${seats} players` : `${filled} of ${seats} players`;
+  const lead = `${preset.name} applied — ${molly ? 'Molly and ' : ''}${cast}.`;
+  if (!missing.length) return lead;
+  const names = missing.join(' and ');
+  return missing.length > 1
+    ? `${lead} ${names} are not in the OpenRouter catalogue — pick replacements yourself.`
+    : `${lead} ${names} is not in the OpenRouter catalogue — pick a replacement yourself.`;
+}
+
+/**
+ * The question asked before a preset overwrites work the user did by hand, or
+ * **null** when there is none to overwrite.
+ *
+ * Null is the common case and it matters: on a fresh form every seat holds a
+ * model this form put there, and confirming those away would be a dialog about
+ * nothing. The form already knows the difference — it is the `autoFilled` set
+ * iteration 54 keeps for exactly this distinction, used here for the second
+ * time.
+ *
+ * A `confirm` rather than 6.4's typed phrase, and deliberately: that machinery
+ * is for destroying generated days, and borrowing it here would teach the wrong
+ * thing about which controls on this screen are dangerous (section 7 point 2's
+ * argument, from the other side). This is an unsaved draft — but it is not
+ * *nothing*, which is why it is not 7.2's no-gate either.
+ */
+export function presetConfirm(preset, { seats = 0, molly = false } = {}) {
+  if (!seats && !molly) return null;
+  const parts = [];
+  if (seats) parts.push(`${seats} player${seats === 1 ? '' : 's'}`);
+  if (molly) parts.push('Molly');
+  return `Apply “${preset.name}”? It replaces Molly and all ${preset.players.length} players, `
+    + `including ${parts.join(' and ')} you chose yourself.`;
+}
+
+/**
  * Configure a season, either from scratch or from an existing one (1.5).
  *
  * Copying opens this same screen with the line-up filled in rather than making
@@ -73,27 +116,73 @@ export function seasonFormView({ params = {} } = {}) {
   let errors = {};
   // Why the seat count is not the number that was just typed, when it is not.
   let castNote = '';
+  // What the last preset applied did (section 11), or null before any has been.
+  // `warn` only when a model could not be placed: "applied" is not a warning.
+  let presetMessage = null;
   // The whole page is remounted on every render, so a field being driven from
   // the keyboard has to be handed its focus back.
   let focusCount = false;
-  // The seats *this form* filled from the default line-up (6.2b), by identity.
-  // They are not the user's picks, so the shrink rule below may drop them; a
-  // seat leaves the set the moment its picker is touched.
+  // The slots *this form* filled from the default line-up (6.2b), by identity.
+  // They are not the user's picks, so the shrink rule below may drop them, and
+  // a preset may ask about them without asking; a slot leaves the set the
+  // moment its picker is touched.
   const autoFilled = new WeakSet();
 
   /**
-   * Fills every empty slot from the default line-up, and remembers which seats
-   * it filled. The only route to `applyDefaults` in this view, so a seat can
+   * Fills every empty slot from the default line-up, and remembers which it
+   * filled. The only route to `applyDefaults` in this view, so a slot can
    * never be auto-filled without being marked.
+   *
+   * It covers the crew as well as the cast, which iteration 54 did not need:
+   * `presetConfirm` asks whether the user picked **Molly** by hand too, and
+   * without her in the set a default Molly would read as a pick. `pickerFor`
+   * has always cleared her from it, so this is the half that was missing.
    */
   function fillDefaults() {
     if (!models.length) return { applied: 0, missing: [] };
-    const wereEmpty = draft.players.filter((player) => !player.modelId);
+    const wereEmpty = [draft.molly, draft.editor, ...draft.players]
+      .filter((slot) => slot && !slot.modelId);
     const result = applyDefaults(draft, models);
-    wereEmpty.forEach((player) => {
-      if (player.modelId) autoFilled.add(player);
+    wereEmpty.forEach((slot) => {
+      if (slot.modelId) autoFilled.add(slot);
     });
     return result;
+  }
+
+  /**
+   * How much of what a preset would overwrite is the user's own work — the
+   * cast and Molly, which is exactly what `applyPreset` replaces. The Video
+   * Editor is not counted because a preset never touches it.
+   */
+  function handPicked() {
+    return {
+      seats: draft.players.filter((player) => player.modelId && !autoFilled.has(player)).length,
+      molly: Boolean(draft.molly.modelId) && !autoFilled.has(draft.molly),
+    };
+  }
+
+  /**
+   * Applies a whole line-up (section 11). The seats it leaves behind are the
+   * **user's**, so they come out of `autoFilled`: left in it, the next nudge of
+   * the count would quietly drop the preset's own seats, which is iteration
+   * 39's bug coming back through the side door.
+   */
+  function usePreset(preset) {
+    if (!models.length) return;
+    const question = presetConfirm(preset, handPicked());
+    if (question && !confirm(question)) return;
+
+    const result = applyPreset(draft, preset, models);
+    autoFilled.delete(draft.molly);
+    draft.players.forEach((player) => autoFilled.delete(player));
+
+    presetMessage = { text: presetNote(preset, result), warn: result.missing.length > 0 };
+    castNote = '';
+    // The preset just answered both of these; leaving them on screen would say
+    // the cast is wrong when it is the one the user asked for.
+    delete errors.players;
+    delete errors.molly;
+    render();
   }
 
   const root = el('section', { class: 'page' });
@@ -280,6 +369,54 @@ export function seasonFormView({ params = {} } = {}) {
     );
   }
 
+  /**
+   * The two preset line-ups (section 11). Above the Crew and Cast cards
+   * because it fills both of them.
+   *
+   * The buttons are dead until the catalogue arrives, for the same reason
+   * `pickerFor` draws "Loading…": resolving ten ids against an empty list
+   * would empty ten seats and report all ten as unserved.
+   */
+  function presetCard() {
+    return el(
+      'div',
+      { class: 'card preset-card' },
+      el('header', { class: 'card-head' }, el('h2', {}, 'Presets')),
+      el(
+        'p',
+        { class: 'muted small' },
+        'A whole line-up in one click. Each one replaces Molly and the entire cast; '
+        + 'the Video Editor is left as you have set it.',
+      ),
+      el(
+        'div',
+        { class: 'preset-list' },
+        PRESETS.map((preset) => el(
+          'button',
+          {
+            class: 'btn btn-ghost preset-btn',
+            type: 'button',
+            'data-preset': preset.id,
+            disabled: !models.length,
+            onclick: () => usePreset(preset),
+          },
+          el('strong', {}, preset.name),
+          // One muted line, not two: the count is the fact and the summary is
+          // the reason for it, and a three-line button for two facts pushed
+          // the Cast card further down a form that already scrolls.
+          el('span', { class: 'muted small' }, `${preset.players.length} players — ${preset.summary}`),
+        )),
+      ),
+      presetMessage
+        ? el(
+            'p',
+            { class: 'preset-note small' + (presetMessage.warn ? ' is-warn' : '') },
+            presetMessage.text,
+          )
+        : null,
+    );
+  }
+
   function render() {
     const assigned = draft.players.filter((player) => player.modelId).length;
 
@@ -325,6 +462,8 @@ export function seasonFormView({ params = {} } = {}) {
           ),
           errors.name && el('p', { class: 'error' }, errors.name),
         ),
+
+        presetCard(),
 
         el(
           'div',

@@ -87,6 +87,12 @@ multiplication there is, and the engine and the estimate both read it — see "C
 2): the `→ Corvin:` run gets a chip behind it, measured off the glyphs rather than counted in
 characters. See "The addressee's name is framed, and it had to be measured".
 
+**And a new season can be cast in one click** (section 11). Two preset line-ups on the
+configuration screen — a cheap one for testing and the one a real season is meant to run on,
+each a Molly and ten players. It is the only control in the app allowed to overwrite a model
+the user chose, and the reason it may is that the user asked; see "Two presets, and the one
+control allowed to overwrite a pick".
+
 A new day carries `status: 'pending'` and no scenes until it is generated. A day that
 stopped part-way carries a `checkpoint` and can be carried on rather than re-run. The
 **last** day can also be taken back (6.1) — which undoes everything it did to the season,
@@ -2340,6 +2346,68 @@ episodes." The `assumed` half stays attached and the same size it was — iterat
 there because the estimate disagrees with 6.2's own arithmetic in two places, and making the
 number louder must not make its footnote quieter.
 
+### Two presets, and the one control allowed to overwrite a pick (section 11)
+
+`PRESETS` in `src/defaults.js` is two whole configurations — "Cheap default test" and "Target
+config (production)", the point's own names — each a Molly and ten seats, and they sit beside
+`DEFAULT_CAST_MODELS` because that is where a model line-up lives. Two controls on the
+season **creation** form apply one; `applyPreset(draft, preset, models)` is the pure half and
+the view does nothing but call it and draw what came back.
+
+**Applying a preset is the one thing in this app that may overwrite a model the user chose,
+and that is not a loosening of 6.2's rule but the other side of it.** `applyDefaults` never
+touches a filled slot and `setPlayerCount` will not shrink past an assigned seat, because
+those rules stop the **form** destroying a pick behind the user's back — not the user
+replacing their own draft. So a preset writes `draft.players` directly, and
+`setPlayerCount` is untouched: its refusal is a rule about the *count field*, other callers
+depend on it, and relaxing it to let a preset through would change what that field means
+everywhere. Four things go with it:
+
+- **The seats a preset leaves behind are the user's**, so `usePreset` clears every one of
+  them from `autoFilled`. Left in that set they would be the form's own filling, and the next
+  nudge of the count would silently drop the preset's own cast — iteration 39's bug coming
+  back through the side door. `tests/ui.html` nudges the count after applying and asserts the
+  refusal.
+- **A `confirm`, and only when there is a pick to lose.** `presetConfirm(preset, handPicked)`
+  returns **null** on a fresh form, where every slot holds a model this form put there and a
+  dialog would be about nothing; it asks when the user has assigned seats or Molly herself.
+  Not 6.4's typed phrase — that machinery is for destroying generated days and borrowing it
+  would teach the wrong thing about which controls here are dangerous (7.2's argument, from
+  the other side) — and not 7.2's no-gate either, because re-picking twelve seats by hand is
+  not "type the old name back".
+- **`fillDefaults` now marks the crew as well as the cast.** 54 only needed the seats;
+  `presetConfirm` asks whether **Molly** is the user's too, and a default Molly outside the
+  set would read as a pick. `pickerFor` has always cleared her from it, so this is the half
+  that was missing.
+- **The Video Editor is left exactly as it is.** The point says nothing about it, so a preset
+  says nothing about it — `applyDefaults` already treats that slot as the user's to switch on.
+
+**A preset never substitutes, and an unplaceable seat is emptied rather than left holding what
+was there.** Same rule as a retired default, and `presetNote()` names every id the catalogue
+could not serve — **once**, however many slots wanted it. Both presets resolve whole today, so
+that path has no live case in the data and is checked against a catalogue with a model taken
+out of it: the cheap preset's Molly, which is also its seat 2, so the check is about reporting
+per *model* rather than per seat.
+
+**Two production seats deliberately do not match the name `PROJECT.md` writes down**, and
+both are Konrad's own substitutions rather than transcription slips — the comments beside them
+in `defaults.js` say so, because an id alone cannot.
+
+- **Seat 5, "Gemini 3.7" → `google/gemini-3.1-pro-preview`.** There is no plain Gemini 3.7:
+  every 3.x Gemini the catalogue serves is a Flash or a Lite. The **tier** is what the seat is
+  for, so a production line-up gives up the version number to get a Pro.
+- **Seat 8, "Ox Alpha" → `qwen/qwen3.7-plus`.** No match of any kind for the name. He asked
+  for a Qwen3.7 Pro and there is no Pro tier either (Flash, Plus, Max), and chose **Plus** on
+  price: $0.32/$1.28 per million in/out against Max's $1.475/$4.425, and still a clear step up
+  from the cheap preset's Qwen3.7 Flash at $0.03/$0.13.
+
+`presetNote()` and `presetConfirm()` are pure and exported from `seasonForm.js`, beside
+`estimateNote()` and for its reason: the wording is then checked rather than looked at. The
+note is a **sentence** rather than 6.2a's parts, because there is no one number in it a reader
+is hunting for and the half that matters is the prose naming what could not be placed. It is
+plain text, and gold only when something is missing — "applied" is not a warning, and
+`.cast-size-note`'s gold is spoken for by this screen's refusals.
+
 **The OpenRouter catalogue** comes from the public `GET https://openrouter.ai/api/v1/models` (no API key needed — ~430 models). The hardcoded list in `openrouter.js` is an offline fallback only; it goes stale, so never treat it as the catalogue.
 
 ### Simulation
@@ -3387,8 +3455,10 @@ Milestone 1 is finished, and so are milestone 2 points **1–42**, **49** and **
 all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI tweaks),
 **all of `## 5`** (Improving the experience),
 `## 6` (Improve the management) points **1–7**, **all of `## 7`** (Interview), **all of
-`## 8`** (Another round of small fixes), **all of `## 9`** (Attempt to resolve silence) and
-**all of `## 10`** (Another fixes). `## 11` (Preset configurations) is open.
+`## 8`** (Another round of small fixes), **all of `## 9`** (Attempt to resolve silence),
+**all of `## 10`** (Another fixes) and **all of `## 11`** (Preset configurations).
+`## 12` (Small fixes), `## 13` (Competition time size) and `## 14` (Track the
+interviews and results) are open.
 **`PROJECT.md` keeps growing** — points have been added mid-iteration four times now, 30+ arrived while
 iteration 17 was running, and section 4 gained a **new point 12** after iteration 34 landed,
 which pushed "sad looks like angry" to 13 — so re-read it before assuming there is nothing
@@ -3401,6 +3471,37 @@ each of the last four merges that touched it, and twice it was declared fixed wh
 still doubled. A merge joins the two lists cleanly, so no conflict marker ever appears —
 check it by eye after every merge rather than trusting a grep.
 
+- **A preset is a snapshot of the catalogue, taken once** (section 11). Every one of the
+  twenty-one ids was resolved against the live list on the day it was written; a model
+  retired tomorrow empties its seat, names itself in the note and is never substituted —
+  which is right, but nothing re-resolves it and nobody is told until they open the form.
+  `tests/index.html` asserts all of them are still served, so the suite is the thing that
+  reports it, exactly as it already does for `DEFAULT_CAST_MODELS`.
+- **Two production seats do not match the names `PROJECT.md` gives them** (section 11), and
+  the file is deliberately not edited to agree: it is Konrad's. Seat 5's "Gemini 3.7" is
+  `google/gemini-3.1-pro-preview` and seat 8's "Ox Alpha" is `qwen/qwen3.7-plus`; the reason
+  for each is in `defaults.js` beside the id and in the section above. Same family as
+  `PROJECT.md`'s own schedule still listing breakfast and the greeting as two phases (3.7) —
+  the code follows the later word and reconciling the document is his.
+- **A preset can only be applied while a season is being made** (section 11), which is what
+  "during creating a new season" asks for. There is nothing on the season page that re-casts
+  an existing season from a preset, and there could not be without deciding what it means for
+  days already generated — the cast is keyed on `player.id` and every entry in every log is
+  about those ids.
+- **There is no "save this draft as a preset"** (section 11). Two authored line-ups is what
+  the point asks for; a user-defined one is a third store to write, name and validate, and
+  nobody has asked.
+- **The preset card pushes the Cast card below the fold** (section 11). At the owner's
+  1536 × 718 the form now shows the name, the presets and the top of Crew, so the pill and the
+  episode estimate a preset moves are off screen until you scroll — the note in the preset's
+  own card is the feedback you see without moving. The form has always been a scrolling
+  document and any cast above about five scrolled anyway; the card was cut from three lines a
+  button to two for this reason and there is nothing else cheap left to cut.
+- **The confirmation says how many seats the user picked, not which** (section 11). It counts
+  them off `autoFilled`, and naming them would mean listing up to forty seats in a `confirm`.
+  Applying is also not undoable — the same standing position as 6.1's removal, one register
+  down: the question is the whole of the safety, and keeping the previous draft somewhere as
+  an undo buffer would be a second copy of the thing the user is still editing.
 - **The thought card overflows its own `max-height` at the owner's viewport, and did before
   section 10 point 2 as well.** A long reflection with a face wants **315px** against a cap
   of 298 (317 before), so the emotion badge is drawn about 17px below the card's bottom

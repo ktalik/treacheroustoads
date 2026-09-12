@@ -5,193 +5,168 @@
 > Let's make two preset configurations for episodes - available in the UI during creating a new
 > season.
 >
-> First: Cheap default test
->
-> Molly: OpenAI GPT-5.6 Luna
-> Players: 10
-> 1. DeepSeek V4 Flash 0731 / 2. GPT-5.6 Luna / 3. Z.ai GLM 5.3 Flash / 4. Claude Haiku 4.5 /
-> 5. Gemini 3.7 Flash / 6. Kimi K2.7 Code / 7. Grok 4.6 / 8. Muse Spark 1.3 Contributor /
-> 9. Qwen3.7 Flash / 10. MiniMax M3
->
-> Second: Target config (production)
->
-> Molly: GPT-5.6 Luna
-> Players: 10
-> 1. DeepSeek V4 Pro 0423 / 2. GPT-5.6 Sol / 3. GLM 5.3 / 4. Claude Sonnet 5 / 5. Gemini 3.7 /
-> 6. Nemotron 3 Ultra / 7. Kimi K3 / 8. Ox Alpha / 9. Laguna S 2.1 / 10. MiniMax M3
+> First: Cheap default test — Molly: OpenAI GPT-5.6 Luna, Players: 10 …
+> Second: Target config (production) — Molly: GPT-5.6 Luna, Players: 10 …
 
-Read the section from `PROJECT.md` rather than from here — the list above is reflowed to fit
-this document and the file is the source of truth.
+## Built
 
----
-
-## A note on this plan
-
-**Everything below that is not a file path, a quoted line of existing code, or a model id in
-the table below is a hypothesis.** The plans written for this project have been wrong
-repeatedly and in one repeating way — confident arithmetic asserted from reading rather than
-from running. Iteration 55's plan was wrong about text measurement in a way that changed the
-whole design; 57's was wrong about which file its own warning applied to, and wrong about
-which dimension bound the thing it was about. **Contradicting this plan is a success.** Carry
-a **"Where the plan was wrong"** section in the record.
-
----
-
-## The ids, already resolved
-
-The point names models by their **display names**; `defaults.js` resolves by **id**. I fetched
-the live catalogue (`GET https://openrouter.ai/api/v1/models`, public, no key, no spend) and
-matched all 22 entries. Twenty resolve exactly:
-
-| preset seat | name in the point | id |
-|---|---|---|
-| cheap, Molly | OpenAI GPT-5.6 Luna | `openai/gpt-5.6-luna` |
-| cheap 1 | DeepSeek V4 Flash 0731 | `deepseek/deepseek-v4-flash-0731` |
-| cheap 2 | GPT-5.6 Luna | `openai/gpt-5.6-luna` |
-| cheap 3 | Z.ai GLM 5.3 Flash | `z-ai/glm-5.3-flash` |
-| cheap 4 | Claude Haiku 4.5 | `anthropic/claude-haiku-4.5` |
-| cheap 5 | Gemini 3.7 Flash | `google/gemini-3.7-flash` |
-| cheap 6 | Kimi K2.7 Code | `moonshotai/kimi-k2.7-code` |
-| cheap 7 | Grok 4.6 | `x-ai/grok-4.6` |
-| cheap 8 | Muse Spark 1.3 Contributor | `meta/muse-spark-1.3-contributor` |
-| cheap 9 | Qwen3.7 Flash | `qwen/qwen3.7-flash` |
-| cheap 10 | MiniMax M3 | `minimax/minimax-m3` |
-| prod, Molly | GPT-5.6 Luna | `openai/gpt-5.6-luna` |
-| prod 1 | DeepSeek V4 Pro 0423 | `deepseek/deepseek-v4-pro` |
-| prod 2 | GPT-5.6 Sol | `openai/gpt-5.6-sol` |
-| prod 3 | GLM 5.3 | `z-ai/glm-5.3` |
-| prod 4 | Claude Sonnet 5 | `anthropic/claude-sonnet-5` |
-| prod 6 | Nemotron 3 Ultra | `nvidia/nemotron-3-ultra-550b-a55b` |
-| prod 7 | Kimi K3 | `moonshotai/kimi-k3` |
-| prod 9 | Laguna S 2.1 | `poolside/laguna-s-2.1` |
-| prod 10 | MiniMax M3 | `minimax/minimax-m3` |
-
-**Two do not, and they are Konrad's to settle rather than yours to guess:**
-
-- **prod 5, "Gemini 3.7"** — there is no plain Gemini 3.7 in the catalogue. Every 3.x Gemini
-  is a Flash or a Lite (3.5, 3.6, 3.7, 3.8 Flash; 3.1 Pro Preview is the nearest non-Flash).
-  Using `google/gemini-3.7-flash` would make this seat **identical to the cheap preset's seat
-  5**, which is almost certainly not what a "production" line-up means.
-- **prod 8, "Ox Alpha"** — no match of any kind in 430-odd models.
-
-I am asking him. **Do not block on the answer**, and do not substitute something plausible:
-the existing rule covers this case exactly, and following it is the whole point —
-`applyDefaults` resolves each id and *"a model that has been retired simply leaves its slot
-empty rather than silently substituting something else"*. Leave the two seats empty, name them
-in the status line, and the preset is still useful the moment it is applied. If his answer
-arrives while you are working it is one line each.
-
-Verify the twenty yourself against the catalogue the app actually loads rather than trusting
-this table — `openrouter.js` caches it under `treacheroustoads.models.v1` and has an offline
-fallback of eight models, so a test that resolves preset ids must supply a catalogue rather
-than hope.
-
----
-
-## Where the presets live
-
-`src/defaults.js` already owns the model line-up, `resolveModel` and `applyDefaults`, so the
-data belongs there beside `DEFAULT_CAST_MODELS`. Shape suggestion, not a requirement:
-
-```js
-export const PRESETS = [
-  { id: 'cheap', name: 'Cheap default test', molly: '…', players: [ … ten ids … ] },
-  { id: 'production', name: 'Target config (production)', molly: '…', players: [ … ] },
-];
+```
+src/defaults.js          PRESETS (two line-ups, twenty-one ids), presetById(), applyPreset()
+src/views/seasonForm.js  presetNote() and presetConfirm(), both pure and exported;
+                         presetCard(), usePreset(), handPicked(); fillDefaults() extended
+                         to mark the crew as well as the cast
+assets/styles.css        .preset-list / .preset-btn / .preset-note (+ .is-warn)
+tests/index.html         +28 checks — the data, applying it, never substituting, the wording
+tests/ui.html            +18 checks — block 16c: a fresh form, both presets, the confirmation
+                         and what a preset's seats are worth afterwards
+PROJECT.md               section 11 marked [DONE]
+CLAUDE.md                "Two presets, and the one control allowed to overwrite a pick",
+                         six Still-to-build bullets, one project-state paragraph
 ```
 
-**The names are the point's own** — "Cheap default test" and "Target config (production)".
-They are what a user recognises, so do not improve them.
+Checks: **2261 → 2307**, all six pages green. `index` 985 → 1013, `ui` 645 → 663.
 
-The *application* should be a pure function beside `applyDefaults` — same shape, same
-`{applied, missing}` reporting — so it can be checked as arithmetic without a form. The view
-then does nothing but call it and render what came back.
+## The one real design problem, and how it was settled
 
----
+A preset has to do the two things the season form is built to refuse: **overwrite** models
+already in seats, and **set the count to ten**, which over a bigger draft means dropping
+assigned seats. Iteration 39 made `setPlayerCount` refuse exactly that; iteration 54 added
+the `autoFilled` `WeakSet` so the form could tell its own filling from a real pick.
 
-## The hard part: a preset must break two rules the form is built on
+The resolution the plan proposed is the one taken, and it holds up: **those rules stop the
+form destroying a pick behind the user's back, not the user replacing their own draft.**
+`applyPreset` therefore writes `draft.players` directly and `setPlayerCount` was not touched
+— its refusal is a rule about the *count field*, other callers depend on it, and loosening it
+would change what that field means everywhere.
 
-This is the whole of the iteration and the plan is least confident here.
+**How explicit applying one is: a `confirm`, and only when there is a pick to lose.** The
+plan recommended applying outright with no confirmation, and offered "confirm only when the
+user has assigned seats themselves" as an alternative. The alternative was taken, because the
+form already knows the difference and it costs one predicate:
 
-**Iteration 39 (6.2):** `setPlayerCount` *"grows by appending empty seats and shrinks by
-dropping empty seats off the end, **stopping at the last assigned one** and saying where it
-stopped. That is `applyDefaults`' rule from the other side — nothing may overwrite a model the
-user chose."*
+```js
+presetConfirm(preset, { seats, molly })  // null when there is nothing of the user's to lose
+```
 
-**Iteration 54 (6.2b):** `fillDefaults()` records the seats it filled in an `autoFilled`
-`WeakSet`; a seat leaves the set the moment its picker is touched, and shrinking may drop a
-seat that is empty **or** auto-filled. The comment is explicit: *"whatever is in this seat now,
-the user put it there."*
+On a fresh form every slot holds a model this form put there, so the common case — open the
+form, click a preset — asks nothing at all. Over a hand-built cast of twelve it asks once.
+That is proportionate in a way neither extreme is: 6.4's typed phrase is for destroying
+generated days and borrowing it would teach the wrong thing about which controls on this
+screen are dangerous (7.2's argument, in reverse), while 7.2's no-gate is right for a rename
+you can undo by typing the old name back and wrong for re-picking twelve seats by hand.
 
-A preset does both forbidden things at once: it **overwrites** whatever is in the seats, and it
-**sets the count to ten**, which on a twelve-seat draft means dropping two seats that may be
-assigned.
+Three consequences came with it, and the third was not in the plan:
 
-The resolution is that **applying a preset is itself the user's choice**, which is exactly the
-distinction those two rules turn on — they exist to stop the *form* destroying a pick behind
-the user's back, not to stop the user replacing their own draft. Three consequences to get
-right:
+- **The seats a preset leaves behind are the user's**, so `usePreset` clears them from
+  `autoFilled`. Left in it they would be the form's own filling and the next nudge of the
+  count would silently drop the preset's own cast — 39's bug through the side door.
+  `tests/ui.html` applies a preset, sets the count to 6 and asserts it refuses and says where
+  it stopped.
+- **An unresolvable id empties its slot and is named, never substituted** —
+  `applyDefaults`' rule, and it also clears whatever was there, because half a preset over
+  half a draft is a cast that is neither one.
+- **`fillDefaults` had to start marking the crew.** Iteration 54 only recorded seats, so a
+  *default* Molly was outside `autoFilled` and would have read as a hand-picked one — the
+  confirmation would have fired on every fresh form. `pickerFor` has always cleared her from
+  the set, so this was the missing half rather than a new idea.
 
-- **The seats a preset fills are the user's, not the form's.** They must therefore be
-  **removed from `autoFilled`**, or a later nudge of the count would silently drop the preset's
-  own seats — reintroducing 39's bug through the back door.
-- **Shrinking to ten has to be allowed here**, which `setPlayerCount` currently refuses. Do not
-  loosen `setPlayerCount` to get it: that function's refusal is a rule about the *count field*
-  and other callers depend on it. Give the preset its own path to the draft.
-- **How explicit is explicit?** A preset applied by mis-click over a hand-built cast of twelve
-  is real work lost. But this is an unsaved **draft**, not a season on disk, so 6.4's typed
-  phrase would be badly out of proportion — that machinery is for destroying generated days,
-  and borrowing it teaches the wrong thing about which controls are dangerous (that is section
-  7 point 2's argument, in reverse). **Recommendation:** apply outright, with the control
-  saying plainly that it replaces the cast, and no confirmation. If any gate is wanted, the
-  proportionate one is a confirm *only* when the user has assigned seats themselves. Decide,
-  and say which you chose and why.
+**The Video Editor is left exactly as it is.** The point says nothing about it, and
+`applyDefaults` already treats that slot as the user's to switch on. Asserted.
 
-**The Video Editor is not mentioned by the point.** `applyDefaults` deliberately skips an
-editor the user switched off. The safe reading is that a preset says nothing about it and
-leaves it exactly as it is; state that assumption in the record rather than silently switching
-it on or off.
+## The ids
 
----
+All twenty of the plan's resolved ids were re-checked against the live catalogue
+(`GET /api/v1/models`, public, no key, 445 models) rather than trusted, and all twenty were
+right. `tests/index.html` asserts every preset id is still served — the same check
+`DEFAULT_CAST_MODELS` already carries, so the suite is what reports a retirement.
 
-## The UI
+**The two the plan could not resolve were settled by Konrad mid-iteration, and neither
+matches the name in `PROJECT.md`.** Both are commented beside the id, because an id alone
+cannot say why it differs, and `PROJECT.md` was deliberately left alone — it is his.
 
-It goes on the season **creation** form (`src/views/seasonForm.js`) — "available in the UI
-during creating a new season". Two controls, one per preset, or one control offering both;
-either reads fine and it is yours to choose.
+| seat | `PROJECT.md` says | id | why |
+|---|---|---|---|
+| production 5 | Gemini 3.7 | `google/gemini-3.1-pro-preview` | There is no plain Gemini 3.7 — every 3.x Gemini is a Flash or a Lite. The **tier** is what the seat is for, so a production line-up gives up the version number to get a Pro. |
+| production 8 | Ox Alpha | `qwen/qwen3.7-plus` | No match of any kind. He asked for a Qwen3.7 Pro and there is no Pro tier either (Flash, Plus, Max), and took **Plus** on price: $0.32/$1.28 per million in/out against Max's $1.475/$4.425, and still a clear step up from the cheap preset's Qwen3.7 Flash at $0.03/$0.13. |
 
-Four things the form will bite you with, all from `CLAUDE.md`:
+## What the screen looks like
 
-- **`MIN_PLAYERS` is the floor and there is only one floor message in the app.** The wording
-  belongs to `validateSeasonConfig` and must not be repeated in a view. Ten is above the floor,
-  so this should not arise — but check it rather than assume.
-- **The count commits on `change`, not `input`**, and committing rebuilds the seats and
-  remounts the page, handing the caret back with `focus({preventScroll: true})` — *"a plain
-  `focus()` scrolls the page to the field somebody is already looking at, which is how it was
-  caught in a screenshot."* A preset changes the count, so it goes through a remount too.
-- **`input[type="text"] { width: 100% }` is an attribute selector** and outranks a bare class
-  however far down the stylesheet it is written. Cost a screenshot once already.
-- **A retired model must be named once, not once per seat.** `missing` already de-duplicates
-  and a check asserts it; the production preset with two unresolvable seats is now the live
-  case for that, which is convenient.
+A `Presets` card between the season name and the Crew card — above them because it fills
+both. Each preset is one button carrying its name and one muted line, `10 players — small,
+fast models, for trying a season out.`, and under the pair a note saying what the last one
+did. Both buttons are dead until the catalogue arrives, for `pickerFor`'s reason: resolving
+ten ids against an empty list would empty ten seats and report all ten as unserved.
 
-**Take a screenshot at 1536×760** of the form before and after applying each preset. The
-status line, the `n / n assigned` pill and the episode estimate all move, and the estimate is
-the number iteration 54 made big and green — a cast of ten should read "about 3 episodes".
+Screenshots at 1536×760 before and after each preset, and again at 1536×2400 so the Cast card
+is in frame. The verdict:
 
----
+- The cheap preset lands seat for seat as the point writes it — DeepSeek V4 Flash 0731,
+  GPT-5.6 Luna, GLM 5.3 Flash, Claude Haiku 4.5, Gemini 3.7 Flash, Kimi K2.7 Code, Grok 4.6,
+  Muse Spark 1.3 Contributor, Qwen3.7 Flash, MiniMax M3 — with Molly on GPT-5.6 Luna as well,
+  which is legal and is the case that proves a preset may share a model between two slots.
+- The pill goes `5 / 5 assigned` → `10 / 10 assigned` and stays green; the Players field reads
+  10; the estimate reads **That is about 3 episodes** with the 3 in the theme's accent, which
+  is the number `CLAUDE.md` records for a cast of ten.
+- The note reads `Cheap default test applied — Molly and all 10 players.` in plain text, not
+  gold: "applied" is not a warning.
+- The Video Editor stays off and empty in both.
 
-## What must not break
+**One thing the screenshots decided.** The button was three lines first (name, summary,
+count) and the card came out 305px tall, which pushed the Cast card a whole card further down
+a form that already scrolls. Folding the count into the summary line got it back ~36px, and
+`.btn`'s `font-weight: 550` was inherited by the muted line, so it came out nearly as loud as
+the name — `.preset-btn .muted { font-weight: 400 }`. Neither showed anywhere but in a
+picture.
 
-- **A user's own pick is never overwritten except by their own request.** 39's rule, still
-  true; the preset is the request.
-- **Nothing substitutes for a model the catalogue does not serve** — empty seat, named once.
-- **Two seats may share a model.** Both presets do (`openai/gpt-5.6-luna` is Molly *and* seat 2
-  in the cheap one; `minimax/minimax-m3` is seat 10 in both). `validateSeasonConfig` has never
-  had a duplicate rule and must not gain one.
-- **No `:batch` ids.** `defaults.js` says why — they run through the batch API and are useless
-  interactively. The catalogue has a `:batch` twin for several of these, so a fuzzy name match
-  could pick one up; resolve by exact id.
-- **The suite stays green**, six pages, **2261 checks or more**.
-- **No live generation, ever.** A preset is a list of model ids; nothing here needs to call one.
-- **Nothing in `PROJECT.md` gets renumbered.** Mark the section `[DONE]` in place.
+## Where the plan was wrong
+
+- **It expected two unresolvable models and a design built around reporting them.** The plan
+  was right that neither "Gemini 3.7" nor "Ox Alpha" exists, and the first version of this
+  carried them as **the point's own words in the id list** so an unplaceable seat would be
+  named on screen rather than left silently blank, with an exported `UNSERVED_PRESET_MODELS`
+  and a check that neither is id-shaped. Konrad settled both mid-iteration, so all of that
+  was deleted: every seat resolves, and the "never substitute" rule now has **no live case in
+  the preset data**. It is checked against a catalogue with a model removed from it instead —
+  and better than the accident would have been, because the model removed is the cheap
+  preset's Molly, which is also its seat 2, so the check is about reporting per *model*
+  rather than per seat.
+- **It suggested `applyPreset` return `applyDefaults`' `{applied, missing}` shape.** It
+  returns `{seats, filled, molly, missing}`, because the note needs the cast count separately
+  from Molly and `applied` is then a redundant sum of the other two — 6.2a's own lesson
+  about parts rather than a baked total, one level down.
+- **It was unsure whether the `autoFilled` consequence needed a `delete` loop or fell out of
+  fresh objects.** Both were possible; the loop was chosen deliberately. `applyPreset` reuses
+  the seat objects it finds, so the rule lives in the view where the `WeakSet` lives and the
+  line is load-bearing rather than a no-op that reads as live — `HOST_TASKS.breakfast`'s
+  lesson.
+- **It did not mention `fillDefaults` at all**, and extending it to the crew was needed for
+  the confirmation to be right. Without it, every fresh form would have asked before applying
+  a preset, which is precisely the dialog-about-nothing the gate was designed to avoid.
+- **It said the floor "should not arise — but check it".** It does not: `MIN_PLAYERS` is 5,
+  `MAX_SEATS` 40, and ten is between them. Checked rather than assumed, and there was nothing
+  there.
+- **It said the count "commits on `change` … so a preset goes through a remount too".** A
+  preset does not go through the count field at all — it writes the draft and calls `render()`
+  — so none of `focusCount`, the caret or `preventScroll` is involved. The remount warning was
+  about the wrong path.
+- **"The status line … moves"**, in the plan's screenshot instructions, is not what happens.
+  `modelsNote` is the catalogue's own line (`445 models from cache.`) and applying a preset
+  leaves it alone; the preset's own note is a new line in the preset card. Overwriting
+  `modelsNote` would have thrown away where the catalogue came from.
+
+## Left out
+
+- **No preset on the season page.** "During creating a new season" is what the point says, and
+  re-casting an existing season would mean deciding what that does to days already generated,
+  every one of which is keyed on `player.id`.
+- **No "save this draft as a preset".** Two authored line-ups is the point; a user-defined one
+  is a third store to write, name and validate.
+- **The confirmation counts the user's seats, it does not name them**, and applying is not
+  undoable. Same standing position as 6.1's removal one register down: the question is the
+  whole of the safety.
+- **The Cast card is below the fold at the owner's viewport.** See the screenshot note above
+  and the Still-to-build bullet; the form has always scrolled and the note in the preset's own
+  card is the feedback that does not need a scroll.
+- **A preset does not re-resolve itself later.** A model retired after today empties its seat
+  and is named the next time the form is opened, which is right — but nothing watches for it
+  except the suite.

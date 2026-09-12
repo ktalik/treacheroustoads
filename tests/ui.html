@@ -4837,6 +4837,95 @@ check('the copy screen creates rather than edits',
   host7b.remove();
 }
 
+// 16c. The two preset line-ups (section 11). A fresh form, because that is
+// where a preset is applied from — and because a fresh form is the one case
+// where applying one asks no question: every slot holds a model this form put
+// there itself, and confirming those away would be a dialog about nothing.
+//
+// The pure half (`applyPreset`, `presetNote`, `presetConfirm`) is in
+// `tests/index.html`. What can only be checked here is the coupling: that the
+// buttons reach the draft, that the seats a preset leaves behind are the
+// **user's**, and that refusing the question changes nothing.
+{
+  const host7c = document.createElement('div');
+  document.body.append(host7c);
+  host7c.append(seasonFormView());
+
+  for (let waited = 0; waited < 12000 && host7c.querySelector('.model-picker.is-loading'); waited += 100) {
+    await sleep(100);
+  }
+
+  const presetBtn = (id) => host7c.querySelector('.preset-btn[data-preset="' + id + '"]');
+  const note7c = () => host7c.querySelector('.preset-note');
+  const rows7c = () => host7c.querySelectorAll('.player-row').length;
+  const pill7c = () => host7c.querySelector('.card-head .pill-ok, .card-head .pill-warn').textContent;
+  const seatNames = () => [...host7c.querySelectorAll('.player-row .model-input')].map((i) => i.value);
+  const mollyName = () => host7c.querySelector('.crew-row .model-input').value;
+  const field7c = () => host7c.querySelector('.cast-size-input');
+  const setCount7c = (n) => {
+    const input = field7c();
+    input.value = String(n);
+    input.dispatchEvent(new Event('change'));
+  };
+
+  check('the form offers both presets, each as its own control',
+    Boolean(presetBtn('cheap')) && Boolean(presetBtn('production')));
+  check('a preset control says what it is going to put in the cast',
+    /10 players/.test(presetBtn('cheap').textContent));
+  check('the catalogue arrived, so the controls are live', !presetBtn('cheap').disabled);
+  check('nothing has been applied yet, so there is no note', !note7c());
+
+  const realConfirm7c = window.confirm;
+  let asked7c = 0;
+  window.confirm = () => { asked7c += 1; return true; };
+
+  presetBtn('cheap').click();
+  await sleep(10);
+  check('a preset seats its own cast over a form that opened with five', rows7c() === 10);
+  check('and the total-players field says so', field7c().value === '10');
+  check('every seat it filled is assigned', /^10 \/ 10 /.test(pill7c()));
+  check('Molly came with it', mollyName().length > 0);
+  check('the episode estimate followed the cast it built',
+    host7c.querySelector('.cast-estimate-count').textContent === '3');
+  check('a form the user has not touched is applied with no question at all', asked7c === 0);
+  check('the note says which preset landed, and what it filled',
+    /Cheap default test applied — Molly and all 10 players\./.test(note7c().textContent));
+  check('a preset that landed whole is not dressed as a warning',
+    !note7c().classList.contains('is-warn'));
+
+  // A preset's seats are the **user's**, not the form's. Left marked as this
+  // form's own filling, the next nudge of the count would silently drop them —
+  // iteration 39's rule coming back through the side door.
+  const cheapNames = seatNames();
+  setCount7c(6);
+  await sleep(10);
+  check('a number cannot drop a seat a preset filled', rows7c() === 10);
+  check('and it says where it stopped, exactly as for a hand-picked seat',
+    /player 10 has a model assigned/.test(host7c.querySelector('.cast-size-note').textContent));
+
+  // The second preset over the first. Every seat is the user's now, so it asks.
+  presetBtn('production').click();
+  await sleep(10);
+  check('a preset over a line-up the user owns asks before it overwrites',
+    asked7c === 1);
+  check('and, agreed to, it replaces the whole cast',
+    rows7c() === 10 && seatNames().join('|') !== cheapNames.join('|'));
+  check('the note names the preset that is on screen now',
+    /Target config \(production\) applied/.test(note7c().textContent));
+
+  const productionNames = seatNames();
+  window.confirm = () => { asked7c += 1; return false; };
+  presetBtn('cheap').click();
+  await sleep(10);
+  check('refusing the question changes nothing at all',
+    asked7c === 2
+    && seatNames().join('|') === productionNames.join('|')
+    && /Target config \(production\) applied/.test(note7c().textContent));
+
+  window.confirm = realConfirm7c;
+  host7c.remove();
+}
+
 // 17. The seasons page says how much room is left (6.5, 6.6).
 //
 // The storage manager is stubbed for the same reason the season store is: the

@@ -326,6 +326,34 @@ input.season-title-field { font-size: 1.5rem; width: min(18rem, 40vw); flex: 0 0
 .player-seat { display: flex; align-items: center; gap: .45rem; color: var(--text-muted); font-size: .85rem; }
 .seat-swatch { width: .6rem; height: .6rem; border-radius: 2px; flex: none; box-shadow: 0 0 0 1px rgba(0,0,0,.4); }
 
+/* The two preset line-ups (section 11). One button per preset, each a stack of
+   a name and two muted lines rather than a bare label — a control that replaces
+   the whole cast should say what it is going to put there. `auto-fit` so two
+   sit side by side on the owner's window and stack on a narrow one; widths in
+   px, not rem, for the reason under "Layout and type scale". */
+.preset-list {
+  display: grid; gap: .55rem;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  margin-top: .55rem;
+}
+/* `.btn` is a centred inline-flex, so both axes have to be reset: with
+   `justify-content: center` inherited, a grid centres its own track and
+   `justify-items: start` then left-aligns text inside a centred column. */
+.preset-btn {
+  display: grid; gap: .15rem;
+  justify-items: start; justify-content: start; text-align: left;
+  padding: .6rem .75rem; white-space: normal;
+}
+.preset-btn strong { font-weight: 600; }
+/* `.btn` sets `font-weight: 550` and children inherit it, so the muted line
+   under the name came out almost as loud as the name itself. */
+.preset-btn .muted { font-weight: 400; }
+/* What the preset did. Plain text, because "applied" is not a warning —
+   `.cast-size-note`'s gold is spoken for by the refusals on this screen and is
+   worn here only when a model could not be placed. */
+.preset-note { margin: .6rem 0 0; }
+.preset-note.is-warn { color: var(--gold); }
+
 .crew-list { display: grid; gap: .55rem; }
 .crew-row { display: grid; grid-template-columns: 240px 1fr; gap: .65rem; align-items: center; }
 .crew-label { display: grid; gap: .05rem; }

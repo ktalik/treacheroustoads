@@ -20,7 +20,7 @@ import { seasonFile, seasonFileText, seasonFileName, readSeasonFile, uniqueName,
 import { usableSeasons, importLegacyState, LEGACY_KEY, formatBytes, describeStorage,
   describePersistence, askPersistence, readEstimate, STORAGE_WARN_AT } from '../src/storage/state.js';
 import { removalWarning, removalPhrase, phraseMatches, renameCheck } from '../src/views/season.js';
-import { estimateNote, MAX_SEATS } from '../src/views/seasonForm.js';
+import { estimateNote, presetNote, presetConfirm, MAX_SEATS } from '../src/views/seasonForm.js';
 import { phasesForDay, phaseActions } from '../src/schedule.js';
 import { loadModels, shortModelName, MAX_SHORT_MODEL } from '../src/openrouter.js';
 import { chartFor, chartPanel, chartIcon, barPct, MIN_BAR_PCT, CHART_ICON_SIZE,
@@ -86,8 +86,8 @@ import { ROLE_BRIEFS, MAX_TEASE_WORDS, shortTease,
 import * as agentsModule from '../src/sim/agents.js';
 import { TOAD_RULES, WELCOME_RULES, INTERVIEW_QUESTIONS, MAX_INTERVIEW_SPEECHES,
   interviewOver, interviewCost, mollyMayComment } from '../src/sim/ceremonies.js';
-import { applyDefaults, resolveModel, defaultCastModel, DEFAULT_CREW_MODEL,
-  DEFAULT_CAST_MODELS } from '../src/defaults.js';
+import { applyDefaults, applyPreset, resolveModel, defaultCastModel, presetById,
+  DEFAULT_CREW_MODEL, DEFAULT_CAST_MODELS, PRESETS } from '../src/defaults.js';
 
 // These run against the real store, and since 6.3 that is IndexedDB. So the
 // page takes a store of its own before the first check: what it writes cannot
@@ -6002,6 +6002,121 @@ check('a retired default empties every seat it cycles into',
   && retiredCycle.players.filter((p) => !p.modelId).length === 3);
 check('and it is named once, however many seats it cost',
   goneCycle.missing.filter((id) => id === DEFAULT_CAST_MODELS[2]).length === 1);
+
+// --- preset line-ups (section 11) ---------------------------------------
+//
+// Two whole configurations, and the pure half of applying one. The view half
+// — the buttons, the confirmation and the `autoFilled` set they hand back to
+// the user — is in `tests/ui.html`.
+
+check('two presets are declared', PRESETS.length === 2
+  && PRESETS.map((p) => p.id).join(',') === 'cheap,production');
+// The point's own names, because they are what the user recognises.
+check('and they carry the names the point gives them',
+  PRESETS.map((p) => p.name).join(' / ')
+    === 'Cheap default test / Target config (production)');
+check('each one casts ten players, as the point says',
+  PRESETS.every((p) => p.players.length === 10));
+check('each one names a Molly', PRESETS.every((p) => Boolean(p.molly)));
+check('presetById finds one, and refuses an id it has not got',
+  presetById('cheap') === PRESETS[0] && presetById('production') === PRESETS[1]
+  && presetById('nope') === null);
+// Several of these models have a `:batch` twin, which runs through the batch
+// API and is no use interactively — `DEFAULT_CAST_MODELS`' rule, same reason.
+check('no preset model is a :batch variant',
+  PRESETS.every((p) => [p.molly, ...p.players].every((id) => !id.endsWith(':batch'))));
+
+const presetModels = [...new Set(PRESETS.flatMap((p) => [p.molly, ...p.players]))];
+const unservedPreset = presetModels.filter((id) => !resolveModel(catalogue, id));
+check(`every preset model is served by OpenRouter${unservedPreset.length ? ' — missing: ' + unservedPreset.join(', ') : ''}`,
+  unservedPreset.length === 0);
+
+// A preset does the two things the form refuses to do on its own: it
+// overwrites assigned seats, and it shrinks the cast past one. Both are the
+// user's own request, which is the distinction those rules turn on.
+const cheapPreset = presetById('cheap');
+const wide = {
+  molly: { modelId: 'mine/molly', modelName: 'Mine' },
+  editor: { enabled: false, modelId: '', modelName: '' },
+  players: Array.from({ length: 12 }, (_, i) => ({ modelId: 'mine/' + i, modelName: 'Mine ' + i })),
+};
+const cheapResult = applyPreset(wide, cheapPreset, catalogue);
+check('a preset sets the cast to its own size, dropping assigned seats',
+  wide.players.length === 10);
+check('and puts its own line-up in every one of them',
+  wide.players.every((p, i) => p.modelId === cheapPreset.players[i]));
+check('a preset takes Molly as well as the cast',
+  wide.molly.modelId === cheapPreset.molly);
+check('display names come from the catalogue, never from the preset',
+  wide.players.every((p) => p.modelName && p.modelName !== p.modelId));
+check('it reports the cast it built', cheapResult.seats === 10 && cheapResult.filled === 10
+  && cheapResult.molly === true && cheapResult.missing.length === 0);
+// The cheap preset's Molly is also its seat 2, so this is also the check that
+// says a preset may put one model in two slots.
+check('a preset-filled draft validates',
+  Object.keys(validateSeasonConfig({ name: 'S', ...wide })).length === 0);
+check('the cheap preset really does share a model between Molly and a seat',
+  cheapPreset.players.includes(cheapPreset.molly));
+
+// The point says nothing about the Video Editor, so a preset says nothing
+// about it: `applyDefaults` already treats that slot as the user's to set.
+const withEditor = {
+  molly: { modelId: '', modelName: '' },
+  editor: { enabled: true, modelId: 'mine/editor', modelName: 'Mine Editor' },
+  players: Array.from({ length: 5 }, () => ({ modelId: '', modelName: '' })),
+};
+applyPreset(withEditor, presetById('production'), catalogue);
+check('a preset leaves the Video Editor exactly as it was',
+  withEditor.editor.enabled === true && withEditor.editor.modelId === 'mine/editor');
+check('and it grew the cast to ten from five', withEditor.players.length === 10);
+
+// Both presets resolve whole today, so "never substitute" is checked against a
+// catalogue with a model taken out of it — the one the cheap preset wants
+// **twice**, which is what makes this a check about reporting per model rather
+// than per seat.
+const thinCatalogue = catalogue.filter((m) => m.id !== cheapPreset.molly);
+const thinned = {
+  molly: { modelId: '', modelName: '' },
+  editor: { enabled: false, modelId: '', modelName: '' },
+  players: Array.from({ length: 10 }, () => ({ modelId: 'mine/keep', modelName: 'Keep' })),
+};
+const thinResult = applyPreset(thinned, cheapPreset, thinCatalogue);
+check('a preset model the catalogue has dropped is never substituted',
+  thinned.molly.modelId === '' && thinned.players[1].modelId === ''
+  && thinned.players[0].modelId === cheapPreset.players[0]);
+check('an unplaceable seat is emptied, not left holding what was there',
+  thinned.players[1].modelName === '');
+check('it is named once, however many slots wanted it',
+  thinResult.missing.length === 1 && thinResult.missing[0] === cheapPreset.molly);
+check('and the report counts what it really filled',
+  thinResult.seats === 10 && thinResult.filled === 9 && thinResult.molly === false);
+
+// The wording, for `estimateNote()`'s reason.
+check('the note says which preset, and that Molly came with it',
+  presetNote(cheapPreset, { seats: 10, filled: 10, molly: true, missing: [] })
+    === 'Cheap default test applied — Molly and all 10 players.');
+const gappyNote = presetNote(cheapPreset, { seats: 10, filled: 8, molly: true, missing: ['A', 'B'] });
+check('a gap says how many seats it filled, and names every model it could not',
+  /8 of 10 players/.test(gappyNote) && /A and B are not in the OpenRouter catalogue/.test(gappyNote));
+check('one gap is not pluralised',
+  / is not in the OpenRouter catalogue/
+    .test(presetNote(cheapPreset, { seats: 10, filled: 9, molly: true, missing: ['A'] })));
+
+// The confirmation is asked only about work the user did by hand — on a fresh
+// form every slot holds a model the form put there, and asking about those
+// would be a dialog about nothing.
+check('a draft nobody has touched is applied with no question',
+  presetConfirm(cheapPreset, { seats: 0, molly: false }) === null
+  && presetConfirm(cheapPreset) === null);
+const askedAbout = presetConfirm(cheapPreset, { seats: 3, molly: true });
+check('a hand-built line-up is asked about, by preset and by what it costs',
+  askedAbout.includes('Cheap default test') && /3 players and Molly/.test(askedAbout));
+check('the question says the whole cast goes, not only the picks',
+  /all 10 players/.test(askedAbout));
+check('one seat is not pluralised either',
+  /1 player\b/.test(presetConfirm(cheapPreset, { seats: 1, molly: false })));
+check('Molly alone is enough to ask',
+  presetConfirm(cheapPreset, { seats: 0, molly: true }) !== null);
 
 // --- env ---------------------------------------------------------------
 // Whether .env holds a real key depends on the machine, so assert the rule, not
