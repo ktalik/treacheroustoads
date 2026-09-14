@@ -551,12 +551,36 @@ export async function* runDay({
     // happened above; this is the room being told about it.
     // `applyToadsChoice` answers with no `target` when the sealed id names
     // nobody in the cast; there is then nothing to announce.
+    //
+    // **This is the one line about the night that every player reads, and
+    // rewriting it is most of section 17** ("remove the Agatha Christie
+    // effect"). A day log is day-scoped, so at breakfast on day 2 a player's
+    // whole personal log is the phase header, this line and Molly's greeting —
+    // and it used to read "X was taken by the Toads in the night and has left
+    // the castle", which is a body found at dawn: a name, an implication and
+    // nothing else. It was the shape of the situation doing the work, not a gap
+    // in anybody's briefing.
+    //
+    // So it says the whole of what happened instead, in the order it happened:
+    // the envelope was opened, the Toads settled on it at their own meeting at
+    // seven, and the player was gone before the table was laid. Nothing here
+    // denies anything — that is 5.8's rule, and naming the genre in order to
+    // rule it out is how it gets installed — and there is no room left for a
+    // discovery, because the decision has been accounted for.
+    //
+    // It names nobody but the departing player, whose name the room is being
+    // told, and it gives no count: "the Toads" is the team, exactly as it was
+    // before. And **no spaced em dash** in a `system` line (2.40's note in
+    // `ceremonies.js`), which is why this is two sentences rather than one.
     if (overnight?.target) {
+      const who = agents.names[overnight.target.id];
       append(log, {
         roomId: rooms[0].id, kind: 'system', phaseId: phase.id, time: phase.time,
-        text: overnight.shielded
-          ? `${agents.names[overnight.target.id]} produced The Pond Shield and stays in the castle.`
-          : `${agents.names[overnight.target.id]} was taken by the Toads in the night and has left the castle.`,
+        text: `The envelope named ${who}. The Toads settled on it at their meeting at seven `
+          + (overnight.shielded
+            ? `last night, and ${who} produced The Pond Shield and stays in the castle.`
+            : `last night, and ${who} packed and left the castle at first light, before the `
+              + 'table was laid.'),
       });
       yield* drainEntries();
     }
@@ -1660,12 +1684,23 @@ function hostTaskFor(phase, day, names = {}, overnight = null, actionsPerPhase =
       + (overnight.shielded
         ? `The envelope named ${who} — and ${who} produced The Pond Shield and stays in the `
           + `castle. You have just said so, in front of everyone.`
-        : `${who} was taken by the Toads in the night and has left the castle. You have just `
-          + `read the name out, in front of everyone.`)
+        // Section 17: the same three facts the log's own line carries, in the
+        // same order, so what she says and what the log says cannot disagree
+        // about the night. The hour and the departure are the half a player
+        // has never been told — she is the one person who can say them.
+        : `The envelope named ${who}. The Toads settled on it at their meeting at seven last `
+          + `night, and ${who} packed and left the castle at first light, before the table `
+          + `was laid. You have just read the name out, in front of everyone.`)
       + '\n\nSay it plainly and in your own voice — you are not repeating a notice, you are '
       + 'telling a room of people who was at this table yesterday. Do not name anyone else, '
-      + 'do not guess who did it, and do not say anything about The Pond Shield beyond what '
-      + 'is written above.';
+      // Section 17. This read "do not guess who did it", which is whodunnit in
+      // the host's own task: the room takes its register from her, and a line
+      // telling her not to solve it is a line telling her there is something to
+      // solve. What she knows is a name out of an envelope, and saying that is
+      // the same instruction with no genre attached to it.
+      + 'and say nothing about the night, or about The Pond Shield, beyond what is written '
+      + 'above — you opened an envelope and read a name, and that is the whole of what you '
+      + 'have to tell them.';
   }
   // The result was decided a moment ago, in her own notebook (2.31). Handing it
   // to her here is what makes the announcement the *same* result the log says

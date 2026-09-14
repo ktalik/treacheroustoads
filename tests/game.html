@@ -334,7 +334,7 @@ check('Molly says good morning exactly once on day 2', (() => {
 // merge, so the night is announced in the same phase Molly greets them in.
 check('the envelope is opened in the meeting she greets them in', (() => {
   const opened = log2.entries
-    .find((e) => /taken by the Toads|produced The Pond Shield and stays/.test(e.text));
+    .find((e) => /The envelope named /.test(e.text));
   const greeting = log2.entries.find((e) => e.kind === 'host');
   return !!opened && !!greeting && opened.phaseId === greeting.phaseId
     && opened.phaseId === openedIn;
@@ -346,7 +346,7 @@ check('the Shield absorbed exactly one night', (() => {
 check('a spent Shield can be replaced, but never doubled up',
   season.players.filter((p) => p.pondShield).length <= 1);
 check('Molly announced it at breakfast', shielded || log2.entries.some((e) =>
-  e.phaseId === openedIn && /taken by the Toads/.test(e.text)));
+  e.phaseId === openedIn && /packed and left the castle at first light/.test(e.text)));
 
 check('day 2 held a vote', events2.some((e) => e.type === 'removal'));
 const votedOut = events2.find((e) => e.type === 'removal');
@@ -428,7 +428,7 @@ check('day 2 used the standard schedule', phasesForDay(2).some((p) => p.id === '
 
   check('day 1 sealed a name to open the next morning', Boolean(sealedName));
   check('day 1 opened no envelope of its own', !cLog1.entries
-    .some((e) => /taken by the Toads|produced The Pond Shield and stays/.test(e.text)));
+    .some((e) => /The envelope named /.test(e.text)));
   check('day 1 removed nobody before its own Round Table',
     twoDaySeason.players.every((p) => !p.removed));
 
@@ -485,7 +485,7 @@ check('day 2 used the standard schedule', phasesForDay(2).some((p) => p.id === '
   const firstPhaseId = phasesForDay(2)[0].id;
   check(`the night is opened in the day's first phase (${firstPhaseId}), not an hour later`, (() => {
     const line = cLog2.entries
-      .find((e) => /taken by the Toads|produced The Pond Shield and stays/.test(e.text));
+      .find((e) => /The envelope named /.test(e.text));
     return !!line && line.phaseId === firstPhaseId;
   })());
   check('Molly is handed the name rather than asked to remember whether anyone died', (() => {

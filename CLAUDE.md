@@ -129,6 +129,15 @@ replacing a season object, and never while a run is in flight. What is left unsa
 screen rather than left to be discovered. See "The index is shared state" under
 **Persistence**.
 
+**And the night is a fixture rather than a discovery** (section 17). Players were spending day 2's
+breakfast interrogating each other like detectives; the audit found the facts nearly all present
+and the loudest sentence about the night **not in a prompt file at all** — a personal log is
+rendered into every later prompt, and the envelope's own line read "X was taken by the Toads in the
+night", which is a body found at dawn. It names the hour and the decision now, the brief names the
+**Toads Meeting** and places the departure before the table is laid, and two positive sentences say
+what is known about a night and what the day is therefore for. Nothing forbids the genre, which is
+5.8's rule one register up. See "The night is a fixture, not a discovery".
+
 A new day carries `status: 'pending'` and no scenes until it is generated. A day that
 stopped part-way carries a `checkpoint` and can be carried on rather than re-run. The
 **last** day can also be taken back (6.1) — which undoes everything it did to the season,
@@ -2896,6 +2905,72 @@ with no authored phrases struck out first. It used to need an exception list of 
 sentences that said "nobody is killed", and an exception list is a place a fourth use can
 hide.
 
+### The night is a fixture, not a discovery (section 17)
+
+5.8 stopped a model reaching for the language of a killing. **Section 17 stopped it reaching for
+the *genre*** — players were spending day 2's breakfast and morning chats interrogating each
+other like detectives — and it is the same lesson one register up, with one new thing learned
+about where a prompt comes from.
+
+**The audit came first and it moved the whole iteration.** Generating a day 1 and a day 2 with
+`fakeModel` and dumping the first `player-intent` prompt of day 2's breakfast showed that the
+facts were nearly all present and still not enough, and that **the loudest sentence about the
+night was not in any prompt file at all**. A day log is day-scoped, so at breakfast a player's
+whole personal log is three lines: the phase header, the envelope being opened, and Molly's
+greeting. That middle line read `X was taken by the Toads in the night and has left the castle`
+— a body found at dawn, a name and an implication and nothing else. **The log is a prompt**: a
+personal log is rendered straight into every later prompt of the day, so a `system` line in
+`engine.js` was setting the register for the phase the bug was reported in. `WELCOME_RULES` and
+`TOAD_RULES` both describe the night and **neither reaches day 2**.
+
+**A habit is not a fixture, and that is what was missing.** "The Toads meet in secret each
+evening" is a habit. What a player needs is something already on the timetable beside the
+competition and the Round Table: **a named meeting, at an hour, with the name sealed until
+breakfast and the departure done before the table is laid.** "The Toads Meeting" was only ever a
+phase *title* at 19:00, and a Frog is never in that phase, so no player prompt in the history of
+this codebase had ever contained the phrase. Four texts say the same thing now — the envelope's
+own line, `hostTaskFor`'s parallel fact, `REMOVAL_NOTE`, and one line each in `WELCOME_RULES` and
+`TOAD_RULES` — and `tests/index.html` holds the hour they promise against `phasesForDay`, so the
+prose cannot come to promise a time the schedule does not keep.
+
+**Both new sentences are positive, and finding them was the work.** "Do not act like detectives",
+"this is not a murder mystery" and "there is no crime here" all name the frame in order to rule it
+out, which is how it gets installed — 5.8's rule exactly. So:
+
+- the positive form of *"there is nothing to investigate"* is a statement of what **is** known:
+  **"The only thing the castle ever learns about a night is the name Molly reads out in the
+  morning."** That is the complete information set; the absence of evidence follows from it and is
+  never asserted.
+- the positive form of *"stop interrogating each other"* is a statement of what the day **is
+  for**: **"So what the afternoon's vote is decided on is the living: how people talk today, what
+  they choose to do, and what they are like to be in a room with."** This is the sentence the
+  point does not ask for in words and is the whole of it in practice — a player told only to stop
+  has nothing to do instead. It has to be neutral between the roles to live on a shared brief: a
+  Frog reads it as where to look, a Toad as what to be.
+
+**The codebase was already doing the forbidden thing in one place.** `hostTaskFor`'s night branch
+ended "do not guess who did it" — whodunnit, in the host's own task. The room takes its register
+from her, and a line telling her not to solve it is a line telling her there is something to
+solve; it is now "you opened an envelope and read a name, and that is the whole of what you have
+to tell them".
+
+**And the genre check is nearly as strong as 5.8's, with one judgement in it.**
+`detective`, `whodunnit`, `crime`, `interrogat`, `alibi`, `culprit`, `murder mystery` and
+`suspect` appear in no prompt of two whole generated days, with nothing struck out — but
+**`mystery` alone is deliberately not on the list**: it is an ordinary English word for a teasing
+riddle and Molly's competition tease (2.24, 5.6) legitimately ends "the mystery is the point".
+That judgement is written into the check rather than left to be rediscovered. The two halves are
+**a pair** — the prompts say positively what the night was and what the day is for, *and* nothing
+names the genre — because a prompt forbidding "acting like detectives" satisfies the first alone.
+
+**A regex over a hand-wrapped constant silently tests nothing.** `REMOVAL_NOTE` is source with a
+two-space indent, so `/seal that name in an envelope/` spans a newline and matches nothing. Both
+new blocks normalise whitespace through a `flat` helper first. It cost two failing checks rather
+than a green run, which is the right way round.
+
+**It costs no calls and a great many tokens** — measured, and unchanged brackets are asserted
+rather than assumed; see "Cost".
+
 **"How do you feel?" asks for one very short sentence, and asking is the whole mechanism**
 (5.2, revised). Both calls — 2.49's reflection at the end of a phase and 2.50's feeling as
 Molly passes — say so in bold in the prompt, give a number to aim under, say that nothing
@@ -3394,6 +3469,18 @@ calls: authored text, a longer host task and a longer role brief. `tests/estimat
 asserts the choosing's own phase still costs exactly `3 + players`, because "this could have
 been a model call" is the obvious way to have written 5.4 and the assertion is what says it
 was not.
+
+**Section 17 is the same shape of cost as section 15, one tenth the size, and the brackets were
+*measured* unmoved rather than assumed.** It is words, so no call was added: day 1 at 10 actions a
+phase with no editor is **600 calls at six players and 740 at ten**, and all four brackets come out
+byte-identical to the figures above (357..1034, 368..1045, 360..1556, 371..1567). What moved is
+what a prompt **carries**: `REMOVAL_NOTE` went 340 → 726 characters (**+97 tokens** on every
+`intent`, `turn`, `vote` and `reflection` call) and the envelope's own visible line 65 → 165
+(**+25 tokens** on every day-2 prompt whose personal log covers breakfast). Measured over whole
+generated days: at ten players, **636 of day 1's 740 calls carry the brief** and **603 of day 2's
+640 carry it with 593 carrying the night's line**, so **+245k characters (~61k tokens) on day 1 and
++292k (~73k) on day 2** — about +3.8% and +6.9% of those days' prompt weight (6.447 MB and
+4.523 MB). Section 15's notebook was ~+580k tokens on one day; this is roughly a tenth of it.
 
 **Section 15 moved the count by nothing and the *bill* by a great deal**, which is the one
 shape of cost this section cannot show: a bigger notebook that now crosses a night is more
@@ -4174,7 +4261,8 @@ all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI twea
 **all of `## 10`** (Another fixes), **all of `## 11`** (Preset configurations), **all of
 `## 12`** (Small fixes), **all of `## 13`** (Competition time size), **all of `## 14`**
 (Track the interviews and results), **all of `## 15`** (Personal notes that last) and **all of
-`## 16`** (Two tabs must not lose a season). `## 17` (Remove Agatha Christie effect) is open.
+`## 16`** (Two tabs must not lose a season) and **all of `## 17`** (Remove Agatha Christie
+effect). `## 18` (Bug fixes), `## 19` (Small improvements) and `## 20` (Ending titles) are open.
 **`PROJECT.md` keeps growing** — points have been added mid-iteration four times now, 30+ arrived while
 iteration 17 was running, and section 4 gained a **new point 12** after iteration 34 landed,
 which pushed "sad looks like angry" to 13 — so re-read it before assuming there is nothing
@@ -4187,6 +4275,34 @@ each of the last four merges that touched it, and twice it was declared fixed wh
 still doubled. A merge joins the two lists cleanly, so no conflict marker ever appears —
 check it by eye after every merge rather than trusting a grep.
 
+- **Nothing measures whether the Agatha Christie effect is gone** (section 17), and here that gap
+  decides whether the iteration worked at all. Every word is asserted to be in the real prompts of
+  a real generated day 2 — which is the day the point is about — but whether a real cast stops
+  interrogating each other at breakfast is prose, and a live run is the only thing that can say.
+  Same standing gap as 2.24, 5.1, 5.2, 5.4, section 9 and section 12 point 4.
+- **Nothing was added to the urgency ladder** (section 17), which is where the decision to
+  interrogate is actually priced. `player-intent.md` puts "someone has accused you" at 90-100, so a
+  table where everybody accuses everybody keeps every urgency at 95 all morning. The brief now says
+  what the day is for; it does not say that a fourth round of the same question is low urgency.
+  That is the obvious next lever and it costs tokens on ~70% of the day's calls, which is why
+  nothing was put there this time (the brief already reaches that prompt).
+- **A day already on disk keeps its old night** (section 17). The announcement is written at
+  generation time, so a day 2 generated before this still reads "X was taken by the Toads in the
+  night"; the brief is read at call time, so a *regenerated* day gets the new text and a played one
+  keeps its own log. Regenerating the day is the only fix, exactly as after 3.1, 3.7, 5.9, 7.1,
+  section 9 and section 12 point 4.
+- **`mystery` is not on the forbidden list** (section 17), so a future prompt could reach for it
+  without the genre check noticing. It is an ordinary English word for a teasing riddle and Molly's
+  competition tease legitimately ends "the mystery is the point"; the judgement is recorded in the
+  check's own comment, and the alternative was the exception list 5.8 bought its way out of.
+- **The welcome and the choosing are still day 1 only** (section 17). The fixture is named in three
+  authored texts, but only the brief and the envelope's line reach day 2 — which is where the
+  effect was reported, and is why the brief carries the whole thing rather than leaning on the
+  welcome.
+- **`REMOVAL_NOTE` is now nine lines on the most expensive prompt there is** (section 17), on top
+  of section 15's five-day notebook. If the input bill ever needs cutting, the two sentences added
+  here are the cheapest thing to move onto `player-action.md` alone — at the cost of the
+  metaprompt, which is where the decision to speak is made, not seeing them.
 - **A season deleted in one tab comes back if the other is still generating it** (section 16).
   The tombstones only cover the tab that pressed Delete; a generating tab defers its re-read,
   keeps the season in memory, and its next `writeSeason` recreates the records and its next
