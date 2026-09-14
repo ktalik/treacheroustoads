@@ -3,7 +3,8 @@ import { createLog, personalLog, visibleLog, getNotes, NOTES_LIMIT, isInvisible,
   formatForPrompt, seedItems, itemsIn, carriedBy } from '../src/sim/logs.js';
 import { createAgents, actionSchema, SCHEMA_FOR_PURPOSE, shortTease,
   MAX_TEASE_WORDS } from '../src/sim/agents.js';
-import { TOAD_RULES, WELCOME_RULES, TOAD_PREFERENCES } from '../src/sim/ceremonies.js';
+import { TOAD_RULES, WELCOME_RULES, TOAD_PREFERENCES, INTERVIEW_QUESTIONS,
+  TOAD_QUESTION_INDEX } from '../src/sim/ceremonies.js';
 import { runDay, roomsForPhase, applyAction, toScenes, HOST_TASKS,
   SILENCE_NOTE, SILENCE_PLEA } from '../src/sim/engine.js';
 import { phasesForDay, phaseActions } from '../src/schedule.js';
@@ -18,6 +19,7 @@ import { TOAD } from '../src/sim/rules.js';
 // A private thought that is not a card (2.50) is a claim about `thoughts.js`,
 // so it is checked against the real thing rather than against its marker.
 import { thoughtsFor, titleText } from '../src/world/thoughts.js';
+import { preferencesFor } from '../src/world/preferences.js';
 
 const out = [];
 // Written through on every line: a suite that stalls still shows how far it got.
@@ -1078,6 +1080,34 @@ check('no other host prompt in the day carries an action budget', (() => {
   return others.length > 2 && others.every((e) => !/things to be done or said/.test(e.detail.prompt));
 })());
 
+// --- and half way through, she says so (section 18 point 2) -------------
+// The line is authored and costs no call, so what there is to check here is
+// what it *reaches*: it is a visible `host` line, so it enters every player's
+// personal log and therefore every prompt built after it. That is the price it
+// pays and it is also the whole mechanism — the point asks for a line that makes
+// the field work harder, which only works if they read it before they act.
+check('half time is called once, in the competition, by her', (() => {
+  const said = log.entries.filter((e) => e.detail?.halfway);
+  return said.length === 1 && said[0].phaseId === 'competition'
+    && said[0].kind === 'host' && said[0].actorId === 'molly'
+    && said[0].audience.length > 1;
+})());
+check('…and it reaches the intent prompts of the rounds after it', (() => {
+  const said = log.entries.find((e) => e.detail?.halfway);
+  const at = log.entries.indexOf(said);
+  const later = log.entries.filter((e, i) => i > at && e.roomId === 'call-log'
+    && e.detail?.purpose === 'intent' && e.phaseId === 'competition');
+  return later.length > 0 && later.every((e) => /half your time/.test(e.detail.prompt));
+})());
+// …and none before it, which is what says the line is where the loop put it
+// rather than in the phase's opening.
+check('…and none of the rounds before it', (() => {
+  const at = log.entries.indexOf(log.entries.find((e) => e.detail?.halfway));
+  const earlier = log.entries.filter((e, i) => i < at && e.roomId === 'call-log'
+    && e.detail?.purpose === 'intent' && e.phaseId === 'competition');
+  return earlier.length > 0 && earlier.every((e) => !/half your time/.test(e.detail.prompt));
+})());
+
 // A schema description is a request, not a guarantee — so the tease is clamped.
 check('a short tease is left exactly as it was',
   shortTease('  Bring   rope.  ') === 'Bring rope.');
@@ -1688,6 +1718,79 @@ for (const [label, payload] of badAnswers) {
       leakSeason.players.every((player) => personalLog(leakLog1, player.id)
         .filter((entry) => entry.detail?.preference)
         .every((entry) => entry.actorId === player.id)));
+
+    // --- and it is only *shown* once she has asked (section 18 point 4) ---
+    //
+    // The field still rides every answer, which is iteration 61's decision and
+    // is what makes it robust to a failed call; what is gated is the reading.
+    // The gate is an exact match against her own authored question, so the log
+    // has to carry that line verbatim — and a real generated day is the only
+    // place that can be checked rather than assumed.
+    const prefsCtx = {
+      players: leakSeason.players,
+      phaseOf: (id) => (id === 'interview' ? { id, preferences: true } : { id }),
+      nameOf: (id) => id,
+      colorOf: () => '#ffffff',
+    };
+    const toadsAsked = leakLog1.entries.filter((entry) => entry.kind === 'host'
+      && entry.text === INTERVIEW_QUESTIONS[TOAD_QUESTION_INDEX]);
+    check(`she puts the Toads question once per player, verbatim (${toadsAsked.length})`,
+      toadsAsked.length === leakSeason.players.length);
+    check('every player’s value survives the gate on a real generated day', (() => {
+      const last = leakLog1.entries.filter((entry) => entry.phaseId === 'interview').at(-1);
+      const panel = preferencesFor(leakLog1.entries, last.id, prefsCtx);
+      return Boolean(panel) && panel.rows.length === leakSeason.players.length
+        && panel.rows.every((row) => row.preference !== null);
+    })());
+    check('and nothing at all is shown before she has asked it once', (() => {
+      const at = leakLog1.entries.indexOf(toadsAsked[0]);
+      const panel = preferencesFor(leakLog1.entries, leakLog1.entries[at - 1].id, prefsCtx);
+      return at > 0 && Boolean(panel)
+        && panel.rows.every((row) => row.preference === null);
+    })());
+
+    // --- who is in the room, in both directions (section 18 point 1) ------
+    //
+    // A player asked Molly a question in the morning chats, where she is not.
+    // The peer list was already right and these are the checks that say so —
+    // she is listed where she is and absent where she is not — and then the one
+    // thing that was weak: her absence was implied by a line she was missing
+    // from, while the transcript below it has her name on nine to eleven lines
+    // and nothing says she left. So it is **stated**.
+    const promptOf = (phaseId, purpose) => day1Calls
+      .find((entry) => entry.phaseId === phaseId && entry.detail.purpose === purpose)
+      ?.detail.prompt ?? '';
+    const peerLine = (prompt) => prompt.split('\n')
+      .find((one) => /^- (Also in this room|Present):/.test(one.trim())) ?? '';
+    const ABSENT = 'Molly is not here and cannot hear you.';
+    for (const [phaseId, attends] of [
+      ['molly-introduction', true], ['competition', true],
+      ['morning-chats', false], ['afternoon', false],
+    ]) {
+      for (const purpose of ['intent', 'turn']) {
+        const prompt = promptOf(phaseId, purpose);
+        const peers = peerLine(prompt);
+        check(`${phaseId} tells a player ${
+          attends ? 'that Molly is in the room' : 'that Molly is not'} (${purpose})`,
+          Boolean(peers)
+          && /molly/.test(peers) === attends
+          && peers.includes(ABSENT) === !attends);
+      }
+    }
+    // The other end, and the reason the clause is a room fact rather than a
+    // phase fact: her own turn is asked about the room she is standing in.
+    check('her own prompt never says she is not here',
+      !promptOf('molly-introduction', 'host').includes(ABSENT)
+      && promptOf('molly-introduction', 'host').length > 0);
+    // And the consequence the clause states is true by the same mechanism that
+    // fires it: audience comes from occupancy, so nothing said in those rooms
+    // ever reaches her.
+    check('nothing said in those rooms is in her audience at all',
+      ['morning-chats', 'afternoon'].every((phaseId) => {
+        const lines = leakLog1.entries.filter((entry) => entry.phaseId === phaseId
+          && entry.audience.length);
+        return lines.length > 0 && lines.every((entry) => !entry.audience.includes('molly'));
+      }));
   }
 
   // --- and a Toad's name never reaches a player either (2.36) -----------

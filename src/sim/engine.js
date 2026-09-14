@@ -38,6 +38,7 @@ import {
 } from './ceremonies.js';
 import {
   chooseFloor, seededShuffle, hashSeed, roundOutcome, mollyMayBreakSilence, mayJudgeTask,
+  mayCallHalfway,
   ROUND_ASK_AGAIN, ROUND_PLEAD, ROUND_OVER,
 } from './intent.js';
 
@@ -119,6 +120,57 @@ export const ITEM_PHASE = 'competition';
  */
 export function mayJudgeIn(phase) {
   return phase?.id === ITEM_PHASE;
+}
+
+/**
+ * May Molly call the halfway mark in this phase? (section 18 point 2)
+ *
+ * The competition, which is `mayJudgeIn`'s phase under a third name, and named
+ * separately for the same reason that one is: the two are asked at the same
+ * seam of the same loop and must stay independent of each other. Nothing else
+ * in the day has a budget worth half of — the result, the Round Table and the
+ * chats all run until the room runs out of things to say.
+ */
+export function mayHalfwayIn(phase) {
+  return phase?.id === ITEM_PHASE;
+}
+
+/**
+ * What she says when half the budget has gone (section 18 point 2).
+ *
+ * > "Make Molly inform players during the Competition phase that half of the
+ * > time has passed (the action budget for Competition). This should prompt the
+ * > players to work better than up to now."
+ *
+ * **Authored, and `SILENCE_PLEA` is the precedent** — one fixed line of Molly's,
+ * appended by the same loop, out of this file rather than `ceremonies.js`
+ * because it is written by a branch of the floor loop and not by a ceremony.
+ * The argument for authoring it rather than asking her is the one 5.4 and 8.3
+ * make and one of its own: there is **no host turn at the halfway mark**, so a
+ * generated line would be a new call per competition — 13.2 has just bought one
+ * a round, and this is a sentence with a number in it and nothing to decide.
+ *
+ * Three things it has to carry, and each is a way of being wrong that reads
+ * fine:
+ *
+ * - **The numbers are the real ones.** `phaseActions` is the single source of
+ *   the budget (section 8 point 1) and the caller hands both figures in, so she
+ *   cannot tell the field a total the loop does not spend. It is the same rule
+ *   `actionBudgetNote` keeps at the start of the phase, and the two now have to
+ *   agree about one number — which they do by both being given it.
+ * - **It is the group's total**, not an allowance each, exactly as at the start.
+ * - **It says what to do about it**, because that is what the point asks the
+ *   line to be for: "this should prompt the players to work better than up to
+ *   now". A bare announcement of a number is a clock chiming.
+ *
+ * No spaced em dash: a `system` line carrying one reads as a phase header to
+ * anything walking the log back (2.40). This is a `host` line and so is not
+ * caught by that, but the rule is cheaper to keep than to remember.
+ */
+export function halfwayNote(spent, total) {
+  return `That is half your time gone: ${spent} of the ${total} the field has between `
+    + 'you, and the rest goes the same way. Whatever you are still meaning to do out '
+    + 'here, do it now rather than talk about doing it.';
 }
 
 /**
@@ -828,6 +880,14 @@ export async function* runDay({
       // a room no player can read. A field on the log to carry it would be
       // machinery bought for that.
       let judgedAt = -1;
+      // …and whether she has already called the halfway mark (section 18 point
+      // 2). Read back off the log, like `askedAgain` and `pleaded` and unlike
+      // `judgedAt`, and the division is the same one: this is a once-ever
+      // **visible** line, so being wrong about it says the same thing to the
+      // room twice. The competition is one leg, so its own rooms are an exact
+      // test.
+      let halfwaySaid = log.entries.some((entry) => entry.phaseId === phase.id
+        && entry.detail?.halfway && legRoomIds.has(entry.roomId));
       while (actions < budget) {
         abortIfNeeded();
         log.step += 1;
@@ -903,6 +963,38 @@ export async function* runDay({
             // the afternoon.
             if (verdict.finished) break;
           }
+        }
+
+        // Half the field's time has gone, and she says so (section 18 point 2).
+        //
+        // **After the judgement and before the metaprompts**, which is the one
+        // ordering that makes the two independent in the right direction: a
+        // field she has just declared finished has already left the loop, so it
+        // never hears that half its time is gone — correct, and it means a
+        // competition that ends early may never reach this line at all. And
+        // being before the round is what gives the line its point: it is in
+        // everybody's personal log by the time they are asked whether they want
+        // to act, which is the whole of "this should prompt the players to work
+        // better than up to now".
+        //
+        // One visible line into the leg's own room, the same shape and the same
+        // price as `SILENCE_NOTE` and `SILENCE_PLEA`: it enters every player's
+        // log and therefore every later prompt of the day.
+        if (mayCallHalfway({
+          halfwayPhase: mayHalfwayIn(phase), actionsDone: actions, budget, said: halfwaySaid,
+        })) {
+          halfwaySaid = true;
+          append(log, {
+            roomId: legRooms[0].id,
+            kind: 'host',
+            actorId: 'molly',
+            actorName: 'Molly',
+            phaseId: phase.id,
+            time: phase.time,
+            text: halfwayNote(actions, budget),
+            detail: { halfway: true },
+          });
+          yield* drainEntries();
         }
 
         // Nobody hears an intent, so the whole round is asked at once — which is

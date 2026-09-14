@@ -7,9 +7,8 @@ import { createSeason, getSeason, getSeasons, getDay, saveDayProgress, getPref, 
   useTabChannel } from '../src/store.js';
 import { TOAD, FROG } from '../src/sim/rules.js';
 import { TEAM_COLORS, TEAM_INK, PREFERENCE_COLORS, colorForSeat } from '../src/world/palette.js';
-import { preferencesFor, preferencePanel, PREFS_MAX_PX, PREFS_MIN_PX, PREFS_BAND_PX,
-  PREFS_SLACK } from '../src/world/preferences.js';
-import { TOAD_PREFERENCES } from '../src/sim/ceremonies.js';
+import { preferencesFor } from '../src/world/preferences.js';
+import { TOAD_PREFERENCES, INTERVIEW_QUESTIONS } from '../src/sim/ceremonies.js';
 import { memoryStore } from '../src/storage/files.js';
 import { dayView, fitFontSize, MIN_TRANSPORT_FONT_PX, sliderToSpeed, speedToSlider, describeSpeed,
   bubbleKind, wordDurations, beatMs, cardMs, CARD_TAIL_MS, debugReport,
@@ -20,7 +19,7 @@ import { seasonsView, importSummary } from '../src/views/seasons.js';
 import { seasonFileText } from '../src/storage/transfer.js';
 import { thoughtCard, innerTitle, askedTitle, titleText } from '../src/world/thoughts.js';
 import { el } from '../src/dom.js';
-import { ROSTER_MIN_PX, ROSTER_MAX_PX } from '../src/world/roster.js';
+import { ROSTER_MIN_PX, ROSTER_MAX_PX, rosterOf, rosterPanel } from '../src/world/roster.js';
 import { speechBubble, item as itemGlyph } from '../src/world/iso.js';
 import { ITEM_KINDS } from '../src/world/items.js';
 import { RING_R, RING_CY, RING_MIN_SCALE, RING_MAX_SCALE } from '../src/world/field.js';
@@ -3707,6 +3706,27 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
   // Four of ten have been in the room; the rest are still waiting their turn,
   // which is what most of this phase looks like.
   const answers = ['wants', 'declines', 'none', 'wants'];
+  // A visit in the shape `runOneInterview` writes it: her first question, her
+  // Toads question, and the answer — which is the only one of the three the
+  // value is allowed to be read off (section 18 point 4).
+  const visits = answers.map((preference, at) => [
+    line(`q${at}a`, {
+      kind: 'host', actorId: 'molly', actorName: 'Molly',
+      text: INTERVIEW_QUESTIONS[0], audience: ['molly', cast[at].id],
+    }),
+    line(`q${at}b`, {
+      kind: 'host', actorId: 'molly', actorName: 'Molly',
+      text: INTERVIEW_QUESTIONS[1], audience: ['molly', cast[at].id],
+    }),
+    line(`t${at + 1}`, {
+      kind: 'say',
+      actorId: cast[at].id,
+      actorName: NAMES[at],
+      text: `Answer from ${NAMES[at]}, and it is long enough to wrap onto two lines of a bubble.`,
+      audience: ['molly', cast[at].id],
+      detail: { preference },
+    }),
+  ]);
   const tableEntries = [
     line('t0', {
       text: '14:00 — The Interviews, The Castle',
@@ -3714,14 +3734,7 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
       audience: cast.map((p) => p.id).concat('molly'),
       detail: { location: 'castle-hall', walls: [], objects: ['the long table (furniture)'] },
     }),
-    ...answers.map((preference, at) => line(`t${at + 1}`, {
-      kind: 'say',
-      actorId: cast[at].id,
-      actorName: NAMES[at],
-      text: `Answer from ${NAMES[at]}, and it is long enough to wrap onto two lines of a bubble.`,
-      audience: ['molly', cast[at].id],
-      detail: { preference },
-    })),
+    ...visits.flat(),
     // …and then the choosing, where point 2 lands. The markers are exactly the
     // ones `runToadSelection` writes.
     line('p0', {
@@ -3764,16 +3777,17 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
   });
   saveDayProgress(table.id, 1, {
     status: 'generated',
-    log: { entries: tableEntries, notes: {}, occupancy: {}, items: {}, nextId: 12, step: 1 },
+    log: { entries: tableEntries, notes: {}, occupancy: {}, items: {}, nextId: 40, step: 1 },
     scenes: [
       tableShot('s-hall', 'castle-hall', 'interview', [visible[0]]),
       // One shot per visit, which is what `uncutCut` really produces: the
       // chamber holds Molly and one player, and a shot spanning two visits
       // would draw four of them round a two-seat table (section 7 point 1).
-      ...visible.slice(1, 5).map((one, at) => tableShot(
-        `s-chamber-${at}`, 'mollys-chamber', 'interview', [one],
+      ...visits.map((beats, at) => tableShot(
+        `s-chamber-${at}`, 'mollys-chamber', 'interview', beats,
       )),
-      tableShot('s-pond', 'the-pond', 'toad-selection', visible.slice(5, 8)),
+      tableShot('s-pond', 'the-pond', 'toad-selection',
+        tableEntries.filter((one) => one.roomId === 'the-pond')),
       tableShot('s-evening', 'chimney-room', 'evening', [visible.at(-1)]),
     ],
   });
@@ -3797,120 +3811,148 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
     return out;
   };
 
-  await toPrefs('t4');
-  {
-    const panel = prefsHost.querySelector('.stage-prefs');
-    check('the Interviews carry the panel', Boolean(panel));
-    const cells = [...panel.querySelectorAll('.stage-prefs-cell:not(.is-over)')];
-    // **The panel and the stage deliberately disagree about who is on screen**,
-    // and this is the phase that makes the difference: the camera is in a
-    // chamber holding Molly and one player, and the panel has to name the whole
-    // cast, most of whom are next door waiting their turn. That is the one axis
-    // on which this reads the log where the roster reads the labels.
-    check(`it names the whole cast, not the ${
-      prefsHost.querySelectorAll('.iso-frog[data-occupant]').length} the stage draws`,
-      cells.length === 10
-      && prefsHost.querySelectorAll('.iso-frog[data-occupant]').length < 10
-      && cells.every((cell) => /^Player \d+$/
-        .test(cell.querySelector('.stage-prefs-name').textContent)));
-    check('the four who have been in already carry their answer',
-      cells.slice(0, 4).every((cell) => cell.querySelector('.stage-prefs-value'))
-      && cells[0].querySelector('.stage-prefs-value').textContent === 'wants to join');
-    check('and the six still waiting carry a dash rather than an answer',
-      cells.slice(4).every((cell) => !cell.querySelector('.stage-prefs-value')
-        && cell.querySelector('.stage-prefs-waiting')));
-    check('each answer draws in its own colour, and the dash in the muted one',
-      getComputedStyle(cells[0].querySelector('.stage-prefs-value')).color
-        === probeColor(PREFERENCE_COLORS.wants)
-      && getComputedStyle(cells[1].querySelector('.stage-prefs-value')).color
-        === probeColor(PREFERENCE_COLORS.declines)
-      && getComputedStyle(cells[2].querySelector('.stage-prefs-value')).color
-        === probeColor(PREFERENCE_COLORS.none)
-      && getComputedStyle(cells[4].querySelector('.stage-prefs-waiting')).color
-        === probeColor(getComputedStyle(document.body).getPropertyValue('--text-muted').trim()));
-    check('the roster gives the top of the frame up to it',
-      !prefsHost.querySelector('.stage-roster'));
+  // Section 18 point 4, through the real view: on the beat where she has only
+  // asked her *first* question of the first player, nothing has a value yet.
+  await toPrefs('q0a');
+  check('no value appears before she has asked the Toads question', (() => {
+    const panel = prefsHost.querySelector('.stage-roster');
+    return Boolean(panel)
+      && panel.querySelectorAll('.stage-roster-pref').length === 0;
+  })());
+  // Section 18 point 3: there is no strip any more, anywhere in the view.
+  check('the top-centre strip is gone', !prefsHost.querySelector('.stage-prefs'));
 
-    const frame = prefsHost.querySelector('.stage-frame').getBoundingClientRect();
-    const box = panel.getBoundingClientRect();
-    check(`the strip sits in the frame's own top band (${box.width.toFixed(0)}x${
-      box.height.toFixed(0)} at ${(box.top - frame.top).toFixed(0)} down)`,
-      box.top - frame.top < 4 && box.height <= PREFS_BAND_PX + PREFS_SLACK + 6
-      && box.left >= frame.left && box.right <= frame.right);
-    // The whole placement argument in one number, and it is width-independent:
-    // the band the strip lives in is the frame's own top padding, so a bubble
-    // cannot reach into it however wide the window is. The owner's 1536x760
-    // figures — 12.2px clear in the chamber and 4.5px at the choosing — are in
-    // the iteration record; this page's frame is a different shape, so what is
-    // asserted here is that the clearance is positive at all.
-    const tops = [...prefsHost.querySelectorAll('.iso-bubble')]
-      .map((one) => one.getBoundingClientRect().top);
-    check(`no speech reaches into the strip's band (${
-      (Math.min(...tops) - box.bottom).toFixed(1)}px clear)`,
-      tops.length > 0 && Math.min(...tops) > box.bottom);
+  await toPrefs('t1');
+  {
+    const panel = prefsHost.querySelector('.stage-roster');
+    const rows = [...panel.querySelectorAll('.stage-roster-row:not(.is-over)')];
+    check('the answer lands on the row of the player who gave it',
+      rows.length === 1
+      // Nobody in this fixture has chosen a name, which is `nameOf`'s answer
+      // everywhere else in the player and is what the arrival really looks like.
+      && /^Player \d+$/.test(rows[0].querySelector('.stage-roster-name').textContent)
+      && rows[0].querySelector('.stage-roster-pref').textContent === 'wants to join');
+    // **The cost of the move, asserted rather than left in prose.** The strip
+    // read the log and so named the whole cast; a roster row is somebody the
+    // stage is naming, and in Molly's chamber that is one player. The camera is
+    // looking at them, which is the offer this makes instead.
+    check(`it names one player where the stage draws ${
+      prefsHost.querySelectorAll('.iso-frog[data-occupant]').length} figures`,
+      rows.length === 1
+      // Two figures: the player and Molly, who is on no roster (section 7
+      // point 3) — so the row count is not simply the occupant count.
+      && prefsHost.querySelectorAll('.iso-frog[data-occupant]').length === 2);
+    check('the answer is in its own colour, which is not the seat’s',
+      getComputedStyle(rows[0].querySelector('.stage-roster-pref')).color
+        === probeColor(PREFERENCE_COLORS.wants)
+      && getComputedStyle(rows[0].querySelector('.stage-roster-pref')).color
+        !== getComputedStyle(rows[0].querySelector('.stage-roster-name')).color);
+    check('and the model is still on the row beside it',
+      Boolean(rows[0].querySelector('.stage-roster-model')));
+    // The row still has to fit the column it has always had (28% of the frame),
+    // and the type is what gives ground now on that axis as well as on the band.
+    const box = panel.querySelector('.stage-roster-rows');
+    check(`a row with three things on it is not clipped (${
+      rows[0].scrollWidth}px in ${box.clientWidth}px)`,
+      rows[0].scrollWidth <= box.clientWidth);
   }
+
+  // The other two answers, on the two visits that gave them.
+  await toPrefs('t2');
+  check('a player who declined says so, in the colour for declining', (() => {
+    const row = prefsHost.querySelector('.stage-roster-row .stage-roster-pref');
+    return row.textContent === "doesn't want to join"
+      && getComputedStyle(row).color === probeColor(PREFERENCE_COLORS.declines);
+  })());
+  await toPrefs('t3');
+  check('and one with no preference says that, in the third colour', (() => {
+    const row = prefsHost.querySelector('.stage-roster-row .stage-roster-pref');
+    return row.textContent === 'no preference'
+      && getComputedStyle(row).color === probeColor(PREFERENCE_COLORS.none);
+  })());
 
   // Point 2, and `roleAt`'s window is what times it: the walk beat *is* the two
   // laps, so nothing is labelled on it.
   await toPrefs('p2');
   {
-    const panel = prefsHost.querySelector('.stage-prefs');
-    check('the choosing carries the panel too, and it is still the whole cast',
-      Boolean(panel)
-      && panel.querySelectorAll('.stage-prefs-cell:not(.is-over)').length === 10);
+    const panel = prefsHost.querySelector('.stage-roster');
+    const rows = [...panel.querySelectorAll('.stage-roster-row:not(.is-over)')];
+    check('at the choosing the whole cast is in the ring, so the whole cast is listed',
+      rows.length === 10
+      // Four of the ten have been in the chamber; the other six are on the
+      // roster with nothing after their model, which is the row this panel has
+      // always drawn.
+      && rows.filter((row) => row.querySelector('.stage-roster-pref')).length === 4
+      && rows.slice(4).every((row) => !row.querySelector('.stage-roster-pref')));
     check('nobody is labelled while the circuit is still going round',
-      panel.querySelectorAll('.stage-prefs-team').length === 0);
+      panel.querySelectorAll('.stage-roster-team').length === 0);
   }
   await toPrefs('p3');
   {
-    const panel = prefsHost.querySelector('.stage-prefs');
-    const plates = [...panel.querySelectorAll('.stage-prefs-team')];
+    const panel = prefsHost.querySelector('.stage-roster');
+    const plates = [...panel.querySelectorAll('.stage-roster-team')];
     check('the Toads are labelled once the room can see again',
       plates.length === 3 && plates.every((one) => one.textContent === 'Toads'));
     check('and the label is the reasoning card’s own plate',
       getComputedStyle(plates[0]).backgroundColor === probeColor(TEAM_COLORS[TOAD])
       && getComputedStyle(plates[0]).color === probeColor(TEAM_INK)
       && getComputedStyle(plates[0]).textTransform === 'uppercase');
-    check('their own answer is still beside it',
-      Boolean(panel.querySelectorAll('.stage-prefs-cell')[1]
-        .querySelector('.stage-prefs-value')));
+    check('their own answer is still beside it', (() => {
+      const row = plates[0].closest('.stage-roster-row');
+      return Boolean(row.querySelector('.stage-roster-pref'));
+    })());
+    // A row with a plate on it must be no taller than a row without one, or a
+    // cast of ten would lose a name to three Toads.
+    check('a plate does not make its row taller', (() => {
+      const rows = [...panel.querySelectorAll('.stage-roster-row:not(.is-over)')];
+      const withPlate = rows.filter((row) => row.querySelector('.stage-roster-team'));
+      const without = rows.filter((row) => !row.querySelector('.stage-roster-team'));
+      return withPlate.length === 3 && without.length === 7
+        && Math.abs(withPlate[0].getBoundingClientRect().height
+          - without[0].getBoundingClientRect().height) < 0.5;
+    })());
+    check('and ten names with three plates still all fit', (() => {
+      const over = panel.querySelector('.stage-roster-row.is-over');
+      const rows = [...panel.querySelectorAll('.stage-roster-row:not(.is-over)')];
+      return over.hidden && rows.every((row) => !row.hidden);
+    })());
   }
 
   // "Until the Round Table ends" — and on day 1 the choosing *is* the Round
-  // Table, so the evening has no panel at all.
+  // Table, so by the evening the roster is the two-part row it always was.
   await toPrefs('v0');
-  check('it is gone by the evening, and the roster has its corner back',
-    !prefsHost.querySelector('.stage-prefs')
-    && Boolean(prefsHost.querySelector('.stage-roster')));
+  check('by the evening the column is gone and the roster is itself again', (() => {
+    const panel = prefsHost.querySelector('.stage-roster');
+    return Boolean(panel)
+      && panel.querySelectorAll('.stage-roster-pref').length === 0
+      && panel.querySelectorAll('.stage-roster-team').length === 0
+      && panel.querySelectorAll('.stage-roster-model').length > 0;
+  })());
 
-  // Once per *cast*, like the floor chart and the roster — and with the one
-  // exception section 12 point 3 needed: `is-settled` means "not arriving", and
-  // the class that says a value has just landed is only ever put on by a render
-  // that moved the playhead, so it is its own guard and must survive.
-  await toPrefs('t3');
-  check('the panel animates when the camera reaches the phase',
-    !prefsHost.querySelector('.stage-prefs').classList.contains('is-settled'));
+  // Once per *cast*, like the floor chart — and with the one exception section
+  // 12 point 3 needed: `is-settled` means "not arriving", and the class that
+  // says a value has just landed is only ever put on by a render that moved the
+  // playhead, so it is its own guard and must survive.
+  await toPrefs('q1a');
+  check('the panel animates when the camera moves to the next visit',
+    !prefsHost.querySelector('.stage-roster').classList.contains('is-settled'));
   // **The check that proves the exemption written into the settled rule.** The
-  // cast does not change from one beat of the phase to the next, so the panel is
-  // settled on almost every beat of it — and `is-settled *` would therefore
-  // switch off the one thing on this panel that is genuinely arriving. The class
-  // is its own guard (`day.js` only puts it on when the render moved the
-  // playhead), which is why it may outlive settled; section 12 point 3's blink
-  // is the precedent and the reason the exemption is in the rule rather than in
-  // a louder one below it.
-  await toPrefs('t4');
-  check('a later beat of the same phase holds the panel still and still lands its value', (() => {
-    const panel = prefsHost.querySelector('.stage-prefs');
-    const fresh = [...panel.querySelectorAll('.stage-prefs-cell.is-new')];
+  // cast does not change from her question to the answer, so the panel is
+  // settled on the beat the value lands on — and `is-settled *` would therefore
+  // switch off the one thing on it that is genuinely arriving.
+  await toPrefs('t2');
+  check('a later beat of the same visit holds the panel still and still lands its value', (() => {
+    const panel = prefsHost.querySelector('.stage-roster');
+    const fresh = [...panel.querySelectorAll('.stage-roster-row.is-new')];
     return panel.classList.contains('is-settled')
       && fresh.length === 1
-      && getComputedStyle(fresh[0].querySelector('.stage-prefs-value')).animationName !== 'none';
+      && getComputedStyle(fresh[0].querySelector('.stage-roster-pref')).animationName !== 'none';
   })());
-  await toPrefs('t4');
+  await toPrefs('t2');
   check('and a re-render of that beat replays nothing at all', (() => {
-    const panel = prefsHost.querySelector('.stage-prefs');
+    const panel = prefsHost.querySelector('.stage-roster');
     return panel.classList.contains('is-settled')
-      && panel.querySelectorAll('.stage-prefs-cell.is-new').length === 0
+      && panel.querySelectorAll('.stage-roster-row.is-new').length === 0
       && [panel, ...panel.querySelectorAll('*')]
         .every((node) => getComputedStyle(node).animationName === 'none');
   })());
@@ -3919,87 +3961,145 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
   deleteSeason(table.id);
 }
 
-// 6f4. …and how it is sized, at the owner's own frame.
+// 6f4. …and how a row with three things on it is sized, at the owner's own
+// frame.
 //
-// A probe at **1030 x 330** rather than this page's own stage, for the reason
+// A probe at **1030 x 277** rather than this page's own stage, for the reason
 // section 10 point 2's block has one: this page mounts the day view outside the
 // fixed-height player shell, so its frame is a different shape from the one the
-// strip was measured against. Everything about how many of a cast fit belongs
-// here.
+// panel is really drawn in. The caption is part of the geometry — it is what
+// bounds the band — so the probe carries one of the height the real caption
+// measures (107px, 12px off the bottom), which puts the band at 148px exactly
+// as the real frame does.
+//
+// Everything about how large the type comes out and how many of a cast fit
+// belongs here.
 {
   const probe = el('div', { class: 'stage-frame' });
-  probe.style.cssText = 'position:relative;width:1030px;height:330px;min-height:330px;padding:0';
+  probe.style.cssText = 'position:relative;width:1030px;height:277px;min-height:277px;padding:0';
+  const caption = el('div', { class: 'stage-caption' });
+  caption.style.cssText = 'position:absolute;left:16px;right:16px;bottom:12px;height:107px';
+  probe.append(caption);
   document.body.append(probe);
 
   const seats = (count) => Array.from({ length: count }, (_, i) => ({ id: `p${i}`, seat: i + 1 }));
   const NAMES = ['Bramble', 'Cinder', 'Dill', 'Fennel', 'Gorse', 'Hazel', 'Juniper',
     'Larkspur', 'Marrow', 'Nettle', 'Osier', 'Pellitory', 'Quince', 'Rowan', 'Sorrel',
     'Tansy', 'Vervain', 'Willow', 'Yarrow', 'Zedoary'];
-  const answered = (count) => {
+  // The longest short model name the game can produce: `shortModelName` caps at
+  // 18 characters, and the roster draws them in capitals.
+  const MODEL = 'nemotron-3-ultra-…';
+  const answered = (count, toads = 0) => {
     const players = seats(count);
-    const entries = players.map((player, at) => ({
-      id: `a${at}`, phaseId: 'interview', roomId: 'mollys-chamber', kind: 'say',
-      actorId: player.id, text: 'A line', audience: ['molly', player.id],
-      detail: { preference: TOAD_PREFERENCES[at % 3] },
-    }));
-    return preferencesFor(entries, `a${count - 1}`, {
+    const entries = [
+      { id: 'q0', phaseId: 'interview', roomId: 'mollys-chamber', kind: 'host',
+        actorId: 'molly', text: INTERVIEW_QUESTIONS[0], audience: ['molly'] },
+      { id: 'q1', phaseId: 'interview', roomId: 'mollys-chamber', kind: 'host',
+        actorId: 'molly', text: INTERVIEW_QUESTIONS[1], audience: ['molly'] },
+      ...players.map((player, at) => ({
+        id: `a${at}`, phaseId: 'interview', roomId: 'mollys-chamber', kind: 'say',
+        actorId: player.id, text: 'A line', audience: ['molly', player.id],
+        // The widest of the three answers on every row, because what is being
+        // measured is whether the widest row fits.
+        detail: { preference: 'declines' },
+      })),
+    ];
+    if (toads) {
+      entries.push(
+        { id: 'c0', phaseId: 'toad-selection', roomId: 'the-pond', kind: 'host',
+          text: 'Eyes closed', audience: players.map((one) => one.id),
+          detail: { eyes: 'closed' } },
+        { id: 'c1', phaseId: 'toad-selection', roomId: 'mollys-mind', kind: 'plan',
+          text: 'The Toads are…', audience: [],
+          detail: { toads: players.slice(0, toads).map((one) => one.id) } },
+        { id: 'c2', phaseId: 'toad-selection', roomId: 'the-pond', kind: 'host',
+          text: 'Open your eyes.', audience: players.map((one) => one.id),
+          detail: { eyes: 'open' } },
+      );
+    }
+    const at = toads ? 'c2' : `a${count - 1}`;
+    const prefs = preferencesFor(entries, at, {
       players,
-      phaseOf: () => ({ id: 'interview', preferences: true }),
+      phaseOf: (id) => ({ id, preferences: true }),
+    });
+    return rosterOf(players.map((one) => one.id), {
+      players,
       nameOf: (id) => NAMES[players.findIndex((one) => one.id === id)],
+      modelOf: () => MODEL,
       colorOf: (id) => colorForSeat(players.findIndex((one) => one.id === id) + 1),
+      preferenceOf: (id) => prefs?.rows.find((row) => row.id === id) ?? null,
     });
   };
-  const fitted = (count) => {
-    probe.textContent = '';
-    const node = preferencePanel(answered(count), { animate: false });
+  const fitted = (count, toads = 0) => {
+    probe.querySelectorAll('.stage-roster').forEach((one) => one.remove());
+    const node = rosterPanel(answered(count, toads), { animate: false });
     probe.append(node);
     node.fit();
-    const cells = [...node.querySelectorAll('.stage-prefs-cell:not(.is-over)')];
-    const box = node.querySelector('.stage-prefs-cells');
+    const box = node.querySelector('.stage-roster-rows');
+    const rows = [...node.querySelectorAll('.stage-roster-row:not(.is-over)')];
+    const shown = rows.filter((one) => !one.hidden);
     return {
       node,
-      shown: cells.filter((one) => !one.hidden).length,
-      hiddenCells: cells.filter((one) => one.hidden),
-      over: node.querySelector('.stage-prefs-cell.is-over'),
-      size: Number.parseFloat(getComputedStyle(cells[0]).fontSize),
-      height: box.getBoundingClientRect().height,
-      rows: Math.round(box.getBoundingClientRect().height
-        / cells[0].getBoundingClientRect().height),
+      shown: shown.length,
+      over: node.querySelector('.stage-roster-row.is-over'),
+      size: Number.parseFloat(getComputedStyle(rows[0]).fontSize),
+      widest: Math.max(...shown.map((one) => one.scrollWidth)),
+      clip: box.clientWidth,
+      right: node.getBoundingClientRect().right - probe.getBoundingClientRect().left,
+      height: shown.length * shown[0].getBoundingClientRect().height,
     };
   };
 
   const six = fitted(6);
-  check(`a cast of six is drawn at full size on one row (${six.size}px, ${
-    six.height.toFixed(1)}px tall)`,
-    six.shown === 6 && six.size === PREFS_MAX_PX && six.rows === 1
-    && six.over.hidden);
-  const ten = fitted(10);
-  check(`a cast of ten is named in full, and trades size for a second row (${
-    ten.size}px, ${ten.rows} rows, ${ten.height.toFixed(1)}px tall)`,
-    ten.shown === 10 && ten.over.hidden
-    && ten.size >= PREFS_MIN_PX - 0.01 && ten.size < PREFS_MAX_PX);
-  check('every cast the strip holds fits the band it was solved against',
-    [six, ten].every((one) => one.height <= PREFS_BAND_PX + PREFS_SLACK));
-  // The point the whole two-row design was for: pinned to one row, a cast of ten
-  // shrank to the floor and then dropped two names that had room to be drawn.
-  check('so ten players cost nobody a name', ten.shown === 10);
-
+  check(`a cast of six keeps every name with its answer (${six.size.toFixed(2)}px, ${
+    six.widest}px in ${six.clip}px)`,
+    six.shown === 6 && six.over.hidden && six.widest <= six.clip);
+  const ten = fitted(10, 3);
+  check(`and so does a cast of ten with three plates on it (${ten.size.toFixed(2)}px, ${
+    ten.widest}px in ${ten.clip}px)`,
+    ten.shown === 10 && ten.over.hidden && ten.widest <= ten.clip);
+  // The point of the width pass: without it a cast of six wanted 346px of a
+  // 288px column and was clipped by 58px, in silence — the rows are `nowrap`
+  // inside an `overflow: hidden` box, so a third thing on a row does not wrap,
+  // it simply disappears off the right-hand edge.
+  check(`the type gives ground on the width and stays clear of the floor (${
+    six.size.toFixed(2)}px and ${ten.size.toFixed(2)}px against a floor of ${ROSTER_MIN_PX})`,
+    six.size > ROSTER_MIN_PX + 1 && ten.size > ROSTER_MIN_PX + 1);
+  check('neither panel reaches past the column it has',
+    [six, ten].every((one) => one.right <= 1030 * 0.28 + 13 + 0.5));
+  // A cast of twenty is the case the count line exists for, and it is the band
+  // rather than the column that runs out: at the floor a row is 9.8px and
+  // twenty of them want 195px of a 148px band.
   const twenty = fitted(20);
-  check(`a cast of twenty spends its last cell on a count (${twenty.shown} shown, "${
+  check(`a cast of twenty spends its last line on a count (${twenty.shown} shown, "${
     twenty.over.textContent}")`,
     twenty.shown < 20 && !twenty.over.hidden
-    && twenty.over.textContent === `and ${20 - twenty.shown} more`
-    && twenty.height <= PREFS_BAND_PX + PREFS_SLACK);
-  // `display: flex` on a cell beats `[hidden]`, which is only `display: none`
-  // from the UA sheet — so without a rule of its own the dropped names stayed on
-  // screen with "and 4 more" underneath them. Only a twenty-player panel shows
-  // it.
-  check('a dropped name is really gone from the strip',
-    twenty.hiddenCells.length > 0
-    && twenty.hiddenCells.every((one) => getComputedStyle(one).display === 'none'));
+    && twenty.over.textContent === `and ${20 - twenty.shown} more`);
+  check('and nothing it draws is clipped either',
+    twenty.widest <= twenty.clip && twenty.size >= ROSTER_MIN_PX - 0.01);
+  // Idempotent: `fitRoster` runs at the tail of every render and the wait
+  // ticker renders once a second while a day generates, so a second pass must
+  // not shrink the panel again or drop another name.
+  check('fitting twice changes nothing', (() => {
+    // Read *mounted*: `getComputedStyle` on a detached node answers with an
+    // empty string, which is a comparison that passes for the wrong reason and
+    // fails for no reason at all.
+    probe.querySelectorAll('.stage-roster').forEach((one) => one.remove());
+    probe.append(ten.node);
+    const state = () => [
+      getComputedStyle(ten.node.querySelector('.stage-roster-row')).fontSize,
+      [...ten.node.querySelectorAll('.stage-roster-row:not(.is-over)')]
+        .filter((one) => !one.hidden).length,
+    ].join('/');
+    ten.node.fit();
+    const before = state();
+    ten.node.fit();
+    return before === state() && /px\/10$/.test(before);
+  })());
 
   probe.remove();
 }
+
 
 // 6g. The Toads Meeting, on a real stage (2.37, 2.39).
 //

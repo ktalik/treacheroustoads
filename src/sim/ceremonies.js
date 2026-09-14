@@ -223,6 +223,48 @@ export function normalizePreference(value) {
 }
 
 /**
+ * Which of her scripted questions a log line is, or **-1** for every other line
+ * in the day (section 18 point 4).
+ *
+ * The field rides *every* answer of a visit, which is iteration 61's decision
+ * and is kept: a field on one turn gives nothing for the first half of a visit,
+ * nothing at all when that one call is the one that fails, and nothing on the
+ * turn where the player is answering her comment. But a value collected from
+ * the answer to "how do you like the game so far?" is a preference nobody has
+ * been asked for yet, and that is what was on screen — so **asking and showing
+ * are separated**, and this is what the showing half is gated on.
+ *
+ * It is an **exact match against the authored constant**, not a parse: `molly()`
+ * appends the question as its own `text`, so the line either *is*
+ * `INTERVIEW_QUESTIONS[n]` or is not one. That is the difference between this
+ * and the thing `chart.js` was written to avoid — re-reading a *formatted*
+ * sentence, where the format is the lie waiting to happen. Guarded on
+ * `kind: 'host'` besides, because only she asks them.
+ *
+ * The reason it is a read of the log rather than a marker written beside the
+ * value is backwards compatibility, and it is the whole argument: a marker
+ * written at generation time answers nothing for a day already on disk (section
+ * 3 bug 4's lesson), and three of Konrad's days were generated with the field
+ * on every answer. Matching the question means those days show the right value
+ * on the next reload with nothing regenerated.
+ */
+export function interviewQuestionIndex(text) {
+  if (typeof text !== 'string') return -1;
+  return INTERVIEW_QUESTIONS.indexOf(text);
+}
+
+/**
+ * The question whose answer the preference is (section 18 point 4) — the last
+ * one on the script, which is "Do you think you want to be in the Toads team?".
+ *
+ * Derived rather than written as 1, so inserting a third question in front of
+ * it moves this with it. `INTERVIEW_QUESTIONS[0]` is the other half of the pair:
+ * it is asked exactly once per visit and always first, so it is the **visit
+ * boundary** a reader walking the log resets on.
+ */
+export const TOAD_QUESTION_INDEX = INTERVIEW_QUESTIONS.length - 1;
+
+/**
  * Whether a visit is over — **one predicate with both of the point's clauses**,
  * and pure, so both can be checked as arithmetic.
  *

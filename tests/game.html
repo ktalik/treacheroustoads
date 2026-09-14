@@ -13,7 +13,7 @@ import { createLog, isInvisible, getNotes, NOTES_LIMIT } from '../src/sim/logs.j
 import { carriedNotes } from '../src/sim/checkpoint.js';
 import { createAgents } from '../src/sim/agents.js';
 import { runDay, passthroughScenes, HOST_TASKS, SILENCE_PLEA,
-  VOTE_PHASE } from '../src/sim/engine.js';
+  VOTE_PHASE, halfwayNote } from '../src/sim/engine.js';
 import { fakeModel, resetFakeModel, setFakeTaskDone } from '../src/sim/fakeModel.js';
 import { tallyVotes, toadCountFor, applyToadsChoice, winner, livingPlayers, livingToads, livingFrogs, remove, hasEditor,
   shieldHolder, awardShield } from '../src/sim/rules.js';
@@ -724,6 +724,57 @@ check('the competition runs far more rounds than any other phase', (() => {
   check('…and the epilogue still ran, so nothing is left in anybody’s hands',
     Object.keys(l.items).length > 0
     && Object.values(l.items).every((item) => !item.holderId));
+  // Section 18 point 2's own consequence, and it is correct rather than a gap:
+  // she judges before she calls the clock, so a field that finishes in its
+  // second round never hears that half its time has gone.
+  check('…and a competition that ended in its first rounds never called half time',
+    !l.entries.some((e) => e.detail?.halfway));
+}
+
+// --- and half way through, Molly says so (section 18 point 2) -----------
+//
+// A whole day at the real scale, because the claim is about *when* in a loop
+// the line lands and how many times: once, at the round that opens with half
+// the budget spent, in the competition's own room, where every player can read
+// it. The floor's own rounds are what say how much had been spent.
+{
+  const budget = phaseActions(phasesForDay(1).find((p) => p.id === 'competition'), 8);
+  const said = log.entries.filter((e) => e.detail?.halfway);
+  check(`she calls half time exactly once, and only in the competition (budget ${budget})`,
+    said.length === 1 && said[0].phaseId === 'competition'
+    && said[0].actorId === 'molly' && said[0].kind === 'host');
+  check('…and the whole field can read it', (() => {
+    const room = log.entries.filter((e) => e.phaseId === 'competition'
+      && e.roomId === said[0].roomId && e.audience.length);
+    return said[0].audience.length >= 6 && room.length > 1
+      && said[0].roomId === said[0].roomId;
+  })());
+  check('…on the round that opens with half the budget behind them', (() => {
+    // Every action taken before her line, counted off the floor's own record:
+    // the rounds are appended in order, so the ones before it are the ones that
+    // had happened.
+    const at = log.entries.indexOf(said[0]);
+    const before = log.entries.filter((e, i) => i < at && e.roomId === 'the-floor'
+      && e.phaseId === 'competition').reduce((sum, e) => sum + e.detail.acting.length, 0);
+    const after = log.entries.filter((e, i) => i > at && e.roomId === 'the-floor'
+      && e.phaseId === 'competition').length;
+    return before >= Math.ceil(budget / 2) && after > 0;
+  })());
+  check('…and the numbers in it are the loop’s own, not a second arithmetic',
+    said[0].text === halfwayNote(
+      log.entries.filter((e, i) => i < log.entries.indexOf(said[0])
+        && e.roomId === 'the-floor' && e.phaseId === 'competition')
+        .reduce((sum, e) => sum + e.detail.acting.length, 0),
+      budget,
+    ));
+  // It is a visible line, so it reaches every later prompt of the day — the
+  // price `SILENCE_NOTE` pays, one more time, and it is what the point is for.
+  check('…so it is in the personal log every later turn is built from', (() => {
+    const later = log.entries.filter((e) => e.roomId === 'call-log'
+      && e.detail?.purpose === 'turn'
+      && log.entries.indexOf(e) > log.entries.indexOf(said[0]));
+    return later.length > 0 && later.every((e) => e.detail.prompt.includes('half your time'));
+  })());
 }
 
 check('frogs do interject each other when they tie',
