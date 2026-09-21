@@ -44,6 +44,8 @@ Document each iteration in .claude/iterations folder.
 
 Each time, when an iteration is documented, covering specific points from the milestones, Claude will **immediately** mark those points in the PROJECT.md document as [ITERATION X] - for example [ITERATION 42]. Then it becomes (replaces with) [DONE], when done.
 
+For every iteration, create a subagent that works on a worktree. When subagent is done, main Claude is reviewing the PR, and merging it.
+
 ## Milestones
 
 ### 1. Scaffolding
@@ -335,8 +337,8 @@ The current games generate something what I'd like to call an "Agatha Christie e
 
 ## 19. Small improvements
 
-1. Show red circle or green circle indicator left to the player names, as soon as the Toads team is formed. Green = Frogs, Red = Toads. Make it visible "in-game", and on the message bubbles.
+1. [ITERATION 66] Show red circle or green circle indicator left to the player names, as soon as the Toads team is formed. Green = Frogs, Red = Toads. Make it visible "in-game", and on the message bubbles.
 
 ## 20. Ending titles
 
-At the end of every episode, make an "ending titles" section, but instead of showing titles, list all players' personal notes, and scroll them slowly for the viewers' convenience.
+[ITERATION 67] At the end of every episode, make an "ending titles" section, but instead of showing titles, list all players' personal notes, and scroll them slowly for the viewers' convenience.
