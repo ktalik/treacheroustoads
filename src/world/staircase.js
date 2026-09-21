@@ -39,6 +39,7 @@
 //     arithmetic that puts it there.
 
 import { el } from '../dom.js';
+import { creditsList, measureRollEnd } from './credits.js';
 import { isInvisible } from '../sim/logs.js';
 import { slotByDepth } from './stage.js';
 import { s, project, robe, envelope, TILE_HALF_W, TILE_HALF_H, UNIT_Z } from './iso.js';
@@ -436,13 +437,50 @@ function stairGroup(svg, count) {
  * long line of *speech* is never lost, which is a different problem. It fades in
  * over the turning stair and stays up.
  *
+ * **Since section 20 the card is the first thing in a roll.** Everything sits in
+ * `.ending-roll`, which fills the frame: the card in an opening block exactly
+ * one frame tall — so it stands where it always stood — and the notebooks under
+ * it, off the bottom of the frame until the roll starts to climb
+ * (`credits.js`). The roll is moved with a `transform` by its own `roll(px)`,
+ * never by a re-render, which is the discipline of every `paint` and of the
+ * karaoke's `update(word)`: the stage is rebuilt once a second while a day
+ * generates, and the node built then is placed from `offset` so it comes up
+ * where the last one had got to. With no `credits` the roll holds only the card
+ * and never moves, which is the ending as 2.40 built it.
+ *
  * @param {?object} data from `endingFor`
- * @param {{animate?: boolean}} [options] false on a render that did not move the
- *   playhead, so the fade does not replay once a second while generating (2.21).
+ * @param {{animate?: boolean, credits?: ?object, offset?: number}} [options]
+ *   `animate` is false on a render that did not move the playhead, so the fade
+ *   does not replay once a second while generating (2.21); `credits` is what
+ *   `creditsFor` returned; `offset` is how far the roll has climbed, in px.
  */
-export function endingCard(data, { animate = true } = {}) {
+export function endingCard(data, { animate = true, credits = null, offset = 0 } = {}) {
   if (!data) return null;
-  return el(
+  const roll = el(
+    'div',
+    { class: 'ending-roll' },
+    el(
+      'div',
+      { class: 'ending-opening' },
+      el(
+        'div',
+        { class: 'ending-card' },
+        el('p', { class: 'ending-kicker' }, 'Treacherous Toads'),
+        el('h2', { class: 'ending-title' }, data.title),
+        el('p', { class: 'ending-text' }, data.text),
+      ),
+    ),
+    creditsList(credits),
+  );
+  /** Moves the roll without rebuilding it. Whole pixels, so the text stays crisp. */
+  roll.roll = (px) => {
+    roll.style.transform = px > 0 ? `translateY(${-Math.round(px)}px)` : '';
+    // The soft edges are for a moving roll only; see `.ending-layer.is-rolling`.
+    roll.parentNode?.classList.toggle('is-rolling', px > 0);
+  };
+  /** How far it can climb, or null with no layout or nothing to climb past. */
+  roll.rollEnd = () => (roll.querySelector('.ending-credits') ? measureRollEnd(roll) : null);
+  const layer = el(
     'div',
     {
       class: `ending-layer${animate ? '' : ' is-settled'}`,
@@ -450,12 +488,9 @@ export function endingCard(data, { animate = true } = {}) {
       // the day would otherwise hear the ending twice.
       'aria-hidden': 'true',
     },
-    el(
-      'div',
-      { class: 'ending-card' },
-      el('p', { class: 'ending-kicker' }, 'Treacherous Toads'),
-      el('h2', { class: 'ending-title' }, data.title),
-      el('p', { class: 'ending-text' }, data.text),
-    ),
+    roll,
   );
+  // After the roll is in the layer, so the soft edges go on with it.
+  roll.roll(offset);
+  return layer;
 }
