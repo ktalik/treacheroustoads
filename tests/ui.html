@@ -26,6 +26,8 @@ import { RING_R, RING_CY, RING_MIN_SCALE, RING_MAX_SCALE } from '../src/world/fi
 import { chartPanel, SILENCE_KICKER, MAX_CHART_ROWS, KICKER_BLINK_MS,
   blinkDelay } from '../src/world/chart.js';
 import { SILENCE_NOTE } from '../src/sim/engine.js';
+import { CREDITS_DELAY_MS, CREDITS_PX_PER_S, CREDITS_TAIL_MS } from '../src/world/credits.js';
+import { endingCard, STAIR_TURNS, STAIR_MS } from '../src/world/staircase.js';
 import { setFakePace, resetFakeModel } from '../src/sim/fakeModel.js';
 
 const out = [];
@@ -5985,6 +5987,146 @@ check('the copy screen creates rather than edits',
 
   for (const season of getSeasons().filter((s) => /^Travelling/.test(s.name))) deleteSeason(season.id);
   host9.remove();
+}
+
+// Section 20: the ending titles. Every player's notebook rolls up the frame
+// under the ending card, slowly, and it is the karaoke's kind of position: it
+// runs only while playing, holds the last beat of the day open until it has
+// finished, resumes where it was paused and starts again where the playhead
+// lands fresh. Measured on a real mounted view of the day generated at the top
+// of this page; the owner's geometry is a probe of its own at the end.
+{
+  const stored = getDay(season.id, 1);
+  const ending = stored.log.entries.find((entry) => entry.detail?.ending);
+  check('the generated day has an ending to hang the titles on', Boolean(ending));
+  // Long enough notebooks that the roll outlasts the stair's own hold by a
+  // distance — the case where playback used to reach the end of the episode
+  // and stop with the titles half way up.
+  const notes = stored.log.notes;
+  const longNote = 'Kept an eye on the rope and on who reached for it first. '.repeat(8).trim();
+  // Four times the pace, so the whole roll fits this page's virtual-time
+  // budget; every wait below is divided by it, which is also the check that
+  // the roll obeys the speed slider like every other paced duration.
+  const S = 4;
+  const rate = CREDITS_PX_PER_S * S;
+  setPref('karaokeSpeed', S);
+  for (const player of getSeason(season.id).players) notes[player.id] = longNote;
+
+  const hostC = document.createElement('div');
+  document.body.append(hostC);
+  hostC.append(dayView({ params: { seasonId: season.id, dayNumber: '1' }, rerender() {} }));
+  const rollNow = () => hostC.querySelector('.ending-roll');
+  const px = () => {
+    const match = /translateY\((-?[\d.]+)px\)/.exec(rollNow()?.style.transform ?? '');
+    return match ? -Number(match[1]) : 0;
+  };
+  const playButton = () => hostC.querySelector('.btn-play');
+
+  hostC.querySelector('.log-row:not(.is-invisible)').click();
+  await sleep(30);
+  check('no other beat carries the titles', !rollNow());
+
+  hostC.querySelector(`.log-row[data-entry="${ending.id}"]`).click();
+  await sleep(30);
+  const roll = rollNow();
+  const played = new Set(stored.log.entries.flatMap((entry) => entry.audience ?? []));
+  const expected = getSeason(season.id).players.filter((player) => played.has(player.id)).length;
+  check(`the ending beat rolls every notebook of the day under the card (${
+    roll?.querySelectorAll('.ending-notebook').length} of ${expected})`,
+    Boolean(roll) && roll.querySelectorAll('.ending-notebook').length === expected && expected > 0
+    && roll.firstElementChild.querySelector('.ending-card') !== null);
+  const end = roll?.rollEnd();
+  check(`a mounted roll measures how far it has to climb (${end}px)`, end > 0);
+  check('at rest the card stands where it always stood', px() === 0);
+  check('nothing on the roll is a CSS keyframe',
+    getComputedStyle(roll).animationName === 'none'
+    && getComputedStyle(roll.querySelector('.ending-credits')).animationName === 'none');
+
+  // Paused on the beat, nothing moves: the titles are read, and reading is
+  // something a viewer can stop.
+  await sleep(CREDITS_DELAY_MS / S + 1000);
+  check('paused, the titles do not roll', px() === 0);
+
+  playButton().click();
+  await sleep(CREDITS_DELAY_MS / S - 500);
+  check('playing, the card holds alone for the delay', px() === 0);
+  const same = rollNow();
+  await sleep(1500);
+  const moved = px();
+  check(`…and then the titles climb, at the playback speed (${moved}px after ~1s)`,
+    moved > 0 && moved <= rate * 1.5);
+  check('the roll is moved in place, never by a render', same === rollNow() && same.isConnected);
+
+  playButton().click();              // pause: stops the clock, and renders
+  await sleep(30);
+  const paused = px();
+  check(`a render that did not move the playhead puts the roll back where it was (${moved}→${paused})`,
+    paused >= moved && paused - moved <= rate / 2);
+  await sleep(3000);
+  check('pausing freezes the roll', px() === paused);
+
+  playButton().click();              // resume, never restart
+  await sleep(1000);
+  const resumed = px();
+  check(`resuming carries on from where it stopped (${paused}→${resumed})`,
+    resumed > paused && resumed <= paused + rate * 1.5);
+
+  // The stair's own hold is three turns plus a tail — about 22 seconds. Well
+  // past that, and well short of the end of the roll, playback is still going.
+  const stairHold = (STAIR_TURNS * STAIR_MS) / S + 1000;
+  await sleep(stairHold);
+  check(`the ending beat is held open for the titles, past the stair's own hold (${px()} of ${end}px)`,
+    /Pause/.test(playButton().textContent) && px() > resumed && px() < end);
+
+  const left = ((end - px()) / rate) * 1000;
+  await sleep(left + CREDITS_TAIL_MS / S + 1500);
+  check(`the roll comes to rest on its last frame (${px()} of ${end}px)`, px() === end);
+  check('and then playback stops, at the end of the day', /Play/.test(playButton().textContent));
+  const last = rollNow().lastElementChild.getBoundingClientRect();
+  const frame = hostC.querySelector('.stage-frame').getBoundingClientRect();
+  check(`the frame it rests on ends on the last notebook (${Math.round(frame.bottom - last.bottom)}px short)`,
+    last.bottom <= frame.bottom + 1 && last.bottom > frame.bottom - 40);
+
+  // Landing on the beat afresh starts the titles again, like word one of a line.
+  hostC.querySelector('.btn-line[title="Previous line"]').click();
+  await sleep(30);
+  hostC.querySelector(`.log-row[data-entry="${ending.id}"]`).click();
+  await sleep(30);
+  check('stepping away and back starts the titles from the card', px() === 0);
+  hostC.dispatchEvent(new CustomEvent('view:teardown'));
+  hostC.firstElementChild?.dispatchEvent(new CustomEvent('view:teardown'));
+  hostC.remove();
+  setPref('karaokeSpeed', PLAYBACK_SPEED);
+
+  // The owner's frame, 1028 × 240 at 1536 × 718, which is not this page's.
+  const probe = el('div', {
+    class: 'stage-frame',
+    style: 'position:relative;width:1028px;height:240px;padding:0;display:block',
+  });
+  document.body.append(probe);
+  const credits = { rows: [0, 1, 2].map((i) => ({
+    id: `x${i}`, name: 'Bramble', model: 'CLAUDE-SONNET-5', color: '#4fd1a5',
+    text: i === 2 ? '' : longNote,
+  })) };
+  probe.append(endingCard({ title: 'End of day 3', text: 'Molly climbs, and the sealed envelope goes up with her.' },
+    { animate: false, credits }));
+  const card = probe.querySelector('.ending-card').getBoundingClientRect();
+  const box = probe.getBoundingClientRect();
+  check(`at the owner's frame the card still fits it at rest (${Math.round(card.height)} of 240px)`,
+    card.top >= box.top && card.bottom <= box.bottom);
+  const column = probe.querySelector('.ending-notebook-text');
+  const lineHeight = parseFloat(getComputedStyle(column).lineHeight);
+  check(`…the titles take the card's column (${column.clientWidth}px) and show several lines at a time `
+    + `(${(240 / lineHeight).toFixed(1)} lines of ${lineHeight.toFixed(1)}px)`,
+    column.clientWidth === Math.round(probe.querySelector('.ending-card').getBoundingClientRect().width)
+    && 240 / lineHeight >= 6);
+  const probeEnd = probe.querySelector('.ending-roll').rollEnd();
+  const lines = Math.round(column.getBoundingClientRect().height / lineHeight);
+  const perSecond = (longNote.length / lines) * (CREDITS_PX_PER_S / lineHeight);
+  check(`…and at 1× a line takes ${(240 / CREDITS_PX_PER_S).toFixed(1)}s to cross it, `
+    + `${Math.round(longNote.length / lines)} characters a line, ${perSecond.toFixed(0)} a second`,
+    probeEnd > 0 && 240 / CREDITS_PX_PER_S >= 10 && perSecond <= 40);
+  probe.remove();
 }
 
 const failures = out.filter((l) => l.startsWith('FAIL')).length;
