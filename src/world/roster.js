@@ -207,9 +207,14 @@ export function namedOccupants(svg) {
  * @param {function} ctx.colorOf id -> the seat's colour
  * @param {function} [ctx.preferenceOf] id -> `{words, preference, team, fresh}`
  *   from `preferencesFor`, or null
+ * @param {function} [ctx.teamOf] id -> `TOAD`, `FROG` or null at this beat
+ *   (section 19 point 1), the same lookup the stage's own name tags are drawn
+ *   from — see `rosterPanel` for the dot it becomes
  * @returns {?{key: string, rows: Array}}
  */
-export function rosterOf(ids, { players = [], nameOf, modelOf, colorOf, preferenceOf } = {}) {
+export function rosterOf(ids, {
+  players = [], nameOf, modelOf, colorOf, preferenceOf, teamOf,
+} = {}) {
   const named = new Set(ids ?? []);
   const all = players
     .filter((player) => named.has(player.id))
@@ -226,6 +231,11 @@ export function rosterOf(ids, { players = [], nameOf, modelOf, colorOf, preferen
         words: said?.words ?? null,
         team: said?.team ?? null,
         fresh: said?.fresh === true,
+        // Which side they are on (section 19 point 1), for the dot. Not
+        // `team`: that is 14.2's plate, which only the two preference phases
+        // carry and only for a Toad, where this is every row from the choosing
+        // onwards.
+        side: teamOf?.(player.id) ?? null,
       };
     });
   if (!all.length) return null;
@@ -296,6 +306,16 @@ export function rosterPanel(data, { animate = true, arriving = true } = {}) {
         class: `stage-roster-row${arriving && row.fresh ? ' is-new' : ''}`,
         style: `--row:${index}`,
       },
+      // The team dot, left of the name (section 19 point 1): the same colour
+      // the name tag under the frog carries, from the same lookup. An element
+      // with a ground rather than a glyph, because this is HTML and a box is
+      // exactly as wide as it says it is.
+      row.side && TEAM_COLORS[row.side]
+        ? el('span', {
+            class: 'stage-roster-dot',
+            style: `--team:${TEAM_COLORS[row.side]}`,
+          })
+        : null,
       el('span', { class: 'stage-roster-name', style: row.color ? `color:${row.color}` : null }, row.name),
       row.model ? el('span', { class: 'stage-roster-is' }, ' is ') : null,
       row.model ? el('span', { class: 'stage-roster-model' }, row.model) : null,

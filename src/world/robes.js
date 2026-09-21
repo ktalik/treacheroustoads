@@ -260,6 +260,9 @@ export function robesFrame(t, { door, figures = [] }) {
   };
 }
 
+/** A hooded figure's name tag, parked while the hood is up. See `paintRobes`. */
+const parked = new WeakMap();
+
 /**
  * Paints one frame onto an already-rendered scene.
  *
@@ -302,17 +305,29 @@ export function paintRobes(svg, frame) {
   }
 
   // The names. Blanked, not hidden: a hooded figure's name must not be in the
-  // markup at all, so `textContent` is emptied and the real one parked on the
-  // node until the reveal puts it back.
+  // markup at all, so the tag is emptied and what was in it parked **off** the
+  // document until the reveal puts it back.
+  //
+  // What is parked is the tag's child *nodes*, not its text (section 19 point
+  // 1). A tag can now be three runs — the team dot, the name and the dot's
+  // invisible twin — and a string put back with `textContent` would flatten
+  // them into one run in the seat colour, dot included. And the dot is blanked
+  // with the name for 2.37's own reason: a red mark over one hooded figure is a
+  // per-figure fact about somebody the room cannot yet see.
+  //
+  // It used to be parked in a `data-name` attribute, which *is* the markup —
+  // the name was on the node the whole time, one attribute from a
+  // `querySelector`. A `WeakMap` keyed on the node is off the document
+  // entirely, and goes with the node when a render throws the stage away.
   for (const figure of frame.figures) {
     const label = svg.querySelector(`.iso-label[data-occupant="${figure.id}"]`);
     if (!label) continue;
-    if (label.textContent) label.dataset.name = label.textContent;
+    if (label.childNodes.length) parked.set(label, [...label.childNodes]);
     if (frame.named > 0) {
-      label.textContent = label.dataset.name ?? label.textContent;
+      if (!label.childNodes.length) label.append(...(parked.get(label) ?? []));
       label.setAttribute('opacity', frame.named.toFixed(2));
     } else {
-      label.textContent = '';
+      label.replaceChildren();
       label.setAttribute('opacity', '0');
     }
   }

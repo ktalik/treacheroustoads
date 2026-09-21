@@ -335,9 +335,9 @@ The current games generate something what I'd like to call an "Agatha Christie e
 3. [DONE] The tracking of the players preference - apply the tracking information on the existing top-left UI instead - remove the top-aligned position UI.
 4. [DONE] The tracking of the preference also doesn't work correctly. No value should appear before Molly asks the "do you want to join Toads?" question. Apply the value only after that.
 
-## 19. Small improvements
+## 19. Small improvements [DONE]
 
-1. [ITERATION 66] Show red circle or green circle indicator left to the player names, as soon as the Toads team is formed. Green = Frogs, Red = Toads. Make it visible "in-game", and on the message bubbles.
+1. [DONE] Show red circle or green circle indicator left to the player names, as soon as the Toads team is formed. Green = Frogs, Red = Toads. Make it visible "in-game", and on the message bubbles.
 
 ## 20. Ending titles [DONE]
 

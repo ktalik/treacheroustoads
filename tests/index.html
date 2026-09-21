@@ -48,7 +48,7 @@ import { project, depth, emotionFace, emotionBubble, speechBubble, speechWordCou
   floor as isoFloor, robe, ROBE_HEM_HALF, ROBE_HEM_Y, ROBE_SHOULDER_HALF, ROBE_COLLAR_Y, ROBE_COLLAR_HALF,
   ROBE_TOP, ROBE_HOOD_COLLAPSE, ROBE_HEAD_LIFT, ROBE_HEAD_SCALE,
   ROBE_COWL_HALF, ROBE_FACE, ROBE_BRIM, ROBE_EYE, EYES_GONE,
-  sheet, envelope, candle, WAX_RED } from '../src/world/iso.js';
+  sheet, envelope, candle, WAX_RED, TEAM_DOT, BUBBLE_TAB_DOT_W } from '../src/world/iso.js';
 import { choosingFor, walkCircle, walkPose, walkFrame, walkEnd, seatAngle, touchAt, touchPose,
   paintWalk, passAt, WALK_LAPS, WALK_START, WALK_MS, TOUCH_SPAN, TOUCH_ARC,
   PASS_ARC, PASS_SPAN, PASS_POP, FIRST_LAP } from '../src/world/choosing.js';
@@ -5706,6 +5706,127 @@ check('nothing to shorten reads as nothing',
       Boolean(phase) && phase.title === 'Arrival by boats'
       && Boolean(boat) && boat.name === 'Boat 1');
   }
+}
+
+// --- a team dot beside every name (section 19 point 1) -------------------
+//
+// Markup and geometry only: this page carries no app stylesheet, so anything
+// read through `getComputedStyle` — the colours as drawn, the name's centring,
+// the dot's place on a real tab — is in `tests/ui.html`, and *which beat* has a
+// dot is `roleAt`'s, checked under 5.12 above and on a real stage there.
+{
+  check('a tag with no mark is exactly the tag it always was: one text run, no dot', (() => {
+    const node = frogLabel(3, 3, { color: '#fff', label: 'Hazel' });
+    return node.childNodes.length === 1 && node.firstChild.nodeType === Node.TEXT_NODE
+      && node.textContent === 'Hazel' && !node.querySelector('tspan');
+  })());
+  check('a marked tag is the dot, the name, and the dot’s invisible twin, in that order', (() => {
+    const node = frogLabel(3, 3, { color: '#fff', label: 'Hazel', mark: TEAM_COLORS[TOAD] });
+    const [dot, name, twin] = [...node.children];
+    return node.children.length === 3
+      && dot.classList.contains('iso-label-dot') && dot.getAttribute('fill') === TEAM_COLORS[TOAD]
+      && dot.textContent === TEAM_DOT && !dot.hasAttribute('visibility')
+      && name.classList.contains('iso-label-name') && name.textContent === 'Hazel'
+      && !name.hasAttribute('fill')
+      && twin.classList.contains('iso-label-dot') && twin.getAttribute('visibility') === 'hidden'
+      && twin.textContent === TEAM_DOT
+      // The twin is what keeps the name the middle of a centred run, so the
+      // gaps either side of the name have to match.
+      && name.getAttribute('dx') === twin.getAttribute('dx');
+  })());
+
+  const choosing = phasesForDay(1).find((p) => p.id === 'toad-selection');
+  const five = cast(5);
+  const teamOf = (id) => (id === 'p1' || id === 'p3' ? TOAD : FROG);
+  const plain = renderScene(buildScene({ phase: choosing, players: five, host: true }));
+  const dotted = renderScene(buildScene({ phase: choosing, players: five, host: true, teamOf }));
+  const frogs = (svg) => [...svg.querySelectorAll('.iso-frog')].map((one) => one.outerHTML).join('');
+  check('with teams dealt, every player’s tag carries the dot of their team', (() => {
+    const tags = [...dotted.querySelectorAll('.iso-label[data-occupant]')]
+      .filter((one) => one.dataset.occupant !== 'molly');
+    return tags.length === 5 && tags.every((one) =>
+      one.querySelector('.iso-label-dot')?.getAttribute('fill') === TEAM_COLORS[teamOf(one.dataset.occupant)]);
+  })());
+  check('Molly’s tag never has one — she is on no team',
+    Boolean(dotted.querySelector('.iso-label[data-occupant="molly"]'))
+    && !dotted.querySelector('.iso-label[data-occupant="molly"] .iso-label-dot'));
+  check('no lookup, no dot: a scene nobody has told about teams has none at all',
+    !plain.querySelector('.iso-label-dot'));
+  // 1.4 and 2.34: the dot is beside the name, never on the frog. The same
+  // byte-identity 5.12's badge is held to, now for the stage itself.
+  check('every frog is byte-identical with the dots on and with them off (1.4)',
+    frogs(plain) === frogs(dotted) && frogs(plain).length > 0);
+  check('and a tag keeps its seat colour: the dot is coloured, the name is not', (() => {
+    const tag = dotted.querySelector('.iso-label[data-occupant="p1"]');
+    return tag.getAttribute('fill') === five[1].color
+      && !tag.querySelector('.iso-label-name').hasAttribute('fill');
+  })());
+
+  // 2.37: a hooded figure's dot goes with its name, and comes back with it.
+  const robed = buildScene({
+    phase: chamberPhase, players: cast(3), roomId: 'secret-chamber', teamOf: () => TOAD,
+  });
+  const night = renderScene(robed);
+  const scene = robesScene(robed, {});
+  const tags = () => [...night.querySelectorAll('.iso-label[data-occupant]')];
+  paintRobes(night, robesFrame(0.5, scene));
+  check('a hooded figure’s tag is empty — no name and no red dot either', tags().length === 3
+    && tags().every((one) => one.childNodes.length === 0)
+    && !night.querySelector('.iso-label-dot'));
+  check('and the name is parked off the markup, not in an attribute of it',
+    !night.querySelector('[data-name]') && !/data-name/.test(night.outerHTML));
+  paintRobes(night, robesFrame(1, scene));
+  check('the reveal puts back the dot with the name, still red and still three runs', tags().every((one) =>
+    one.children.length === 3
+    && one.querySelector('.iso-label-dot')?.getAttribute('fill') === TEAM_COLORS[TOAD]
+    && one.querySelector('.iso-label-name')?.textContent.length > 0));
+
+  // The tab: width, never height.
+  const pathOf = (node) => node.querySelector('.iso-bubble-tab').getAttribute('d');
+  const widthOf = (node) => {
+    const d = pathOf(node);
+    return Number(d.match(/ h ([-\d.]+)/)[1]) + 2 * Number(d.match(/ a ([\d.]+),/)[1]);
+  };
+  const verticals = (node) => pathOf(node).match(/ v [-\d.]+/g).join('');
+  const speaker = { name: 'Bramble', model: 'GROK-4' };
+  const bare = speechBubble(3, 3, { text: 'Hi', color: '#fff', speaker });
+  const marked = speechBubble(3, 3, { text: 'Hi', color: '#fff', speaker: { ...speaker, mark: TEAM_COLORS[FROG] } });
+  check(`a dot widens the tab by exactly its own width (${(widthOf(marked) - widthOf(bare)).toFixed(1)} units)`,
+    Math.abs(widthOf(marked) - widthOf(bare) - BUBBLE_TAB_DOT_W) <= 0.2);
+  check('and does not make it one unit taller — the headroom has nothing left to pay with',
+    verticals(marked) === verticals(bare));
+  check('the dot is a drawn circle in the team colour, and a tab without one has none', (() => {
+    const dot = marked.querySelector('.iso-bubble-dot');
+    return Boolean(dot) && dot.tagName === 'circle' && dot.getAttribute('fill') === TEAM_COLORS[FROG]
+      && !bare.querySelector('.iso-bubble-dot');
+  })());
+  check('it sits inside the tab, left of the name, and the name moves over for it', (() => {
+    const dot = marked.querySelector('.iso-bubble-dot');
+    const cx = Number(dot.getAttribute('cx'));
+    const r = Number(dot.getAttribute('r'));
+    const left = Number(pathOf(marked).match(/M ([-\d.]+)/)[1]);
+    const top = Number(pathOf(marked).match(/M [-\d.]+,([-\d.]+)/)[1]) - BUBBLE_TAB_H;
+    const cy = Number(dot.getAttribute('cy'));
+    const nameX = Number(marked.querySelector('.iso-bubble-header').getAttribute('x'));
+    const bareX = Number(bare.querySelector('.iso-bubble-header').getAttribute('x'));
+    const bareLeft = Number(pathOf(bare).match(/M ([-\d.]+)/)[1]);
+    // Each against its own tab's left edge: on a short line the tab is the
+    // widest thing in the box, so the box — and its left edge — grows with it.
+    return cx - r > left && cx + r < nameX && cy - r > top && cy + r < top + BUBBLE_TAB_H
+      && Math.abs((nameX - left) - (bareX - bareLeft) - BUBBLE_TAB_DOT_W) <= 0.2;
+  })());
+  check('a long name with a dot on still never hangs its tab off the box', (() => {
+    const long = speechBubble(3, 3, {
+      text: 'Hi', color: '#fff',
+      speaker: { name: 'Willowmere-Pellitory', model: 'NEMOTRON-3-ULTRA-…', mark: TEAM_COLORS[TOAD] },
+    });
+    const box = Number(long.querySelector('.iso-bubble-box').getAttribute('d').match(/ h ([-\d.]+)/)[1]);
+    return widthOf(long) <= box + 0.2;
+  })());
+  check('a speaker with no team gets the header they always got',
+    bare.querySelector('.iso-bubble-header').outerHTML
+      === speechBubble(3, 3, { text: 'Hi', color: '#fff', speaker: { ...speaker, mark: null } })
+        .querySelector('.iso-bubble-header').outerHTML);
 }
 
 // --- who is who, in the corner (section 7 point 3) ----------------------

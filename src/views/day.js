@@ -17,12 +17,12 @@ import { findObject, getLocation, BOAT_CAPACITY } from '../world/locations.js';
 import { speechBubble, emotionBubble, speechWords, toPrefix } from '../world/iso.js';
 import { chartFor, chartPanel } from '../world/chart.js';
 import { ceremonyFor, ceremonyMs } from '../world/ceremony.js';
-import { thoughtsFor, thoughtCard } from '../world/thoughts.js';
+import { thoughtsFor, thoughtCard, roleAt } from '../world/thoughts.js';
 import { titleFor, titlePanel, boatCardFor, boatPanel } from '../world/title.js';
 import { rosterFrom, rosterPanel } from '../world/roster.js';
 import { preferencesFor } from '../world/preferences.js';
 import { creditsFor, rollOffset, rollMsAt, rollRemainingMs } from '../world/credits.js';
-import { HOST_COLOR } from '../world/palette.js';
+import { HOST_COLOR, TEAM_COLORS } from '../world/palette.js';
 import { shortModelName } from '../openrouter.js';
 import { createSession, estimateCalls } from '../sim/session.js';
 import { DEFAULT_ACTIONS_PER_PHASE } from '../sim/engine.js';
@@ -804,6 +804,38 @@ export function dayView({ params }) {
   function roleBeforeToday(playerId) {
     if (day.number <= 1) return null;
     return season.players.find((candidate) => candidate.id === playerId)?.role ?? null;
+  }
+
+  /**
+   * Which team each player is on **at this beat** (section 19 point 1), as a
+   * function of a player id: `TOAD`, `FROG` or null.
+   *
+   * "As soon as the Toads team is formed" is `roleAt`'s own answer, reused
+   * whole rather than written again — the moment off the log always, the answer
+   * withheld for the length of the choosing's eyes-shut window and given on the
+   * line that opens everyone's eyes, and `roleBeforeToday` only from day 2. That
+   * is 5.12's rule, and 14.2 already took it for the Toads plate; a third lookup
+   * of the same fact would be the first one to disagree with the other two.
+   *
+   * Memoised per call, because the stage, the bubble and the roster all ask
+   * about the same players on the same render, and `roleAt` walks the log up
+   * to the beat each time.
+   *
+   * **Molly is nobody's team, and that does need a clause.** `roleAt` answers
+   * "everybody Molly did not touch is a Frog" once the choosing has happened,
+   * and it is asked about players — so asked about her it says `FROG`, and her
+   * own speech bubble would wear a green dot. Only the cast is asked.
+   */
+  function teamsAt(beat) {
+    const known = new Map();
+    return (playerId) => {
+      if (!beat || !playerId) return null;
+      if (!season.players.some((player) => player.id === playerId)) return null;
+      if (!known.has(playerId)) {
+        known.set(playerId, roleAt(state.entries, beat.id, playerId, { roleBefore: roleBeforeToday }));
+      }
+      return known.get(playerId);
+    };
   }
 
   /**
@@ -1970,7 +2002,7 @@ export function dayView({ params }) {
     return [...items.values()];
   }
 
-  function stageFor(scene, beat, active) {
+  function stageFor(scene, beat, active, teamOf = null) {
     const phase = phaseById.get(scene?.phaseId) ?? phases[0];
     if (!scene) return { built: buildScene({ phase, players: season.players }), phase };
 
@@ -2006,6 +2038,10 @@ export function dayView({ params }) {
         // (2.36), for instance. Facts about the *moment*, handed to the scene;
         // never anything dealt to a player (2.34).
         ...(active ? active.ceremony.sceneOptions(active.data) : {}),
+        // The team dot beside every name tag (section 19 point 1), at this
+        // beat's moment. Handed to the scene as a lookup and carried to the
+        // tags alone; the frog is never told (1.4).
+        teamOf,
       }),
       phase,
     };
@@ -2017,7 +2053,8 @@ export function dayView({ params }) {
     // Whichever ceremony owns this beat, read back off the log — the choosing's
     // eyes-shut window (2.36), the robed arrival (2.37), the sealing (2.39).
     const active = activeCeremony(beat);
-    const { built, phase } = stageFor(scene, beat, active);
+    const teamOf = teamsAt(beat);
+    const { built, phase } = stageFor(scene, beat, active, teamOf);
     if (!built) return el('div', { class: 'stage-frame' });
 
     const svg = renderScene(built);
@@ -2104,7 +2141,14 @@ export function dayView({ params }) {
           variant,
           // Who is speaking, and which model is behind them (2.32). Molly is a
           // configured model as much as anybody, so she gets one too.
-          speaker: { name: nameOf(actor.id), model: modelOf(actor.id) },
+          //
+          // And which team they are on, as a dot left of the name (section 19
+          // point 1) — Molly's `teamOf` is null, so her tab never has one.
+          speaker: {
+            name: nameOf(actor.id),
+            model: modelOf(actor.id),
+            mark: TEAM_COLORS[teamOf(actor.id)] ?? null,
+          },
         }),
       );
     } else if (actor && beat.emotion) {
@@ -2180,6 +2224,10 @@ export function dayView({ params }) {
           modelOf,
           colorOf: seatColorOf,
           preferenceOf: (id) => saidBy?.get(id) ?? null,
+          // The same dot the tag under the frog carries (section 19 point 1),
+          // from the same lookup — so the corner and the stage cannot disagree
+          // about which team somebody is on.
+          teamOf,
         });
     const freshRoster = Boolean(roster) && roster.key !== rosteredKey;
     rosteredKey = roster?.key ?? null;
