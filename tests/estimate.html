@@ -659,30 +659,6 @@ check('the floor of the range rises with the budget too',
   }
 }
 
-// Section 20: the ending titles cost nothing. They are drawn from the notebooks
-// the day already wrote, so the ending phase still spends no call on the real
-// engine — asserted rather than assumed, like 5.4's rules and 8.3's welcome — and
-// it still writes exactly the one line it always did, which is what the roll
-// hangs on. Measured at a budget where the notebooks really are written.
-{
-  resetFakeModel();
-  const cast = makeSeason(6);
-  cast.editor = { enabled: false, modelId: '' };
-  const day1 = { number: 1, status: 'pending', scenes: [] };
-  const log = createLog();
-  const agents = createAgents({ season: cast, log, callModel: fakeModel });
-  for await (const _ of runDay({ season: cast, day: day1, log, agents, actionsPerPhase: 4 })) { /* drain */ }
-  const spent = log.entries.filter((entry) => entry.roomId === 'call-log' && entry.phaseId === 'ending').length;
-  // Visible lines only: the uncut editor's own bookkeeping row goes into
-  // `editing-room` for this phase as for every other.
-  const lines = log.entries.filter((entry) => entry.phaseId === 'ending' && entry.roomId !== 'editing-room'
-    && entry.roomId !== 'call-log');
-  const written = Object.values(log.notes).filter((text) => text).length;
-  check(`the ending titles cost no call: the ending phase spent ${spent}, wrote ${lines.length} line, `
-    + `and ${written} notebooks were there to roll`,
-    spent === 0 && lines.length === 1 && Boolean(lines[0].detail?.ending) && written > 0);
-}
-
 check('the metaprompt is most of the ceiling', (() => {
   const wide = estimateCalls({ season: s, day: d, actionsPerPhase: 10 });
   return wide.calls > wide.min * 2;

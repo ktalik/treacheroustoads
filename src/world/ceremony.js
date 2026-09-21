@@ -55,10 +55,7 @@
 //                 (2.40). It is HTML for the reason written at the top of
 //                 `chart.js`: anything inside the isometric `<svg>` is scaled by
 //                 the viewBox, so prose is tiny in a wide frame. Only one entry
-//                 has one; the view calls it with `?.`. Since section 20 its
-//                 options carry the ending titles as well (`credits`, and the
-//                 `offset` the roll had reached) — rendering inputs the view
-//                 looks up, never anything the ceremony reads off the log.
+//                 has one; the view calls it with `?.`.
 //
 // The arithmetic stays in the module that owns each animation. This file is an
 // adapter and a list.

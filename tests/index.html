@@ -64,8 +64,6 @@ import { fieldFor, fieldScene, fieldFrame, fieldEnd, paintField, LABEL_MS,
 import { endingFor, stairScene, stairFrame, stairEnd, paintEnding, endingCard, stepPhase,
   stairDepth, Z_DEPTH, STAIR_STEPS, STAIR_RISE, STAIR_R1, STAIR_REACH, STAIR_FADE,
   STAIR_TURNS, STAIR_MS } from '../src/world/staircase.js';
-import { creditsFor, rollOffset, rollMsAt, rollRemainingMs, CREDITS_DELAY_MS, CREDITS_PX_PER_S,
-  CREDITS_TAIL_MS, EMPTY_NOTEBOOK } from '../src/world/credits.js';
 import { appearanceForSeat, EYE_TYPES, BROW_TYPES, HOST_BROW, HOST_EYES, LEG_TYPES, BELLY_TYPES,
   EYE_SIZES, LEG_SIZES, BUILDS, HOST_APPEARANCE, MAX_BUILD } from '../src/world/appearance.js';
 import { ITEM_KINDS, normalizeKind, equipmentFor, MAX_COMPETITION_ITEMS } from '../src/world/items.js';
@@ -3293,107 +3291,6 @@ check('the ending card is HTML with the title and the words on it', (() => {
 check('a render that did not move the playhead settles the card',
   endingCard(endingFor(stairEntries, 'q2'), { animate: false }).classList.contains('is-settled'));
 check('no marker, no card', endingCard(null) === null);
-
-// --- the ending titles (section 20) -------------------------------------
-// Everybody who played the day, off the log; what they had written, off the
-// notes. Pure, so every rule is a fixture here and every measurement is in
-// `tests/ui.html`.
-{
-  const cast = [
-    { id: 'p3', seat: 3 }, { id: 'p1', seat: 1 }, { id: 'p2', seat: 2 },
-    // Taken in the night: `removed` is set, and — because 3.1 takes them out
-    // before the day's first line — they are in no audience of this day.
-    { id: 'p4', seat: 4, removed: { day: 3 } },
-    // Voted out at today's Round Table: removed *now*, but was at breakfast.
-    { id: 'p5', seat: 5, removed: { day: 3 } },
-    // Somebody who appears only after the ending, which nothing may read.
-    { id: 'p6', seat: 6 },
-  ];
-  const log = [
-    { id: 'c1', roomId: 'castle-hall', audience: ['p1', 'p2', 'p3', 'p5', 'molly'], text: 'breakfast' },
-    // An invisible room's audience is empty by construction and its actor is
-    // whoever was *asked* — neither says anybody was there.
-    { id: 'c2', roomId: 'mollys-mind', audience: [], actorId: 'p4', text: 'hidden' },
-    { id: 'c3', roomId: 'the-pond', audience: ['p1', 'p2', 'p3'], actorId: 'p5', text: 'at the door' },
-    { id: 'c4', roomId: 'the-spiral-stair', audience: [], text: 'Molly climbs',
-      detail: { ending: { day: 3, title: 'End of day 3' } } },
-    { id: 'c5', roomId: 'castle-hall', audience: ['p6'], text: 'after the end' },
-  ];
-  const ctx = {
-    players: cast,
-    notes: { p1: '  Watch Reed.\nTrust nobody.  ', p2: '', p4: 'from day 2', p6: 'later' },
-    nameOf: (id) => `N${id}`,
-    modelOf: (id) => `M${id}`,
-    colorOf: (id) => (id === 'p1' ? '#e5736a' : '#9fb5ac'),
-  };
-  const credits = creditsFor(log, 'c4', ctx);
-  check('the titles list everybody who played the day, in seat order',
-    credits.rows.map((row) => row.id).join() === 'p1,p2,p3,p5');
-  check('…including the Round Table\'s loser, who was at breakfast', credits.rows.some((row) => row.id === 'p5'));
-  check('…and not a player taken before the day began, whose notebook is still carried',
-    !credits.rows.some((row) => row.id === 'p4') && ctx.notes.p4 === 'from day 2');
-  check('…and nothing after the ending is read', !credits.rows.some((row) => row.id === 'p6'));
-  check('Molly has no notebook and is never listed', !credits.rows.some((row) => row.id === 'molly'));
-  check('a row is the name, the model, the colour and the words, trimmed',
-    Object.keys(credits.rows[0]).join() === 'id,name,model,color,text'
-    && credits.rows[0].name === 'Np1' && credits.rows[0].model === 'Mp1'
-    && credits.rows[0].color === '#e5736a' && credits.rows[0].text === 'Watch Reed.\nTrust nobody.');
-  check('an empty or missing notebook is an empty string, not a missing row',
-    credits.rows.find((row) => row.id === 'p2').text === ''
-    && credits.rows.find((row) => row.id === 'p3').text === '');
-  check('nobody played, no titles', creditsFor([], 'x', ctx) === null);
-
-  // The roll clock: the card alone for the delay, then a constant climb.
-  const tenSeconds = CREDITS_PX_PER_S * 10;
-  check('the titles do not move while the card holds',
-    rollOffset(0) === 0 && rollOffset(CREDITS_DELAY_MS) === 0);
-  check('then they climb at a constant speed',
-    rollOffset(CREDITS_DELAY_MS + 1000) === CREDITS_PX_PER_S
-    && rollOffset(CREDITS_DELAY_MS + 10000) === CREDITS_PX_PER_S * 10);
-  check('the climb and its inverse agree',
-    [0, 1, 90, 2281, 29979].every((px) => Math.abs(rollOffset(rollMsAt(px)) - px) < 1e-9));
-  check('what is left of a roll is held for, with its tail, and scaled by the speed',
-    rollRemainingMs(0, tenSeconds, 1) === Math.round(CREDITS_DELAY_MS + 10000 + CREDITS_TAIL_MS)
-    && rollRemainingMs(0, tenSeconds, 2) === Math.round((CREDITS_DELAY_MS + 10000 + CREDITS_TAIL_MS) / 2));
-  check('a roll that has arrived holds nothing',
-    rollRemainingMs(rollMsAt(tenSeconds), tenSeconds, 1) === 0
-    && rollRemainingMs(rollMsAt(tenSeconds) + 5, tenSeconds, 1) === 0);
-
-  // The node: the card is the first thing in the roll, the notebooks follow.
-  const card = endingCard(endingFor(stairEntries, 'q2'), { animate: false, credits, offset: 0 });
-  const roll = card.querySelector('.ending-roll');
-  check('the card is the first thing in the roll, and the notebooks come after it',
-    roll?.firstElementChild?.querySelector('.ending-card') !== null
-    && roll.lastElementChild.classList.contains('ending-credits')
-    && roll.querySelectorAll('.ending-notebook').length === 4);
-  check('a notebook carries the name in its seat colour and the model beside it', (() => {
-    const first = roll.querySelector('.ending-notebook');
-    return first.dataset.player === 'p1'
-      && first.querySelector('.ending-notebook-name').textContent === 'Np1'
-      && first.querySelector('.ending-notebook-name').style.color !== ''
-      && first.querySelector('.ending-notebook-model').textContent === 'Mp1'
-      && first.querySelector('.ending-notebook-text').textContent === 'Watch Reed.\nTrust nobody.';
-  })());
-  check('an empty notebook says so rather than leaving a name with nothing under it', (() => {
-    const empty = roll.querySelector('[data-player="p2"] .ending-notebook-text');
-    return empty.classList.contains('is-empty') && empty.textContent === EMPTY_NOTEBOOK;
-  })());
-  check('the titles say nothing about a role or a removal', (() => {
-    const words = roll.querySelector('.ending-credits').textContent;
-    return !/Toad|Frog|removed|left the castle/i.test(words.replace(/Treacherous Toads/g, ''));
-  })());
-  check('the roll is placed where it had got to, and marked as moving',
-    endingCard(endingFor(stairEntries, 'q2'), { credits, offset: 120.4 })
-      .querySelector('.ending-roll').style.transform === 'translateY(-120px)'
-    && endingCard(endingFor(stairEntries, 'q2'), { credits, offset: 120 }).classList.contains('is-rolling')
-    && !card.classList.contains('is-rolling') && roll.style.transform === '');
-  check('a roll built off-document has no layout, so it claims no length', roll.rollEnd() === null);
-  check('with no titles the ending is the card it always was', (() => {
-    const bare = endingCard(endingFor(stairEntries, 'q2'), { animate: false });
-    return !bare.querySelector('.ending-credits') && bare.querySelector('.ending-roll').rollEnd() === null
-      && bare.querySelector('.ending-title').textContent === 'End of day 4';
-  })());
-}
 
 // --- a Toad's first night (2.38) ----------------------------------------
 check('the first night in the chamber is day 1, and only day 1', (() => {

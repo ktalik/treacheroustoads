@@ -339,6 +339,6 @@ The current games generate something what I'd like to call an "Agatha Christie e
 
 1. [DONE] Show red circle or green circle indicator left to the player names, as soon as the Toads team is formed. Green = Frogs, Red = Toads. Make it visible "in-game", and on the message bubbles.
 
-## 20. Ending titles [DONE]
+## 20. Ending titles [REMOVED]
 
 At the end of every episode, make an "ending titles" section, but instead of showing titles, list all players' personal notes, and scroll them slowly for the viewers' convenience.

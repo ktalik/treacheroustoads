@@ -151,16 +151,6 @@ night", which is a body found at dawn. It names the hour and the decision now, t
 what is known about a night and what the day is therefore for. Nothing forbids the genre, which is
 5.8's rule one register up. See "The night is a fixture, not a discovery".
 
-**And every episode ends on its titles, which are the notebooks** (section 20). The ending
-card no longer stands alone: it is the first thing in a roll, and after eight seconds it and
-every player's notebook climb the right half of the frame over the stair, slowly — name in seat
-colour, model beside it, what they wrote under it. It is the ending beat's second half rather
-than a phase of its own, so it needs no regeneration, no new log line and no call, and every
-day already on disk rolls its titles on the next reload. The roll is the **karaoke's** kind of
-position, not the ceremony ticker's: it runs only while playing, pauses where you stop it and
-holds the last beat of the day open until it has finished. See "The ending titles roll the
-notebooks" — ten full notebooks are about 28 minutes at 1×, and that is Konrad's number to cut.
-
 A new day carries `status: 'pending'` and no scenes until it is generated. A day that
 stopped part-way carries a `checkpoint` and can be carried on rather than re-run. The
 **last** day can also be taken back (6.1) — which undoes everything it did to the season,
@@ -604,7 +594,6 @@ Views are **functions returning a DOM node**, not components. `src/app.js` mount
 | `src/world/robes.js` | The Toads' robed arrival: the file-in, the hold, the unhooding |
 | `src/world/sealing.js` | The envelope written, sealed, left, and collected |
 | `src/world/staircase.js` | The ending screen: the endless stair, and the card over it |
-| `src/world/credits.js` | The ending titles: who played the day, their notebooks, and the roll's clock |
 | `src/world/field.js` | The competition's props naming themselves, one label at a time |
 | `src/world/locations.js` | Rooms as structures: walls, objects, where occupants stand — and, for the hall alone, a room built to the size of the cast |
 | `src/world/items.js` | The twelve portable item kinds, and where equipment is laid out |
@@ -2219,89 +2208,6 @@ figure on the stair is not standing on the floor, and `envelope().pose({scale})`
 full size in her hands it is 36 units across against 48 units of shoulder and read as a
 shield. The location is `host: false`, so she is a node this module owns and removes, exactly
 like the sealing's Molly.
-
-### The ending titles roll the notebooks (section 20)
-
-> At the end of every episode, make an "ending titles" section, but instead of showing titles,
-> list all players' personal notes, and scroll them slowly for the viewers' convenience.
-
-`src/world/credits.js` is the lookup and the roll's arithmetic; `endingCard` in `staircase.js`
-builds the node; `day.js` owns the one clock. The ending card is now the **first thing in a
-roll** — an opening block exactly one frame tall holds it where it has always stood — and the
-notebooks follow below it, off the bottom of the frame. After `CREDITS_DELAY_MS` (8s) the whole
-roll climbs at `CREDITS_PX_PER_S` (18px/s) up the card's own column, the right half of the
-frame where the veil is darkest, until the last notebook's bottom sits at the frame's bottom,
-and holds there. The stair keeps its own three turns behind it and comes to rest as before.
-
-**It is the tail of the ending beat, not a phase of its own, and that was the one real
-decision.** A phase would be one more line on the log, written at generation time — so not one
-day on disk would have titles until regenerated, which is section 3 bug 4's lesson. It would
-also have grown `schedule.js`, the estimate, the id lists both days spell out, and the
-checkpoints: **a completed day's checkpoint points one past the last phase**, so appending a
-phase after `ending` would have turned every finished day's "the day is over" into "resume at
-the titles" — invisible today only because `resumePoint()` hides a generated day's resume
-point, which is one guard between that and a Carry-on button. As a derived overlay on the ending beat the
-titles read `log.notes`, which every day has carried since milestone 1, and cost nothing
-anywhere. What it gives up is a step of its own in the phase timeline.
-
-Five things hold it up:
-
-- **The roll is the karaoke's kind of position, not the ceremony ticker's.** Every animation on
-  the registry runs on the wall clock whether or not playback is paused, which is right for a
-  walk that is over in seconds. The titles are read and can run for minutes, and "for the
-  viewers' convenience" means a viewer can stop on the notebook in front of them. So
-  `state.roll` sits beside `state.word`: roll-clock milliseconds at 1×, advanced by
-  `startRoll`/`tickRoll` only while `state.playing` — real time since the last tick times the
-  speed, read every tick, so the slider applies mid-roll — **reset exactly where `word` is**
-  (every place the playhead moves), and **untouched by `play()`**, which resumes it (section 3
-  bug 3). `stopPlayback` stops it; teardown goes through `stopPlayback`.
-- **It moves the node, never renders**, through the roll's own `roll(px)`, the discipline of
-  every `paint` and of `bubble.update(word)`. A render for any other reason rebuilds the roll at
-  `rollOffset(state.roll)`, so the wait ticker's once-a-second rebuild puts it back where it was.
-  The CSS has no keyframe on it: a keyframe would restart on every rebuild and ignore both the
-  pause and the slider (4.6a's rule).
-- **The last beat of the day is held open for it, and the hold is *measured*.** `maxEnd` exists
-  because a beat is scheduled before a scene is built; the roll's length is a fact about the
-  notebooks, the font and the frame, and both `advance()` and `play()` render before they
-  schedule — so `rollLeftMs()` reads `rollEnd()` off the mounted node (`offsetTop`/
-  `offsetHeight`, not a rect, for 2.41's reason: the roll is transformed). `beatDuration` takes
-  it into its maximum, and **`advance()` asks again before it does anything else**, because the
-  slider can change how long is left mid-roll. Without that the stair's 21.7s hold ran out,
-  playback reached the end of the episode, stopped, and froze the titles half way up.
-  `ENDING.maxEnd` is untouched — the stair's own bound is still `STAIR_TURNS`.
-- **"All players" is everybody who played *this* day, read off the log** — anyone in the
-  audience of, or the actor of, a visible line up to the ending. Not the season's cast: a
-  notebook is carried into every later day (section 15), so a player taken on day 2 would
-  roll a stale notebook on day 4 as if it were tonight's. Not `player.removed` either, which
-  is current state — `roleAt`'s trap. The log answers both honestly: the Round Table's loser
-  was at breakfast and is listed; a player taken in the night was removed before the day's
-  first line (3.1) and is in no audience. Seat order. Molly has no notebook. An empty notebook
-  keeps its row and says `EMPTY_NOTEBOOK` in muted italics rather than dropping the name.
-  **No role and no removal marker**: both are current state, and a rewatch of day 2 must say
-  what day 2 said.
-- **The notes are the day's own**: `state.session?.log?.notes ?? day.log?.notes`, exactly the
-  Players popup's read. Notebooks are day-scoped, so the titles of day 2 are day 2's whatever
-  has been played since.
-
-**The numbers, measured at the owner's 1536 × 718** (frame 1028 × 240): the card at rest is
-179px, so it still fits; the column is 460px of `.78rem` (19.5px) type on a 30.2px line, 8 lines
-of the frame at a time, about 51 characters a line — so 18px/s is three fifths of a line and
-about **30 characters a second**, and a line takes 13 seconds to cross the frame. A plausible
-day-1 cast of ten with ~200 characters each rolls 2281px, **about two minutes**. Ten full
-notebooks (5000 each) roll **29,979px — about 28 minutes at 1×**, 7 at 4×, which is longer
-than the whole of day 1. Nothing caps it: which part of which notebook to leave out is not a
-decision the view can make, and the speed is one constant.
-
-**The soft top and bottom edges are on the layer, and only while moving** (`is-rolling`): a mask
-on the transformed roll would move with it, and at rest the 179px card in a 240px frame would
-lose its first and last lines to a fade.
-
-`tests/index.html` holds the lookup and the clock as arithmetic; `tests/ui.html` plays a real
-generated day through its ending at 4× — held through the delay, climbing, frozen by a pause,
-rebuilt where it was, resumed rather than restarted, still playing past the stair's own hold,
-at rest on its last frame, playback stopped, and back to the card when landed on afresh — and
-builds a 1028 × 240 probe for the owner's geometry; `tests/estimate.html` asserts the ending
-still spends no call on the real engine.
 
 ### A robe is a function of nothing (2.37)
 
@@ -4541,8 +4447,9 @@ all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI twea
 `## 12`** (Small fixes), **all of `## 13`** (Competition time size), **all of `## 14`**
 (Track the interviews and results), **all of `## 15`** (Personal notes that last), **all of
 `## 16`** (Two tabs must not lose a season), **all of `## 17`** (Remove Agatha Christie
-effect), **all of `## 18`** (Bug fixes), **all of `## 19`** (Small improvements) and **all of
-`## 20`** (Ending titles).
+effect), **all of `## 18`** (Bug fixes) and **all of `## 19`** (Small improvements).
+`## 20` (Ending titles) was built in iteration 67 and **removed at Konrad's request** — do not
+rebuild it; the ending screen is the stair and its card, nothing after them.
 **`PROJECT.md` keeps growing** — points have been added mid-iteration four times now, 30+ arrived while
 iteration 17 was running, and section 4 gained a **new point 12** after iteration 34 landed,
 which pushed "sad looks like angry" to 13 — so re-read it before assuming there is nothing
@@ -4555,25 +4462,6 @@ each of the last four merges that touched it, and twice it was declared fixed wh
 still doubled. A merge joins the two lists cleanly, so no conflict marker ever appears —
 check it by eye after every merge rather than trusting a grep.
 
-- **Ten full notebooks are a 28-minute roll at 1×** (section 20), longer than the whole of
-  day 1, and by day 4 or 5 a real cast may be near it — section 15 made the notebook a
-  five-day budget. The point asks for all of them and slowly, so nothing caps it; the levers are
-  `CREDITS_PX_PER_S`, the slider (4× is 7 minutes), or a decision about which notebooks or how
-  much of each to show, which is Konrad's.
-- **The titles have no step of their own in the timeline** (section 20). They are the tail of
-  the ending beat, so the transport cannot jump to them and "Next line" from the ending does
-  nothing. The price of needing no regeneration; see the section for why a phase was rejected.
-- **Paused, the titles cannot be scrolled by hand** (section 20). The layer is
-  `pointer-events: none` like every overlay, so a viewer who wants to read at their own pace
-  pauses and waits, or opens the Players popup, which shows the same notes.
-- **The stair behind the titles still ignores the pause** (section 20). The roll stops and the
-  stair turns on until its three turns are up, because every registry animation runs on the
-  wall clock. Pausing ceremonies in general would be a change to all five.
-- **An editor can cut the ending line, and the titles go with it** (section 20) — the worst
-  case of the standing ceremony limitation, one step worse than 2.40's own.
-- **Nothing measures whether the titles are read** (section 20). 30 characters a second is a
-  number chosen for notes and checked on a screenshot; whether a viewer keeps up is a live
-  question.
 - **The team dot is red and green and nothing else** (section 19 point 1). 5.12's chip carries
   the words because those two colours are no distinction to a colour-blind viewer, and a dot
   beside a name has no room for any. The roster's `TOADS` plate is the only worded version, on
