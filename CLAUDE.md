@@ -69,6 +69,12 @@ ground on. And **no value appears before she has asked for it** (section 18 poin
 field rides every answer of a visit, which is deliberate, but it is shown only from the
 answer to her Toads question onward. See "Who wants to be a Toad, on the roster".
 
+**And every name says which team it is on, from the moment there are teams** (section 19
+point 1). A green or red dot left of the name — on the tag under every frog, on a speech
+bubble's tab and on the roster's rows — from the line that opens everyone's eyes at the
+choosing onwards, read off `roleAt` at the beat on screen so a rewatched morning shows none,
+and never on Molly. See "A team dot beside every name".
+
 **And a room that falls silent is told so and asked once more** (section 9). A round nobody
 wanted no longer ends a leg on the spot: the first one buys one more round, the second one
 ends it, and the chart over the announcement says in gold that nobody wanted the floor and
@@ -1602,6 +1608,62 @@ with a margin rather than literal spaces: white space in `content` is subject to
 white-space processing and this row is `nowrap`, so a literal `' · '` is a width nothing can
 predict.
 
+### A team dot beside every name (section 19 point 1)
+
+Green for Frogs, red for Toads, left of the name, in three places: the stage's name tags
+(`frogLabel({mark})`), a speech bubble's tab (`speechBubble({speaker: {mark}})`, the act
+variant included) and the roster's rows (`rosterOf({teamOf})`). The thought card keeps 5.12's
+worded chip; the log panel and the Players popup are not "in-game" and have none.
+
+- **The moment is `roleAt`, reused whole.** `teamsAt(beat)` in `day.js` is a memoised
+  `roleAt(state.entries, beat.id, id, {roleBefore: roleBeforeToday})`, built once per render
+  and handed to all three. So there is **no dot at all** before the choosing (not a grey one),
+  none inside its eyes-shut window, one on every player from the line that opens their eyes,
+  and from day 2 `roleBefore` supplies it. `season.players[n].role` is current state and would
+  put dots on a rewatched day-1 morning — 5.12's trap, and 14.2 already took `roleAt` for the
+  plate; a third lookup of the same fact would be the first to disagree with the other two.
+- **Molly needs a clause.** `roleAt` calls everybody not touched a Frog once the choosing has
+  happened, and asked about her it says `FROG` — so her own tab would wear a green dot.
+  `teamsAt` answers null for anybody not in `season.players`.
+- **`buildScene({teamOf})` carries the team to the tag and to nothing else.** `frog()` is still
+  told a seat and nothing more (1.4, 2.34); `tests/index.html` renders one table with and
+  without teams and asserts every `.iso-frog` byte-identical.
+- **Three renderers, three shapes, and each is chosen by what that renderer can know.** A stage
+  tag is centred and unmeasured SVG text, so its dot is a **glyph** (`TEAM_DOT`, U+25CF) in a
+  `<tspan>` that flows with the name — 8.2's lesson is that a position computed from
+  characters misses a centred run differently per name — and `moveOccupant` moves it by moving
+  the text. **An invisible twin closes the run** (`visibility="hidden"`, same class, same `dx`)
+  so the name stays the middle of it: measured 0.00 units off centre, where a lone dot pushes a
+  name about five units off its frog. The bubble tab is start-anchored at a known x, so its dot
+  is a **`<circle>`** and needs no font. The roster is HTML, so its dot is a **box in `em`**,
+  which `fitRoster`'s width pass accounts for with no constant of its own.
+- **It costs the bubble width and never height.** `BUBBLE_TAB_DOT_W` (18 units: a dot 11
+  across and a 7-unit gap) is folded into `tabW`; the dot is sized to the 21px name's caps and
+  centred on them, 4.9 and 2.0 units clear of the tab's edges. `BUBBLE_HEADROOM` did not move,
+  and `tests/index.html` asserts the tab's vertical segments are byte-identical with and
+  without a dot.
+- **A hooded Toad's dot is blanked with its name** (2.37) — a red mark over one hooded figure
+  is a per-figure fact about somebody the room cannot see yet. `paintRobes` parks the tag's
+  child **nodes** in a module `WeakMap` and appends them back at the reveal; a string put back
+  through `textContent` would have flattened the three runs into one, dot included.
+- **`TEAM_COLORS` is reused unchanged**: it was chosen as a *ground*, and a dot is one. A red
+  and a green dot are no distinction to a viewer who cannot tell them apart and a dot has no
+  room for 5.12's words; the roster's `TOADS` plate is kept on the preference phases partly for
+  that reason, so a Toad's row at the choosing carries both.
+- **No entrance, so no key.** It is continuous state, not an arrival.
+
+What it cost the roster, measured on `tests/ui.html`'s worst-case ten-player rows:
+
+| frame | without dots | with dots |
+|---|---|---|
+| 1030 × 277 (1536 × 760), three plates | 9.22px | **8.92px** |
+| 1030 × 277, no plates | 10.77px | 10.41px |
+| 1030 × 235 (the owner's 1536 × 718), three plates | 8.52px, widest 267px | **8.52px, widest 275px** |
+
+**On the owner's own viewport it costs nothing**: the band binds before the column does, and
+the widest row is 275 of 288px. At 1536 × 760 the column binds and it costs 0.30px. Every name
+is listed at every size. See `.claude/iterations/66-team-dots.md`.
+
 ### The floor loop ends with a line, and that line has a price
 
 `closeFloor()` in `engine.js` closes every floor loop: the two reflections into
@@ -2237,10 +2299,13 @@ Two numbers in the reveal are floors rather than taste:
   robe, and "we see their faces" wants the mouth. Lowering the collar far enough to clear it
   turns the robe into a skirt.
 
-**Names are blanked, not hidden.** `paintRobes` empties the label's `textContent` and parks
-the real name on the node until the reveal. Hiding it with CSS or an attribute leaves the
-name in the markup and in the accessibility tree, which is a name behind a curtain rather
-than "we cannot know who they are".
+**Names are blanked, not hidden.** `paintRobes` empties the label and parks what was in it
+**off the document** until the reveal. Hiding it with CSS or an attribute leaves the name in
+the markup and in the accessibility tree, which is a name behind a curtain rather than "we
+cannot know who they are". **For five iterations it was parked in a `data-name` attribute on
+the tag itself** — in the markup, one `querySelector` away — and the check only read
+`textContent`. Since section 19 point 1 it is the tag's child nodes (the team dot included) in
+a module `WeakMap`, and a check asserts no `data-name` on a hooded stage.
 
 **Two opacities per figure, not one.** `robe` fades at the reveal; `body` is the frog, and it
 is 0 until the figure sets off and 0 again for as long as it is hooded. One number for both
@@ -4382,8 +4447,8 @@ all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI twea
 `## 12`** (Small fixes), **all of `## 13`** (Competition time size), **all of `## 14`**
 (Track the interviews and results), **all of `## 15`** (Personal notes that last), **all of
 `## 16`** (Two tabs must not lose a season), **all of `## 17`** (Remove Agatha Christie
-effect) and **all of `## 18`** (Bug fixes). `## 19` (Small improvements) and `## 20`
-(Ending titles) are open.
+effect), **all of `## 18`** (Bug fixes) and **all of `## 19`** (Small improvements).
+`## 20` (Ending titles) is open.
 **`PROJECT.md` keeps growing** — points have been added mid-iteration four times now, 30+ arrived while
 iteration 17 was running, and section 4 gained a **new point 12** after iteration 34 landed,
 which pushed "sad looks like angry" to 13 — so re-read it before assuming there is nothing
@@ -4396,6 +4461,20 @@ each of the last four merges that touched it, and twice it was declared fixed wh
 still doubled. A merge joins the two lists cleanly, so no conflict marker ever appears —
 check it by eye after every merge rather than trusting a grep.
 
+- **The team dot is red and green and nothing else** (section 19 point 1). 5.12's chip carries
+  the words because those two colours are no distinction to a colour-blind viewer, and a dot
+  beside a name has no room for any. The roster's `TOADS` plate is the only worded version, on
+  two phases of day 1. A shape difference (a ring for Frogs, a disc for Toads) is the cheap
+  lever if it matters; it was not asked for.
+- **The dot tells the viewer what the room does not know** (section 19 point 1), which is the
+  point's own ask and 5.12's position: the Round Table's loser has a dot at the exit door before
+  they state their role. It reaches no entry, beat, scene or prompt.
+- **The stage's dot is a font glyph** (section 19 point 1). U+25CF comes from whichever face the
+  machine falls back to; the bubble's and the roster's are drawn and are not. A `<circle>` on
+  the stage would need the tag's rendered width, which is a layout read `frameTo()`'s way.
+- **No dot on the phase preview, the thought card's frog, the log panel or the Players popup**
+  (section 19 point 1). The preview has no beat to ask `roleAt` at; the card has 5.12's chip;
+  the other two are not "in-game". The dot cannot be turned off, like every other overlay.
 - **Nothing measures whether the Agatha Christie effect is gone** (section 17), and here that gap
   decides whether the iteration worked at all. Every word is asserted to be in the real prompts of
   a real generated day 2 — which is the day the point is about — but whether a real cast stops
@@ -4522,20 +4601,21 @@ check it by eye after every merge rather than trusting a grep.
   thing a roster must not have (a hooded Toad would be named).
 - **The preference cannot be turned off**, like the title card, the boat card, the roster it
   now rides, the silence label and the thought cards before it.
-- **The roster's column is full at ten players** (section 18 point 3). The widest row fills all
-  288px of the 28% column at 10.81px (six players) and 9.22px (ten, with plates and the longest
-  model name in the game), so the *next* thing anybody puts on a row comes out of the type — and
-  the floor is 8px, which is two pixels below where it is now. Section 19 point 1 asks for a
-  coloured dot beside every name, which is the next thing.
+- **The roster's column is full at ten players** (section 18 point 3, then section 19 point 1).
+  At 1536 × 760 the widest row fills all 288px of the 28% column at 10.81px (six players) and
+  now **8.92px** (ten, with plates, the longest model name in the game and section 19's dot,
+  which took 0.30px) — **0.92px above the 8px floor**, so the next thing anybody puts on a row
+  reaches it. At the owner's 1536 × 718 the band still binds first and there are 13px of column
+  left, which is why the dot cost that viewport nothing.
 - **A row with no preference draws nothing where the strip drew a dash** (section 18 point 3).
   "Not asked yet" and "no preference" are still different states in the data and the second one
   says so in words, but the first is now silence rather than a mark — right for a list of one or
   two rows, and it does mean the choosing's roster has ten rows of which some are bare with
   nothing saying why.
-- **A row with no plate is a Frog, and nothing says so** (section 14 point 2). The point names
-  one label, so a "Frogs" plate on the other seven rows was not drawn. Within a beat either
-  every row can carry a role or none can, so it is not ambiguous — but it is read rather than
-  stated. Section 19 point 1 is the owner's own answer to this and asks for a dot instead.
+- **A Frog's row says so in colour and not in words** (section 14 point 2, section 19 point 1).
+  The dot now marks every row from the choosing on, green or red, so "a row with no plate is a
+  Frog" is stated rather than inferred — but only by colour, which a colour-blind viewer cannot
+  use. The `TOADS` plate is the worded half and exists only for Toads, on two phases.
 - **An editor can cut the beats the column hangs on** (section 14). It is derived per beat, so
   a cut beat simply means the column is drawn on whatever beat the episode kept — the same
   standing limitation as every derived overlay, and much milder than a ceremony's, because
