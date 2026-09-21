@@ -558,6 +558,11 @@ input.season-title-field { font-size: 1.5rem; width: min(18rem, 40vw); flex: 0 0
 .iso-stair .iso-stair-newel { stroke: #4d8571; stroke-width: 1.2; }
 
 .iso-labels { pointer-events: none; }
+/* The team dot before a name (section 19 point 1), and its invisible twin after
+   it — one class, so the two are always the same width and the name stays the
+   middle of the run. A shade larger than the name: U+25CF sits on the math axis
+   and at 1em it reads as punctuation rather than as a mark. */
+.iso-label-dot { font-size: 1.15em; }
 .iso-label {
   font-size: 13.75px; font-weight: 600; letter-spacing: .02em; stroke: none;
   font-family: ui-sans-serif, system-ui, sans-serif;
@@ -1138,6 +1143,10 @@ body:has(.player-page) { height: 100dvh; overflow: hidden; }
    150 → 154, which rezoomed six of the ten scenes by about 1%. HEADER_CHAR_W in
    iso.js was re-measured in the same edit, which is the rule. */
 .iso-bubble-speaker { font-weight: 700; }
+/* The team dot on the tab (section 19 point 1). A filled circle on the tab's own
+   dark fill, so it needs no ring; `stroke: none` because the bubble's stroke
+   colour would otherwise draw the speaker's seat round the team's colour. */
+.iso-bubble-dot { stroke: none; }
 /* The model is bold and set in caps, as the spec asks ("capitalised font"), and
    cooler than the name so the two halves of the line separate without a second
    colour to remember. Caps rather than title case on purpose: `Claude-Haiku-4.5`
@@ -1394,6 +1403,17 @@ body:has(.player-page) { height: 100dvh; overflow: hidden; }
 /* The name is the thing being looked up, so it is the only part at full
    strength — and it is in the seat's own colour, which is the one thing on this
    stage that says who somebody is (2.34). */
+/* The team dot (section 19 point 1), left of the name. In `em` so it scales
+   with `--roster-size` — which is what lets `fitRoster`'s width pass account for
+   it with no constant of its own, where the middot's px margins are the reason
+   that pass needs more than one go. The dark ring is the row's text-shadow's job
+   done for a box: a green dot over a green floor is otherwise a hole. */
+.stage-roster-dot {
+  display: inline-block; width: .56em; height: .56em; margin-right: .38em;
+  border-radius: 50%; background: var(--team);
+  box-shadow: 0 0 0 1px rgba(3, 9, 8, .9);
+  vertical-align: .06em;
+}
 .stage-roster-name { font-weight: 700; }
 .stage-roster-is { color: var(--text-muted); opacity: .8; }
 .stage-roster-model { color: #cadfd6; text-transform: uppercase; letter-spacing: .04em; }

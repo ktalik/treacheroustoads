@@ -5,7 +5,7 @@
 // SVG.
 
 import { getLocation, fitLocation, placeOccupants, boatRooms, boatNumberOf } from './locations.js';
-import { HOST_COLOR } from './palette.js';
+import { HOST_COLOR, TEAM_COLORS } from './palette.js';
 import * as iso from './iso.js';
 
 const MOLLY = { id: 'molly', name: 'Molly', color: HOST_COLOR };
@@ -35,11 +35,18 @@ const CARRY_OFFSET = { x: 0.62, y: 0.18 };
  *   of the afternoon while the log said she was next door. `stageFor` answers
  *   it from the shot's own audience — which is where "who was in this room"
  *   has lived since the first commit.
+ * @param {?function} [options.teamOf] player id -> `TOAD`, `FROG` or null: the team
+ *   a player is on **at the moment on screen** (section 19 point 1), which only
+ *   the caller can answer — it is `roleAt` off the log, never
+ *   `player.role`, because the season's record is current state and a
+ *   rewatched morning of day 1 would carry dots that did not exist yet (5.12).
+ *   It reaches the name tag and nothing else: `frog()` is told a seat and never
+ *   anything else (1.4, 2.34).
  * @returns {{location, walls, objects, items, occupants, rooms}}
  */
 export function buildScene({
   phase, players, roomId = null, items = [], focusObjectIds = [], eyesClosed = false,
-  host = null,
+  host = null, teamOf = null,
 }) {
   // A scene from the episode names the room it happened in; the phase overview
   // just uses the phase's own location.
@@ -63,6 +70,7 @@ export function buildScene({
     seat: player.seat,
     color: player.color,
     label: player.name ?? `P${player.seat}`,
+    team: teamOf?.(player.id) ?? null,
   }));
 
   // Day 1 arrival splits the cast across boats, and each boat is its own room.
@@ -243,6 +251,9 @@ export function renderScene(scene) {
         label: occupant.label,
         host: occupant.kind === 'host',
         seat: occupant.seat,
+        // The team dot (section 19 point 1). Molly has no team, so `MOLLY` has
+        // no field for it and her tag never carries one.
+        mark: TEAM_COLORS[occupant.team] ?? null,
       });
       node.dataset.occupant = occupant.id;
       return node;
