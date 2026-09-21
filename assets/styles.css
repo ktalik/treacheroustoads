@@ -1845,6 +1845,57 @@ body:has(.player-page) { height: 100dvh; overflow: hidden; }
   font-size: .98rem; line-height: 1.65; color: #b9d2c8;
   text-shadow: 0 1px 12px rgba(2, 8, 7, .95);
 }
+/* The ending titles (section 20). The card is the first thing in a roll that
+   fills the frame: an opening block exactly one frame tall holds it where it has
+   always stood, and the notebooks follow below it, off the bottom of the frame
+   until the roll climbs. The roll is moved by an inline `transform` from
+   `credits.js` — never a keyframe, which would restart on every rebuild and
+   ignore both the pause and the speed slider. */
+.ending-roll { position: absolute; inset: 0; }
+.ending-opening { position: relative; height: 100%; }
+/* Soft top and bottom edges once it is moving, so a line arrives and leaves
+   rather than being cut by the frame. Only while moving: at rest the card is
+   nearly as tall as the owner's 235px frame, and a fade would eat its first and
+   last lines. On the layer rather than the roll, because a mask on a transformed
+   node moves with it. */
+.ending-layer.is-rolling {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 22px, #000 calc(100% - 22px), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 22px, #000 calc(100% - 22px), transparent 100%);
+}
+/* The same column as the card — the right half, where the veil is darkest and
+   the stair is not — and the same width. */
+.ending-credits {
+  width: min(460px, 46%);
+  margin: 0 5% 0 auto;
+  padding: 28px 0 22px;
+  display: grid; gap: 18px;
+}
+.ending-credits-title {
+  margin: -12px 0 0; font-size: 1.15rem; line-height: 1.2; font-weight: 600;
+  color: #f2fbf6; text-shadow: 0 2px 14px rgba(2, 8, 7, .95);
+}
+.ending-notebook { display: grid; gap: 4px; }
+.ending-notebook-who {
+  margin: 0; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+  line-height: 1.25;
+  text-shadow: 0 1px 10px rgba(2, 8, 7, .95);
+}
+.ending-notebook-name { font-size: .92rem; font-weight: 700; }
+.ending-notebook-model {
+  font-size: .56rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--text-muted);
+}
+/* A notebook is written by a model and can be one long token, so it wraps
+   anywhere; its own line breaks are kept, because a list somebody wrote is a
+   list. */
+.ending-notebook-text {
+  margin: 0;
+  font-size: .78rem; line-height: 1.55; color: #c7ddd4;
+  white-space: pre-line; overflow-wrap: anywhere;
+  text-shadow: 0 1px 10px rgba(2, 8, 7, .95);
+}
+.ending-notebook-text.is-empty { font-style: italic; color: var(--text-muted); }
+
 /* Same contract as the chart's and the card's: a render that did not move the
    playhead draws the finished card and nothing moves. */
 .ending-layer.is-settled, .ending-layer.is-settled * { animation: none; }

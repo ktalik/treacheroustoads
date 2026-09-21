@@ -21,6 +21,7 @@ import { thoughtsFor, thoughtCard } from '../world/thoughts.js';
 import { titleFor, titlePanel, boatCardFor, boatPanel } from '../world/title.js';
 import { rosterFrom, rosterPanel } from '../world/roster.js';
 import { preferencesFor } from '../world/preferences.js';
+import { creditsFor, rollOffset, rollMsAt, rollRemainingMs } from '../world/credits.js';
 import { HOST_COLOR } from '../world/palette.js';
 import { shortModelName } from '../openrouter.js';
 import { createSession, estimateCalls } from '../sim/session.js';
@@ -471,6 +472,14 @@ export function dayView({ params }) {
      * the start.
      */
     animT: 0,
+    /**
+     * …and how far the ending titles have rolled (section 20), in roll-clock
+     * milliseconds at 1×. The karaoke's kind of position rather than the
+     * ceremony ticker's: it advances only while playing, so a viewer can stop
+     * on the notebook they are reading, and it is reset exactly where `word` is
+     * — where the playhead moves — and nowhere else. See `credits.js`.
+     */
+    roll: 0,
     // The log list is rebuilt every render, so its scroll offset lives here.
     logScroll: 0,
     /**
@@ -556,6 +565,9 @@ export function dayView({ params }) {
   /** A moment on the last frame, so an animation does not end the instant it finishes. */
   const ANIM_TAIL_MS = 700;
   let animScene = null;
+  /** The ending titles' own ticker (section 20); see `startRoll`. */
+  let rollTimer = null;
+  let rollLast = 0;
   /** Ticks once a second while a model call is outstanding. */
   let waitTimer = null;
   /** Puts the "Copied" label on the debug button back (2.27). */
@@ -571,6 +583,7 @@ export function dayView({ params }) {
     if (playTimer) clearTimeout(playTimer);
     playTimer = null;
     stopKaraoke();
+    stopRoll();
   }
 
   function stopKaraoke() {
@@ -609,6 +622,70 @@ export function dayView({ params }) {
     // The wait before leaving a word is that word's own duration, so a restart
     // mid-line (the speed slider) picks up correctly from wherever it is.
     wordTimer = setTimeout(step, durations[state.word] ?? durations[0]);
+  }
+
+  /**
+   * Rolls the ending titles up the frame, in place (section 20).
+   *
+   * The karaoke's shape, not the ceremony ticker's, and that is the one
+   * decision here: it runs **only while playing**, because the titles are
+   * something to read and can take minutes, and a viewer has to be able to stop
+   * on the notebook in front of them. Every animation on the registry runs on
+   * regardless of the pause, which is right for a walk that is over in seconds.
+   *
+   * It moves the node the overlay built (`roll(px)`) rather than rendering, for
+   * the reason every `paint` does; a render caused by something else rebuilds
+   * the roll at `rollOffset(state.roll)`, so it comes back where it had got to.
+   * The clock advances by the real time since the last tick times the playback
+   * speed, read every tick — so the slider takes effect mid-roll, and a
+   * stuttering tick shortens nothing.
+   */
+  function startRoll() {
+    stopRoll();
+    if (!state.playing || !rollNode()?.rollEnd?.()) return;
+    rollLast = Date.now();
+    rollTimer = setTimeout(tickRoll, ANIM_FRAME_MS);
+  }
+
+  function tickRoll() {
+    rollTimer = null;
+    const node = rollNode();
+    const end = node?.rollEnd?.();
+    if (!state.playing || !end) return;
+    const now = Date.now();
+    state.roll += (now - rollLast) * karaokeSpeed();
+    rollLast = now;
+    // Held at the end rather than looped: the frame it comes to rest on is the
+    // last notebook, readable, which is what a paused viewer wants to be left on.
+    if (rollOffset(state.roll) >= end) {
+      state.roll = rollMsAt(end);
+      node.roll(end);
+      return;
+    }
+    node.roll(rollOffset(state.roll));
+    rollTimer = setTimeout(tickRoll, ANIM_FRAME_MS);
+  }
+
+  function stopRoll() {
+    clearTimeout(rollTimer);
+    rollTimer = null;
+  }
+
+  /** The roll on screen, or null on every beat but the ending. */
+  function rollNode() {
+    return root.querySelector('.ending-roll');
+  }
+
+  /**
+   * How much real time the titles on screen still need, or 0.
+   *
+   * Measured off the mounted roll, which is there whenever this is asked:
+   * `advance()` and `play()` both render before they schedule. A roll that
+   * cannot be measured — nothing to climb past — holds nothing.
+   */
+  function rollLeftMs() {
+    const end = rollNode()?.rollEnd?.();
+    return end ? rollRemainingMs(state.roll, end, karaokeSpeed()) : 0;
   }
 
   function currentScene() {
@@ -690,6 +767,27 @@ export function dayView({ params }) {
       })),
       { id: 'molly', name: nameOf('molly'), color: seatColorOf('molly') },
     ];
+  }
+
+  /**
+   * The ending titles for a beat (section 20): everybody who played this day,
+   * with the notebook they ended it on.
+   *
+   * The notes are this day's own — the live log while it is being generated,
+   * the stored one on a rewatch — exactly as the Players popup reads them, and
+   * notebooks are day-scoped (section 15), so a rewatch of day 2 rolls day 2's
+   * notebooks however many days have been played since. `creditsFor` decides
+   * who is on the list, off the log rather than off `player.removed`.
+   */
+  function endingCredits(beat) {
+    if (!beat) return null;
+    return creditsFor(state.entries, beat.id, {
+      players: season.players,
+      notes: state.session?.log?.notes ?? day.log?.notes ?? {},
+      nameOf,
+      modelOf,
+      colorOf: seatColorOf,
+    });
   }
 
   /**
@@ -790,6 +888,11 @@ export function dayView({ params }) {
       natural,
       titled,
       Math.round(ceremonyMs(active.ceremony, active.data, ANIM_TAIL_MS) / karaokeSpeed()),
+      // The ending titles (section 20), which are measured rather than bounded:
+      // how tall they are is a fact about the notebooks and the frame, and the
+      // roll is mounted by the time a beat is scheduled. Without this the day's
+      // last beat ran out, playback stopped, and the roll froze half way up.
+      rollLeftMs(),
     );
   }
 
@@ -846,6 +949,15 @@ export function dayView({ params }) {
   }
 
   function advance() {
+    // The ending titles still rolling (section 20): wait for them rather than
+    // moving on or — this being the last beat of the day — stopping with a
+    // notebook half way up the frame. Asked again rather than trusted from the
+    // schedule, because the speed slider can change how long is left mid-roll.
+    const rollLeft = rollLeftMs();
+    if (rollLeft > 0) {
+      playTimer = setTimeout(advance, rollLeft);
+      return;
+    }
     // Interludes first (2.41): a beat's cards play *after* its own line and
     // before the next beat, which is what "show these one by one, and then
     // continue the episode" asks for. `followLog` is deliberately not set — the
@@ -857,8 +969,10 @@ export function dayView({ params }) {
     if (nextCard < cards.length) {
       state.thought = nextCard;
       state.word = 0;
+      state.roll = 0;
       render();
       startKaraoke();
+      startRoll();
       playTimer = setTimeout(advance, beatDuration(currentBeat()));
       return;
     }
@@ -912,9 +1026,11 @@ export function dayView({ params }) {
     // and its karaoke starts with it.
     state.thought = null;
     state.word = 0;
+    state.roll = 0;
     followLog = true;
     render();
     startKaraoke();
+    startRoll();
     playTimer = setTimeout(advance, beatDuration(currentBeat()));
   }
 
@@ -962,6 +1078,7 @@ export function dayView({ params }) {
     // one — `goToScene` and `stepLine` both set it, and both say why.
     render();
     startKaraoke();
+    startRoll();
     playTimer = setTimeout(advance, beatRemainingMs(currentBeat()));
   }
 
@@ -995,6 +1112,7 @@ export function dayView({ params }) {
     // (section 3, bug 3). Clicking a log row means "take me to that line", and
     // a card is not the line; pressing Play means "carry on from here".
     state.word = 0;
+    state.roll = 0;
     state.thought = null;
     render();
   }
@@ -1040,6 +1158,7 @@ export function dayView({ params }) {
     state.cursor = cursor;
     state.beat = Math.max(0, beat);
     state.word = 0;
+    state.roll = 0;
     // Stepping *back* lands on that beat's last card rather than on its line,
     // so a step forward and a step back are inverses of each other.
     const landing = beatThoughts(currentBeat());
@@ -1052,6 +1171,7 @@ export function dayView({ params }) {
   function toThought(index) {
     state.thought = index;
     state.word = 0;
+    state.roll = 0;
     followLog = true;
     render();
   }
@@ -1180,6 +1300,7 @@ export function dayView({ params }) {
       state.beat = 0;
     }
     state.word = 0;
+    state.roll = 0;
     state.thought = null;
     state.generating = true;
     render();
@@ -2119,7 +2240,19 @@ export function dayView({ params }) {
       // the registry, and the ending is the only entry that has one — asking
       // the registry rather than testing `ceremony.id` is the coupling the
       // registry exists for.
-      active ? active.ceremony.overlay?.(active.data, { animate: freshBeat }) ?? null : null,
+      //
+      // Since section 20 it carries the ending titles too: every player's
+      // notebook, rolled up the frame under the card. `credits` is looked up
+      // only for a beat that has an overlay to put them in, and `offset` is how
+      // far the roll had got, so a render that did not move the playhead puts
+      // it back where it was (the wait ticker renders once a second).
+      active?.ceremony.overlay
+        ? active.ceremony.overlay(active.data, {
+            animate: freshBeat,
+            credits: endingCredits(beat),
+            offset: rollOffset(state.roll),
+          })
+        : null,
       el(
         'div',
         { class: 'stage-caption' },
