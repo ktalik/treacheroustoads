@@ -5,8 +5,12 @@
 > At the end of every episode, make an "ending titles" section, but instead of showing titles,
 > list all players' personal notes, and scroll them slowly for the viewers' convenience.
 
-**Suite: 2679 → 2721, all six pages green.** index 1162→1182, ui 744→765, estimate 57→58;
-sim 321, game 156 and storage 239 unmoved.
+**Suite: 2679 → 2721 on this branch, all six pages green.** index 1162→1182, ui 744→765,
+estimate 57→58; sim 321, game 156 and storage 239 unmoved. **After merging master (iteration
+66, team dots): 2753, all green** — index 1198, sim 321, ui 781, game 156, estimate 58,
+storage 239. The merge conflicted in `day.js` (one import line each) and in `CLAUDE.md`'s
+status sentence and "Still to build" list; both lists were kept and the status paragraph was
+checked by eye for doubling.
 
 **Day 1 call count: unmoved, measured.** 611 / 600 at six players with and without an editor,
 751 / 740 at ten, bracketing 368..1045, 357..1034, 371..1567 and 360..1556 — byte-identical to
@@ -132,8 +136,9 @@ point's own arithmetic — all the notebooks, slowly — and nothing caps it. Se
 ### Screenshots, looked at
 
 Three at 1536 × 718, ten players, a dry-run day with hand-written notebooks of 0–400 characters
-injected so there is prose to look at. Session scratchpad: `start.png`, `middle.png`,
-`end.png`.
+injected so there is prose to look at. Session scratchpad `it67/`: `start.png`, `middle.png`,
+`end.png`. Taken before the merge with iteration 66, whose dots are on the roster and the
+bubbles — neither of which the ending draws.
 
 - **Start** — identical to the ending as 2.40 built it: the card in the right half, the stair
   turning on the left, nothing else. The notebooks are below the frame.
