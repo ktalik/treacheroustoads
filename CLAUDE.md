@@ -4448,8 +4448,9 @@ all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI twea
 (Track the interviews and results), **all of `## 15`** (Personal notes that last), **all of
 `## 16`** (Two tabs must not lose a season), **all of `## 17`** (Remove Agatha Christie
 effect), **all of `## 18`** (Bug fixes) and **all of `## 19`** (Small improvements).
-`## 20` (Ending titles) was built in iteration 67 and **removed at Konrad's request** — do not
-rebuild it; the ending screen is the stair and its card, nothing after them.
+Ending titles (the old `## 20`) were built in iteration 67, then removed with their section at
+Konrad's request — do not rebuild
+them; the ending screen is the stair and its card, nothing after them.
 **`PROJECT.md` keeps growing** — points have been added mid-iteration four times now, 30+ arrived while
 iteration 17 was running, and section 4 gained a **new point 12** after iteration 34 landed,
 which pushed "sad looks like angry" to 13 — so re-read it before assuming there is nothing
