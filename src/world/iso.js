@@ -64,6 +64,26 @@ const BUBBLE_TAB_PAD_X = 11;
 const BUBBLE_TAB_R = 6;
 
 /**
+ * The team dot on the tab (section 19 point 1): its radius, the gap after it,
+ * and how far above the baseline its centre sits — all in user units.
+ *
+ * **It costs width and never height**, which is the whole constraint:
+ * `BUBBLE_HEADROOM` sets every scene's zoom and 4.12 spent the last of its
+ * slack. So the dot is sized to the name's **caps** and centred on them — a cap
+ * is 0.72em, 15.1 units at 21px, so its middle is 7.6 above the baseline, and a
+ * dot 11 across spans 2.0..13.1 above it: inside the caps, and 4.9 + 2.0 clear
+ * of the tab's top and bottom edges. It is a `<circle>` rather than 19.1's glyph
+ * on the stage because the tab is **start**-anchored at a known x, so there is
+ * nothing to measure — and a drawn circle does not depend on which font a
+ * machine falls back to for U+25CF.
+ */
+const BUBBLE_TAB_DOT_R = 5.5;
+const BUBBLE_TAB_DOT_GAP = 7;
+const BUBBLE_TAB_DOT_RISE = 7.6;
+/** How much wider a tab with a dot is than the same tab without one. */
+export const BUBBLE_TAB_DOT_W = 2 * BUBBLE_TAB_DOT_R + BUBBLE_TAB_DOT_GAP;
+
+/**
  * Headroom a two-line speech bubble needs above a frog, in screen units:
  * clearance over the head, the name tab (4.4), two lines of speech, and the
  * padding above and below them.
@@ -1164,10 +1184,12 @@ const BUBBLE_TO_R = 3.5;
  * @param {?string} [options.toColor] the seat colour of the player this line is
  *   addressed to (section 8 point 2). The `→ Corvin:` run is drawn in it and
  *   framed with it; without it the run is drawn exactly as it always was.
- * @param {?{name: string, model: ?string}} [options.speaker] the name tab
- *   (2.32, moved out of the box in 4.4): who is talking, in their own colour,
- *   and the shortened model behind them in bold parentheses. Omitted entirely
- *   when not given, which is what keeps a bare bubble the size it always was.
+ * @param {?{name: string, model: ?string, mark: ?string}} [options.speaker] the
+ *   name tab (2.32, moved out of the box in 4.4): who is talking, in their own
+ *   colour, and the shortened model behind them in bold parentheses. Omitted
+ *   entirely when not given, which is what keeps a bare bubble the size it
+ *   always was. `mark` is the team dot's colour (section 19 point 1), drawn left
+ *   of the name; it widens the tab by `BUBBLE_TAB_DOT_W` and never heightens it.
  */
 export function speechBubble(x, y, {
   text, color, to = null, toColor = null, maxChars = 34, emotion = null, word = null,
@@ -1197,15 +1219,23 @@ export function speechBubble(x, y, {
   // the box's own dark fill, so it stays legible over a lit scene, and its
   // bottom edge *is* the box's top edge, so it is attached rather than floating.
   const header = speaker?.name
-    ? { name: String(speaker.name), model: speaker.model ? String(speaker.model) : null }
+    ? {
+      name: String(speaker.name),
+      model: speaker.model ? String(speaker.model) : null,
+      // The team dot's colour (section 19 point 1), or null before the Toads
+      // are chosen and for Molly always.
+      mark: speaker.mark ?? null,
+    }
     : null;
   const tabH = header ? BUBBLE_TAB_H : 0;
+  const dotW = header?.mark ? BUBBLE_TAB_DOT_W : 0;
   // A tab wider than the box's top edge would hang off the corner, so its width
   // is measured and folded into the box's like any other line. The name is
   // exactly its own characters; the model span carries the space and the
-  // brackets, which is what the `+ 3` pays for.
+  // brackets, which is what the `+ 3` pays for; the dot is its own constant.
   const tabW = header
-    ? header.name.length * HEADER_CHAR_W
+    ? dotW
+      + header.name.length * HEADER_CHAR_W
       + (header.model ? (header.model.length + 3) * HEADER_BOLD_CHAR_W : 0)
       + BUBBLE_TAB_PAD_X * 2
     : 0;
@@ -1396,12 +1426,24 @@ export function speechBubble(x, y, {
     // The header sits outside `lineGroup` on purpose (2.32). `update()` redraws
     // only that group, five times a second while the karaoke runs — a header
     // inside it would be torn down and rebuilt on every word.
+    // The team dot, left of the name (section 19 point 1). Outside `lineGroup`
+    // for the header's own reason, and outside the header's `<text>` because it
+    // is drawn rather than typed.
+    header?.mark
+      ? s('circle', {
+        class: 'iso-bubble-dot',
+        cx: (-width / 2 + BUBBLE_TAB_PAD_X + BUBBLE_TAB_DOT_R).toFixed(1),
+        cy: (top - tabH + BUBBLE_TAB_BASELINE - BUBBLE_TAB_DOT_RISE).toFixed(1),
+        r: BUBBLE_TAB_DOT_R,
+        fill: header.mark,
+      })
+      : null,
     header
       ? s(
         'text',
         {
           class: 'iso-bubble-header',
-          x: (-width / 2 + BUBBLE_TAB_PAD_X).toFixed(1),
+          x: (-width / 2 + BUBBLE_TAB_PAD_X + dotW).toFixed(1),
           y: (top - tabH + BUBBLE_TAB_BASELINE).toFixed(1),
           'text-anchor': 'start',
         },
@@ -1520,11 +1562,43 @@ function wrap(text, maxChars) {
 }
 
 /**
+ * The team dot's glyph (section 19 point 1), and the gap between it and the
+ * name, in user units.
+ *
+ * **A glyph, not a `<circle>`, because the name is centred and unmeasured.** A
+ * tag is one `<text text-anchor="middle">`, so the browser places it off its
+ * *rendered* width — and 8.2 learned that a position computed from a character
+ * count misses that by a couple of characters and differently for every name.
+ * A glyph inside the text flows with it, so it lands left of the name wherever
+ * the name lands, with nothing to measure and nothing for `moveOccupant` to
+ * carry separately: moving the text moves the dot.
+ */
+export const TEAM_DOT = '●';
+const TEAM_DOT_GAP = 3;
+
+/**
  * A frog's name tag. Drawn separately from the frog so every tag can sit in a
  * layer above every body — otherwise a frog in front hides the name behind it.
+ *
+ * `mark` is the team dot's colour (section 19 point 1), or null for none — which
+ * is every tag until the Toads are chosen, and Molly's always. The tag knows a
+ * colour and nothing about teams: which colour is `day.js`'s question, answered
+ * off the log at the moment on screen.
+ *
+ * **The name stays centred under its owner, dot or no dot.** A dot added to the
+ * front of a centred run pushes the name right by half its own width — about
+ * five units, enough to read as a tag that has slid off its frog, which is the
+ * drift `frogLabelAt` exists to prevent. So an invisible copy of the dot closes
+ * the run, and the name is the middle of it. `visibility` rather than a zero
+ * opacity so the dark halo the label is stroked with is not drawn round
+ * nothing.
  */
-export function frogLabel(x, y, { color, label, host = false, seat = null } = {}) {
+export function frogLabel(x, y, { color, label, host = false, seat = null, mark = null } = {}) {
   const at = frogLabelAt(x, y, { host, seat });
+  const dot = (hidden) => s('tspan', {
+    class: 'iso-label-dot',
+    ...(hidden ? { visibility: 'hidden', dx: TEAM_DOT_GAP } : { fill: mark }),
+  }, TEAM_DOT);
   return s(
     'text',
     {
@@ -1534,7 +1608,9 @@ export function frogLabel(x, y, { color, label, host = false, seat = null } = {}
       'text-anchor': 'middle',
       fill: color,
     },
-    label,
+    ...(mark
+      ? [dot(false), s('tspan', { class: 'iso-label-name', dx: TEAM_DOT_GAP }, label), dot(true)]
+      : [label]),
   );
 }
 
