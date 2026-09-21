@@ -17,7 +17,7 @@ import { seasonFormView } from '../src/views/seasonForm.js';
 import { seasonView } from '../src/views/season.js';
 import { seasonsView, importSummary } from '../src/views/seasons.js';
 import { seasonFileText } from '../src/storage/transfer.js';
-import { thoughtCard, innerTitle, askedTitle, titleText } from '../src/world/thoughts.js';
+import { thoughtCard, innerTitle, askedTitle, titleText, roleAt } from '../src/world/thoughts.js';
 import { el } from '../src/dom.js';
 import { ROSTER_MIN_PX, ROSTER_MAX_PX, rosterOf, rosterPanel } from '../src/world/roster.js';
 import { speechBubble, item as itemGlyph } from '../src/world/iso.js';
@@ -4028,6 +4028,10 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
       modelOf: () => MODEL,
       colorOf: (id) => colorForSeat(players.findIndex((one) => one.id === id) + 1),
       preferenceOf: (id) => prefs?.rows.find((row) => row.id === id) ?? null,
+      // And the team dot on every row once she has chosen (section 19 point
+      // 1), which is the fourth thing on a row and the one this block exists
+      // to price: the column was already full at ten.
+      teamOf: toads ? (id) => roleAt(entries, at, id) : undefined,
     });
   };
   const fitted = (count, toads = 0) => {
@@ -4055,16 +4059,52 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
     six.widest}px in ${six.clip}px)`,
     six.shown === 6 && six.over.hidden && six.widest <= six.clip);
   const ten = fitted(10, 3);
-  check(`and so does a cast of ten with three plates on it (${ten.size.toFixed(2)}px, ${
+  check(`and so does a cast of ten with three plates and ten dots on it (${ten.size.toFixed(2)}px, ${
     ten.widest}px in ${ten.clip}px)`,
     ten.shown === 10 && ten.over.hidden && ten.widest <= ten.clip);
+  check('every one of those ten rows carries a dot, three red and seven green (section 19 point 1)', (() => {
+    const dots = [...ten.node.querySelectorAll('.stage-roster-dot')];
+    const colours = dots.map((dot) => dot.style.getPropertyValue('--team'));
+    return dots.length === 10
+      && colours.filter((one) => one === TEAM_COLORS[TOAD]).length === 3
+      && colours.filter((one) => one === TEAM_COLORS[FROG]).length === 7;
+  })());
+  check('the dot is left of the name, and a round box of its own', (() => {
+    const row = ten.node.querySelector('.stage-roster-row');
+    const dot = row.querySelector('.stage-roster-dot');
+    const name = row.querySelector('.stage-roster-name');
+    const a = dot.getBoundingClientRect();
+    const style = getComputedStyle(dot);
+    return row.firstElementChild === dot && a.right <= name.getBoundingClientRect().left
+      && a.width > 3 && Math.abs(a.width - a.height) < 0.5 && style.borderRadius === '50%';
+  })());
+  // **At the owner's real 1536 x 718 the frame is 235 tall**, and there the
+  // band binds before the column does — which is what decides whether the dot
+  // costs a ten-player roster any size on the viewport Konrad actually watches.
+  {
+    probe.style.height = '235px';
+    probe.style.minHeight = '235px';
+    const owner = fitted(10, 3);
+    check(`at the owner's 1030 x 235 frame a ten-player roster still lists all ten (${
+      owner.size.toFixed(2)}px, ${owner.widest}px in ${owner.clip}px)`,
+      owner.shown === 10 && owner.over.hidden && owner.widest <= owner.clip
+      && owner.size >= ROSTER_MIN_PX - 0.01);
+    probe.style.height = '277px';
+    probe.style.minHeight = '277px';
+  }
   // The point of the width pass: without it a cast of six wanted 346px of a
   // 288px column and was clipped by 58px, in silence — the rows are `nowrap`
   // inside an `overflow: hidden` box, so a third thing on a row does not wrap,
   // it simply disappears off the right-hand edge.
+  // Section 19 point 1's dot is the fourth thing on a ten-player row and it
+  // came out of the type, as CLAUDE.md said the next thing would: 9.22px became
+  // 8.92px here, inside the pixel of clearance this check used to hold it to.
+  // So the ten-player case is held to the floor itself, and six to the old
+  // margin. At the owner's 1030 x 235 frame the band binds first and the dot
+  // costs nothing — see the check below.
   check(`the type gives ground on the width and stays clear of the floor (${
     six.size.toFixed(2)}px and ${ten.size.toFixed(2)}px against a floor of ${ROSTER_MIN_PX})`,
-    six.size > ROSTER_MIN_PX + 1 && ten.size > ROSTER_MIN_PX + 1);
+    six.size > ROSTER_MIN_PX + 1 && ten.size > ROSTER_MIN_PX);
   check('neither panel reaches past the column it has',
     [six, ten].every((one) => one.right <= 1030 * 0.28 + 13 + 0.5));
   // A cast of twenty is the case the count line exists for, and it is the band
@@ -4100,6 +4140,164 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
   probe.remove();
 }
 
+
+// 6f5. Section 19 point 1 — a team dot beside every name, from the moment the
+// Toads are chosen, on a real stage.
+//
+// The moment is the whole of it: the season's record of roles is *current*
+// state (5.12), so a check made off `season.players` would pass on a day-1
+// morning that must show nothing. Walked on a choosing
+// built here, through the transport's own log rows — by hand for 6f's reason:
+// this is about what the player draws from `detail.eyes` and the touches, not
+// about which two frogs a stand-in picked. That the dot reaches no prompt needs
+// no check of its own: it is drawn at render time and written nowhere.
+{
+  const ring = createSeason({
+    name: 'Dots', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
+    editor: { enabled: false, modelId: '', modelName: '' },
+    players: Array.from({ length: 6 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
+  });
+  const ringCast = getSeason(ring.id).players;
+  const toads = new Set([ringCast[1].id, ringCast[4].id]);
+  const line = (id, kind, text, over = {}) => ({
+    id, kind, text, roomId: 'the-pond', phaseId: 'toad-selection', time: '16:00',
+    actorId: kind === 'host' ? 'molly' : null, actorName: kind === 'host' ? 'Molly' : null,
+    toId: null, emotion: null, objectIds: [],
+    audience: ['molly', ...ringCast.map((p) => p.id)], detail: null, ...over,
+  });
+  const mind = (id, detail) => line(id, 'plan', 'A hand on a shoulder.', {
+    roomId: 'mollys-mind', audience: [], detail,
+  });
+  const log = [
+    line('d1', 'say', 'Before anybody is anything.', { actorId: ringCast[0].id, actorName: 'P1' }),
+    line('d2', 'host', 'Everyone close your eyes, please.', { detail: { eyes: 'closed' } }),
+    mind('d3', { touched: ringCast[1].id }),
+    mind('d4', { touched: ringCast[4].id }),
+    line('d5', 'system', 'A chair goes back.', { detail: { walk: 'round-table' } }),
+    line('d6', 'host', 'Open your eyes.', { detail: { eyes: 'open' } }),
+    line('d7', 'host', 'Two or three of you are Toads now.', { detail: { rules: 'toads' } }),
+    line('d8', 'say', 'Well then.', { actorId: ringCast[1].id, actorName: 'P2' }),
+    line('d9', 'say', 'Well indeed.', { actorId: ringCast[2].id, actorName: 'P3' }),
+  ];
+  const kept = log.filter((entry) => entry.roomId === 'the-pond').map((entry) => entry.id);
+  saveDayProgress(ring.id, 1, {
+    status: 'generated',
+    log: { entries: log, notes: {}, occupancy: {}, items: {}, nextId: 10, step: 1 },
+    scenes: [{
+      id: 'toad-selection-r1', phaseId: 'toad-selection', roomId: 'the-pond',
+      camera: 'wide', focusIds: [], caption: 'The choosing', uncut: true, logIds: kept,
+      beats: kept.map((id) => {
+        const one = log.find((e) => e.id === id);
+        return {
+          id, kind: one.kind, text: one.text, actorId: one.actorId, actorName: one.actorName,
+          toId: null, emotion: null, objectIds: [], audience: one.audience,
+        };
+      }),
+    }],
+  });
+  const byId = (id) => log.find((entry) => entry.id === id);
+  const [morning, walk, rules, evening, frogLine] = ['d1', 'd5', 'd7', 'd8', 'd9'].map(byId);
+  const dotHost = document.createElement('div');
+  document.body.append(dotHost);
+  dotHost.append(dayView({ params: { seasonId: ring.id, dayNumber: '1' }, rerender() {} }));
+  await sleep(40);
+  const playBtn = dotHost.querySelector('.btn-play');
+  if (/Pause/.test(playBtn.textContent)) playBtn.click();
+  const goTo = async (entry) => {
+    dotHost.querySelector(`.log-row[data-entry="${entry.id}"]`)?.click();
+    await sleep(40);
+  };
+  const dots = () => ({
+    tags: [...dotHost.querySelectorAll('.iso-label')].filter((one) => one.querySelector('.iso-label-dot')),
+    tab: dotHost.querySelector('.iso-bubble-dot'),
+    roster: dotHost.querySelectorAll('.stage-roster-dot').length,
+  });
+  const rgb = (hex) => {
+    const probe = document.createElement('span');
+    probe.style.color = hex;
+    document.body.append(probe);
+    const out = getComputedStyle(probe).color;
+    probe.remove();
+    return out;
+  };
+
+  await goTo(morning);
+  {
+    const seen = dots();
+    check('before the Toads are chosen there is no dot anywhere — not a grey one, none',
+      seen.tags.length === 0 && !seen.tab && seen.roster === 0
+      && dotHost.querySelectorAll('.iso-label[data-occupant]').length > 0);
+  }
+  await goTo(walk);
+  {
+    const seen = dots();
+    check('nor while she walks round with their eyes shut (the window `roleAt` withholds)',
+      seen.tags.length === 0 && !seen.tab && seen.roster === 0);
+  }
+  await goTo(rules);
+  {
+    const seen = dots();
+    const players = [...dotHost.querySelectorAll('.iso-label[data-occupant]')]
+      .filter((one) => one.dataset.occupant !== 'molly');
+    const fills = seen.tags.map((one) => ({
+      id: one.dataset.occupant,
+      fill: getComputedStyle(one.querySelector('.iso-label-dot')).fill,
+    }));
+    check(`once their eyes are open every player's tag has one (${seen.tags.length} of ${players.length})`,
+      players.length > 0 && seen.tags.length === players.length);
+    check('red for the Toads and green for the Frogs, in the team colours rather than a seat',
+      fills.every((one) => one.fill === rgb(TEAM_COLORS[toads.has(one.id) ? TOAD : FROG])));
+    check('Molly has no team, so neither her tag nor her own bubble carries a dot',
+      !dotHost.querySelector('.iso-label[data-occupant="molly"] .iso-label-dot') && !seen.tab
+      && Boolean(dotHost.querySelector('.iso-bubble')));
+    check('the roster in the corner carries the same dots, one a row',
+      seen.roster === dotHost.querySelectorAll('.stage-roster-row:not(.is-over)').length
+      && seen.roster > 0);
+    // The name stays centred under its owner: a dot on the front of a centred
+    // run would push it right by half its own width, which is the drift
+    // `frogLabelAt` exists to prevent.
+    const label = seen.tags[0] ?? document.createElementNS('http://www.w3.org/2000/svg', 'text');
+    const name = label.querySelector('.iso-label-name');
+    if (name) {
+    const n = name.getNumberOfChars();
+    const mid = (name.getStartPositionOfChar(0).x + name.getEndPositionOfChar(n - 1).x) / 2;
+    check(`the name is still centred under its frog with the dot on (${
+      (mid - Number(label.getAttribute('x'))).toFixed(2)} units off)`,
+      Math.abs(mid - Number(label.getAttribute('x'))) < 1.5);
+    const dot = label.querySelector('.iso-label-dot').getBBox();
+    check('and the dot is left of it', dot.x + dot.width <= name.getStartPositionOfChar(0).x + 0.5);
+    } else check('a tag with a dot to measure the centring on', false);
+  }
+  await goTo(evening);
+  {
+    const tab = dotHost.querySelector('.iso-bubble-tab');
+    const circle = dotHost.querySelector('.iso-bubble-dot');
+    const header = dotHost.querySelector('.iso-bubble-header');
+    const speaker = evening.actorId;
+    check('a player’s bubble carries their dot on its tab, in their team’s colour',
+      Boolean(circle)
+      && getComputedStyle(circle).fill === rgb(TEAM_COLORS[toads.has(speaker) ? TOAD : FROG]));
+    const t = tab.getBBox();
+    const c = circle.getBBox();
+    const h = header.getBBox();
+    check(`it sits inside the tab and costs it no height (tab ${t.height.toFixed(1)} units)`,
+      c.y >= t.y && c.y + c.height <= t.y + t.height && Math.abs(t.height - 27) < 1);
+    check('left of the name, with the name moved over rather than drawn across it',
+      c.x + c.width <= h.x + 0.5 && c.x >= t.x);
+    check('and the whole header still fits the tab it is drawn on',
+      h.x + h.width <= t.x + t.width + 0.5);
+  }
+  // A Frog's bubble is green, and the tab is exactly the dot's width wider
+  // than the same tab drawn with no dot — the cost is width, never height.
+  await goTo(frogLine);
+  {
+    const circle = dotHost.querySelector('.iso-bubble-dot');
+    check('a Frog’s tab carries the green one',
+      Boolean(circle) && getComputedStyle(circle).fill === rgb(TEAM_COLORS[FROG]));
+  }
+  dotHost.remove();
+  deleteSeason(ring.id);
+}
 
 // 6g. The Toads Meeting, on a real stage (2.37, 2.39).
 //
