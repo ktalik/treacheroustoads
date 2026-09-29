@@ -177,14 +177,13 @@ repetitions matched nothing, so it ran clean and reported nought files with twel
 the directory. Prove any matcher here against a real leftover rather than reading it. A file
 that will not delete is **reported as still in use** for the same reason.
 
-**And headless Chrome leaks a 2.5MB file into `/tmp` on most runs**, which is not a `tt-*`
-file and so is nothing `clean-chrome.sh` will ever touch. They are component-updater downloads
-(`<uuid>.tmp`, starting with the bytes `Cr24`) that Chrome fails to move into the profile — the
-`Move failed` lines in the `.err` — and iteration 61 found **1100 of them, 2.8GB**, with the
-filesystem at 100% and unrelated commands failing with ENOSPC. Sweeping them is a judgement
-call rather than a rule: they are not this project's by name, so the safe form is `find /tmp
--maxdepth 1 -name '*.tmp' -mmin +120 -size +1M -delete` when the disk is genuinely full, and
-`clean-chrome.sh` is deliberately **not** given a broader pattern.
+**Those loose `<uuid>.tmp` files are the same leak seen from the other side.** They are
+component-updater downloads (starting with the bytes `Cr24`) that Chrome fails to move into the
+profile — the `Move failed` lines in the `.err` — and iteration 61 found **1100 of them,
+2.8GB**, with the filesystem at 100%. That was before the sweep above existed; `clean-chrome.sh`
+now removes them, but **only** at the top level of each root and only by the strict full-UUID
+name. Do not widen that to `*.tmp`: a bare extension is exactly the kind of pattern the safety
+argument above rules out.
 
 `--all` drops the age test. It sweeps the `tt-*.err` files each run captures its console
 output into as well, but at ten minutes rather than five: an unfinished profile is *locked*

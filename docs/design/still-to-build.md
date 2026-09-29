@@ -480,10 +480,6 @@ check it by eye after every merge rather than trusting a grep.
 - **Nothing measures whether the title line was catchy** (5.1). `clampToSentence` holds its
   *length*; whether the sentence is nonchalant, or about the right thing, is prose — the same
   standing gap as "nothing measures whether Molly kept the morning short" (2.24).
-- **`tests/ui.html` will not run under a large `--virtual-time-budget`.** At 200000 and above
-  it dumps nothing at all and reports `NO TITLE`; at the default 90000 it passes. So the suite
-  needs two invocations — `sh run-tests.sh` at the default, and `TT_BUDGET=200000 sh
-  run-tests.sh sim` — until `run-tests.sh` learns a per-page budget.
 - **The season-length estimate takes a player count, not a season** (6.2). It answers "how
   long will a season of ten be?", so nothing compares a running season's days against it and
   a live cast — dealt roles, real removals — cannot be handed to it. That would be a second
@@ -566,7 +562,6 @@ check it by eye after every merge rather than trusting a grep.
   `fieldScene` walks only the labels `renderScene` actually drew — so on a rewind onto the
   lay-out line with a prop already in somebody's hands, that prop is neither named nor
   circled. Same shape as the bound above it.
-  label exactly as it always did.
 - **An editor can cut the header a title card hangs on** (5.1), and that beat is worse than
   the rest: the header is what the *robes* hang on too, so cutting it in the Toads Meeting
   loses the card and the hooded still together. Same standing limitation, one step worse for

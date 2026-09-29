@@ -271,16 +271,10 @@ disclosure.
   `JSON.stringify` on the biggest season the app can hold — 30.2MB — takes **58ms**, so it
   does not freeze the page and there is no worker.
 
-**IndexedDB cannot be exercised headlessly here, so there is a seventh page.** Neither
-IndexedDB nor OPFS nor the Cache API answers a single request in `--headless=new
---dump-dom` Chrome on this machine — `open()` fires neither `onsuccess` nor `onerror` under
-every flag combination tried — which is why `STORE_OPEN_TIMEOUT_MS` exists at all.
-`tests/live-store.html` is **not** in `run-tests.sh`; open it in a real browser after
-touching `storage/state.js`, `storage/transfer.js` or the persistence half of `store.js`. It
-puts a 30MB day through a real IndexedDB and back (90ms to write, 175ms through `store.js`),
-runs the import, and since 6.7 times the file round trip (30.2MB out in 58ms, parsed back in
-23ms, imported in 22ms). It reports through its `<title>`, on the page, and by asking the dev
-server for `/LIVE-RESULT/…` so a headful run can be read out of the access log.
+**The seventh page covers the file round trip too** (6.7). Run `tests/live-store.html` —
+`sh run-live-store.sh`, see "It is virtual time, not headlessness" above — after touching
+`storage/transfer.js` as well as `storage/state.js` or the persistence half of `store.js`. Since
+6.7 it times the file round trip: 30.2MB out in 58ms, parsed back in 23ms, imported in 22ms.
 
 **`performance.now()` is the reason those numbers live there rather than in the suite.** It
 runs on Chrome's *virtual* clock under `--virtual-time-budget`, so a `JSON.stringify` of

@@ -2,6 +2,12 @@
 
 > Moved verbatim from `CLAUDE.md` (source line ranges: 3438-3639). Section numbers such as "2.33" or "section 9" cite `PROJECT.md`; "above"/"below" may point into another file in this folder — see the index in `CLAUDE.md`.
 
+**Current figures (as of section 19), day 1 at 10 actions a phase:** **600** calls
+(357..1034) at six players without an editor and **611** (368..1045) with one; **740**
+(360..1556) at ten without and **751** (371..1567) with. Everything below is how those numbers
+got there, oldest intermediate figures included — a measured count is only ever true for the
+tree it was measured on, so quote these, not the history.
+
 **Cost.** Metaprompting everybody every round is expensive: 6 players at 10 actions/phase
 measured **611 calls for day 1** (507 before section 13; 506 before section 10 point 1; 426 before the competition was tripled; 399 before the Interviews; 400 before 5.9; 391 before 5.1's title card; 390 before 2.40's ending
 screen; 384 before 2.50's round
@@ -47,9 +53,9 @@ With an editor, +11 on every total and +11 on both ends of every bracket.
   beats went 46 → 73 at six players and 41 → 64 at ten, against 250 and 273 for the whole of
   day 1. Its floor rounds went 15 → 25 and 12 → 20.
 
-**Those two points landed in the same session and were measured on different trees, so the
-bracket above is neither one's number** — it was re-measured on the merged tree and is the
-only figure here that describes what the code actually does. Day 1 at 10 actions a phase:
+**Section 8 point 1 and section 9 landed in the same session and were measured on different
+trees, so neither iteration's own record holds the merged figure** — it was re-measured on the
+merged tree (before section 13). Day 1 at 10 actions a phase:
 **506 / 316..856** at six players with an editor, 495 / 305..845 without, **631 / 327..1298**
 at ten with one, 620 / 316..1287 without. Any figure quoted in either iteration's own record
 is that iteration alone.
