@@ -53,8 +53,31 @@ check it by eye after every merge rather than trusting a grep.
   is drawn at 70% of the 16:9 frame so bubbles have side room; the widest two-line bubble over
   a frog at the very end of the longest hall has not been measured case by case the way 5.13's
   boat card was.
-- **The video is 16:9 at 1920 × 1080 and there is no setting** (section 20) — no resolution,
-  no bitrate (3 Mbps), no frame rate. A file is ~70–90MB for a 20-minute day.
+- **The video is 16:9 at 1080p or 4K, and those are the only settings** (section 20, iteration
+  69) — no bitrate (3 Mbps / 10 Mbps), no frame rate, no 1440p. A 1080p file is ~70–90MB for a
+  20–24-minute day; a 4K one ~200–290MB.
+- **4K is 1.6× as long to make in a window and 2.4× headless, about real time** (iteration 69).
+  The cost is `new VideoFrame(canvas)` reading a 33MB canvas back (20ms a frame in a window,
+  172ms headless) and the encoder's queue, not rasterising. The lever not taken is handing the
+  encoder the `ImageBitmap`/image itself rather than the canvas; unmeasured.
+- **4K's bitrate was chosen on one day and four frames** (iteration 69). 10 Mbps was at or better
+  than 1080p on every one of them at full resolution; a day with more fine texture (the stair, a
+  crowded hall of twenty) was not measured. The live page's own thumbnail comparison cannot see
+  the difference between 8 and 12 Mbps, so a regression in 4K quality would pass it.
+- **A 4K video holds its whole file in memory until the end** (iteration 69): the JS heap peaks at
+  about the file size plus ~70MB (365MB for a 24-minute day), and the chunks and the Blob are both
+  alive for a moment at the end. A ten-player day of 40+ minutes would be ~0.5–1GB. Writing chunks
+  into the Blob as they arrive would halve that; not needed at the sizes measured.
+- **The 4K choice is not offered to a browser that cannot encode it until the button is pressed**
+  (iteration 69): the select always lists 4K, and a browser without a level 5.1 H.264 encoder is
+  told so in the failure line afterwards. Asking `isConfigSupported` when the page draws would be
+  an async answer on a synchronous render.
+- **Headless 4K decodes sit near the live page's bar** (iteration 69): 3.7–9.1 of 255 against a bar
+  of 10 (1080p headless: 3.4–8.6). The short 4K pass in `run-live-video.sh` compares frames from
+  the opening, which sit lower; a whole 4K day headless is the run most likely to flake.
+- **The main tree's sweep kills a long live run until iteration 69 is merged** (iteration 69).
+  `clean-chrome.sh`'s two-hour grace for `tt-livevid-` only works once the hook runs the new
+  script.
 - **The blink is filmed at 30fps for as long as the silence label is up** (section 20), because
   it never stops moving; one beat per silent round.
 - **A video can be cancelled but not paused or resumed** (section 20), and one is made at a

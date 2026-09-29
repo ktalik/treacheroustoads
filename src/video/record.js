@@ -21,7 +21,7 @@
 import { el } from '../dom.js';
 import { getSeason, getDay } from '../store.js';
 import { dayView } from '../views/day.js';
-import { compileTimeline, positionAt, nextChange, frameAtOrAfter, positionKey, FRAME_MS } from './timeline.js';
+import { compileTimeline, truncateTimeline, positionAt, nextChange, frameAtOrAfter, positionKey, FRAME_MS } from './timeline.js';
 import { appStylesheet, bakeAnimations, bakeScroll, frameSvg, drawSvg } from './raster.js';
 import { mp4Parts, msToTicks } from './mp4.js';
 
@@ -50,14 +50,40 @@ export const VIDEO_BITRATE = 3_000_000;
  */
 export const CODECS = ['avc1.42002a', 'avc1.4d002a', 'avc1.64002a'];
 
+/**
+ * The two sizes a video can be made at (iteration 69). The *layout* is the
+ * same 1280 × 720 for both — only the drawing is scaled — so the overlays keep
+ * their proportions and 4K is the same picture, sharper.
+ *
+ * 1080p is the default and its numbers are exactly iteration 68's. 4K needs
+ * level 5.1: Chrome refuses Baseline 4.2 (`avc1.42002a`) at 3840 × 2160
+ * outright; Baseline stays first for the same no-B-frames reason. Its bitrate
+ * was measured rather than scaled — see `docs/design/video.md`.
+ */
+export const RESOLUTIONS = Object.freeze({
+  '1080p': Object.freeze({
+    id: '1080p', label: '1080p', scale: VIDEO_SCALE, bitrate: VIDEO_BITRATE, codecs: CODECS,
+  }),
+  '4k': Object.freeze({
+    id: '4k', label: '4K', scale: 3, bitrate: 10_000_000,
+    codecs: ['avc1.420033', 'avc1.4d0033', 'avc1.640033'],
+  }),
+});
+export const DEFAULT_RESOLUTION = '1080p';
+
+/** The preset for an id; anything unknown is the default. */
+export function resolutionOf(id) {
+  return RESOLUTIONS[id] ?? RESOLUTIONS[DEFAULT_RESOLUTION];
+}
+
 const ENCODER_QUEUE = 4;
 
-function encoderConfig(codec, scale = VIDEO_SCALE) {
+function encoderConfig(codec, preset, bitrate = preset.bitrate) {
   return {
     codec,
-    width: VIDEO_WIDTH * scale,
-    height: VIDEO_HEIGHT * scale,
-    bitrate: VIDEO_BITRATE,
+    width: VIDEO_WIDTH * preset.scale,
+    height: VIDEO_HEIGHT * preset.scale,
+    bitrate,
     framerate: 30,
     avc: { format: 'avc' },
   };
@@ -74,24 +100,37 @@ function encoderConfig(codec, scale = VIDEO_SCALE) {
 export const UNSUPPORTED = 'This browser cannot make an MP4 (it offers no H.264 video encoder to web '
   + 'pages). Videos are made in Chrome or another Chromium browser.';
 
-export async function videoSupport({ scale = VIDEO_SCALE } = {}) {
+/** A browser that encodes H.264 but not at this size (4K wants level 5.1). */
+export function unsupportedSize(preset) {
+  return `This browser cannot make an MP4 at ${preset.label} (${VIDEO_WIDTH * preset.scale} × `
+    + `${VIDEO_HEIGHT * preset.scale}). Make it at 1080p instead.`;
+}
+
+export async function videoSupport({ resolution = DEFAULT_RESOLUTION } = {}) {
   if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') {
     return { ok: false, reason: UNSUPPORTED };
   }
-  for (const codec of CODECS) {
+  const preset = resolutionOf(resolution);
+  for (const codec of preset.codecs) {
     try {
-      const answer = await VideoEncoder.isConfigSupported(encoderConfig(codec, scale));
+      const answer = await VideoEncoder.isConfigSupported(encoderConfig(codec, preset));
       if (answer.supported) return { ok: true, codec };
     } catch { /* try the next */ }
   }
-  return { ok: false, reason: UNSUPPORTED };
+  return { ok: false, reason: preset.id === DEFAULT_RESOLUTION ? UNSUPPORTED : unsupportedSize(preset) };
 }
 
-/** A file name for a day's video: the season's name, made safe for a file system. */
-export function videoFileName(season, dayNumber) {
+/**
+ * A file name for a day's video: the season's name, made safe for a file
+ * system. A 4K file says so, so the two sizes of one day do not collide in a
+ * downloads folder; 1080p keeps iteration 68's name.
+ */
+export function videoFileName(season, dayNumber, resolution = DEFAULT_RESOLUTION) {
   const name = String(season?.name ?? 'Season').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ')
     .replace(/\s+/g, ' ').trim() || 'Season';
-  return `${name} - Day ${dayNumber}.mp4`;
+  const preset = resolutionOf(resolution);
+  const suffix = preset.id === DEFAULT_RESOLUTION ? '' : ` (${preset.label})`;
+  return `${name} - Day ${dayNumber}${suffix}.mp4`;
 }
 
 /** Whether a day has an episode to film. */
@@ -133,15 +172,21 @@ function abortError() {
  * @param {number|string} options.dayNumber
  * @param {(progress: {done: number, frames: number, mediaMs: number, totalMs: number}) => void} [options.onProgress]
  * @param {AbortSignal} [options.signal]
+ * @param {string} [options.resolution]  `'1080p'` (the default) or `'4k'`
+ * @param {number} [options.bitrate]  measurement hook: overrides the preset's bitrate
+ * @param {number} [options.untilMs]  test hook: film only the episode's first `untilMs`
  * @returns {Promise<{blob: Blob, name: string, stats: object}>}
  */
 export async function recordDay({
-  seasonId, dayNumber, onProgress = () => {}, signal = null, scale = VIDEO_SCALE, inspect = null,
+  seasonId, dayNumber, onProgress = () => {}, signal = null, resolution = DEFAULT_RESOLUTION,
+  inspect = null, bitrate = null, untilMs = null,
 }) {
+  const preset = resolutionOf(resolution);
+  const { scale } = preset;
   const season = getSeason(seasonId);
   const day = season ? getDay(seasonId, dayNumber) : null;
   if (!canFilm(day)) throw new Error('This day has no episode yet, so there is nothing to film.');
-  const support = await videoSupport({ scale });
+  const support = await videoSupport({ resolution: preset.id });
   if (!support.ok) throw new Error(support.reason);
   const startedAt = performance.now();
 
@@ -181,11 +226,12 @@ export async function recordDay({
     },
     error: (error) => { encodeError = error; },
   });
-  encoder.configure(encoderConfig(support.codec, scale));
+  encoder.configure(encoderConfig(support.codec, preset, bitrate ?? preset.bitrate));
 
-  const timeline = compileTimeline(film.segments());
+  const timeline = truncateTimeline(compileTimeline(film.segments()), untilMs);
   const stats = {
-    codec: support.codec,
+    codec: support.codec, resolution: preset.id, bitrate: bitrate ?? preset.bitrate,
+    width: canvas.width, height: canvas.height,
     mediaMs: timeline.total, nominalFrames: frameAtOrAfter(timeline.total),
     frames: 0, renderMs: 0, rasterMs: 0, encodeWaitMs: 0, encodeMs: 0,
   };
@@ -284,5 +330,5 @@ export async function recordDay({
   const blob = new Blob(parts, { type: 'video/mp4' });
   stats.wallMs = performance.now() - startedAt;
   stats.bytes = blob.size;
-  return { blob, name: videoFileName(season, dayNumber), stats };
+  return { blob, name: videoFileName(season, dayNumber, preset.id), stats };
 }

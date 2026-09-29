@@ -136,6 +136,9 @@ runs it whenever an agent or a session ends, which is the only step that survive
 the last run died. It kills only Chrome started with a `--user-data-dir` under `/tmp` named
 `tt-*` — a real browsing profile can never match, and that filter is the whole safety
 argument — and only after five minutes, so a run genuinely in flight is left alone.
+**Except a filmed day** (iteration 69): a `tt-livevid-` profile gets two hours, because
+`run-live-video.sh` keeps one Chrome for a whole day's filming (ten minutes headless at 1080p,
+twenty-five at 4K) and the hook fired mid-run and killed one at 98%.
 **Nothing else may be called `/tmp/tt-*`.** The sweep matches on that prefix and does not
 care what is inside: a scratch copy of two source files parked in `/tmp/tt-save-47/` while a
 "before" screenshot was taken was deleted by it, and took an hour of `locations.js` and

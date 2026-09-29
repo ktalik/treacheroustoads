@@ -7193,6 +7193,47 @@ check('models have id and name', models.models.every((m) => m.id && m.name));
   check('video: only a day with an episode can be filmed',
     !canFilm(null) && !canFilm({ status: 'pending', scenes: [] })
     && !canFilm({ scenes: [{ beats: [] }] }) && canFilm({ scenes: [{ beats: [{ id: 'e1' }] }] }));
+
+  // Iteration 69: a 4K choice beside 1080p, which stays exactly what it was.
+  const { RESOLUTIONS, DEFAULT_RESOLUTION, resolutionOf, VIDEO_WIDTH, VIDEO_HEIGHT, VIDEO_SCALE, VIDEO_BITRATE, CODECS } =
+    await import('../src/video/record.js');
+  const { truncateTimeline } = await import('../src/video/timeline.js');
+  check('video: 1080p is the default and is iteration 68’s settings exactly',
+    DEFAULT_RESOLUTION === '1080p' && RESOLUTIONS['1080p'].scale === 1.5 && VIDEO_SCALE === 1.5
+    && RESOLUTIONS['1080p'].bitrate === 3_000_000 && VIDEO_BITRATE === 3_000_000
+    && RESOLUTIONS['1080p'].codecs === CODECS && CODECS.join() === 'avc1.42002a,avc1.4d002a,avc1.64002a'
+    && VIDEO_WIDTH * RESOLUTIONS['1080p'].scale === 1920 && VIDEO_HEIGHT * RESOLUTIONS['1080p'].scale === 1080);
+  check('video: 4K is 3840×2160 from the same 1280×720 layout, at level 5.1, Baseline first',
+    VIDEO_WIDTH * RESOLUTIONS['4k'].scale === 3840 && VIDEO_HEIGHT * RESOLUTIONS['4k'].scale === 2160
+    && RESOLUTIONS['4k'].codecs[0] === 'avc1.420033'
+    && RESOLUTIONS['4k'].codecs.every((codec) => codec.endsWith('33'))
+    && RESOLUTIONS['4k'].bitrate > RESOLUTIONS['1080p'].bitrate);
+  check('video: an unknown size is the default one',
+    resolutionOf('8k') === RESOLUTIONS['1080p'] && resolutionOf(undefined) === RESOLUTIONS['1080p']
+    && resolutionOf('4k') === RESOLUTIONS['4k']);
+  check('video: a 4K file says so in its name, and a 1080p one is named as it always was',
+    videoFileName({ name: 'S' }, 2, '4k') === 'S - Day 2 (4K).mp4'
+    && videoFileName({ name: 'S' }, 2, '1080p') === 'S - Day 2.mp4' && videoFileName({ name: 'S' }, 2) === 'S - Day 2.mp4');
+  const cut = truncateTimeline(tl, 6000);
+  check('video: a timeline cut short keeps what starts before the cut and ends on it',
+    cut.total === 6000 && cut.segments.length === 3 && cut.segments.at(-1).end === 6000
+    && cut.segments.at(-1).duration === 1000 && positionAt(cut, 5999).thought === 0
+    && nextChange(cut, 5900) === 6000 && tl.segments[2].end === 9000
+    && truncateTimeline(tl, null) === tl && truncateTimeline(tl, 20000) === tl);
+  const big = mp4Bytes({ width: 3840, height: 2160, avcC, samples: samples.map((s) => ({ ...s })) });
+  const bigView = new DataView(big.buffer, big.byteOffset);
+  const firstBox = (name, from = 0) => {
+    for (let at = from; at + 8 <= big.length; at += 1) {
+      if (String.fromCharCode(...big.slice(at + 4, at + 8)) === name) return at;
+    }
+    return -1;
+  };
+  const tkhdAt = firstBox('tkhd');
+  // After `stsd`: 'avc1' is also one of `ftyp`'s compatible brands.
+  const avc1At = firstBox('avc1', firstBox('stsd'));
+  check('video: a 4K file carries 3840×2160 in its track header and its sample entry',
+    bigView.getUint32(tkhdAt + 84) === 3840 * 0x10000 && bigView.getUint32(tkhdAt + 88) === 2160 * 0x10000
+    && bigView.getUint16(avc1At + 32) === 3840 && bigView.getUint16(avc1At + 34) === 2160);
 }
 
 const total = log.length;

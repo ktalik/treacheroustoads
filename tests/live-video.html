@@ -3,30 +3,42 @@
 <body><pre id="out">running…</pre><div id="frames"></div>
 <script type="module">
 // Section 20, end to end in a real browser: a dry-run day is generated, filmed
-// to an MP4 with WebCodecs, and the file is read back by a <video>.
+// to an MP4 with WebCodecs, and the file is read back by a <video>. Then the
+// opening of the same day is filmed again at 4K (iteration 69), and that file
+// is checked for its size and its pictures the same way.
 //
 // **Not in `run-tests.sh`, for the same reason `live-store.html` is not**: the
 // suite is dumped under `--virtual-time-budget`, and under virtual time the
 // encoder never answers — `VideoEncoder.flush()` neither resolves nor rejects,
 // exactly as IndexedDB's `open()` does not (6.3). `sh run-live-video.sh` runs
 // this page headlessly with no budget and reads the result out of its server's
-// access log. It also runs by hand: open it in Firefox or Chrome.
+// access log. It also runs by hand: open it in Chrome.
 //
-// Query: `?players=6&actions=4` sizes the day; `&upload=1` POSTs the file and
-// three frames to `/upload/<name>` for a server that accepts them (none in this
-// repository does — it is for looking at the output while developing).
+// Query:
+// - `?players=6&actions=4` sizes the day;
+// - `&res=4k` films the whole day at 4K instead of 1080p (for measuring);
+// - `&short4k=30` is how many seconds of the opening the 4K pass films
+//   (default 30; `0` skips it);
+// - `&bitrate=8000000` overrides the whole-day film's bitrate (for measuring);
+// - `&day=0` skips the whole-day film (only the 4K opening is made);
+// - `&upload=1` POSTs the file and the compared frames, and `&canvas=1,200`
+//   the full canvas at those seconds, to `/upload/<name>` for a server that
+//   accepts them (none in this repository does — it is for looking at the
+//   output while developing). Names carry the resolution.
 import { createSeason, getDay, getSeason, saveDayProgress, saveOutcome, useStateStore } from '../src/store.js';
 import { memoryStore } from '../src/storage/files.js';
 import { createSession } from '../src/sim/session.js';
 import { winner } from '../src/sim/rules.js';
-import { recordDay, videoSupport, VIDEO_WIDTH, VIDEO_HEIGHT, VIDEO_SCALE } from '../src/video/record.js';
+import { recordDay, videoSupport, resolutionOf, VIDEO_WIDTH, VIDEO_HEIGHT } from '../src/video/record.js';
 
 const query = new URLSearchParams(location.search);
 const players = Number(query.get('players') ?? 6);
 const actions = Number(query.get('actions') ?? 4);
 const upload = query.get('upload') === '1';
-const scale = Number(query.get('scale') ?? VIDEO_SCALE);
-const canvasShots = (query.get('canvas') ?? '').split(',').filter(Boolean).map(Number);
+const mainResolution = resolutionOf(query.get('res') ?? '1080p').id;
+const short4k = Number(query.get('short4k') ?? 30);
+const bitrate = query.get('bitrate') ? Number(query.get('bitrate')) : null;
+const canvasAt = (query.get('canvas') ?? '').split(',').filter(Boolean).map(Number);
 const out = [];
 const check = (label, ok) => {
   out.push((ok ? 'PASS ' : 'FAIL ') + label);
@@ -41,8 +53,294 @@ async function report() {
   const total = out.filter((line) => /^(PASS|FAIL) /.test(line)).length;
   document.title = failures ? `FAIL (${failures})` : 'PASS';
   try {
-    await realFetch(`/LIVE-RESULT/${total}/${failures}/${encodeURIComponent(out.join(' || ')).slice(0, 7000)}`);
+    // 16000, not 7000: two passes (1080p, then 4K) outgrew 7000 in iteration 69.
+    // `http.server` takes a request line of up to 65536 bytes.
+    await realFetch(`/LIVE-RESULT/${total}/${failures}/${encodeURIComponent(out.join(' || ')).slice(0, 16000)}`);
   } catch { /* the page still says it */ }
+}
+
+const pngOf = (canvas) => new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+
+// Small copies of drawn and decoded frames, compared structurally.
+const small = document.createElement('canvas');
+small.width = 192;
+small.height = 108;
+const smallContext = small.getContext('2d', { willReadFrequently: true });
+const shrink = (source) => {
+  smallContext.drawImage(source, 0, 0, small.width, small.height);
+  return smallContext.getImageData(0, 0, small.width, small.height).data;
+};
+// The mean colour of each channel, and the difference once that is taken out:
+// a uniform colour shift from the YUV round trip is not a wrong picture, so
+// the structure is compared and the shift is reported beside it. The bar is
+// "much nearer its own frame than any other", not a number close to zero:
+// headless Chrome's software encoder loses more detail at the same bitrate
+// than a real window's does (3–9 of 255 against under 2).
+const means = (a) => {
+  const m = [0, 0, 0];
+  for (let i = 0; i < a.length; i += 4) { m[0] += a[i]; m[1] += a[i + 1]; m[2] += a[i + 2]; }
+  return m.map((sum) => sum / (a.length / 4));
+};
+const difference = (a, b) => {
+  const ma = means(a);
+  const mb = means(b);
+  let sum = 0;
+  for (let i = 0; i < a.length; i += 4) {
+    for (let c = 0; c < 3; c += 1) sum += Math.abs((a[i + c] - ma[c]) - (b[i + c] - mb[c]));
+  }
+  return sum / (a.length / 4) / 3;
+};
+const shift = (a, b) => {
+  const ma = means(a);
+  const mb = means(b);
+  return (Math.abs(ma[0] - mb[0]) + Math.abs(ma[1] - mb[1]) + Math.abs(ma[2] - mb[2])) / 3;
+};
+
+/**
+ * Films the day (or its opening) at one resolution and checks the file.
+ * `whole` is the full-day film, which also answers "quick" and the moments.
+ */
+async function filmAndCheck({ seasonId, resolution, untilMs = null, compareAt = [], compareAtMs = [], whole }) {
+  const preset = resolutionOf(resolution);
+  const width = VIDEO_WIDTH * preset.scale;
+  const height = VIDEO_HEIGHT * preset.scale;
+  const tag = preset.label;
+  const support = await videoSupport({ resolution });
+  check(`${tag}: this browser can make an MP4 at ${width}×${height} (${support.ok ? support.codec : support.reason})`, support.ok);
+  if (!support.ok) return;
+
+  // A video is made from what is stored and nothing else: no model, no
+  // stylesheet download, no network at all.
+  let fetches = 0;
+  globalThis.fetch = (...args) => { fetches += 1; throw new Error(`a video made a request: ${String(args[0])}`); };
+  const saved = JSON.stringify(getSeason(seasonId));
+  let progressCalls = 0;
+  let lastDone = 0;
+  let monotonic = true;
+  let beatAt = performance.now();
+  let heapPeak = 0;
+  const t0 = performance.now();
+  // A few drawn frames are kept, small, as the canvas held them before the
+  // encoder saw them; after the file is made the same samples are decoded out
+  // of it and compared. That is the end-to-end check: what was drawn is what
+  // the file shows, at the right place in it.
+  const kept = new Map();
+  let drawn = 0;
+  let byTime = 0;
+  const moments = whole && query.get('moments') === '1';
+  const MOMENTS = [
+    ['title', '.title-card:not(.is-boat)'], ['boat', '.title-card.is-boat'], ['card', '.thought-layer'],
+    ['chart', '.stage-chart'], ['kicker', '.stage-chart-kicker'], ['robe', '.iso-robe'],
+    ['ending', '.ending-layer'], ['pref', '.stage-roster-pref'], ['emotion', '.iso-emotion-pop'],
+  ];
+  const momentSince = new Map();
+  const momentTaken = new Set();
+  const shots = [...canvasAt];
+  const { blob, name, stats } = await recordDay({
+    seasonId, dayNumber: 1, resolution, untilMs, bitrate: whole ? bitrate : null,
+    inspect: async (canvas, t, { frame }) => {
+      // `&moments=1` saves one canvas of each kind of overlay, part-way through
+      // its entrance and again once it has settled.
+      if (moments) {
+        for (const [kind, selector] of MOMENTS) {
+          if (!frame.querySelector(selector)) { momentSince.delete(kind); continue; }
+          if (!momentSince.has(kind)) momentSince.set(kind, t);
+          const age = t - momentSince.get(kind);
+          for (const [label, wanted] of [['early', 150], ['late', 2500]]) {
+            const key = `${kind}-${label}`;
+            if (age >= wanted && !momentTaken.has(key)) {
+              momentTaken.add(key);
+              await realFetch(`/upload/${preset.id}-moment-${key}.png`, { method: 'POST', body: await pngOf(canvas) });
+            }
+          }
+        }
+      }
+      // By drawn-frame index, or the first frame drawn at or after a moment.
+      const wantedByTime = byTime < compareAtMs.length && t >= compareAtMs[byTime];
+      if (wantedByTime) byTime += 1;
+      if (compareAt.includes(drawn) || wantedByTime) {
+        kept.set(drawn, { t, pixels: shrink(canvas) });
+        if (upload) await realFetch(`/upload/${preset.id}-drawn-${drawn}.png`, { method: 'POST', body: await pngOf(canvas) });
+      }
+      drawn += 1;
+      while (upload && shots.length && t >= shots[0] * 1000) {
+        const at = shots.shift();
+        await realFetch(`/upload/${preset.id}-canvas-${at}.png`, { method: 'POST', body: await pngOf(canvas) });
+      }
+    },
+    onProgress: ({ done, frames, mediaMs, stats: progress }) => {
+      progressCalls += 1;
+      if (done < lastDone) monotonic = false;
+      lastDone = done;
+      heapPeak = Math.max(heapPeak, performance.memory?.usedJSHeapSize ?? 0);
+      // A heartbeat in the server's log every couple of seconds, so a slow run
+      // can be told from a stuck one without a window to look at.
+      if (performance.now() - beatAt > 2000) {
+        beatAt = performance.now();
+        realFetch(`/LIVE-PROGRESS/${preset.id}/${frames}/${Math.round(mediaMs)}/${Math.round(done * 1000)}/r${Math.round(progress.renderMs / frames)}/d${Math.round(progress.rasterMs / frames)}/e${Math.round(progress.encodeWaitMs / frames)}/f${Math.round(progress.encodeMs / frames)}/h${Math.round(heapPeak / 1e6)}/w${Math.round(performance.now() - t0)}`).catch(() => {});
+      }
+    },
+  });
+  globalThis.fetch = realFetch;
+
+  check(`${tag}: making a video makes no network request of any kind (so no model call)`, fetches === 0);
+  check(`${tag}: making a video writes nothing to the season`, JSON.stringify(getSeason(seasonId)) === saved);
+  check(`${tag}: progress is reported, only ever forwards, and reaches the end`, progressCalls > 0 && monotonic && lastDone === 1);
+  const wantName = preset.id === '1080p' ? 'Live video test - Day 1.mp4' : `Live video test - Day 1 (${tag}).mp4`;
+  check(`${tag}: the file is named after the season and the day (${name})`, name === wantName);
+  check(`${tag}: the file is typed video/mp4`, blob.type === 'video/mp4');
+
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const type = (at) => String.fromCharCode(...bytes.slice(at + 4, at + 8));
+  const size = (at) => new DataView(bytes.buffer).getUint32(at);
+  const top = [];
+  for (let at = 0; at < bytes.length; at += size(at)) {
+    top.push(type(at));
+    if (size(at) < 8) break;
+  }
+  check(`${tag}: the file is ftyp, moov, mdat in that order (${top.join(', ')})`, top.join(',') === 'ftyp,moov,mdat');
+
+  const ratio = stats.wallMs / stats.mediaMs;
+  note(`${tag}: episode ${(stats.mediaMs / 1000).toFixed(1)}s, made in ${(stats.wallMs / 1000).toFixed(1)}s — ${(1 / ratio).toFixed(2)}× faster than real time`);
+  note(`${tag}: frames drawn ${stats.frames} of ${stats.nominalFrames} nominal at 30fps (${(100 * stats.frames / stats.nominalFrames).toFixed(1)}%)`);
+  note(`${tag}: per drawn frame: render ${(stats.renderMs / stats.frames).toFixed(1)}ms, raster ${(stats.rasterMs / stats.frames).toFixed(1)}ms, `
+    + `frame+encode ${(stats.encodeMs / stats.frames).toFixed(1)}ms, encoder wait ${(stats.encodeWaitMs / stats.frames).toFixed(1)}ms`);
+  note(`${tag}: file ${(stats.bytes / 1e6).toFixed(2)}MB, ${stats.codec} at ${(stats.bitrate / 1e6).toFixed(1)} Mbps; JS heap peak ${(heapPeak / 1e6).toFixed(0)}MB`);
+  if (whole) {
+    check(`${tag}: it is quicker than watching it`, stats.wallMs < stats.mediaMs);
+    check(`${tag}: it draws fewer frames than 30 a second would`, stats.frames < stats.nominalFrames);
+  } else {
+    check(`${tag}: it films only the opening asked for (${(stats.mediaMs / 1000).toFixed(1)}s)`, stats.mediaMs === untilMs);
+  }
+
+  if (upload) await realFetch(`/upload/${preset.id}-day.mp4`, { method: 'POST', body: blob });
+
+  // An independent reader of the file: the box tree walked by hand, not by the
+  // writer's own code.
+  const view = new DataView(bytes.buffer);
+  const box = (from, to, want) => {
+    for (let at = from; at < to; at += view.getUint32(at)) if (type(at) === want) return at;
+    return -1;
+  };
+  const inside = (at, want, skip = 8) => box(at + skip, at + view.getUint32(at), want);
+  const trak = inside(box(0, bytes.length, 'moov'), 'trak');
+  const tkhd = inside(trak, 'tkhd');
+  const stbl = ['mdia', 'minf', 'stbl'].reduce((at, want) => inside(at, want), trak);
+  const stsd = inside(stbl, 'stsd');
+  const avc1 = stsd + 16;
+  const avcC = inside(avc1, 'avcC', 86);
+  // tkhd v0: width and height as 16.16 fixed point at 84 and 88; avc1: u16 at 32 and 34.
+  const trackSize = [view.getUint32(tkhd + 84) / 0x10000, view.getUint32(tkhd + 88) / 0x10000];
+  const codedSize = [view.getUint16(avc1 + 32), view.getUint16(avc1 + 34)];
+  check(`${tag}: the file says ${width}×${height} in its track header (${trackSize.join('×')}) and its sample entry (${codedSize.join('×')})`,
+    trackSize[0] === width && trackSize[1] === height && codedSize[0] === width && codedSize[1] === height);
+  const stsz = inside(stbl, 'stsz');
+  const stss = inside(stbl, 'stss');
+  const stts = inside(stbl, 'stts');
+  const stco = inside(stbl, 'stco');
+  const count = view.getUint32(stsz + 16);
+  const sizes = Array.from({ length: count }, (_, i) => view.getUint32(stsz + 20 + 4 * i));
+  const keys = new Set(Array.from({ length: view.getUint32(stss + 12) }, (_, i) => view.getUint32(stss + 16 + 4 * i) - 1));
+  const starts = [];
+  let ticks = 0;
+  for (let run = 0; run < view.getUint32(stts + 12); run += 1) {
+    const n = view.getUint32(stts + 16 + 8 * run);
+    const delta = view.getUint32(stts + 20 + 8 * run);
+    for (let i = 0; i < n; i += 1) { starts.push(ticks); ticks += delta; }
+  }
+  check(`${tag}: the file holds one sample per drawn frame (${count})`, count === stats.frames && starts.length === count);
+  check(`${tag}: its samples add up to the episode at 1× (${(ticks / 90000).toFixed(2)}s against ${(stats.mediaMs / 1000).toFixed(2)}s)`,
+    Math.abs(ticks / 90 - stats.mediaMs) < 40);
+  check(`${tag}: it opens on a key frame and has one at least every few seconds`,
+    keys.has(0) && keys.size >= Math.floor(stats.mediaMs / 1000 / 60));
+
+  const decoded = new Map();
+  const uploads = [];
+  let index = 0;
+  let decodedSize = null;
+  const decoder = new VideoDecoder({
+    output: (frame) => {
+      const at = index;
+      decodedSize ??= [frame.displayWidth, frame.displayHeight];
+      if (kept.has(at)) {
+        decoded.set(at, shrink(frame));
+        if (upload) {
+          const full = document.createElement('canvas');
+          full.width = frame.displayWidth;
+          full.height = frame.displayHeight;
+          full.getContext('2d').drawImage(frame, 0, 0);
+          uploads.push(pngOf(full).then((png) => realFetch(`/upload/${preset.id}-decoded-${at}.png`, { method: 'POST', body: png })));
+        }
+      }
+      index += 1;
+      frame.close();
+    },
+    error: (error) => { throw error; },
+  });
+  decoder.configure({
+    codec: stats.codec,
+    description: bytes.slice(avcC + 8, avcC + view.getUint32(avcC)),
+    codedWidth: width,
+    codedHeight: height,
+  });
+  let offset = view.getUint32(stco + 16);
+  const lastWanted = Math.max(...kept.keys());
+  for (let i = 0; i <= lastWanted; i += 1) {
+    decoder.decode(new EncodedVideoChunk({
+      type: keys.has(i) ? 'key' : 'delta', timestamp: starts[i], data: bytes.subarray(offset, offset + sizes[i]),
+    }));
+    offset += sizes[i];
+    while (decoder.decodeQueueSize > 8) await new Promise((resolve) => decoder.addEventListener('dequeue', resolve, { once: true }));
+  }
+  await decoder.flush();
+  decoder.close();
+  await Promise.all(uploads);
+  check(`${tag}: a decoded frame is ${width}×${height} (${decodedSize?.join('×')})`,
+    decodedSize?.[0] === width && decodedSize?.[1] === height);
+  check(`${tag}: every frame kept for comparison was drawn and decoded (${kept.size} of ${compareAt.length + compareAtMs.length})`,
+    kept.size === compareAt.length + compareAtMs.length && [...kept.keys()].every((at) => decoded.has(at)));
+  for (const [at, drawnFrame] of kept) {
+    const back = decoded.get(at);
+    if (!back) continue;
+    // Lossy, and through a YUV round trip, so never byte-equal: the test is
+    // that the decoded sample is much nearer the frame drawn for it than to
+    // any other frame kept — i.e. the right picture, in the right place.
+    const mean = difference(back, drawnFrame.pixels);
+    const others = [...kept].filter(([other]) => other !== at).map(([, other]) => difference(back, other.pixels));
+    const nearestOther = Math.min(...others);
+    check(`${tag}: frame ${at} (${(drawnFrame.t / 1000).toFixed(1)}s) decodes back to the picture that was drawn `
+      + `(difference ${mean.toFixed(2)} of 255 against ${nearestOther.toFixed(2)} for the nearest other frame; `
+      + `colour shift ${shift(back, drawnFrame.pixels).toFixed(2)})`,
+    mean < 10 && mean * 1.5 < nearestOther);
+    check(`${tag}: and sits in the file at the moment it was drawn`, Math.abs(starts[at] / 90 - drawnFrame.t) < 1);
+  }
+
+  // And a <video> reads it. In a window the browser thinks is hidden — the
+  // off-screen `--headful` run — Chrome defers loading media altogether, so
+  // there it is noted rather than failed. (A headless <video> loads the file
+  // but never presents a frame, so the pictures are checked above instead.)
+  if (document.visibilityState === 'hidden') {
+    note(`${tag}: the <video> check is skipped: this window is hidden, and Chrome does not load media in a hidden window`);
+  } else {
+    const video = document.createElement('video');
+    video.muted = true;
+    video.preload = 'auto';
+    video.src = URL.createObjectURL(blob);
+    const loaded = await Promise.race([
+      new Promise((resolve) => {
+        video.onloadedmetadata = () => resolve(true);
+        video.onerror = () => resolve(false);
+      }),
+      new Promise((resolve) => setTimeout(() => resolve(null), 30000)),
+    ]);
+    check(`${tag}: a <video> reads the file (${loaded === null ? 'timed out' : loaded ? 'metadata loaded' : `error ${video.error?.code}`})`, loaded === true);
+    if (loaded) {
+      check(`${tag}: the <video> reads it as ${width}×${height}`, video.videoWidth === width && video.videoHeight === height);
+      check(`${tag}: and it lasts as long as the episode plays at 1× (${video.duration.toFixed(2)}s against ${(stats.mediaMs / 1000).toFixed(2)}s)`,
+        Math.abs(video.duration - stats.mediaMs / 1000) < 0.1);
+    }
+    URL.revokeObjectURL(video.src);
+  }
 }
 
 try {
@@ -72,258 +370,16 @@ try {
   });
   const beats = scenes.reduce((sum, scene) => sum + scene.beats.length, 0);
   note(`day 1 generated: ${players} players, ${actions} actions a phase, ${scenes.length} shots, ${beats} beats`);
-
-  const support = await videoSupport();
   note(`browser: ${navigator.userAgent}`);
-  check(`this browser can make an MP4 (${support.ok ? support.codec : support.reason})`, support.ok);
 
-  // A video is made from what is stored and nothing else: no model, no
-  // stylesheet download, no network at all.
-  let fetches = 0;
-  globalThis.fetch = (...args) => { fetches += 1; throw new Error(`a video made a request: ${String(args[0])}`); };
-  const saved = JSON.stringify(getSeason(season.id));
-  let progressCalls = 0;
-  let lastDone = 0;
-  let monotonic = true;
-  let beatAt = performance.now();
-  const t0 = performance.now();
-  // Four drawn frames are kept, small, as the canvas held them before the
-  // encoder saw them; after the file is made the same four samples are decoded
-  // out of it and compared. That is the end-to-end check: what was drawn is
-  // what the file shows, at the right place in it.
-  // Far apart, so each is a different picture from the others.
-  const COMPARE_AT = [0, 400, 1500, 3000];
-  const kept = new Map();
-  const small = document.createElement('canvas');
-  small.width = 192;
-  small.height = 108;
-  const smallContext = small.getContext('2d', { willReadFrequently: true });
-  const shrink = (source) => {
-    smallContext.drawImage(source, 0, 0, small.width, small.height);
-    return smallContext.getImageData(0, 0, small.width, small.height).data;
-  };
-  let drawn = 0;
-  const moments = query.get('moments') === '1';
-  const MOMENTS = [
-    ['title', '.title-card:not(.is-boat)'], ['boat', '.title-card.is-boat'], ['card', '.thought-layer'],
-    ['chart', '.stage-chart'], ['kicker', '.stage-chart-kicker'], ['robe', '.iso-robe'],
-    ['ending', '.ending-layer'], ['pref', '.stage-roster-pref'], ['emotion', '.iso-emotion-pop'],
-  ];
-  const momentSince = new Map();
-  const momentTaken = new Set();
-  const { blob, name, stats } = await recordDay({
-    seasonId: season.id, dayNumber: 1, scale,
-    inspect: async (canvas, t, { frame }) => {
-      // `&moments=1` saves one canvas of each kind of overlay, part-way through
-      // its entrance and again once it has settled — the frames worth looking
-      // at, found by what is on the stage rather than by guessing a time.
-      if (moments) {
-        for (const [kind, selector] of MOMENTS) {
-          if (!frame.querySelector(selector)) { momentSince.delete(kind); continue; }
-          if (!momentSince.has(kind)) momentSince.set(kind, t);
-          const age = t - momentSince.get(kind);
-          for (const [label, wanted] of [['early', 150], ['late', 2500]]) {
-            const tag = `${kind}-${label}`;
-            if (age >= wanted && !momentTaken.has(tag)) {
-              momentTaken.add(tag);
-              const png = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
-              await realFetch(`/upload/moment-${tag}.png`, { method: 'POST', body: png });
-            }
-          }
-        }
-      }
-      if (COMPARE_AT.includes(drawn)) {
-        kept.set(drawn, { t, pixels: shrink(canvas) });
-        if (upload) {
-          const png = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
-          await realFetch(`/upload/drawn-${drawn}.png`, { method: 'POST', body: png });
-        }
-      }
-      drawn += 1;
-      // `&canvas=1,200` also saves the full canvas as it passes those seconds.
-      while (canvasShots.length && t >= canvasShots[0] * 1000) {
-        const at = canvasShots.shift();
-        const png = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
-        await realFetch(`/upload/canvas-${at}.png`, { method: 'POST', body: png });
-      }
-    },
-    onProgress: ({ done, frames, mediaMs, stats }) => {
-      progressCalls += 1;
-      if (done < lastDone) monotonic = false;
-      lastDone = done;
-      // A heartbeat in the server's log every couple of seconds, so a slow run
-      // can be told from a stuck one without a window to look at.
-      if (performance.now() - beatAt > 2000) {
-        beatAt = performance.now();
-        realFetch(`/LIVE-PROGRESS/${frames}/${Math.round(mediaMs)}/${Math.round(done * 1000)}/r${Math.round(stats.renderMs / frames)}/d${Math.round(stats.rasterMs / frames)}/e${Math.round(stats.encodeWaitMs / frames)}/f${Math.round(stats.encodeMs / frames)}/w${Math.round(performance.now() - t0)}`).catch(() => {});
-      }
-    },
-  });
-  globalThis.fetch = realFetch;
-
-  check('making a video makes no network request of any kind (so no model call)', fetches === 0);
-  check('making a video writes nothing to the season', JSON.stringify(getSeason(season.id)) === saved);
-  check('progress is reported, only ever forwards, and reaches the end', progressCalls > 0 && monotonic && lastDone === 1);
-  check(`the file is named after the season and the day (${name})`, name === 'Live video test - Day 1.mp4');
-  check('the file is typed video/mp4', blob.type === 'video/mp4');
-
-  const bytes = new Uint8Array(await blob.arrayBuffer());
-  const type = (at) => String.fromCharCode(...bytes.slice(at + 4, at + 8));
-  const size = (at) => new DataView(bytes.buffer).getUint32(at);
-  const top = [];
-  for (let at = 0; at < bytes.length; at += size(at)) {
-    top.push(type(at));
-    if (size(at) < 8) break;
+  // The whole day, far-apart frames so each is a different picture.
+  // `&day=0` skips it, to try the short 4K pass alone in a minute rather than ten.
+  if (query.get('day') !== '0') {
+    await filmAndCheck({ seasonId: season.id, resolution: mainResolution, compareAt: [0, 400, 1500, 3000], whole: true });
   }
-  check(`the file is ftyp, moov, mdat in that order (${top.join(', ')})`, top.join(',') === 'ftyp,moov,mdat');
-
-  const ratio = stats.wallMs / stats.mediaMs;
-  note(`episode ${(stats.mediaMs / 1000).toFixed(1)}s, made in ${(stats.wallMs / 1000).toFixed(1)}s — ${(1 / ratio).toFixed(1)}× faster than real time`);
-  note(`frames drawn ${stats.frames} of ${stats.nominalFrames} nominal at 30fps (${(100 * stats.frames / stats.nominalFrames).toFixed(1)}%)`);
-  note(`per drawn frame: render ${(stats.renderMs / stats.frames).toFixed(1)}ms, raster ${(stats.rasterMs / stats.frames).toFixed(1)}ms, encoder wait ${(stats.encodeWaitMs / stats.frames).toFixed(1)}ms`);
-  note(`file ${(stats.bytes / 1e6).toFixed(2)}MB, ${stats.codec}`);
-  check('it is quicker than watching it', stats.wallMs < stats.mediaMs);
-  check('it draws fewer frames than 30 a second would', stats.frames < stats.nominalFrames);
-
-  if (upload) await realFetch('/upload/day.mp4', { method: 'POST', body: blob });
-
-  // An independent reader of the file: the box tree walked by hand, not by the
-  // writer's own code.
-  const view = new DataView(bytes.buffer);
-  const box = (from, to, want) => {
-    for (let at = from; at < to; at += view.getUint32(at)) if (type(at) === want) return at;
-    return -1;
-  };
-  const inside = (at, want, skip = 8) => box(at + skip, at + view.getUint32(at), want);
-  const stbl = ['trak', 'mdia', 'minf', 'stbl'].reduce((at, want) => inside(at, want), box(0, bytes.length, 'moov'));
-  const stsd = inside(stbl, 'stsd');
-  const avc1 = stsd + 16;
-  const avcC = inside(avc1, 'avcC', 86);
-  const stsz = inside(stbl, 'stsz');
-  const stss = inside(stbl, 'stss');
-  const stts = inside(stbl, 'stts');
-  const stco = inside(stbl, 'stco');
-  const count = view.getUint32(stsz + 16);
-  const sizes = Array.from({ length: count }, (_, i) => view.getUint32(stsz + 20 + 4 * i));
-  const keys = new Set(Array.from({ length: view.getUint32(stss + 12) }, (_, i) => view.getUint32(stss + 16 + 4 * i) - 1));
-  const starts = [];
-  let ticks = 0;
-  for (let run = 0; run < view.getUint32(stts + 12); run += 1) {
-    const n = view.getUint32(stts + 16 + 8 * run);
-    const delta = view.getUint32(stts + 20 + 8 * run);
-    for (let i = 0; i < n; i += 1) { starts.push(ticks); ticks += delta; }
-  }
-  check(`the file holds one sample per drawn frame (${count})`, count === stats.frames && starts.length === count);
-  check(`its samples add up to the episode at 1× (${(ticks / 90000).toFixed(2)}s against ${(stats.mediaMs / 1000).toFixed(2)}s)`,
-    Math.abs(ticks / 90 - stats.mediaMs) < 40);
-  check('it opens on a key frame and has one at least every few seconds',
-    keys.has(0) && keys.size >= Math.floor(stats.mediaMs / 1000 / 60));
-
-  const decoded = new Map();
-  const uploads = [];
-  let index = 0;
-  const decoder = new VideoDecoder({
-    output: (frame) => {
-      const at = index;
-      if (kept.has(at)) {
-        decoded.set(at, shrink(frame));
-        if (upload) {
-          const full = document.createElement('canvas');
-          full.width = frame.displayWidth;
-          full.height = frame.displayHeight;
-          full.getContext('2d').drawImage(frame, 0, 0);
-          uploads.push(new Promise((resolve) => full.toBlob(resolve, 'image/png'))
-            .then((png) => realFetch(`/upload/decoded-${at}.png`, { method: 'POST', body: png })));
-        }
-      }
-      index += 1;
-      frame.close();
-    },
-    error: (error) => { throw error; },
-  });
-  decoder.configure({
-    codec: stats.codec,
-    description: bytes.slice(avcC + 8, avcC + view.getUint32(avcC)),
-    codedWidth: VIDEO_WIDTH * scale,
-    codedHeight: VIDEO_HEIGHT * scale,
-  });
-  let offset = view.getUint32(stco + 16);
-  const lastWanted = Math.max(...kept.keys());
-  for (let i = 0; i <= lastWanted; i += 1) {
-    decoder.decode(new EncodedVideoChunk({
-      type: keys.has(i) ? 'key' : 'delta', timestamp: starts[i], data: bytes.subarray(offset, offset + sizes[i]),
-    }));
-    offset += sizes[i];
-    while (decoder.decodeQueueSize > 8) await new Promise((resolve) => decoder.addEventListener('dequeue', resolve, { once: true }));
-  }
-  await decoder.flush();
-  decoder.close();
-  await Promise.all(uploads);
-  // The mean colour of each channel, and the difference once that is taken
-  // out: a uniform colour shift from the YUV round trip is not a wrong
-  // picture, so the structure is compared and the shift is reported beside
-  // it. The bar is "much nearer its own frame than any other", not a number
-  // close to zero: headless Chrome's software encoder loses more detail at
-  // the same bitrate than a real window's does (3–9 of 255 against under 2).
-  const means = (a) => {
-    const m = [0, 0, 0];
-    for (let i = 0; i < a.length; i += 4) { m[0] += a[i]; m[1] += a[i + 1]; m[2] += a[i + 2]; }
-    return m.map((sum) => sum / (a.length / 4));
-  };
-  const difference = (a, b) => {
-    const ma = means(a);
-    const mb = means(b);
-    let sum = 0;
-    for (let i = 0; i < a.length; i += 4) {
-      for (let c = 0; c < 3; c += 1) sum += Math.abs((a[i + c] - ma[c]) - (b[i + c] - mb[c]));
-    }
-    return sum / (a.length / 4) / 3;
-  };
-  const shift = (a, b) => {
-    const ma = means(a);
-    const mb = means(b);
-    return (Math.abs(ma[0] - mb[0]) + Math.abs(ma[1] - mb[1]) + Math.abs(ma[2] - mb[2])) / 3;
-  };
-  for (const [at, drawnFrame] of kept) {
-    const back = decoded.get(at);
-    // Lossy, and through a YUV round trip, so never byte-equal: the test is
-    // that the decoded sample is much nearer the frame drawn for it than to
-    // any other frame kept — i.e. the right picture, in the right place.
-    const mean = difference(back, drawnFrame.pixels);
-    const others = [...kept].filter(([other]) => other !== at).map(([, other]) => difference(back, other.pixels));
-    const nearestOther = Math.min(...others);
-    check(`frame ${at} (${(drawnFrame.t / 1000).toFixed(1)}s) decodes back to the picture that was drawn `
-      + `(difference ${mean.toFixed(2)} of 255 against ${nearestOther.toFixed(2)} for the nearest other frame; `
-      + `colour shift ${shift(back, drawnFrame.pixels).toFixed(2)})`,
-    mean < 10 && mean * 1.5 < nearestOther);
-    check(`and sits in the file at the moment it was drawn`, Math.abs(starts[at] / 90 - drawnFrame.t) < 1);
-  }
-
-  // And a <video> reads it. In a window the browser thinks is hidden — the
-  // off-screen `--headful` run — Chrome defers loading media altogether, so
-  // there it is noted rather than failed. (A headless <video> loads the file
-  // but never presents a frame, so the pictures are checked above instead.)
-  if (document.visibilityState === 'hidden') {
-    note('the <video> check is skipped: this window is hidden, and Chrome does not load media in a hidden window');
-  } else {
-    const video = document.createElement('video');
-    video.muted = true;
-    video.preload = 'auto';
-    video.src = URL.createObjectURL(blob);
-    const loaded = await Promise.race([
-      new Promise((resolve) => {
-        video.onloadedmetadata = () => resolve(true);
-        video.onerror = () => resolve(false);
-      }),
-      new Promise((resolve) => setTimeout(() => resolve(null), 30000)),
-    ]);
-    check(`a <video> reads the file (${loaded === null ? 'timed out' : loaded ? 'metadata loaded' : `error ${video.error?.code}`})`, loaded === true);
-    if (loaded) {
-      check(`the <video> reads it as ${VIDEO_WIDTH * scale}×${VIDEO_HEIGHT * scale}`,
-        video.videoWidth === VIDEO_WIDTH * scale && video.videoHeight === VIDEO_HEIGHT * scale);
-      check(`and it lasts as long as the episode plays at 1× (${video.duration.toFixed(2)}s against ${(stats.mediaMs / 1000).toFixed(2)}s)`,
-        Math.abs(video.duration - stats.mediaMs / 1000) < 0.1);
-    }
+  // The opening at 4K (iteration 69): the size, and pictures that decode.
+  if (short4k > 0 && mainResolution !== '4k') {
+    await filmAndCheck({ seasonId: season.id, resolution: '4k', untilMs: short4k * 1000, compareAt: [20], compareAtMs: [18000], whole: false });
   }
 } catch (error) {
   check(`the run finished (${error?.name}: ${error?.message})`, false);

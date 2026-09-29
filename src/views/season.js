@@ -1,13 +1,13 @@
 // A single season: its cast, and the days that make it up.
 
 import { el } from '../dom.js';
-import { getSeason, addNextDay, removeLastDay, updateSeason, validateSeasonConfig,
+import { getSeason, addNextDay, removeLastDay, updateSeason, validateSeasonConfig, getPref, setPref,
   onExternalChange } from '../store.js';
 import { downloadSeason } from '../storage/transfer.js';
 import { navigate } from '../router.js';
 import { livingPlayers, livingToads, hasEditor } from '../sim/rules.js';
 import { phasesForDay } from '../schedule.js';
-import { canFilm } from '../video/record.js';
+import { canFilm, RESOLUTIONS, DEFAULT_RESOLUTION, resolutionOf } from '../video/record.js';
 import { startVideo, cancelVideo, saveVideoAgain, videoJob, videoJobFor, onVideoChange } from '../video/jobs.js';
 
 // Roles are the whole secret of the show, so they stay hidden until asked for.
@@ -193,6 +193,21 @@ export function clockText(ms) {
 }
 
 /**
+ * The size a video is made at (iteration 69), remembered per viewer like the
+ * karaoke speed — how somebody likes their files, not part of the season.
+ */
+export const VIDEO_RESOLUTION_PREF = 'videoResolution';
+
+export function videoResolution() {
+  return resolutionOf(getPref(VIDEO_RESOLUTION_PREF, DEFAULT_RESOLUTION)).id;
+}
+
+/** What choosing 4K costs, in measured numbers (see `docs/design/video.md`). */
+export const VIDEO_SIZE_NOTE = '1080p is the default. 4K is sharper, but takes about 1.6× as long to make and the file is about 3× as large (measured: a 24-minute day, 10 minutes and 290 MB at 4K against 6 minutes and 89 MB at 1080p).';
+/** The same cost in one line, shown under a day while 4K is chosen. */
+export const VIDEO_4K_HINT = '4K takes about 1.6× as long to make, and the file is about 3× larger.';
+
+/**
  * What the video control on a day says, as plain data (section 20): the button
  * and whether it may be pressed, and the line beside it. Pure and exported so
  * every state is checked as a sentence rather than by making a video.
@@ -201,17 +216,20 @@ export function clockText(ms) {
  * destroys nothing, and a browser that cannot encode one has failed at nothing
  * either — the register of 6.5, where a refusal is information.
  */
-export function videoControlState({ day, job, busyElsewhere, now = Date.now() }) {
+export function videoControlState({ day, job, busyElsewhere, now = Date.now(), resolution = DEFAULT_RESOLUTION }) {
   if (job?.state === 'running') {
+    const size = job.resolution && job.resolution !== DEFAULT_RESOLUTION ? ` at ${resolutionOf(job.resolution).label}` : '';
     return {
       button: null,
+      choice: null,
       cancel: true,
-      line: `Filming… ${Math.floor(job.done * 100)}% · ${clockText(now - job.startedAt)}`,
+      line: `Filming${size}… ${Math.floor(job.done * 100)}% · ${clockText(now - job.startedAt)}`,
       tone: 'running',
       progress: job.done,
     };
   }
   const filmable = canFilm(day);
+  const preset = resolutionOf(resolution);
   const button = {
     label: 'Make video',
     disabled: !filmable || busyElsewhere,
@@ -219,21 +237,31 @@ export function videoControlState({ day, job, busyElsewhere, now = Date.now() })
       ? 'This day has no episode yet'
       : busyElsewhere
         ? 'Another day is being filmed'
-        : 'Render this day to an MP4 file that plays at normal speed',
+        : `Render this day to a ${preset.label} MP4 file that plays at normal speed`,
+  };
+  // The size is chosen before pressing, and the cost of 4K is said beside the
+  // choice rather than found out afterwards (iteration 69).
+  const choice = {
+    value: preset.id,
+    disabled: button.disabled,
+    options: Object.values(RESOLUTIONS).map(({ id, label }) => ({ id, label })),
+    title: VIDEO_SIZE_NOTE,
+    // Only on a row that can be filmed: a greyed-out day has nothing to cost.
+    hint: preset.id === DEFAULT_RESOLUTION || button.disabled ? null : VIDEO_4K_HINT,
   };
   if (job?.state === 'done') {
     const { stats } = job;
     return {
-      button,
+      button, choice,
       again: true,
       line: `Saved “${job.name}” — ${clockText(stats.mediaMs)} of video, `
         + `${(stats.bytes / 1e6).toFixed(1)} MB, made in ${clockText(stats.wallMs)}.`,
       tone: 'done',
     };
   }
-  if (job?.state === 'failed') return { button, line: job.message, tone: 'failed' };
-  if (job?.state === 'cancelled') return { button, line: 'Cancelled — nothing was saved.', tone: 'quiet' };
-  return { button, line: null, tone: 'quiet' };
+  if (job?.state === 'failed') return { button, choice, line: job.message, tone: 'failed' };
+  if (job?.state === 'cancelled') return { button, choice, line: 'Cancelled — nothing was saved.', tone: 'quiet' };
+  return { button, choice, line: null, tone: 'quiet' };
 }
 
 /**
@@ -244,20 +272,43 @@ export function videoControlState({ day, job, busyElsewhere, now = Date.now() })
 function videoControl(season, day) {
   const job = videoJobFor(season.id, day.number);
   const running = videoJob()?.state === 'running';
-  const view = videoControlState({ day, job, busyElsewhere: running && !job });
+  const view = videoControlState({ day, job, busyElsewhere: running && !job, resolution: videoResolution() });
   return el(
     'div',
     { class: `day-video is-${view.tone}`, dataset: { videoDay: `${season.id}:${day.number}` } },
     el(
       'div',
       { class: 'day-video-actions' },
+      view.choice && el(
+        'select',
+        {
+          class: 'day-video-size',
+          'aria-label': 'Video size',
+          title: view.choice.title,
+          disabled: view.choice.disabled,
+          onchange: (event) => {
+            setPref(VIDEO_RESOLUTION_PREF, event.target.value);
+            // One preference for every day: the other rows follow at once.
+            for (const other of document.querySelectorAll('select.day-video-size')) other.value = event.target.value;
+            const hint = event.target.value === DEFAULT_RESOLUTION ? '' : VIDEO_4K_HINT;
+            for (const span of document.querySelectorAll('.day-video-hint')) {
+              span.textContent = hint;
+              span.hidden = !hint;
+            }
+            for (const button of document.querySelectorAll('.day-video-go')) {
+              button.title = button.title.replace(/a (1080p|4K) MP4/, `a ${resolutionOf(event.target.value).label} MP4`);
+            }
+          },
+        },
+        ...view.choice.options.map(({ id, label }) => el('option', { value: id, selected: id === view.choice.value }, label)),
+      ),
       view.button && el(
         'button',
         {
-          class: 'btn btn-ghost btn-sm',
+          class: 'btn btn-ghost btn-sm day-video-go',
           disabled: view.button.disabled,
           title: view.button.title,
-          onclick: () => startVideo(season.id, day.number),
+          onclick: () => startVideo(season.id, day.number, { resolution: videoResolution() }),
         },
         view.button.label,
       ),
@@ -280,6 +331,15 @@ function videoControl(season, day) {
         { class: 'btn btn-ghost btn-xs', title: 'Save the same file again', onclick: () => saveVideoAgain() },
         'Save again',
       ),
+    ),
+    // What 4K costs, under the row like the line above and for its reason:
+    // beside the choice it took the width the day's own row needed (seen in a
+    // screenshot). Drawn empty at 1080p so a change of choice can fill it in on
+    // every row without the page being redrawn.
+    view.choice && !view.choice.disabled && el(
+      'p',
+      { class: 'day-video-line day-video-hint small', hidden: !view.choice.hint },
+      view.choice.hint ?? '',
     ),
   );
 }

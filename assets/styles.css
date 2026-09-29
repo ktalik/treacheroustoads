@@ -1944,3 +1944,16 @@ body:has(.player-page) { height: 100dvh; overflow: hidden; }
   background: var(--line); overflow: hidden;
 }
 .day-video-fill { display: block; height: 100%; background: var(--accent); }
+/* The size a video is made at (iteration 69): in the small type of "Save again",
+   because every pixel of it comes out of the day row beside it. The native arrow is kept
+   — a select that does not look like one hides that it can be changed. */
+.day-video-size {
+  padding: .25rem .15rem; font: inherit; font-size: .72rem;
+  border-radius: var(--radius-sm); border: 1px solid var(--line);
+  background: var(--bg-sunken); color: var(--text);
+}
+.day-video-size:focus { outline: none; border-color: var(--accent-dim); box-shadow: 0 0 0 3px rgba(79, 209, 165, .12); }
+.day-video-size:disabled { opacity: .5; }
+/* What 4K costs, under the row while it is chosen (iteration 69); a line like
+   `.day-video-line`, so it takes no width from the day. */
+.day-video-hint[hidden] { display: none; }

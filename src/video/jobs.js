@@ -8,7 +8,7 @@
 // **One at a time.** Filming is CPU-bound in the page's own thread; two at once
 // would each take twice as long and finish no sooner.
 
-import { recordDay } from './record.js';
+import { recordDay, DEFAULT_RESOLUTION } from './record.js';
 import { downloadBlob } from '../storage/transfer.js';
 
 let job = null;
@@ -49,19 +49,19 @@ export function filmingNow() {
  * second such download from the same page; the finished job keeps its file so
  * the page can offer it again (`saveVideoAgain`).
  */
-export function startVideo(seasonId, dayNumber, { download = downloadBlob } = {}) {
+export function startVideo(seasonId, dayNumber, { download = downloadBlob, resolution = DEFAULT_RESOLUTION } = {}) {
   if (filmingNow()) return job;
   // The previous file goes: a video is derived and never stored, and holding
   // every one made in this visit would be tens of megabytes kept for nothing.
   const controller = new AbortController();
   job = {
-    seasonId, dayNumber: Number(dayNumber), state: 'running', done: 0,
+    seasonId, dayNumber: Number(dayNumber), resolution, state: 'running', done: 0,
     startedAt: Date.now(), controller, message: null, name: null, blob: null, stats: null,
   };
   const mine = job;
   changed();
   recordDay({
-    seasonId, dayNumber,
+    seasonId, dayNumber, resolution,
     signal: controller.signal,
     onProgress: ({ done }) => { mine.done = done; changed(); },
   }).then(({ blob, name, stats }) => {

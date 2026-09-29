@@ -83,7 +83,7 @@ every node's computed style was most of a frame's render cost.
   the same bytes as `data:` do not.
 - **Scroll is baked into markup** (`bakeScroll`): a scroll offset is not serialised, so the
   thought card's window would come back at line one. Asked of every node, not one class.
-- **Laid out at 1280 × 720, drawn at 1920 × 1080** (`VIDEO_SCALE` 1.5). Every overlay is sized
+- **Laid out at 1280 × 720, drawn at 1920 × 1080** (`VIDEO_SCALE` 1.5; 3 for 4K, below). Every overlay is sized
   in px/rem against the owner's ~1536 × 718 window; laid out at 1920 wide the cards and charts
   would be small islands. The SVG `viewBox` does the scaling, so it is vector all the way — a
   drawn frame is crisp.
@@ -131,6 +131,42 @@ faster than real time** in a real (GPU) window, about 2.6–3× headless. Per dr
 - `mp4.js`: `moov` first (faststart — everything is in memory, so it costs nothing), one chunk
   (`stsc`/`stco` one entry each), `mdhd` at 90kHz. A file over 4GB is refused (32-bit `stco`).
 
+## Two sizes: 1080p and 4K (iteration 69)
+
+`RESOLUTIONS` in `record.js` is two frozen presets, `{id, label, scale, bitrate, codecs}`, and a
+job carries its `resolution` from the button to `recordDay` to the file name.
+
+- **1080p is the default and is iteration 68's settings by reference** — `VIDEO_SCALE`,
+  `VIDEO_BITRATE`, `CODECS` — and `tests/index.html` asserts each, so a change to 4K cannot move it.
+- **4K is the same layout drawn bigger**: scale 3 on the same 1280 × 720, so every overlay keeps its
+  proportions and the picture is the 1080p one, sharper (crops of the two, decoded out of the files,
+  were compared: the vector path scales cleanly).
+- **Level 5.1, Baseline first.** Chrome refuses `avc1.42002a` (level 4.2) at 3840 × 2160 outright;
+  `avc1.420033` / `4d0033` / `640033` are offered. A browser that encodes H.264 but not at 4K gets
+  `unsupportedSize`, one sentence, 6.5's register.
+- **10 Mbps, measured rather than scaled.** Chosen at *full* resolution on edge pixels, because the
+  live page's thumbnail difference cannot tell 8 from 12 Mbps at 4K: 8 was worse than 1080p on
+  edges on three frames of four, 10 was at or better on all four, 12 costs 19% more file for a
+  little more. See the record for the table.
+- **What it costs** (the same 24-minute day, back to back): in a real window **1.6× as long**
+  (615s against 386s) and **3.3× the file** (293MB against 89MB); headless 2.4× as long and just
+  about real time (1393s for 1439s of episode). **Rasterising does not scale with pixels** —
+  `drawSvg` is ~34ms a frame at both sizes. The cost is `new VideoFrame(canvas)` reading the canvas
+  back (2 → 20ms a frame in a window, 43 → 172ms headless) and the encoder's queue (1.6 → 15.5ms).
+- **Memory tracks the file, not the frame.** The canvas is reused and every `VideoFrame` closed;
+  the encoded chunks are all held until the MP4 is written, so the JS heap peaks at about the file
+  size plus ~70MB (365MB for the 4K day). 32-bit `stco` allows ~5½ hours of 4K.
+- **The choice is one per-viewer preference** (`videoResolution`, `getPref`/`setPref`, like the
+  karaoke speed) shown as a small `<select>` before Make video on every row; changing one row moves
+  them all. While 4K is chosen a line **under** each filmable day says the cost in words — beside
+  the select it squeezed the day's row, iteration 68's lesson a second time. A 4K file is named
+  `… - Day n (4K).mp4`; a 1080p one keeps its name.
+- **Two test hooks on `recordDay`**: `bitrate` overrides the preset (measuring) and `untilMs` films
+  only the opening (`truncateTimeline`, pure). The live page films 30 seconds at 4K after the whole
+  1080p day.
+- **A decoded 1080p frame is 1920 × 1088** (`codedHeight`: 16-pixel macroblocks). Anything checking
+  a decoded size reads `displayWidth`/`displayHeight`.
+
 ## The button
 
 `dayItem` in `views/season.js`: the row is a link and a button inside a link navigates, so the
@@ -156,7 +192,12 @@ line offers **Save again**, for a browser that holds back a second automatic dow
   and a frame serialising to well-formed SVG. **The encoder is a `SKIP` line there**: under
   `--virtual-time-budget` `VideoEncoder.flush()` never settles, the wall IndexedDB hits (6.3).
 - `tests/live-video.html` via `sh run-live-video.sh [--headful] ['players=10&actions=10']` — not
-  routine; run it after touching `src/video/` or the film half of `views/day.js`. It generates a
+  routine; run it after touching `src/video/` or the film half of `views/day.js`. Since iteration
+  69 it films the whole day at 1080p and then the first 30 seconds at 4K (`&short4k=0` skips it,
+  `&res=4k` films the whole day at 4K — set `TT_LIVE_SECONDS=2400` for that headless), and checks
+  both files' `tkhd`/`avc1` sizes and a decoded frame's size. **A whole-day run outlives
+  `clean-chrome.sh`'s five minutes**, and the SubagentStop hook runs that sweep whenever any agent
+  finishes — one run was killed at 98% that way — so a `tt-livevid-` profile is given two hours. It generates a
   dry-run day, films it with `fetch` stubbed to throw, walks the file with its own box reader,
   **decodes four samples with `VideoDecoder` and compares each with the canvas that was drawn
   for it** (mean difference ~1–2 of 255 in a real window, 3–9 headless where the software

@@ -45,16 +45,25 @@ ROOTS="/tmp /c/tmp"
 # you know nothing is running.
 MAX_AGE_MIN=5
 ERR_AGE_MIN=10
-case "$1" in --all) MAX_AGE_MIN=0; ERR_AGE_MIN=0 ;; esac
+# **Except a filmed day** (iteration 69). `run-live-video.sh` runs one Chrome
+# for as long as a whole day takes to film — ten minutes headless at 1080p and
+# much longer at 4K — and the SubagentStop hook runs this sweep whenever *any*
+# agent finishes. A 1080p run was killed at 98% that way, its profile deleted
+# from under it, with the script waiting on a result that could never come. So
+# a `tt-livevid-` profile is given this long instead; still swept, just later.
+LIVE_VIDEO_AGE_MIN=120
+case "$1" in --all) MAX_AGE_MIN=0; ERR_AGE_MIN=0; LIVE_VIDEO_AGE_MIN=0 ;; esac
 
 powershell.exe -NoProfile -Command "
+  \$liveMax = $LIVE_VIDEO_AGE_MIN
   \$max = $MAX_AGE_MIN
   \$procs = @(Get-CimInstance Win32_Process -Filter \"Name='chrome.exe'\" |
     Where-Object { \$_.CommandLine -match 'user-data-dir=.*[/\\\\]tt-' })
   \$killed = 0
   foreach (\$p in \$procs) {
     \$started = \$p.CreationDate
-    if (\$max -gt 0 -and \$started -and \$started -gt (Get-Date).AddMinutes(-\$max)) { continue }
+    \$age = if (\$p.CommandLine -match '[/\\\\]tt-livevid-') { \$liveMax } else { \$max }
+    if (\$age -gt 0 -and \$started -and \$started -gt (Get-Date).AddMinutes(-\$age)) { continue }
     try { Stop-Process -Id \$p.ProcessId -Force -ErrorAction Stop; \$killed++ } catch {}
   }
   if (\$killed) { Start-Sleep -Seconds 2 }

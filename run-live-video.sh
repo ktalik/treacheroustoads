@@ -1,12 +1,20 @@
 #!/bin/sh
 # Runs tests/live-video.html (section 20) — a day filmed to an MP4 with real
 # WebCodecs and read back by a <video> — and prints its checks, without putting
-# a browser window on anybody's screen.
+# a browser window on anybody's screen. After the whole day at 1080p it films
+# the first 30 seconds again at 4K (iteration 69) and checks that file too.
 #
 # Usage:
 #   sh run-live-video.sh                       # headless, software raster and encoder
 #   sh run-live-video.sh --headful             # a real window (GPU), parked off-screen
 #   sh run-live-video.sh --headful 'players=10&actions=10'   # a bigger day
+#   sh run-live-video.sh --headful 'res=4k&short4k=0'        # the whole day at 4K
+#
+# **A whole day headless is ten minutes, and at 4K about twenty-five.** The
+# SubagentStop hook sweeps any `tt-*` Chrome older than five minutes, which is
+# how a 1080p run was killed at 98% during iteration 69; `clean-chrome.sh`
+# gives `tt-livevid-` profiles two hours instead. For a 4K day set
+# TT_LIVE_SECONDS=2400, or this script gives up at twenty-five minutes.
 #
 # Why this page is not in `run-tests.sh`: the suite is dumped under
 # `--virtual-time-budget`, and under virtual time WebCodecs never answers —
@@ -81,10 +89,12 @@ fi
   --no-first-run --no-default-browser-check \
   "http://127.0.0.1:$PORT/tests/live-video.html?$QUERY&v=$$" >/dev/null 2>&1 &
 
-# A whole day is filmed. Fifteen minutes is a hang rather than a slow machine.
+# A whole day is filmed. Twenty-five minutes is a hang rather than a slow machine: the
+# default run (a 1080p day, then 30s of 4K) took 11–12 minutes headless in iteration 69,
+# and one run gave no result within the old fifteen while other agents shared the machine.
 result=""
 i=0
-while [ "$i" -lt "${TT_LIVE_SECONDS:-900}" ]; do
+while [ "$i" -lt "${TT_LIVE_SECONDS:-1500}" ]; do
   sleep 1
   i=$((i + 1))
   # `<checks>/<failures>/<payload>`. The two numbers come first so that the

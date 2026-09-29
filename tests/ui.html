@@ -6250,6 +6250,39 @@ check('the copy screen creates rather than edits',
     videoControlState({ day: getDay(filmed.id, 1), job: null, busyElsewhere: true }).button.title === 'Another day is being filmed');
   check('video: the clock reads minutes and seconds', clockText(0) === '0:00' && clockText(61499) === '1:01');
 
+  // Iteration 69: the size, chosen beside the button; 1080p unless changed.
+  {
+    const { VIDEO_RESOLUTION_PREF, VIDEO_SIZE_NOTE } = await import('../src/views/season.js');
+    const sizes = controls.map((control) => control.querySelector('select.day-video-size'));
+    check('video: every day has a size choice beside Make video, before it',
+      sizes.every(Boolean) && sizes.every((select, i) => select.nextElementSibling === buttons[i]));
+    check('video: it offers 1080p and 4K, and 1080p is chosen by default',
+      sizes[0] && [...sizes[0].options].map((o) => o.value).join() === '1080p,4k'
+      && [...sizes[0].options].map((o) => o.textContent).join() === '1080p,4K' && sizes[0].value === '1080p');
+    check('video: the choice says what 4K costs, in numbers', /4K/.test(VIDEO_SIZE_NOTE) && /\d/.test(VIDEO_SIZE_NOTE)
+      && !/TODO/.test(VIDEO_SIZE_NOTE) && sizes[0].title === VIDEO_SIZE_NOTE);
+    check('video: it cannot be changed on a day that cannot be filmed', sizes[1]?.disabled && !sizes[0].disabled);
+    const hints = controls.map((control) => control.querySelector('.day-video-hint'));
+    check('video: at 1080p nothing is said under the choice, and a day that cannot be filmed has no such line',
+      hints[0]?.hidden && hints[1] === null);
+    sizes[0].value = '4k';
+    sizes[0].dispatchEvent(new Event('change'));
+    check('video: choosing 4K is remembered, and every day follows',
+      getPref(VIDEO_RESOLUTION_PREF) === '4k' && sizes.every((select) => select.value === '4k')
+      && /a 4K MP4/.test(buttons[0].title));
+    check('video: and its cost is said under the day that can be filmed',
+      !hints[0].hidden && /as long/.test(hints[0].textContent) && /larger/.test(hints[0].textContent));
+    drawV();
+    const redrawn = hostV.querySelector('.day-item .day-video select.day-video-size');
+    check('video: and it survives the page being drawn again', redrawn?.value === '4k'
+      && !hostV.querySelector('.day-item .day-video .day-video-hint').hidden);
+    const at4k = videoControlState({ day: getDay(filmed.id, 1), job: { state: 'running', resolution: '4k', done: 0.1, startedAt: 0 }, now: 1000 });
+    check('video: a 4K video in flight says so, and hides the choice while it runs',
+      at4k.line === 'Filming at 4K… 10% · 0:01' && at4k.choice === null && running.line.startsWith('Filming… '));
+    setPref(VIDEO_RESOLUTION_PREF, '1080p');
+    drawV();
+  }
+
   // The timeline the frames are sampled at comes from the player's own pacing.
   setPref('karaokeSpeed', 3);
   const filmView = dayView({ params: { seasonId: filmed.id, dayNumber: '1' }, film: true });

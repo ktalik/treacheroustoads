@@ -41,6 +41,20 @@ export function compileTimeline(segments) {
   return { segments: out, total: at };
 }
 
+/**
+ * The first `untilMs` of a timeline: the segments that start before it, the
+ * last one cut short. A test hook (iteration 69) — `tests/live-video.html`
+ * films only the opening of a day at 4K. A word timed past the cut is simply
+ * never reached.
+ */
+export function truncateTimeline(timeline, untilMs) {
+  if (!(untilMs > 0) || untilMs >= timeline.total) return timeline;
+  const segments = timeline.segments
+    .filter((segment) => segment.start < untilMs)
+    .map((segment) => (segment.end > untilMs ? { ...segment, end: untilMs, duration: untilMs - segment.start } : segment));
+  return { segments, total: untilMs };
+}
+
 /** Which word is lit `elapsed` ms into a segment. */
 export function wordAt(wordStarts, elapsed) {
   let word = 0;
