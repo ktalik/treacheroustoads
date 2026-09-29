@@ -1,0 +1,308 @@
+# Game rules and ceremonies
+
+> Moved verbatim from `CLAUDE.md` (source line ranges: 4058-4360). Section numbers such as "2.33" or "section 9" cite `PROJECT.md`; "above"/"below" may point into another file in this folder — see the index in `CLAUDE.md`.
+
+### Game rules
+
+`src/sim/rules.js` holds the decisions (toad count, tallying, the Pond Shield, win
+conditions) and `src/sim/ceremonies.js` the three moments that change who is playing — plus
+the one that changes nothing and is the longest phase in the day:
+
+- **The Interviews** (section 7 point 1) — day 1 only, at 14:00, between the afternoon and
+  the choosing. `runInterviews` walks the cast: she goes through to `mollys-chamber`, and one
+  at a time a player is called through, interviewed and sent back. It is a **ceremony rather
+  than a floor loop** because it is a script — the floor loop is for a room where anybody
+  might speak, and this is two people taking turns in a fixed order.
+
+  **The phase carries `floor: false`**, which nothing else in `schedule.js` does. "The
+  all-players Interview phase is not limited in beats", so `actionsPerPhase` buys nothing:
+  `legs` comes out empty, and there are no rounds, no metaprompts, no closing line and no
+  reflections. `estimateCalls` reads the same flag rather than testing the id.
+
+  Five things hold it up:
+
+  - **The two questions are authored** (`INTERVIEW_QUESTIONS`), and the point is what decides
+    it: it quotes both and marks exactly one thing as generated — "Molly may comment if she
+    wants (prompt)". So her comment is the only free-form line she says in that room. Same
+    reasoning as `TOAD_RULES` and `endingText()`, plus one of its own: a question that came
+    back different every time would not be *the same question asked of everybody*, which is
+    what makes the answers worth comparing at the choosing.
+  - **`interviewOver({spoken, answered, more})` is the stop rule, and it is one predicate
+    with both of the point's clauses.** Three speeches **and** two answers, or nobody has
+    anything else to say — and while Molly still has a question she has not put, *she* has
+    something else to say, which is the only reading under which both questions are always
+    asked. Pure and exported; both clauses are checked, and so is each half of the
+    conjunction failing on its own.
+  - **Her comment is answered, and `mollyMayComment` is what bounds that** (section 10 point
+    1). A visit is question, answer, comment, **the answer to that**, question, answer, out.
+    The comment used to be the last thing in the loop's iteration, so the loop went straight
+    back to the top and her next scripted question came out on top of it — and when the
+    comment was itself a question, which is most of the time, nobody ever answered it.
+    `replyTo` is the fix: a turn is either one of her scripted questions or the player
+    answering her last comment, never both, and the player's prompt has a **third** case for
+    it that quotes the comment the way a scripted question is quoted.
+
+    The bound is the whole risk, and it is why this is a predicate rather than a flag.
+    `interviewOver` returns **false** for as long as a question is unasked — which is what
+    makes "both questions are always asked" true rather than likely — so **the three-speech
+    cap cannot fire in that window**. A comment that earned a reply which earned a comment
+    would chat for ever between question one and question two, bounded by nothing.
+    `mollyMayComment({spoken, answered, answeredQuestion})` has two clauses: a **reply never
+    earns a comment** (one reply, then back to the script, which is literally what the point
+    asks for), and **the reply and the questions still to come both have to fit the cap** —
+    `spoken + 1 + (questions - answered) <= maxSpeeches`. A reply *is* a speech and spends
+    the cap, so `maxSpeeches` must be at least `questions + 1`; derived here rather than
+    asserted elsewhere, so tightening either constant suppresses the comment instead of
+    quietly pushing a visit past its own limit. Inert at the real constants — `1+1+1` and
+    `2+1+0` both land exactly on 3 — which is why the longest visit is still three speeches.
+
+    **`interviewCost` still says 3..5, and its derivation had to change anyway.** The reply
+    is paid for out of the cap rather than added to it, but the old sentence ("one comment
+    before each answer after the first") is now false, because a reply is an answer with no
+    comment before it. It is two bounds now: `questions + (questions - 1)` and
+    `max(questions, maxSpeeches) + questions`. **A number not moving while its reasoning
+    does is worth writing down** — the two forms disagree the moment `questions` and
+    `maxSpeeches` stop being adjacent.
+
+    Measured on a dry run, day 1 at ten actions a phase, no editor: **495 → 496** at six
+    players and **620 → 621** at ten, with the estimate's bracket unmoved. That +1 is
+    `fakeModel`'s cycle landing differently — three of six visits now end on the other stop
+    clause — not the shape costing more.
+  - **Privacy is the audience mechanism and nothing else.** A chamber holding exactly Molly
+    and one player writes entries only those two can read. But the *camera* needs the visible
+    hall line per visit as much as the room does: a shot is grouped by room and `stageCast`
+    unions a shot's audiences, so without it every interview of the day is one shot and the
+    whole cast is drawn round a table built for two.
+  - **The player's prompt carries no role, and that is 2.50's property.** The Interviews run
+    at two and the roles are dealt that evening, so `player.role` is `undefined` for the whole
+    cast while every one of those prompts is built. It is also what makes the second question
+    a real question.
+  - **And the answer to that question is also a structured field** (section 14 point 1).
+    `toad_preference` rides every answer of the visit, lands in `detail` on the player's own
+    line, and is drawn on the roster's own row — see "Who wants to be a Toad, on the
+    roster". It is shown only once she has actually asked for it (section 18 point 4), it
+    costs no call, it reaches no prompt, and Molly still picks from the transcript.
+  - **The transcripts reach the choosing by parameter, not by `hostLog`.** `hostLog` is her
+    planning plus every line whose `kind` is `host` — her questions and her comments, and not
+    one word of any answer. The engine passes `witnessedByMolly(log, INTERVIEW_PHASE)`, the
+    same mechanism the competition result rests on (2.31).
+
+  **The conversation slice must be narrowed to the room.** A bare `log.entries.slice(from)`
+  includes `call-log` rows, and a call-log row's *text* names the model that served it — so
+  the first version of this put a model id straight into the next prompt of the same
+  conversation. `tests/sim.html`'s sentinel run caught it before a new check had been written.
+
+- **The welcome rules** (section 8 point 3) — day 1, `molly-introduction` at nine, straight
+  after Molly's own welcome. `WELCOME_RULES` in `ceremonies.js` is seven authored `host`
+  lines carrying `detail: { rules: 'welcome' }`, appended by `runDay` in the same opening
+  region as her competition plan and under the same `!resumingMidPhase` guard.
+
+  **"At the castle" is the introduction, not the arrival.** Molly is not in a boat (2.6,
+  `host: false`) and there is no room on the river holding the cast and the host at once, so
+  nine o'clock is the first moment they are all in one place. The boats are still small talk
+  between people who have not been told anything, and that is what the point asks for.
+
+  **Authored, and 5.4's argument is reused whole**: a rule that came back different every
+  season would not be one, and half the value of stating the rules is that every player of
+  every season is told exactly the same thing. It has one of its own too — at nine on day 1
+  `player.role` is `undefined` for the whole cast, so unlike the choosing there is nothing to
+  leak, which is why this text may be as long as it is. **It costs no calls**, and
+  `tests/estimate.html` asserts the introduction still costs exactly three (its title line,
+  her competition plan, her host turn) on the real engine and in the estimate.
+
+  Four things about it are rules rather than wording:
+
+  - **It names nobody and gives no count.** "Two or three of you" is `TOAD_RULES`' own
+    phrasing and the same secrecy property.
+  - **It says what a removal is, never what it is not** (5.8). Every one of these lines
+    enters every player's personal log and therefore every prompt of the day —
+    `tests/sim.html` asserts **no violent word in any prompt of two whole days, with no
+    exception list**, so one careless word here fails that check. `tests/index.html` says it
+    again on the constant, so the failure lands on the line that caused it.
+  - **It must not contradict `TOAD_RULES`**, which is why the two live in one file, and a
+    check walks both for the same two win conditions and the same two removals.
+  - **It goes *after* her welcome, and her task was changed to make room for it.**
+    `HOST_TASKS['molly-introduction']` now says "do not explain how the game works: the rules
+    are stated to the room the moment you stop talking" — without that she explains them
+    herself, in her own version, and the room hears everything twice. Her turn still ends on
+    2.24's tease.
+
+  **`detail.rules` is no longer a single-valued field**, and one check had to learn it:
+  `tests/sim.html` took the choosing's ceremony window as "up to the last entry carrying
+  `detail.rules`", which was right only while the choosing's block was the only one. It is
+  `=== 'toads'` now.
+
+The three that change who is playing:
+
+- **Day 1 has no vote** (point 23). Molly touches 2 or 3 shoulders at the Round Table; the
+  roles land in `mollys-mind`, which no player can read.
+
+  **The choosing is animated (2.36), and the animation is the sharpest secrecy problem in
+  the codebase.** The ceremony writes four markers and nothing else changed: `detail.eyes`
+  is `'closed'` / `'open'` on the two host lines that bracket it, each per-shoulder entry in
+  `mollys-mind` carries `detail: { touched: <playerId> }`, and **one** visible `system` line
+  carries `detail: { walk: … }` — a chair going back and feet on stone, naming nobody, which
+  is the beat the walk plays across. `src/world/choosing.js` reads all of that back
+  (`choosingFor`) and draws it; nothing about the walk is ever written into the episode, a
+  scene, a caption or a player's log, so a reload and a rewind both reproduce it exactly.
+  The rule to hold: **the stage may show who was touched, the log the players read may
+  not** — never add a room-visible entry, beat or caption that names a Toad here.
+  `tests/sim.html` asserts it across a whole generated day 1, comparing what a line *says*
+  (text, detail, actor, addressee) rather than its `audience`, which of course lists
+  everyone in the room.
+
+  **The first lap is a face on every frog** (2.50). Before Molly's pick is asked for, every
+  player is asked "how do you feel, with her passing behind your chair?" and the emotion they
+  answer with is drawn over their head at the moment she goes by — on the **first** circuit,
+  where nothing used to happen. Three rules, and the first is the point:
+
+  - **The round is dispatched before `agents.chooseToads()` resolves**, from
+    `askHowTheyFeel()` in `ceremonies.js`, so `player.role` is `undefined` for the whole cast
+    while those prompts are built: there is nothing to leak and nothing to infer. It is a
+    **new** call (`PASSING_SCHEMA`, `agents.passingFeeling`, purpose `passing`,
+    `prompts/player-passing.md`) and deliberately not `agents.reflection`, which fills
+    `roleBrief` from `ROLE_BRIEFS`. `tests/sim.html` asserts the ordering off the call log,
+    and asserts the reflection prompts of the same day *do* carry a role brief, so the claim
+    is about the difference between the calls.
+  - **`passAt(angle) = touchAt(angle) - 1 / WALK_LAPS`**, written as that and not derived
+    again, which makes "the first loop, not the second" true by construction. It bounds only
+    the *centre* of the badge window: whether the window's edges fit inside the lap depends on
+    the cast size (seats are `TAU/n` apart), so `FIRST_LAP` is a **gate** — no face is drawn
+    once she has started the second lap, whatever the seat's own arithmetic says. `PASS_ARC`
+    (1.2 rad, ~1.7s) is therefore free to be wider than a seat step, which is what lets a
+    badge be read; two neighbours are briefly lit together and never three, because that would
+    need twice the step even at a cast of nine.
+  - **The badge's pop is answered from the frame, not from a key.** A badge node is built once
+    when its window opens, which is only "once" within one stage — a render rebuilds the whole
+    stage and the wait ticker renders once a second. So `paintWalk` passes
+    `animate: face.p < PASS_POP`: past a quarter of its window a badge is not arriving, so a
+    rebuild draws it settled. Fifth thing on this stage to animate once per moment, and the
+    first with no view state at all.
+
+  The answers go into `the-thoughts` — the same invisible room as a reflection, because the
+  room says *who may read this* and the answer is the same. What differs is presentation, and
+  **that is a marker**: `detail.thought.kind` is `'passing'` or `'reflection'`, and
+  `thoughts.js` holds `CARD_KINDS` — the kinds a card is made **from** — so this one draws a
+  face and no card, which is what "do not show popup" asks for. Add a private thought of a new
+  kind and it gets no card until it is on that list; an entry with no `kind` at all is a
+  reflection, which is what days saved before 2.50 hold.
+
+  The visible walk line is a beat like any other, so **an editor may cut it** — with no
+  editor (the default) `uncutCut` keeps it and the ceremony always plays, faces included.
+
+  **Then she states the rules, and that text is authored** (5.4). `TOAD_RULES` in
+  `ceremonies.js` is five fixed lines appended as `host` entries — she has chosen two or three
+  of them, the Toads win by passing for Frogs, the Frogs win by voting the Toads out, a removal
+  is a departure and not a killing, and the first vote is tomorrow. `endingText()` is the
+  precedent and the second half of its reasoning is what decides this one: **Molly has just
+  this second decided who the Toads are**, so a generated speech here would be a prompt with
+  the answer in it, asking a model not to say a name. A constant has nothing to leak.
+
+  Three things about it are rules rather than wording, and the tests state all three:
+
+  - **It names nobody**, gives **no count** — "two or three of you" is the point's own phrasing
+    and is a secrecy property; `toadCountFor` knows which, and the room is not told — and it
+    costs **no call**, which `tests/estimate.html` asserts rather than assumes.
+  - **It goes after the line that opens everyone's eyes.** Inside that window it would be a
+    beat the *circuit* plays across, since `choosingFor` reads exactly `detail.eyes: 'closed'`
+    to `'open'` and `beatDuration` holds that beat open for two laps. `tests/sim.html` pins the
+    first rules line to `openAt + 1`.
+  - **It is covered by the choosing's own leak checks, not by checks of its own.**
+    `tests/sim.html`'s ceremony window was widened to the last entry carrying `detail.rules`,
+    so "nothing the room can see, in the whole ceremony, names a Toad" covers it unchanged. A
+    check written specially for these lines could have been written more leniently than the one
+    beside it — which is the whole argument for widening the window instead.
+
+  It is **day 1 only** and it is written at generation time, so a day 1 already on disk has no
+  statement in it and nothing in the file could stand in for one.
+- **From day 2** the Round Table takes secret ballots (written to `mollys-mind`), reads
+  them out in order as room speech, and removes the plurality. The departing player may
+  lie about their role at the exit door; Molly's correction is final.
+- **The Toads Meeting** is Toads-only and seals a name that Molly opens at the next
+  greeting. It is **two** generators, not one, and the split is the point of 2.37:
+  `runToadsArrival` is the phase's *opening* and `runToadsMeeting` its epilogue.
+
+  **A ceremony runs after the floor loop, which is wrong for an arrival.** That ordering is
+  right for the vote, the exit door and the sealed envelope — all of which conclude
+  something — and completely wrong for point 37's "before the Toads Meeting begins": the
+  hooded figures would file in *after* an evening of talking to each other. So the arrival
+  line and the first-night reactions are dispatched from `runDay`'s opening region, under the
+  same `!resumingMidPhase` guard as Molly's competition plan and the equipment.
+  `tests/sim.html` asserts the arrival lands before a word is said in the chamber, which is
+  what proves it is in the opening rather than the epilogue.
+
+  The two markers are flags, and each rides on as little as possible. `detail.robes` is the
+  string `'arrival'` on **one** visible `system` line that names nobody and gives no count —
+  a door and footsteps is what the room sounds like from outside it, and how many Toads there
+  are is the game. `detail.sealing` is added beside the `sealed` target id that was already on
+  the closing entry rather than on a new one; the chamber is Toads-only, so the name in it is
+  no new leak. A day saved before 2.39 has `sealed` and no `sealing`, so it does not animate.
+
+  **A first night is not like the others** (2.38). `newToads(season, day)` in `rules.js` is
+  the rule — a function rather than a `day.number === 1` test at the call site, because the
+  day log is day-scoped and "has this Toad sat in this room before?" cannot be read off it.
+  Roles are only ever dealt on the evening of day 1, so it returns every living Toad on day 1
+  and none afterwards; recruiting a Toad mid-season is the one change that would need a
+  marker on the player, and this is the one place it would go. The reaction is asked
+  **before** any decision call, because the decision prompt asks for strategy and a first
+  unguarded reaction is what comes before one, and it **carries an emotion** — the first
+  ceremony line in the game that does. A failed call skips that Toad and the night carries on.
+  `estimateCalls` counts it: the Toads Meeting costs `toads + (day 1 ? toads : 0)`.
+
+  The sealing's props — a sheet, an envelope, a red candle — are drawn by `sealing.js` from
+  primitives in `iso.js` and are deliberately **not** in `ITEM_KINDS`: that catalogue is what
+  a model may name for a competition, and an envelope has no business on the field. Molly is
+  not an occupant of this room (`host: false`), so `paint` brings her own `robe()` node and
+  takes it away again.
+
+  Three placements in the sealing came out of screenshots, and all three are the isometric
+  rules biting: the candle had to move round to the **near** side of the table, because back
+  and to the left it was nearer the camera than the frog behind the table and a lit candle
+  grew out of that frog's chest; the props are separated along **`x - y`**, the
+  screen-horizontal axis, because the table is 70px across on screen and the envelope alone
+  is 36 of them; and Molly stops **beside** the table rather than at it (inside its 1.35
+  radius she was drawn standing on it) or in front of it (her opaque robe put the candle out
+  for the last quarter of the shot).
+
+**How long a season will be is walked, never solved** (6.2). `estimateEpisodes(playerCount)`
+in `rules.js` deals `toadCountFor(n)` Toads, removes `REMOVALS_PER_DAY` Frogs a day from day
+2, and stops the moment **`winner()`** says somebody has won — it calls the win condition
+rather than restating it, so `toads.length >= frogs.length` lives in one place and the
+estimate cannot drift from the game. It asks after *every* removal, not once a day, so the
+last day of a season takes one Frog rather than two. It returns the cast as it left it, and
+the check that matters feeds that straight back to `winner()` and asserts `TOAD`.
+
+**It disagrees with `PROJECT.md` §6.2 in two places, and the UI says so rather than hiding
+it.** The point says "2 Toads are selected day 1, and every day one Frog is removed": the
+code has dealt **three** above eight players since 1.23, and a day from day 2 removes
+**two** — the name in last night's envelope, opened in the day's first phase (3.1), and the
+Round Table's vote. Ten players is **3** episodes here and 5, 6 or 7 on various readings of
+the point, so `estimateNote()` prints the Toad count, the two removals a day and "the Toads
+winning as soon as they are no longer outnumbered" underneath the number, every figure read
+back out of the walk. Konrad has both numbers now and either is a one-line change.
+
+**The estimate is not monotonic in cast size**, and that is asserted rather than smoothed
+over: an eighth player *shortens* the season, because it buys a third Toad and a third Toad
+needs one fewer Frog removed. Seven players run three episodes and eight run two.
+`tests/index.html` holds the whole 5..20 table hand-walked, never taken from the function's
+own output.
+
+**A competition result is judged, not computed** (2.31). Nothing decides who won — see
+"Still to build" — so `agents.competitionResult()` asks Molly, in the same shape as her
+morning plan: a `competition_result` schema (`succeeded` yes/partly/no, a headline, `gold`,
+the `prize`, a reason, `standouts`), written into `mollys-mind` as a `kind: 'plan'` entry,
+and then folded into her host turn by `hostTaskFor` so the announcement is the verdict the
+log already holds rather than a second improvised one. `gold` is a separate integer from
+`prize` so the usual thousands-of-gold case is data while the spec's bonus and item prizes
+still fit the string. Every id comes back through the living cast, as everywhere else.
+
+**What she is shown is `witnessedByMolly(log, 'competition')`** — entries of that phase
+whose `audience` includes her. That is the whole Shield defence and it needs no list of
+secrets: invisible rooms have no audience, and the find was appended with an explicit
+audience of one, so neither reaches her. The prompt and the host task also say it in words,
+because a schema description is a request, not a guarantee. The result is persisted on the
+day next to `day.competition` (`saveDayProgress` takes `competitionResult`), not in the
+checkpoint — replaying the phase re-judges it, exactly as replaying the greeting re-invents
+the competition.
+
+
