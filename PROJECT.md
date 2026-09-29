@@ -338,3 +338,7 @@ The current games generate something what I'd like to call an "Agatha Christie e
 ## 19. Small improvements [DONE]
 
 1. [DONE] Show red circle or green circle indicator left to the player names, as soon as the Toads team is formed. Green = Frogs, Red = Toads. Make it visible "in-game", and on the message bubbles.
+
+## 20. Videos
+
+1. [ITERATION 68] On the Season's Days list view, on every Day, provide a button for generating a video of that day automatically. The app will record the video without user's interaction needed. The entire process will be quick, but the video recorded into an mp4 file will play in a normal speed.
