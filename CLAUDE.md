@@ -10,9 +10,10 @@ failed silently.
 ## Project state
 
 A Mafia/Traitors variant simulated with LLM players, played back as an isometric episode.
-Milestone 1 is complete; milestone 2 is done up to point 42 plus 49 and 50; sections 3–19
-of `PROJECT.md` are finished (the old section 20, ending titles, was built and then removed at
-Konrad's request — do not rebuild it). The game plays end to end. Full narrative:
+Milestone 1 is complete; milestone 2 is done up to point 42 plus 49 and 50; sections 3–20
+of `PROJECT.md` are finished (an earlier section 20, ending titles, was built and then removed
+at Konrad's request — do not rebuild it; section 20 is now Videos, a day filmed to an MP4 in
+Chromium). The game plays end to end. Full narrative:
 `docs/design/history.md`; open items and accepted limitations: `docs/design/still-to-build.md`.
 
 `PROJECT.md` is the source of truth. **Its numbering has shifted before, it keeps growing
@@ -41,6 +42,8 @@ py -m http.server 8777 --bind 127.0.0.1
   `storage`. They never call OpenRouter.
 - `tests/live-store.html` (`sh run-live-store.sh`) is **not** routine — run it only after
   touching `storage/state.js`, `storage/transfer.js` or the persistence half of `store.js`.
+  Nor is `tests/live-video.html` (`sh run-live-video.sh`, minutes) — only after touching
+  `src/video/` or the film half of `views/day.js`. WebCodecs never answers under virtual time.
 - No Node. To inspect anything else, render headlessly with Chrome (`--dump-dom`, or
   `--screenshot --window-size=1536,760`). Grep stderr for `INFO:CONSOLE` for JS errors.
 
@@ -183,6 +186,9 @@ Views are **functions returning a DOM node**, not components. `src/app.js` mount
 | `src/world/items.js` | The twelve portable item kinds, and where equipment is laid out |
 | `src/world/iso.js` | Isometric projection and the wireframe primitives |
 | `src/world/stage.js` | `buildScene` (data) + `renderScene` (SVG) |
+| `src/video/record.js` | A day filmed to an MP4: the film view, the frame loop, `VideoEncoder` |
+| `src/video/raster.js` | A stage frame drawn to a canvas through an SVG image; animations and scroll baked |
+| `src/video/timeline.js`, `mp4.js`, `jobs.js` | Where the playhead is at time t; the MP4 muxer; the one video job |
 | `src/views/*.js` | One file per route |
 | `src/components/modelPicker.js` | Searchable model combobox |
 | `src/components/markdown.js` | The Markdown subset the prompts use, rendered to DOM |
@@ -213,5 +219,6 @@ Read the matching doc before changing the code it covers.
 | Checkpoints, resume, rewind | `docs/design/resume.md` |
 | Competition plan, early exit, halfway, field labels, equipment | `docs/design/competition.md` |
 | `rules.js`, `ceremonies.js`: Interviews, welcome rules, choosing, Round Table, Toads Meeting | `docs/design/game-rules.md` |
+| `src/video/*`, `dayView({film: true})`, the Make video button | `docs/design/video.md` |
 | Open items and accepted limitations | `docs/design/still-to-build.md` |
 | How the project got here | `docs/design/history.md` |

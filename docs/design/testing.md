@@ -43,6 +43,10 @@ the status it got, and offers a paste-in key as a fallback.
   screen**; `--headful` gives it a real window parked off-screen. It is the only place the
   season store's real capacity is checked, because `--virtual-time-budget` breaks IndexedDB
   (6.3) — see below.
+- An eighth, `tests/live-video.html` (`sh run-live-video.sh [--headful] ['players=10&actions=10']`),
+  is the same kind of page for section 20: WebCodecs' `VideoEncoder.flush()` never settles under
+  `--virtual-time-budget` either, so the MP4 is made there, headless or in an off-screen window,
+  and read out of its server's log. It takes minutes. See `video.md`.
 
 There is no Node in this environment. `sh run-tests.sh` dumps every page headlessly and
 prints one line each — PASS/FAIL, **how many checks it ran** and how much virtual time it

@@ -7,6 +7,8 @@ import { downloadSeason } from '../storage/transfer.js';
 import { navigate } from '../router.js';
 import { livingPlayers, livingToads, hasEditor } from '../sim/rules.js';
 import { phasesForDay } from '../schedule.js';
+import { canFilm } from '../video/record.js';
+import { startVideo, cancelVideo, saveVideoAgain, videoJob, videoJobFor, onVideoChange } from '../video/jobs.js';
 
 // Roles are the whole secret of the show, so they stay hidden until asked for.
 // Kept outside the view: a re-render rebuilds the node, and a local flag would
@@ -184,8 +186,119 @@ function openRemovalDialog(season, day, done) {
   return dialog;
 }
 
+/** `m:ss` for a duration in milliseconds. */
+export function clockText(ms) {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+/**
+ * What the video control on a day says, as plain data (section 20): the button
+ * and whether it may be pressed, and the line beside it. Pure and exported so
+ * every state is checked as a sentence rather than by making a video.
+ *
+ * Nothing here is `btn-danger` and nothing raises a fault: making a video
+ * destroys nothing, and a browser that cannot encode one has failed at nothing
+ * either — the register of 6.5, where a refusal is information.
+ */
+export function videoControlState({ day, job, busyElsewhere, now = Date.now() }) {
+  if (job?.state === 'running') {
+    return {
+      button: null,
+      cancel: true,
+      line: `Filming… ${Math.floor(job.done * 100)}% · ${clockText(now - job.startedAt)}`,
+      tone: 'running',
+      progress: job.done,
+    };
+  }
+  const filmable = canFilm(day);
+  const button = {
+    label: 'Make video',
+    disabled: !filmable || busyElsewhere,
+    title: !filmable
+      ? 'This day has no episode yet'
+      : busyElsewhere
+        ? 'Another day is being filmed'
+        : 'Render this day to an MP4 file that plays at normal speed',
+  };
+  if (job?.state === 'done') {
+    const { stats } = job;
+    return {
+      button,
+      again: true,
+      line: `Saved “${job.name}” — ${clockText(stats.mediaMs)} of video, `
+        + `${(stats.bytes / 1e6).toFixed(1)} MB, made in ${clockText(stats.wallMs)}.`,
+      tone: 'done',
+    };
+  }
+  if (job?.state === 'failed') return { button, line: job.message, tone: 'failed' };
+  if (job?.state === 'cancelled') return { button, line: 'Cancelled — nothing was saved.', tone: 'quiet' };
+  return { button, line: null, tone: 'quiet' };
+}
+
+/**
+ * The control itself. Rebuilt whole whenever the job moves, by the listener
+ * `seasonView` holds — never by re-rendering the page, which would rebuild the
+ * whole day list once a frame.
+ */
+function videoControl(season, day) {
+  const job = videoJobFor(season.id, day.number);
+  const running = videoJob()?.state === 'running';
+  const view = videoControlState({ day, job, busyElsewhere: running && !job });
+  return el(
+    'div',
+    { class: `day-video is-${view.tone}`, dataset: { videoDay: `${season.id}:${day.number}` } },
+    el(
+      'div',
+      { class: 'day-video-actions' },
+      view.button && el(
+        'button',
+        {
+          class: 'btn btn-ghost btn-sm',
+          disabled: view.button.disabled,
+          title: view.button.title,
+          onclick: () => startVideo(season.id, day.number),
+        },
+        view.button.label,
+      ),
+      view.cancel && el('button', { class: 'btn btn-ghost btn-sm', onclick: cancelVideo }, 'Cancel'),
+      view.progress !== undefined && el(
+        'span',
+        { class: 'day-video-bar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100',
+          'aria-valuenow': String(Math.floor(view.progress * 100)) },
+        el('span', { class: 'day-video-fill', style: `width:${(view.progress * 100).toFixed(1)}%` }),
+      ),
+    ),
+    // Under the day and its button together, never squeezed in beside them:
+    // a line in the button's column took the width the day's own row needed.
+    (view.line || view.again) && el(
+      'p',
+      { class: 'day-video-line small' },
+      view.line ?? '',
+      view.again && el(
+        'button',
+        { class: 'btn btn-ghost btn-xs', title: 'Save the same file again', onclick: () => saveVideoAgain() },
+        'Save again',
+      ),
+    ),
+  );
+}
+
 export function seasonView({ params, rerender }) {
   const node = seasonPage({ params, rerender });
+  // The video control follows the job in place (section 20). Every day's
+  // control is redrawn, not only the one being filmed, because the others say
+  // whether they may start.
+  const stopWatchingVideo = onVideoChange(() => {
+    const season = getSeason(params.seasonId);
+    if (!season) return;
+    for (const old of node.querySelectorAll('.day-video')) {
+      const number = Number(old.dataset.videoDay.split(':').at(-1));
+      const day = season.days.find((candidate) => candidate.number === number);
+      if (day) old.replaceWith(videoControl(season, day));
+    }
+  });
+  node.addEventListener('view:teardown', stopWatchingVideo);
   // A day generated in another tab shows up here without a reload (section 16
   // point 2) — this page is the day list, so it is exactly what the point is
   // about. Removed on teardown, like every other listener in a view.
@@ -231,6 +344,15 @@ function seasonPage({ params, rerender }) {
       el('span', { class: 'day-row-go' }, '\u25b6'),
     );
   };
+
+  // The row is a link, and a button inside a link is a click that navigates;
+  // so the video control sits beside it rather than in it (section 20).
+  const dayItem = (day) => el(
+    'div',
+    { class: 'day-item' },
+    dayRow(day),
+    videoControl(season, day),
+  );
 
   /**
    * The season's title, and the field it becomes (section 7 point 2).
@@ -419,7 +541,7 @@ function seasonPage({ params, rerender }) {
         'div',
         { class: 'card' },
         el('header', { class: 'card-head' }, el('h2', {}, 'Days')),
-        el('div', { class: 'day-list' }, season.days.map(dayRow)),
+        el('div', { class: 'day-list' }, season.days.map(dayItem)),
         el(
           'div',
           { class: 'day-actions' },

@@ -13,8 +13,9 @@ all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI twea
 `## 12`** (Small fixes), **all of `## 13`** (Competition time size), **all of `## 14`**
 (Track the interviews and results), **all of `## 15`** (Personal notes that last), **all of
 `## 16`** (Two tabs must not lose a season), **all of `## 17`** (Remove Agatha Christie
-effect), **all of `## 18`** (Bug fixes) and **all of `## 19`** (Small improvements).
-Ending titles (the old `## 20`) were built in iteration 67, then removed with their section at
+effect), **all of `## 18`** (Bug fixes), **all of `## 19`** (Small improvements) and
+**all of `## 20`** (Videos).
+Ending titles (an earlier `## 20`) were built in iteration 67, then removed with their section at
 Konrad's request — do not rebuild
 them; the ending screen is the stair and its card, nothing after them.
 **`PROJECT.md` keeps growing** — points have been added mid-iteration four times now, 30+ arrived while
@@ -29,6 +30,37 @@ each of the last four merges that touched it, and twice it was declared fixed wh
 still doubled. A merge joins the two lists cleanly, so no conflict marker ever appears —
 check it by eye after every merge rather than trusting a grep.
 
+- **A video is made in Chromium only** (section 20), by Konrad's decision. Any other browser
+  is told, in one sentence, that it is not supported; nothing was built or checked for it.
+- **Making a video is 3–5× faster than watching it, not 30×** (section 20). The cost is the
+  browser rasterising an SVG `<foreignObject>` of the stage, ~20–40ms a frame at 1080p, and a
+  sixth of the nominal frames still have to be drawn (every word change, and 30fps while
+  anything moves). Levers not taken: drawing at 720p (about 1.4× faster, measured), fewer
+  motion frames per second, or skipping entrances. A ten-player day of about 25 minutes takes
+  several minutes, with the page busy the whole time.
+- **The page is busy while a video is made** (section 20). The loop runs in the page's own
+  thread, one frame at a time with an `await` between, so the app stays usable but sluggish,
+  and a second tab generating a day at the same time slows both. There is no worker: the frame
+  is DOM, and DOM cannot be laid out off the main thread.
+- **A second automatic download may be held back** (section 20). The file downloads by itself
+  when it is done, outside the click that started it; Chrome asks before a page's second such
+  download. The finished job keeps its file and the line offers **Save again**. Only the last
+  video is kept, and nothing is stored — not in IndexedDB, not in the folder.
+- **The download itself was not driven by a test** (section 20), exactly as 6.7's is not: an
+  object URL on a temporary `<a download>`. Konrad to verify by hand that the file lands and
+  plays in the OS's own player.
+- **A bubble near the frame's edge can still be cut off in the video** (section 20). The scene
+  is drawn at 70% of the 16:9 frame so bubbles have side room; the widest two-line bubble over
+  a frog at the very end of the longest hall has not been measured case by case the way 5.13's
+  boat card was.
+- **The video is 16:9 at 1920 × 1080 and there is no setting** (section 20) — no resolution,
+  no bitrate (3 Mbps), no frame rate. A file is ~70–90MB for a 20-minute day.
+- **The blink is filmed at 30fps for as long as the silence label is up** (section 20), because
+  it never stops moving; one beat per silent round.
+- **A video can be cancelled but not paused or resumed** (section 20), and one is made at a
+  time. Navigating away from the season page does not stop it — the job is outside the view,
+  and the file still downloads — but reloading the tab loses it.
+- **No audio** (section 20): the game has none.
 - **The team dot is red and green and nothing else** (section 19 point 1). 5.12's chip carries
   the words because those two colours are no distinction to a colour-blind viewer, and a dot
   beside a name has no room for any. The roster's `TOADS` plate is the only worded version, on

@@ -1,0 +1,288 @@
+// A day, filmed (section 20): the episode rendered frame by frame at a virtual
+// clock, encoded with WebCodecs and wrapped in an MP4.
+//
+// "Quick, but plays at normal speed" rules out recording the screen: anything
+// that captures a live player runs in real time by construction. So nothing
+// here *plays*. The view is asked what the stage looks like at a given moment
+// of the episode, that picture is drawn and encoded with that moment as its
+// timestamp, and time in the file is decoupled from the time spent making it.
+//
+// **The lever that makes it quick is not drawing what does not change.** A day
+// is mostly still: a word lights every half second or so and nothing else
+// moves. A frame is drawn when the playhead moves (a new line, card or word)
+// and at `FPS` only while something is animating — a ceremony, an entrance, the
+// silence label's blink. Everything in between is one sample held for as long
+// as it lasts, which MP4's variable sample durations say directly.
+//
+// Nothing here calls a model, writes to the store or touches the network: it
+// reads a day that is already generated. `tests/live-video.html` holds that
+// with `fetch` stubbed to throw.
+
+import { el } from '../dom.js';
+import { getSeason, getDay } from '../store.js';
+import { dayView } from '../views/day.js';
+import { compileTimeline, positionAt, nextChange, frameAtOrAfter, positionKey, FRAME_MS } from './timeline.js';
+import { appStylesheet, bakeAnimations, bakeScroll, frameSvg, drawSvg } from './raster.js';
+import { mp4Parts, msToTicks } from './mp4.js';
+
+/**
+ * The frame is laid out at this size in CSS pixels — 16:9, so the file plays
+ * full-frame anywhere — and drawn at `VIDEO_SCALE` times it, 1920 × 1080.
+ *
+ * Laid out small and drawn large rather than laid out at 1080p: every overlay
+ * on the stage is sized in `px` and `rem` against the owner's ~1536 × 718
+ * window (see `docs/design/player-view.md`), and at a 1920-pixel-wide layout
+ * the cards and charts would be small islands in a big stage. At 1280 × 720 the
+ * stage frame is about the shape the player gives it, and the drawing is
+ * vector all the way to the canvas, so the scale costs no sharpness.
+ */
+export const VIDEO_WIDTH = 1280;
+export const VIDEO_HEIGHT = 720;
+export const VIDEO_SCALE = 1.5;
+/** A key frame at least this often, so the file can be scrubbed. */
+export const KEY_EVERY_MS = 2000;
+export const VIDEO_BITRATE = 3_000_000;
+/**
+ * Baseline profile first, because it has no B-frames and `mp4.js` writes no
+ * `ctts`. Level 4.2 is the smallest that holds 1080p at 30fps. The others are
+ * only tried if a browser offers no Baseline encoder; their output is checked
+ * for reordering and refused rather than written wrongly.
+ */
+export const CODECS = ['avc1.42002a', 'avc1.4d002a', 'avc1.64002a'];
+
+const ENCODER_QUEUE = 4;
+
+function encoderConfig(codec, scale = VIDEO_SCALE) {
+  return {
+    codec,
+    width: VIDEO_WIDTH * scale,
+    height: VIDEO_HEIGHT * scale,
+    bitrate: VIDEO_BITRATE,
+    framerate: 30,
+    avc: { format: 'avc' },
+  };
+}
+
+/**
+ * Whether this browser can make an MP4 at all, and with what — or, when it
+ * cannot, a sentence saying so (the register of 6.5: information, not a fault).
+ *
+ * **Chromium is the target, and the only one verified.** Konrad films in
+ * Chrome, so no other browser is special-cased: one that lacks WebCodecs or an
+ * H.264 encoder is simply told it is not supported.
+ */
+export const UNSUPPORTED = 'This browser cannot make an MP4 (it offers no H.264 video encoder to web '
+  + 'pages). Videos are made in Chrome or another Chromium browser.';
+
+export async function videoSupport({ scale = VIDEO_SCALE } = {}) {
+  if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') {
+    return { ok: false, reason: UNSUPPORTED };
+  }
+  for (const codec of CODECS) {
+    try {
+      const answer = await VideoEncoder.isConfigSupported(encoderConfig(codec, scale));
+      if (answer.supported) return { ok: true, codec };
+    } catch { /* try the next */ }
+  }
+  return { ok: false, reason: UNSUPPORTED };
+}
+
+/** A file name for a day's video: the season's name, made safe for a file system. */
+export function videoFileName(season, dayNumber) {
+  const name = String(season?.name ?? 'Season').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ')
+    .replace(/\s+/g, ' ').trim() || 'Season';
+  return `${name} - Day ${dayNumber}.mp4`;
+}
+
+/** Whether a day has an episode to film. */
+export function canFilm(day) {
+  return Boolean(day) && (day.scenes ?? []).some((scene) => (scene.beats ?? []).length > 0);
+}
+
+/**
+ * Resolves when the encoder takes a frame off its queue.
+ *
+ * **An event, never a timer.** The first version polled with
+ * `setTimeout(…, 2)`, and in a window the browser considers hidden — a
+ * background tab, or a minimised one — chained timers are throttled, after
+ * five minutes to one wake-up a minute (Chrome's intensive throttling). A
+ * video that was 90% made stalled at five frames a minute for exactly that
+ * reason. Every other wait in the loop is already an event (an image
+ * decoding, the encoder's output), so this makes the whole loop immune.
+ * The timer is kept only for an encoder with no `dequeue` event.
+ */
+function dequeued(encoder) {
+  return new Promise((resolve) => {
+    if ('ondequeue' in encoder) {
+      encoder.addEventListener('dequeue', () => resolve(), { once: true });
+    } else {
+      setTimeout(resolve, 4);
+    }
+  });
+}
+
+function abortError() {
+  return new DOMException('The video was cancelled.', 'AbortError');
+}
+
+/**
+ * Films one day.
+ *
+ * @param {object} options
+ * @param {string} options.seasonId
+ * @param {number|string} options.dayNumber
+ * @param {(progress: {done: number, frames: number, mediaMs: number, totalMs: number}) => void} [options.onProgress]
+ * @param {AbortSignal} [options.signal]
+ * @returns {Promise<{blob: Blob, name: string, stats: object}>}
+ */
+export async function recordDay({
+  seasonId, dayNumber, onProgress = () => {}, signal = null, scale = VIDEO_SCALE, inspect = null,
+}) {
+  const season = getSeason(seasonId);
+  const day = season ? getDay(seasonId, dayNumber) : null;
+  if (!canFilm(day)) throw new Error('This day has no episode yet, so there is nothing to film.');
+  const support = await videoSupport({ scale });
+  if (!support.ok) throw new Error(support.reason);
+  const startedAt = performance.now();
+
+  const host = el('div', {
+    class: 'video-film',
+    // Laid out, never seen: `display: none` would leave nothing to measure and
+    // the roster, the card's scroll and the addressee's frame all measure.
+    style: `position:fixed;left:-100000px;top:0;width:${VIDEO_WIDTH}px;height:${VIDEO_HEIGHT}px;`
+      + 'pointer-events:none;',
+    'aria-hidden': 'true',
+  });
+  document.body.append(host);
+  const view = dayView({ params: { seasonId, dayNumber: String(dayNumber) }, film: true });
+  const film = view.film;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = VIDEO_WIDTH * scale;
+  canvas.height = VIDEO_HEIGHT * scale;
+  const context = canvas.getContext('2d');
+  const css = appStylesheet();
+  const rootFontSize = getComputedStyle(document.documentElement).fontSize;
+
+  const chunks = [];
+  let description = null;
+  let encodeError = null;
+  const encoder = new VideoEncoder({
+    output: (chunk, metadata) => {
+      const data = new Uint8Array(chunk.byteLength);
+      chunk.copyTo(data);
+      chunks.push({ data, key: chunk.type === 'key', timestamp: chunk.timestamp });
+      if (metadata?.decoderConfig?.description) {
+        const raw = metadata.decoderConfig.description;
+        description = raw instanceof ArrayBuffer
+          ? new Uint8Array(raw.slice(0))
+          : new Uint8Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength));
+      }
+    },
+    error: (error) => { encodeError = error; },
+  });
+  encoder.configure(encoderConfig(support.codec, scale));
+
+  const timeline = compileTimeline(film.segments());
+  const stats = {
+    codec: support.codec,
+    mediaMs: timeline.total, nominalFrames: frameAtOrAfter(timeline.total),
+    frames: 0, renderMs: 0, rasterMs: 0, encodeWaitMs: 0, encodeMs: 0,
+  };
+  const durations = [];
+  const timestamps = [];
+
+  try {
+    let frameIndex = 0;
+    let lastKeyAt = -Infinity;
+    const lastFrame = Math.max(1, frameAtOrAfter(timeline.total));
+    while (frameIndex < lastFrame) {
+      if (signal?.aborted) throw abortError();
+      if (encodeError) throw encodeError;
+      const t = frameIndex * FRAME_MS;
+      const position = positionAt(timeline, t);
+
+      const renderStart = performance.now();
+      const frame = film.frame(position, t);
+      host.replaceChildren(frame);
+      film.settle(frame);
+      const motion = bakeAnimations(frame, { now: t, arrivals: film.arrivals() });
+      bakeScroll(frame);
+      const svgText = frameSvg(frame, {
+        width: VIDEO_WIDTH, height: VIDEO_HEIGHT, scale, css, host, rootFontSize,
+      });
+      stats.renderMs += performance.now() - renderStart;
+
+      // Drawn every `FRAME_MS` while anything moves, and otherwise held until
+      // the playhead next moves. A ceremony on the registry is asked
+      // separately, because it paints by moving nodes rather than by CSS and
+      // so `bakeAnimations` cannot see it.
+      const moving = motion.forever || motion.motionUntil > t || film.ceremonyUntil() > t;
+      const key = positionKey(position);
+      let next = frameIndex + 1;
+      if (!moving) {
+        next = Math.max(next, frameAtOrAfter(nextChange(timeline, t)));
+      }
+      next = Math.min(next, lastFrame);
+
+      const rasterStart = performance.now();
+      await drawSvg(svgText, context);
+      stats.rasterMs += performance.now() - rasterStart;
+      // A test hook: `tests/live-video.html` looks at the canvas itself, which is
+      // the only way to tell a drawing fault from a decoding one.
+      if (inspect) await inspect(canvas, t, { position, frame, totalMs: timeline.total });
+
+      const duration = (next - frameIndex) * FRAME_MS;
+      const timestamp = Math.round(t * 1000);
+      const encodeStart = performance.now();
+      const videoFrame = new VideoFrame(canvas, { timestamp, duration: Math.round(duration * 1000) });
+      const keyFrame = t - lastKeyAt >= KEY_EVERY_MS;
+      if (keyFrame) lastKeyAt = t;
+      encoder.encode(videoFrame, { keyFrame });
+      videoFrame.close();
+      stats.encodeMs += performance.now() - encodeStart;
+      durations.push(duration);
+      timestamps.push(timestamp);
+      stats.frames += 1;
+
+      const waitStart = performance.now();
+      while (encoder.encodeQueueSize > ENCODER_QUEUE && !encodeError) {
+        await dequeued(encoder);
+      }
+      stats.encodeWaitMs += performance.now() - waitStart;
+
+      frameIndex = next;
+      onProgress({
+        done: Math.min(1, (frameIndex * FRAME_MS) / timeline.total),
+        frames: stats.frames, mediaMs: frameIndex * FRAME_MS, totalMs: timeline.total, key, stats,
+      });
+    }
+    await encoder.flush();
+    if (encodeError) throw encodeError;
+  } finally {
+    if (encoder.state !== 'closed') encoder.close();
+    view.dispatchEvent(new Event('view:teardown'));
+    host.remove();
+  }
+
+  if (chunks.length !== durations.length) {
+    throw new Error(`The encoder returned ${chunks.length} frames for ${durations.length} drawn.`);
+  }
+  // Baseline has no B-frames; if an encoder reordered anyway, a file without
+  // `ctts` would play its frames in the wrong order, so refuse it.
+  if (chunks.some((chunk, index) => chunk.timestamp !== timestamps[index])) {
+    throw new Error('The encoder returned frames out of order, which this app cannot write into an MP4.');
+  }
+  if (!description) throw new Error('The encoder gave no H.264 configuration, so the MP4 cannot be written.');
+
+  const parts = mp4Parts({
+    width: canvas.width,
+    height: canvas.height,
+    avcC: description,
+    samples: chunks.map((chunk, index) => ({ data: chunk.data, key: chunk.key, ticks: msToTicks(durations[index]) })),
+  });
+  const blob = new Blob(parts, { type: 'video/mp4' });
+  stats.wallMs = performance.now() - startedAt;
+  stats.bytes = blob.size;
+  return { blob, name: videoFileName(season, dayNumber), stats };
+}

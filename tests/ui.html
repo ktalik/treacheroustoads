@@ -6185,6 +6185,172 @@ check('the copy screen creates rather than edits',
   host9.remove();
 }
 
+// ---- section 20: a day as a video ------------------------------------------
+//
+// Everything but the encoder. Under `--virtual-time-budget` WebCodecs never
+// answers (`flush()` neither resolves nor rejects — the same wall IndexedDB
+// hits, 6.3), so the file itself is `tests/live-video.html`'s job and this
+// block says so in a SKIP line rather than passing vacuously. What is checked
+// here is what the video is *made of*: the button, the timeline the frames are
+// sampled at, one frame drawn exactly as the player draws it, and the baking
+// that makes a picture of it hold still.
+{
+  const { createSession } = await import('../src/sim/session.js');
+  const { recordDay, videoSupport, canFilm, UNSUPPORTED } = await import('../src/video/record.js');
+  const { compileTimeline, positionAt } = await import('../src/video/timeline.js');
+  const { bakeAnimations, bakeScroll, frameSvg, appStylesheet, arrivalFor } = await import('../src/video/raster.js');
+  const { videoControlState, clockText } = await import('../src/views/season.js');
+
+  const filmed = createSeason({
+    name: 'Filmed', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
+    editor: { enabled: false, modelId: 'fake/editor', modelName: 'Fake Editor' },
+    players: Array.from({ length: 5 }, (_, i) => ({ modelId: 'fake/f' + i, modelName: 'Fake ' + i })),
+  });
+  const filmDay = getDay(filmed.id, 1);
+  const filmScenes = [];
+  const filmSession = createSession({
+    season: getSeason(filmed.id), day: filmDay, dryRun: true, actionsPerPhase: 2,
+    onEvent(event) { if (event.type === 'scenes') filmScenes.push(...event.scenes); },
+  });
+  await filmSession.run();
+  saveDayProgress(filmed.id, 1, {
+    scenes: filmScenes, log: filmSession.log, status: 'generated', checkpoint: null, checkpoints: [],
+  });
+  addNextDay(filmed.id);
+  check('video: a generated day can be filmed and a pending one cannot',
+    canFilm(getDay(filmed.id, 1)) && !canFilm(getDay(filmed.id, 2)));
+
+  // The button, on every day of the season page.
+  const hostV = document.createElement('div');
+  document.body.append(hostV);
+  const drawV = () => { hostV.textContent = ''; hostV.append(seasonView({ params: { seasonId: filmed.id }, rerender: drawV })); };
+  drawV();
+  const controls = [...hostV.querySelectorAll('.day-item .day-video')];
+  const buttons = controls.map((control) => [...control.querySelectorAll('button')]
+    .find((b) => b.textContent === 'Make video'));
+  check('video: every day on the season page has a Make video button', controls.length === 2 && buttons.every(Boolean));
+  check('video: it is enabled on a generated day', buttons[0] && !buttons[0].disabled);
+  check('video: and disabled on a pending day, saying why', buttons[1]?.disabled && /no episode yet/.test(buttons[1].title));
+  check('video: the button is not a destructive one', buttons.every((b) => !b.classList.contains('btn-danger')));
+  check('video: it sits beside the day’s link, not inside it (a button in a link navigates)',
+    controls.every((control) => !control.closest('a') && control.previousElementSibling?.matches('a.day-row')));
+  check('video: and not inside the day-removal disclosure',
+    controls.every((control) => !control.closest('.day-takeback')));
+
+  // What the control says, in every state, as sentences.
+  const running = videoControlState({ day: getDay(filmed.id, 1), job: { state: 'running', done: 0.437, startedAt: 0 }, now: 65000 });
+  check('video: while running it shows the share of the episode done and the time taken, and can be cancelled',
+    running.line === 'Filming… 43% · 1:05' && running.cancel && !running.button);
+  const done = videoControlState({ day: getDay(filmed.id, 1), job: { state: 'done', name: 'X - Day 1.mp4', stats: { mediaMs: 1200000, bytes: 12_300_000, wallMs: 190000 } } });
+  check('video: when done it says what was saved and how long it is', /Saved .X - Day 1\.mp4. — 20:00 of video, 12\.3 MB, made in 3:10\./.test(done.line) && done.again);
+  const failed = videoControlState({ day: getDay(filmed.id, 1), job: { state: 'failed', message: UNSUPPORTED } });
+  check('video: a refusal is said in words and in the quiet register, never as a fault',
+    failed.tone === 'failed' && failed.line === UNSUPPORTED && /Chromium/.test(failed.line) && !failed.button.disabled);
+  check('video: another day’s video in flight disables the rest, saying why',
+    videoControlState({ day: getDay(filmed.id, 1), job: null, busyElsewhere: true }).button.title === 'Another day is being filmed');
+  check('video: the clock reads minutes and seconds', clockText(0) === '0:00' && clockText(61499) === '1:01');
+
+  // The timeline the frames are sampled at comes from the player's own pacing.
+  setPref('karaokeSpeed', 3);
+  const filmView = dayView({ params: { seasonId: filmed.id, dayNumber: '1' }, film: true });
+  const segments = filmView.film.segments();
+  setPref('karaokeSpeed', PLAYBACK_SPEED);
+  const beatsInEpisode = filmScenes.reduce((sum, scene) => sum + scene.beats.length, 0);
+  check('video: the timeline visits every beat of the episode, in order',
+    segments.filter((s) => s.thought === null).length === beatsInEpisode
+    && segments.every((s, i, all) => i === 0
+      || s.cursor > all[i - 1].cursor || (s.cursor === all[i - 1].cursor && s.beat >= all[i - 1].beat)));
+  check('video: the cards are in it, each after its own beat', segments.some((s) => s.thought !== null)
+    && segments.every((s, i, all) => s.thought === null
+      || (all[i - 1].cursor === s.cursor && all[i - 1].beat === s.beat)));
+  const firstSpoken = segments.find((s) => s.thought === null && s.words.length > 3);
+  check('video: a line is paced at 1× whatever the viewer’s speed slider says',
+    Boolean(firstSpoken) && firstSpoken.duration === beatMs(firstSpoken.words, 1)
+    && firstSpoken.words.every((ms) => ms >= 220));
+  const timeline = compileTimeline(segments);
+  check(`video: the episode lasts ${(timeline.total / 60000).toFixed(1)} minutes at 1×, every beat at least the player’s floor`,
+    timeline.total > 0 && segments.every((s) => s.duration >= 3000));
+  check('video: filming registers no Spacebar handler — the player’s own is untouched',
+    (() => {
+      // A film view is never mounted; a Space on the document must reach nothing
+      // of it. The observable is that nothing throws and no playhead exists to move.
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true }));
+      return !filmView.querySelector('.stage-frame');
+    })());
+
+  // One frame, drawn as the player draws it, and baked.
+  const filmHost = document.createElement('div');
+  filmHost.className = 'video-film';
+  filmHost.style.cssText = 'position:fixed;left:-100000px;top:0;width:1280px;height:720px';
+  document.body.append(filmHost);
+  const titled = timeline.segments.find((s) => {
+    filmHost.replaceChildren(filmView.film.frame(positionAt(timeline, s.start), s.start));
+    return filmHost.querySelector('.title-card:not(.is-boat)');
+  });
+  check('video: a phase header films with its title card up', Boolean(titled));
+  const titleCardAt = (ms) => {
+    const frame = filmView.film.frame(positionAt(timeline, titled.start + ms), titled.start + ms);
+    filmHost.replaceChildren(frame);
+    filmView.film.settle(frame);
+    bakeAnimations(frame, { now: titled.start + ms, arrivals: filmView.film.arrivals() });
+    return frame;
+  };
+  const early = titleCardAt(0);
+  const opacityEarly = Number(getComputedStyle(early.querySelector('.title-card')).opacity);
+  const late = titleCardAt(4000);
+  const opacityLate = Number(getComputedStyle(late.querySelector('.title-card')).opacity);
+  check(`video: an entrance is filmed part-way — the title card at its first frame is still coming in (${opacityEarly.toFixed(2)}), and in by four seconds (${opacityLate.toFixed(2)})`,
+    opacityEarly < 0.2 && opacityLate === 1);
+  check('video: every animation in a baked frame is paused, so the picture cannot run on',
+    [late, ...late.querySelectorAll('*')].every((node) => getComputedStyle(node).animationPlayState.split(',').every((s) => s.trim() === 'paused')
+      || getComputedStyle(node).animationName === 'none'));
+  check('video: a chart is timed from its round, a card from its arrival, the rest from the beat',
+    (() => {
+      const arrivals = { beat: 1, chart: 2, card: 3, roster: 4 };
+      const probe = document.createElement('div');
+      probe.innerHTML = '<div class="stage-chart"><i></i></div><div class="thought-layer"><i></i></div>'
+        + '<div class="stage-roster"><i></i><div class="stage-roster-row is-new"><i></i></div></div><b></b>';
+      const [c, t, r, rNew] = probe.querySelectorAll('i');
+      return arrivalFor(c, arrivals) === 2 && arrivalFor(t, arrivals) === 3 && arrivalFor(r, arrivals) === 4
+        && arrivalFor(rNew, arrivals) === 1 && arrivalFor(probe.querySelector('b'), arrivals) === 1;
+    })());
+
+  // A scrolled card comes out scrolled.
+  const box = document.createElement('div');
+  box.style.cssText = 'height:20px;overflow:hidden';
+  box.innerHTML = '<p style="margin:0;height:100px">a</p>';
+  filmHost.append(box);
+  box.scrollTop = 40;
+  bakeScroll(filmHost);
+  check('video: a scroll offset becomes markup, which an image can draw',
+    box.firstElementChild.style.marginTop === '-40px');
+  box.remove();
+
+  const svgText = frameSvg(late, {
+    width: 1280, height: 720, scale: 1.5, css: appStylesheet(), host: filmHost,
+    rootFontSize: getComputedStyle(document.documentElement).fontSize,
+  });
+  const parsed = new DOMParser().parseFromString(svgText, 'image/svg+xml');
+  check('video: a frame serialises to well-formed SVG, stylesheet and all',
+    !parsed.querySelector('parsererror') && parsed.querySelector('foreignObject .stage-frame')
+    && /\.iso-stage/.test(svgText) && parsed.documentElement.getAttribute('width') === '1920');
+  check('video: the stylesheet goes in from the page, never fetched', appStylesheet().length > 10000);
+  filmHost.remove();
+  filmView.dispatchEvent(new Event('view:teardown'));
+
+  // The file. Under virtual time the encoder never answers, so it is not made
+  // here — and that is said, not passed.
+  const support = await videoSupport();
+  out.push(`SKIP video: the MP4 itself is made in tests/live-video.html (sh run-live-video.sh); `
+    + `WebCodecs does not run under --virtual-time-budget. This browser ${support.ok ? `offers ${support.codec}` : `says: ${support.reason}`}.`);
+  check('video: a day with no episode is refused before anything is drawn',
+    await recordDay({ seasonId: filmed.id, dayNumber: 2 }).then(() => false, (e) => /no episode yet/.test(e.message)));
+
+  hostV.firstElementChild?.dispatchEvent(new Event('view:teardown'));
+  hostV.remove();
+  deleteSeason(filmed.id);
+}
+
 const failures = out.filter((l) => l.startsWith('FAIL')).length;
 out.push('', failures ? `${failures} FAILED` : `all ${out.length - 1} UI checks passed`);
 document.title = failures ? `FAIL (${failures})` : 'PASS';

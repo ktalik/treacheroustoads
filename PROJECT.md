@@ -341,4 +341,4 @@ The current games generate something what I'd like to call an "Agatha Christie e
 
 ## 20. Videos
 
-1. [ITERATION 68] On the Season's Days list view, on every Day, provide a button for generating a video of that day automatically. The app will record the video without user's interaction needed. The entire process will be quick, but the video recorded into an mp4 file will play in a normal speed.
+1. [DONE] On the Season's Days list view, on every Day, provide a button for generating a video of that day automatically. The app will record the video without user's interaction needed. The entire process will be quick, but the video recorded into an mp4 file will play in a normal speed.

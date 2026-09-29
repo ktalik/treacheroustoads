@@ -400,7 +400,7 @@ export function isActivatableTarget(node) {
   return node.tagName === 'BUTTON' || node.getAttribute?.('role') === 'button';
 }
 
-export function dayView({ params }) {
+export function dayView({ params, film = false }) {
   const season = getSeason(params.seasonId);
   const day = season ? getDay(season.id, params.dayNumber) : null;
 
@@ -419,6 +419,22 @@ export function dayView({ params }) {
 
   const phases = phasesForDay(day.number);
   const phaseById = new Map(phases.map((phase) => [phase.id, phase]));
+
+  /**
+   * Filming (section 20): the same view, driven at a *virtual* time instead of
+   * by its own timers, so a day can be rendered to a video faster than it
+   * plays. Null for the player — every branch on it below is a no-op then.
+   *
+   * `now` is the episode time being filmed, in ms, and `arrivals` is when each
+   * of the four things that animate in last arrived: the beat (and with it
+   * every per-beat entrance and the ceremony clock), the chart's round, the
+   * card and the roster's cast. They are exactly the four freshness keys the
+   * player already keeps; a film needs *when* as well as *whether*, because it
+   * paints an entrance part-way through rather than letting CSS run it.
+   */
+  const filming = film
+    ? { now: 0, arrivals: { beat: 0, chart: 0, card: 0, roster: 0 }, ceremonyUntil: -Infinity }
+    : null;
 
   const state = {
     scenes: [...(day.scenes ?? [])],
@@ -617,6 +633,9 @@ export function dayView({ params }) {
 
   /** The playback speed the user has chosen (2.17). */
   function karaokeSpeed() {
+    // A video plays at 1× (section 20): the slider is how this viewer likes to
+    // watch, and a file is watched by somebody else.
+    if (filming) return 1;
     return Number(getPref(KARAOKE_SPEED_PREF, 1)) || 1;
   }
 
@@ -1322,11 +1341,11 @@ export function dayView({ params }) {
   // It is not dismissible. A day that is not being saved is not a notice, it is
   // the thing to deal with before generating another three hundred lines.
 
-  const stopWatchingSaves = onSaveError(() => render());
+  const stopWatchingSaves = filming ? () => {} : onSaveError(() => render());
   // Another tab wrote, or turned up (section 16 points 2 and 3). This is the
   // view's own `render`, not the app's, so nothing about the playhead moves:
   // what changes is the line the notice draws and whatever the re-read brought.
-  const stopWatchingTabs = onExternalChange(() => render());
+  const stopWatchingTabs = filming ? () => {} : onExternalChange(() => render());
 
   function renderSaveFault() {
     const status = saveStatus();
@@ -1429,7 +1448,9 @@ export function dayView({ params }) {
     event.preventDefault();
     togglePlay();
   }
-  document.addEventListener('keydown', onKeyDown);
+  // Not while filming: that view is never on screen, and a Spacebar handler for
+  // it would start a player nobody can see.
+  if (!filming) document.addEventListener('keydown', onKeyDown);
 
   // The view must not keep generating or playing once it is gone.
   root.addEventListener('view:teardown', () => {
@@ -1951,6 +1972,12 @@ export function dayView({ params }) {
       : null;
     const freshBeat = beatKey !== poppedBeatKey;
     poppedBeatKey = beatKey;
+    // While filming, every entrance is drawn *entering* and the film bakes how
+    // far through it the frame is (`src/video/raster.js`), measured from the
+    // moment its key last changed. Rendered settled instead, the second frame of
+    // a beat would jump straight to the end of an entrance the first one began.
+    if (filming && freshBeat) filming.arrivals.beat = filming.now;
+    const enterBeat = filming ? true : freshBeat;
 
     // The chart follows the same rule, but keyed on the *round* rather than on
     // the beat (2.33): it is up for every line a round produced, so animating
@@ -1959,6 +1986,7 @@ export function dayView({ params }) {
     const chart = beat ? chartFor(state.entries, beat.id, { nameOf, colorOf: seatColorOf }) : null;
     const freshChart = Boolean(chart) && chart.key !== chartedKey;
     chartedKey = chart?.key ?? null;
+    if (filming && freshChart) filming.arrivals.chart = filming.now;
 
     // The ceremony animation, on the one beat that *is* the animation.
     // Started once per beat, off the same `freshBeat` test as the pop — and
@@ -1977,7 +2005,15 @@ export function dayView({ params }) {
       ? active.ceremony.scene(built, active.data)
       : null;
     if (staged && animating) {
-      if (freshBeat) startAnim(active.ceremony, staged);
+      if (filming) {
+        // The ticker's own arithmetic at speed 1, read off the film's clock
+        // instead of `Date.now()`: `t` is the time since the beat arrived over
+        // the animation's `durationMs`, clamped at this scene's own end.
+        const end = active.ceremony.end(staged);
+        const duration = Math.max(1, active.ceremony.durationMs);
+        state.animT = Math.min(end, Math.max(0, filming.now - filming.arrivals.beat) / duration);
+        filming.ceremonyUntil = filming.arrivals.beat + end * duration;
+      } else if (freshBeat) startAnim(active.ceremony, staged);
       else { animCeremony = active.ceremony; animScene = staged; }
       active.ceremony.paint(svg, active.ceremony.frame(state.animT, staged));
     } else {
@@ -1992,6 +2028,7 @@ export function dayView({ params }) {
     const card = currentThought();
     const freshCard = Boolean(card) && card.key !== thoughtedKey;
     thoughtedKey = card?.key ?? null;
+    if (filming && freshCard) filming.arrivals.card = filming.now;
 
     // Speech bubble over whoever is speaking (1.12), and the face they are
     // wearing (1.16) — which rides on the bubble when they are also talking.
@@ -2016,7 +2053,7 @@ export function dayView({ params }) {
           // Always the current word, playing or not: pausing mid-sentence must
           // leave the highlight — and the scrolled window — where it was (2.8).
           word: state.word,
-          animate: freshBeat,
+          animate: enterBeat,
           variant,
           // Who is speaking, and which model is behind them (2.32). Molly is a
           // configured model as much as anybody, so she gets one too.
@@ -2034,15 +2071,15 @@ export function dayView({ params }) {
       const pop = emotionBubble(actor.x, actor.y, {
         emotion: beat.emotion,
         color: actor.color,
-        animate: freshBeat,
+        animate: enterBeat,
       });
       if (pop) svg.append(pop);
     }
 
     // The two title layers, hoisted out of the tree below because the roster
     // has to know whether either is up.
-    const title = titlePanel(titleCard(beat), { animate: freshBeat });
-    const boat = boatPanel(boatCard(beat), { animate: freshBeat });
+    const title = titlePanel(titleCard(beat), { animate: enterBeat });
+    const boat = boatPanel(boatCard(beat), { animate: enterBeat });
 
     // Who is on screen, and which model is playing them (section 7 point 3).
     //
@@ -2110,6 +2147,7 @@ export function dayView({ params }) {
         });
     const freshRoster = Boolean(roster) && roster.key !== rosteredKey;
     rosteredKey = roster?.key ?? null;
+    if (filming && freshRoster) filming.arrivals.roster = filming.now;
 
     return el(
       'div',
@@ -2128,7 +2166,7 @@ export function dayView({ params }) {
       // its rows — which is only visible in a screenshot, and looks like a
       // rendering fault rather than two overlays. The round is still on screen
       // for every line the round produced; a card is an interlude between them.
-      card ? null : chartPanel(chart, { animate: freshChart }),
+      card ? null : chartPanel(chart, { animate: filming ? true : freshChart }),
       // The phase's title card (5.1), on the header beat that opens it.
       //
       // **Not a ceremony**, and that is deliberate: the Toads Meeting's header
@@ -2154,20 +2192,22 @@ export function dayView({ params }) {
       // `arriving` is whether this render moved the playhead, which together
       // with a row's `fresh` puts the entrance on the one preference that has
       // just landed and on nothing else (section 18 point 3).
-      rosterPanel(roster, { animate: freshRoster, arriving: freshBeat }),
+      rosterPanel(roster, { animate: filming ? true : freshRoster, arriving: enterBeat }),
       // The card is the whole frame while it is up (2.41). It carries its own
       // `update(word)`, so the karaoke drives it in place exactly as it drives
       // a bubble.
       // `cast` is what lets it recognise a name in its own prose and mark it in
       // that player's colour (section 12 point 1) — a rendering input, not a
       // fact about the card.
-      thoughtCard(card, { word: state.word, animate: freshCard, cast: mentionableCast() }),
+      thoughtCard(card, {
+        word: state.word, animate: filming ? true : freshCard, cast: mentionableCast(),
+      }),
       // An animation whose point is words rather than movement brings its own
       // HTML layer (2.40): the ending card over the turning stair. Optional on
       // the registry, and the ending is the only entry that has one — asking
       // the registry rather than testing `ceremony.id` is the coupling the
       // registry exists for.
-      active ? active.ceremony.overlay?.(active.data, { animate: freshBeat }) ?? null : null,
+      active ? active.ceremony.overlay?.(active.data, { animate: enterBeat }) ?? null : null,
       el(
         'div',
         { class: 'stage-caption' },
@@ -3192,6 +3232,80 @@ export function dayView({ params }) {
     );
   }
 
+  /**
+   * What `src/video/record.js` drives when it films this day (section 20).
+   *
+   * **No second definition of pacing.** `segments()` walks the playhead in the
+   * order `advance()` does — each beat, then that beat's cards — and asks
+   * `beatDuration` and `beatWordDurations` how long each position is held and
+   * when each word lights, exactly as playback does at speed 1. A video that
+   * computed its own timings would drift from the player the first time either
+   * learned a new case, which is the Spacebar lesson (section 12 point 2).
+   *
+   * `frame()` puts the playhead at a position and a time and returns the stage
+   * frame `renderStage()` builds for it: the same node the player mounts, with
+   * none of the page around it. `settle()` is the tail of `render()` — the
+   * three reads that need the frame laid out — for a frame the caller has
+   * mounted.
+   */
+  function filmControls() {
+    return {
+      segments() {
+        const out = [];
+        const push = () => {
+          const beat = currentBeat();
+          out.push({
+            cursor: state.cursor,
+            beat: state.beat,
+            thought: state.thought,
+            duration: beatDuration(beat),
+            words: beatWordDurations(beat),
+          });
+        };
+        for (let cursor = 0; cursor < state.scenes.length; cursor += 1) {
+          // An empty shot still holds the playhead for a beat's floor, as it
+          // would in `advance()`; `trimScenes` means there never is one.
+          const count = Math.max(1, state.scenes[cursor].beats.length);
+          for (let beat = 0; beat < count; beat += 1) {
+            state.cursor = cursor;
+            state.beat = beat;
+            state.word = 0;
+            state.thought = null;
+            push();
+            const cards = beatThoughts(currentBeat()).length;
+            for (let card = 0; card < cards; card += 1) {
+              state.thought = card;
+              push();
+            }
+          }
+        }
+        return out;
+      },
+      frame({ cursor, beat, thought, word }, now) {
+        state.cursor = cursor;
+        state.beat = beat;
+        state.thought = thought;
+        state.word = word;
+        filming.now = now;
+        filming.ceremonyUntil = -Infinity;
+        return renderStage();
+      },
+      settle(frame) {
+        frame.querySelector('.thought-layer')?.follow?.();
+        frame.querySelector('.stage-roster')?.fit?.();
+        frame.querySelector('.iso-bubble')?.fit?.();
+      },
+      arrivals: () => ({ ...filming.arrivals }),
+      /** When the ceremony on the last frame stops moving, in film time. */
+      ceremonyUntil: () => filming.ceremonyUntil,
+      title: `${season.name} — Day ${day.number}`,
+    };
+  }
+
+  if (filming) {
+    root.film = filmControls();
+    return root;
+  }
   render();
   return root;
 }

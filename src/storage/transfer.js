@@ -190,6 +190,16 @@ export function downloadSeason(season, { doc = globalThis.document, now = new Da
   const blob = new Blob([seasonFileText(season, { exportedAt: new Date(now).toISOString() })], {
     type: 'application/json',
   });
+  downloadBlob(blob, name, { doc });
+  return { name, bytes: blob.size };
+}
+
+/**
+ * The download itself, for any file the app hands over — a season (6.7) or a
+ * day's video (section 20). One path, so the two cannot come to save files
+ * differently.
+ */
+export function downloadBlob(blob, name, { doc = globalThis.document } = {}) {
   const url = URL.createObjectURL(blob);
   const link = doc.createElement('a');
   link.href = url;
@@ -199,5 +209,4 @@ export function downloadSeason(season, { doc = globalThis.document, now = new Da
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
-  return { name, bytes: blob.size };
 }
