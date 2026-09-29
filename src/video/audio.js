@@ -140,6 +140,86 @@ export function finishBlock(left, right, from, total, fadeSamples = msToSamples(
   return clamped;
 }
 
+/**
+ * What the screen calls a track (iteration 71): its file name without its last
+ * extension, and nothing else changed — "Simon Swerwer - Whip Vine.ogg" is
+ * "Simon Swerwer - Whip Vine", and "A.B - C.mp3" keeps "A.B - C". Pure.
+ */
+export function trackTitle(name) {
+  const text = String(name ?? '');
+  const dot = text.lastIndexOf('.');
+  return dot > 0 ? text.slice(0, dot) : text;
+}
+
+/**
+ * When each track plays, in ms: the tracks as the mix actually played them —
+ * `[{name, samples}]` in order, a skipped file already left out — laid end to
+ * end from zero, the last one cut at the end of the video and anything after it
+ * dropped. `[{name, title, start, end}]`. Pure.
+ *
+ * It is the mix's own arithmetic read back rather than a second plan of it:
+ * the mix puts each track straight after the one before, at the sample where
+ * it ran out, so the sums here are exactly where the music changes.
+ */
+export function trackSchedule(played, totalMs) {
+  const entries = [];
+  let at = 0;
+  for (const { name, samples } of played ?? []) {
+    const start = at * 1000 / AUDIO_SAMPLE_RATE;
+    at += samples;
+    if (!(start < totalMs)) break;
+    entries.push({ name, title: trackTitle(name), start, end: Math.min(totalMs, at * 1000 / AUDIO_SAMPLE_RATE) });
+  }
+  return entries;
+}
+
+/**
+ * The running record of which track started when, shared by the mix (which
+ * writes it as it decodes each track) and the frames (which draw its name).
+ *
+ * **Read as it is written, not planned up front.** A track's start is known
+ * the moment the one before it is decoded, and the mix runs about ten times
+ * faster than the frames, so the frames almost never wait — only at the very
+ * start, for the listing and the first track. Knowing the schedule before the
+ * first frame would mean decoding every track twice (once for its length),
+ * and a second decode is a second chance for a file to fail differently.
+ *
+ * `until(ms)` resolves once every track that starts at or before `ms` is
+ * known, or once the mix has finished (or failed, or been cancelled) and there
+ * is nothing more to know.
+ */
+export function trackLog(totalMs) {
+  const played = [];
+  let knownSamples = 0;
+  let done = false;
+  let waiting = [];
+  const wake = () => {
+    const list = waiting;
+    waiting = [];
+    for (const resolve of list) resolve();
+  };
+  const knownMs = () => knownSamples * 1000 / AUDIO_SAMPLE_RATE;
+  return {
+    played,
+    add(name, samples) {
+      played.push({ name, samples });
+      knownSamples += samples;
+      wake();
+    },
+    finish() {
+      done = true;
+      wake();
+    },
+    get done() { return done; },
+    entries() { return trackSchedule(played, totalMs); },
+    async until(ms) {
+      // A track starting exactly at `knownMs()` is the next one to be decoded,
+      // so "every start at or before `ms`" needs `knownMs()` strictly past it.
+      while (!done && !(knownMs() > ms)) await new Promise((resolve) => waiting.push(resolve));
+    },
+  };
+}
+
 function stereo(buffer) {
   const left = buffer.getChannelData(0);
   return [left, buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : left];
@@ -151,7 +231,7 @@ function stereo(buffer) {
  * that will not load or decode is skipped and remembered; if a whole round of
  * the list produced nothing, the rest of the video has no music.
  */
-function playlist(names, { load, decode, skipped, why = [] }) {
+function playlist(names, { load, decode, skipped, why = [], onPlay = () => {}, onEnd = () => {} }) {
   let index = -1;
   let current = null;
   let position = 0;
@@ -163,7 +243,7 @@ function playlist(names, { load, decode, skipped, why = [] }) {
       let filled = 0;
       while (filled < left.length && names.length) {
         if (!current || position >= current[0].length) {
-          if (failedInARow >= names.length) return;
+          if (failedInARow >= names.length) { onEnd(); return; }
           index = (index + 1) % names.length;
           current = null;
           position = 0;
@@ -174,6 +254,7 @@ function playlist(names, { load, decode, skipped, why = [] }) {
             current = stereo(buffer);
             failedInARow = 0;
             used.push(name);
+            onPlay(name, current[0].length);
           } catch (error) {
             if (error?.name === 'AbortError') throw error;
             failedInARow += 1;
@@ -234,10 +315,24 @@ export function soundtrackNote({ supported = true, found = 0, skipped = [], spee
  *
  * @returns {Promise<{audio: ?object, note: ?string, stats: object}>} `audio` is
  *   what `mp4Parts` takes, or null for a silent file.
+ *
+ * `tracks` is a `trackLog`: each track is written to it the moment the mix
+ * starts playing it, and it is finished however this ends, so the frames that
+ * draw the track's name (iteration 71) can never be left waiting.
  */
 export async function makeSoundtrack({
-  totalMs, speechMs = [], signal = null, fetchAsset = (url) => fetch(url), root = APP_ROOT,
+  totalMs, speechMs = [], signal = null, fetchAsset = (url) => fetch(url), root = APP_ROOT, tracks = null,
 }) {
+  // Whatever happens below — a silent file, a failure, a cancel — the frames
+  // waiting on the track log are released: the log says what was played.
+  try {
+    return await mixSoundtrack({ totalMs, speechMs, signal, fetchAsset, root, tracks });
+  } finally {
+    tracks?.finish();
+  }
+}
+
+async function mixSoundtrack({ totalMs, speechMs, signal, fetchAsset, root, tracks }) {
   const startedAt = performance.now();
   const stats = {
     tracks: [], skipped: [], why: [], retries: [], speech: 0, peak: 0, clamped: 0, frames: 0, bytes: 0, ms: 0,
@@ -285,7 +380,12 @@ export async function makeSoundtrack({
 
   const total = msToSamples(totalMs);
   const starts = speechMs.map(msToSamples).sort((a, b) => a - b);
-  const music = playlist(names, { load, decode, skipped: stats.skipped, why: stats.why });
+  const music = playlist(names, {
+    load, decode, skipped: stats.skipped, why: stats.why,
+    onPlay: (name, samples) => tracks?.add(name, samples),
+    onEnd: () => tracks?.finish(),
+  });
+  if (!names.length) tracks?.finish();
 
   const frames = [];
   let asc = null;

@@ -26,6 +26,7 @@ hand. Time in the file is decoupled from the time spent making it.
 | `src/video/raster.js` | A mounted stage frame → an SVG `<foreignObject>` image → a canvas; bakes animations and scroll |
 | `src/video/mp4.js` | Pure. `ftyp` + `moov` + one `mdat`, variable sample durations; an optional AAC track |
 | `src/video/audio.js` | The soundtrack: the music folder's listing, the mix, `AudioEncoder` (iteration 70) |
+| `src/video/nowplaying.js` | The track's name in the corner: its fade, and drawing it over the frame (iteration 71) |
 | `src/video/record.js` | The loop: film view, timeline, raster, `VideoEncoder`, mux |
 | `src/video/jobs.js` | The one job in flight, outside every view; auto-download when done |
 | `views/season.js` | `videoControl` / `videoControlState` beside each day row |
@@ -245,6 +246,56 @@ boat cards make no sound. The player in the browser stays silent — only the fi
   `fetch` stub now lets `/assets/music/` and `/assets/sounds/` through and throws on anything
   else.
 
+## The track's name in the corner (iteration 71)
+
+Konrad: "When playing a track, show its name in top right corner, without file extension … The
+title fades in and out slowly, staying on screen for 10 seconds." `src/video/nowplaying.js`.
+
+- **Every time a track starts**, the first at 0:00 and each one that comes round again. The name
+  is the file name less its last extension (`trackTitle`), nothing else changed.
+- **2s in, 10s fully visible, 2s out** (`TITLE_FADE_IN_MS`, `TITLE_HOLD_MS`,
+  `TITLE_FADE_OUT_MS`), smoothstep-eased so the ends are soft. "Staying on screen for 10
+  seconds" is read as ten seconds at full strength. A track that ends sooner ends its name with
+  it (fading out by its own end, never reaching full strength if it cannot); the video's last
+  track is cut at the video's end, so its name fades with the picture.
+- **Drawn on the canvas after the stage, never built into the stage's DOM.** It is a function of
+  the film's time and of nothing on the stage, so `dayView` does not know it exists and the
+  browser player cannot grow one. And it makes the fades cheap: a fade wants every frame, the
+  stage behind it is usually still, so the loop keeps the stage's decoded picture
+  (`loadSvg`, split out of `drawSvg`) and a frame that only the name changes is `drawImage` of
+  that picture plus the plate — no render, no rasterising.
+- **Deduplication sees it.** The sample after a frame lasts until the stage next changes *or* the
+  name next starts or stops changing (`titleMotion`), whichever is sooner; while it fades, every
+  frame is drawn. The stage's own change points are untouched, so the stage picture of every
+  frame is what it was before.
+- **The times come from the mix, which writes each track down as it starts it** (`trackLog` in
+  `audio.js`). The mix places each track at the sample where the one before ran out, so the sums
+  are exactly where the music changes: the name and the music cannot disagree. Planning the
+  schedule before the first frame would mean decoding every track twice. The frames wait on the
+  log (`until(ms)`) only when a track boundary could fall inside the sample they are about to
+  hold; the mix runs ~10× faster than the frames, so in practice they wait once, at the start,
+  for the listing and the first decode (~1s). The log is finished however the mix ends, so a
+  failure or a cancel cannot leave the frames waiting.
+- **No music, no name.** `soundtrack: false`, no AAC encoder, an empty or unlisted folder: the
+  log is empty and nothing is drawn.
+- **The look**, in the 1280 × 720 layout's pixels (× 1.5 at 1080p, × 3 at 4K): 13px weight-600
+  text in `--text`, on the chart panels' plate (`rgba(6,16,14,.8)`, a 1px `rgba(122,168,150,.3)`
+  line, radius 6), 10 × 6 padding, a small quaver drawn in `--accent` before it, 12px in from the
+  top-right corner. The stage's own font (the film host's computed `font-family`). A name wider
+  than 40% of the frame is set smaller, down to 9px, and then cut with an ellipsis.
+- **It yields the corner to the ballot.** The Round Table's tally is top-right (5.7) and grows a
+  bar at a time, so a name under it would step down the frame as the papers are read. While a
+  `.stage-chart.is-ballot` is on the stage the name sits **bottom-right** instead, where the floor
+  chart lives — `chartFor` shows one chart or the other, never both. A name that is up when the
+  ballot appears therefore moves corners mid-display; it happens only when a track starts within
+  about 14 seconds before a Round Table's vote.
+- **What it costs** (the same 24-minute day in a real window, back to back, with and without):
+  1080p **333 → 347s (+4.1%)**, 112.6 → 120.8MB; 4K **540 → 563s (+4.3%)**, 317.9 → 342.8MB.
+  The stage is rendered the same 6674 times either way; the 714 extra samples are fade frames
+  over a reused stage picture, so the cost is the canvas read-back, the encoder and the bytes.
+- `recordDay({titles: false})` leaves it off (measuring); `stats.titles` is the schedule,
+  `stats.titleSamples`, `stats.reusedFrames`, `stats.stageDraws`, `stats.titleWaitMs`.
+
 ## The button
 
 `dayItem` in `views/season.js`: the row is a link and a button inside a link navigates, so the
@@ -292,7 +343,12 @@ line offers **Save again**, for a browser that holds back a second automatic dow
   `bubble_4.wav` (0.81–1.00), at a lag of **0 samples** searched ±10ms, which is the A/V sync; no
   such match at any title card (best 0.11); music RMS 0.02–0.10 in the middle of every title
   card's hold; silence in the last 20ms; the tracks in alphabetical order from the first; nothing
-  clamped. `&sound=0` films without the soundtrack, for measuring what it costs. **Never edit
+  clamped. `&sound=0` films without the soundtrack, for measuring what it costs. **Since iteration 71
+  both passes check the track's name**: a name for every track played, in order, without its
+  extension; each within a frame of its track's start and at full strength for 10s to the frame;
+  no fading sample longer than one frame; and the top-right corner of a decoded frame mid-hold
+  nearer the frame drawn than the stage without the name, and after the fade equal to the stage
+  alone. `&titles=0` films without the name. **Never edit
   `run-live-video.sh` while it runs** — `sh` reads a script as it goes, and a comment added above
   the wait loop made the running copy execute half a line ("e: command not found") and lose the
   run.
