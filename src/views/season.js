@@ -254,8 +254,11 @@ export function videoControlState({ day, job, busyElsewhere, now = Date.now(), r
     return {
       button, choice,
       again: true,
+      // What the soundtrack could not do (iteration 70) — no music, a track
+      // skipped — is said after the file, in the same line: the video is made.
       line: `Saved “${job.name}” — ${clockText(stats.mediaMs)} of video, `
-        + `${(stats.bytes / 1e6).toFixed(1)} MB, made in ${clockText(stats.wallMs)}.`,
+        + `${(stats.bytes / 1e6).toFixed(1)} MB, made in ${clockText(stats.wallMs)}.`
+        + (stats.soundNote ? ` ${stats.soundNote}` : ''),
       tone: 'done',
     };
   }

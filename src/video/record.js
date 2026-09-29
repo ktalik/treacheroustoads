@@ -14,9 +14,11 @@
 // silence label's blink. Everything in between is one sample held for as long
 // as it lasts, which MP4's variable sample durations say directly.
 //
-// Nothing here calls a model, writes to the store or touches the network: it
-// reads a day that is already generated. `tests/live-video.html` holds that
-// with `fetch` stubbed to throw.
+// Nothing here calls a model or writes to the store: it reads a day that is
+// already generated. The only requests it makes are for the soundtrack's own
+// files — the listing of `assets/music/`, the tracks, and the speech sound
+// (iteration 70), all from the app's own origin. `tests/live-video.html` holds
+// that with `fetch` stubbed to throw on anything else.
 
 import { el } from '../dom.js';
 import { getSeason, getDay } from '../store.js';
@@ -24,6 +26,7 @@ import { dayView } from '../views/day.js';
 import { compileTimeline, truncateTimeline, positionAt, nextChange, frameAtOrAfter, positionKey, FRAME_MS } from './timeline.js';
 import { appStylesheet, bakeAnimations, bakeScroll, frameSvg, drawSvg } from './raster.js';
 import { mp4Parts, msToTicks } from './mp4.js';
+import { makeSoundtrack, speechStarts } from './audio.js';
 
 /**
  * The frame is laid out at this size in CSS pixels — 16:9, so the file plays
@@ -175,11 +178,13 @@ function abortError() {
  * @param {string} [options.resolution]  `'1080p'` (the default) or `'4k'`
  * @param {number} [options.bitrate]  measurement hook: overrides the preset's bitrate
  * @param {number} [options.untilMs]  test hook: film only the episode's first `untilMs`
+ * @param {boolean} [options.soundtrack]  false makes a silent file (measuring; and
+ *   a browser with no AAC encoder gets one anyway, said in `stats.soundNote`)
  * @returns {Promise<{blob: Blob, name: string, stats: object}>}
  */
 export async function recordDay({
   seasonId, dayNumber, onProgress = () => {}, signal = null, resolution = DEFAULT_RESOLUTION,
-  inspect = null, bitrate = null, untilMs = null,
+  inspect = null, bitrate = null, untilMs = null, soundtrack = true,
 }) {
   const preset = resolutionOf(resolution);
   const { scale } = preset;
@@ -238,6 +243,26 @@ export async function recordDay({
   const durations = [];
   const timestamps = [];
 
+  // The soundtrack needs only the timeline, so it is made while the frames are
+  // (iteration 70): decoding and encoding happen off this thread, and the
+  // mixing is a second of samples at a time between them. Its failure is kept
+  // and rethrown after the frames, never left as an unhandled rejection.
+  // A cancelled or failed film stops it too.
+  const soundStop = new AbortController();
+  signal?.addEventListener('abort', () => soundStop.abort(), { once: true });
+  const sound = soundtrack
+    // As long as the video *track*, which ends on the 30fps grid and so runs a
+    // few ms past the timeline: cut to the timeline, the sound came up a whole
+    // AAC frame short of the picture.
+    ? makeSoundtrack({
+      totalMs: Math.max(1, frameAtOrAfter(timeline.total)) * FRAME_MS,
+      speechMs: speechStarts(timeline),
+      signal: soundStop.signal,
+    })
+      .then((made) => ({ made }), (error) => ({ error }))
+    : null;
+
+  let filmed = false;
   try {
     let frameIndex = 0;
     let lastKeyAt = -Infinity;
@@ -305,7 +330,9 @@ export async function recordDay({
     }
     await encoder.flush();
     if (encodeError) throw encodeError;
+    filmed = true;
   } finally {
+    if (!filmed) soundStop.abort();
     if (encoder.state !== 'closed') encoder.close();
     view.dispatchEvent(new Event('view:teardown'));
     host.remove();
@@ -321,10 +348,22 @@ export async function recordDay({
   }
   if (!description) throw new Error('The encoder gave no H.264 configuration, so the MP4 cannot be written.');
 
+  let audio = null;
+  if (sound) {
+    const soundWaitStart = performance.now();
+    const { made, error } = await sound;
+    stats.soundWaitMs = performance.now() - soundWaitStart;
+    if (error) throw error;
+    audio = made.audio;
+    stats.soundNote = made.note;
+    stats.sound = made.stats;
+  }
+
   const parts = mp4Parts({
     width: canvas.width,
     height: canvas.height,
     avcC: description,
+    audio,
     samples: chunks.map((chunk, index) => ({ data: chunk.data, key: chunk.key, ticks: msToTicks(durations[index]) })),
   });
   const blob = new Blob(parts, { type: 'video/mp4' });

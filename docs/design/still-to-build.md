@@ -55,7 +55,8 @@ check it by eye after every merge rather than trusting a grep.
   boat card was.
 - **The video is 16:9 at 1080p or 4K, and those are the only settings** (section 20, iteration
   69) — no bitrate (3 Mbps / 10 Mbps), no frame rate, no 1440p. A 1080p file is ~70–90MB for a
-  20–24-minute day; a 4K one ~200–290MB.
+  20–24-minute day; a 4K one ~200–290MB — and since iteration 70 about 24MB more for the
+  soundtrack (128 kbps AAC, not a setting either).
 - **4K is 1.6× as long to make in a window and 2.4× headless, about real time** (iteration 69).
   The cost is `new VideoFrame(canvas)` reading a 33MB canvas back (20ms a frame in a window,
   172ms headless) and the encoder's queue, not rasterising. The lever not taken is handing the
@@ -83,7 +84,33 @@ check it by eye after every merge rather than trusting a grep.
 - **A video can be cancelled but not paused or resumed** (section 20), and one is made at a
   time. Navigating away from the season page does not stop it — the job is outside the view,
   and the file still downloads — but reloading the tab loses it.
-- **No audio** (section 20): the game has none.
+- **Only the video has sound** (iteration 70). The day player in the browser is silent: the
+  soundtrack was asked for "when rendering the video", and nothing plays anywhere else.
+- **The levels were chosen by measurement, not by ear** (iteration 70): music at -12 dB, the
+  speech sound at +10.9 dB (it is recorded quiet). Nothing clips, but whether the blip sits well
+  over the music — and whether the music is too loud or too soft for a video with no voices — is
+  Konrad's to hear. Both are constants in `audio.js`. The tracks are not loudness-matched to each
+  other (their RMS spans about 6 dB as mastered).
+- **A boat card's line keeps its speech sound** (iteration 70). The boat card rides the first
+  line of boat two onwards, which is a player speaking; "no sound on boat cards" was read as the
+  card being silent, not the line under it. One line in `film.segments()` if he meant the beat.
+- **The music has to be served as a directory listing** (iteration 70). `py -m http.server`
+  lists a folder; PyCharm's built-in server and most static hosts do not, and then the video has
+  no music (said in the status line). A committed manifest would fix that at the cost of
+  keeping a list of gitignored files in step by hand.
+- **Tracks join back to back, and the music does not follow the episode** (iteration 70): a
+  track can change in the middle of a line or a ceremony, and the loop restarts mid-phase. Only
+  the last 2s fade. Nothing ducks the music under a title card or a card.
+- **A transient fetch failure is retried, a persistent one skips the track** (iteration 70). The
+  cause of "Failed to fetch" on the second video made in one page (the live page's second pass)
+  was not established — it followed the page decoding a whole day's audio, so memory pressure is
+  the guess. Four attempts over ~6s recovered it on the first retry every time it was seen.
+- **Not interleaved** (iteration 70): one chunk per track, the sound after the picture in `mdat`.
+  Right for a file played from disk; a player streaming it over HTTP has to fetch the sound from
+  the end of the file first. Interleaving per second is the fix if a file is ever streamed.
+- **The Windows player was not driven by a test** (iteration 70): AAC-LC in an MP4 is what the OS
+  player plays, and Chrome's own demuxer reads the file back in step, but Konrad to confirm the
+  file plays with sound in Films & TV / Media Player, in step with the bubbles.
 - **The team dot is red and green and nothing else** (section 19 point 1). 5.12's chip carries
   the words because those two colours are no distinction to a colour-blind viewer, and a dot
   beside a name has no room for any. The roster's `TOADS` plate is the only worded version, on

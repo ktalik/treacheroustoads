@@ -3260,6 +3260,11 @@ export function dayView({ params, film = false }) {
             thought: state.thought,
             duration: beatDuration(beat),
             words: beatWordDurations(beat),
+            // Where the video's soundtrack puts its speech sound (iteration
+            // 70): a beat whose bubble is a *spoken* one, by the stage's own
+            // `bubbleKind`. An act bubble is narration and a card is a
+            // thought; a title or boat card is never a bubble at all.
+            speech: state.thought === null && bubbleKind(beat) === 'speech',
           });
         };
         for (let cursor = 0; cursor < state.scenes.length; cursor += 1) {

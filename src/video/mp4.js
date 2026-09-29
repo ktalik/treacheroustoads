@@ -22,6 +22,16 @@
 // - **No `ctts`, because there are no B-frames.** `record.js` asks for the
 //   Baseline profile, which has none, and refuses an encoder whose output comes
 //   back out of order rather than writing a file whose decode order is wrong.
+//
+// **The soundtrack (iteration 70) is a second track, and optional.** Without
+// `audio` the file is byte for byte what it was before there was one. With it,
+// `moov` gains an AAC `trak` (`soun`, `smhd`, `mp4a` + `esds` carrying the
+// AudioSpecificConfig the encoder handed back) and `mdat` gains the AAC frames
+// **after** the video's: one chunk per track, not interleaved. The file is
+// made in memory and played from a disk, where a reader seeks by `stco` and
+// gains nothing from interleaving; the video track's own index is then the one
+// it always was, bar where its chunk starts. No `edts`: the encoder's priming
+// was measured as zero samples (see `docs/design/video.md`).
 
 const MOVIE_TIMESCALE = 1000;
 /** 90kHz is the conventional video clock; every ms is a whole number of ticks. */
@@ -86,14 +96,23 @@ export function msToTicks(ms) {
  *   WebCodecs hands back as `decoderConfig.description` for `avc: {format: 'avc'}`
  * @param {{data: Uint8Array, ticks: number, key: boolean}[]} options.samples
  *   in decode order; `ticks` is the sample's duration at `TRACK_TIMESCALE`
+ * @param {object} [options.audio]  the soundtrack, or nothing for a silent file:
+ *   `{sampleRate, channels, asc, bitrate, frames: Uint8Array[]}` — AAC-LC,
+ *   every frame `AAC_FRAME` samples, `asc` the AudioSpecificConfig
  * @returns {Uint8Array[]}
  */
-export function mp4Parts({ width, height, avcC, samples }) {
+export function mp4Parts({ width, height, avcC, samples, audio = null }) {
   if (!samples.length) throw new Error('A video needs at least one frame.');
   if (!samples[0].key) throw new Error('The first frame of a video has to be a key frame.');
+  if (audio && !audio.frames.length) throw new Error('A soundtrack needs at least one frame.');
   const ticks = samples.reduce((sum, sample) => sum + sample.ticks, 0);
-  const movieDuration = Math.round(ticks * MOVIE_TIMESCALE / TRACK_TIMESCALE);
-  const dataBytes = samples.reduce((sum, sample) => sum + sample.data.byteLength, 0);
+  const videoDuration = Math.round(ticks * MOVIE_TIMESCALE / TRACK_TIMESCALE);
+  const audioTicks = audio ? audio.frames.length * AAC_FRAME : 0;
+  const audioDuration = audio ? Math.round(audioTicks * MOVIE_TIMESCALE / audio.sampleRate) : 0;
+  const movieDuration = Math.max(videoDuration, audioDuration);
+  const videoBytes = samples.reduce((sum, sample) => sum + sample.data.byteLength, 0);
+  const audioBytes = audio ? audio.frames.reduce((sum, frame) => sum + frame.byteLength, 0) : 0;
+  const dataBytes = videoBytes + audioBytes;
 
   const ftyp = box('ftyp', fourcc('isom'), u32(0x200), fourcc('isom'), fourcc('iso2'),
     fourcc('avc1'), fourcc('mp41'));
@@ -118,9 +137,9 @@ export function mp4Parts({ width, height, avcC, samples }) {
   const buildMoov = (chunkOffset) => box('moov',
     fullBox('mvhd', 0, 0, u32(0), u32(0), u32(MOVIE_TIMESCALE), u32(movieDuration),
       u32(0x00010000), u16(0x0100), u16(0), u32(0), u32(0), MATRIX,
-      new Uint8Array(24), u32(2)),
+      new Uint8Array(24), u32(audio ? 3 : 2)),
     box('trak',
-      fullBox('tkhd', 0, 3, u32(0), u32(0), u32(1), u32(0), u32(movieDuration),
+      fullBox('tkhd', 0, 3, u32(0), u32(0), u32(1), u32(0), u32(videoDuration),
         u32(0), u32(0), u16(0), u16(0), u16(0), u16(0), MATRIX,
         u32(width * 0x10000), u32(height * 0x10000)),
       box('mdia',
@@ -142,6 +161,7 @@ export function mp4Parts({ width, height, avcC, samples }) {
         ),
       ),
     ),
+    audio ? audioTrak(audio, audioTicks, audioDuration, chunkOffset + videoBytes) : [],
   );
 
   const moovSize = buildMoov(0).length;
@@ -156,7 +176,73 @@ export function mp4Parts({ width, height, avcC, samples }) {
     Uint8Array.from(moov),
     Uint8Array.from([...u32(mdatHeader + dataBytes), ...fourcc('mdat')]),
     ...samples.map((sample) => sample.data),
+    ...(audio ? audio.frames : []),
   ];
+}
+
+/** Every AAC-LC frame is this many samples, per channel. */
+export const AAC_FRAME = 1024;
+
+/** An MPEG-4 descriptor: a tag, its size (one byte while it fits in seven bits, as ours all do), the body. */
+function descriptor(tag, ...parts) {
+  const body = [];
+  for (const part of parts) for (const byte of part) body.push(byte);
+  if (body.length > 0x7f) throw new RangeError(`descriptor ${tag} is too long: ${body.length}`);
+  return [tag, body.length, ...body];
+}
+
+/**
+ * The `esds` box: ISO 14496-1's ES_Descriptor wrapping a DecoderConfigDescriptor
+ * (object type 0x40, MPEG-4 audio; stream type 5, audio) whose
+ * DecoderSpecificInfo is the AudioSpecificConfig, byte for byte.
+ */
+export function esdsBox({ asc, bitrate, maxFrameBytes = 0 }) {
+  return fullBox('esds', 0, 0, descriptor(0x03,
+    u16(2), u8(0), // ES_ID = the audio track's id, no stream dependence, no URL, no OCR
+    descriptor(0x04,
+      u8(0x40), u8((0x05 << 2) | 1), // MPEG-4 audio; audio stream, upstream 0, reserved 1
+      [(maxFrameBytes >>> 16) & 0xff, (maxFrameBytes >>> 8) & 0xff, maxFrameBytes & 0xff], // bufferSizeDB
+      u32(bitrate), u32(bitrate), // maxBitrate, avgBitrate
+      descriptor(0x05, asc),
+    ),
+    descriptor(0x06, u8(0x02)), // SLConfigDescriptor, predefined = MP4
+  ));
+}
+
+function audioTrak(audio, audioTicks, audioDuration, chunkOffset) {
+  const { sampleRate, channels, asc, bitrate, frames } = audio;
+  if (!Number.isInteger(sampleRate) || sampleRate > 0xffff) throw new RangeError(`not an MP4 sample rate: ${sampleRate}`);
+  const maxFrameBytes = frames.reduce((max, frame) => Math.max(max, frame.byteLength), 0);
+  const mp4a = box('mp4a',
+    [0, 0, 0, 0, 0, 0], u16(1), // reserved, data_reference_index
+    u32(0), u32(0), // reserved
+    u16(channels), u16(16), u16(0), u16(0), // channelcount, samplesize, pre_defined, reserved
+    u32(sampleRate * 0x10000), // 16.16
+    esdsBox({ asc, bitrate, maxFrameBytes }),
+  );
+  return box('trak',
+    // Track 2, enabled and in the movie; volume 1.0, no width or height.
+    fullBox('tkhd', 0, 3, u32(0), u32(0), u32(2), u32(0), u32(audioDuration),
+      u32(0), u32(0), u16(0), u16(1), u16(0x0100), u16(0), MATRIX, u32(0), u32(0)),
+    box('mdia',
+      // The sample rate is the timescale, so a frame is exactly `AAC_FRAME` ticks.
+      fullBox('mdhd', 0, 0, u32(0), u32(0), u32(sampleRate), u32(audioTicks), u16(0x55c4), u16(0)),
+      fullBox('hdlr', 0, 0, u32(0), fourcc('soun'), u32(0), u32(0), u32(0),
+        [...encoder.encode('SoundHandler'), 0]),
+      box('minf',
+        fullBox('smhd', 0, 0, u16(0), u16(0)),
+        box('dinf', fullBox('dref', 0, 0, u32(1), fullBox('url ', 0, 1))),
+        box('stbl',
+          fullBox('stsd', 0, 0, u32(1), mp4a),
+          fullBox('stts', 0, 0, u32(1), u32(frames.length), u32(AAC_FRAME)),
+          // Every AAC frame is a sync sample, so there is no `stss`.
+          fullBox('stsc', 0, 0, u32(1), u32(1), u32(frames.length), u32(1)),
+          fullBox('stsz', 0, 0, u32(0), u32(frames.length), frames.flatMap((frame) => u32(frame.byteLength))),
+          fullBox('stco', 0, 0, u32(1), u32(chunkOffset)),
+        ),
+      ),
+    ),
+  );
 }
 
 /** The same file in one buffer — for tests, and for anything small. */
