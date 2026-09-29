@@ -3,12 +3,19 @@
 # WebCodecs and read back by a <video> — and prints its checks, without putting
 # a browser window on anybody's screen. After the whole day at 1080p it films
 # the first 30 seconds again at 4K (iteration 69) and checks that file too.
+# Both files carry the soundtrack (iteration 70), which is read back through
+# Chrome's own demuxer: two tracks, the sound as long as the picture, the
+# speech sound at every spoken line and in step with it, none at a title card,
+# music where only music plays. It needs `assets/music/` (gitignored — copy it
+# in from the main checkout); without it the video has no music and the page
+# says so rather than failing.
 #
 # Usage:
 #   sh run-live-video.sh                       # headless, software raster and encoder
 #   sh run-live-video.sh --headful             # a real window (GPU), parked off-screen
 #   sh run-live-video.sh --headful 'players=10&actions=10'   # a bigger day
 #   sh run-live-video.sh --headful 'res=4k&short4k=0'        # the whole day at 4K
+#   sh run-live-video.sh --headful 'players=6&actions=4&sound=0'  # silent, to measure the sound's cost
 #
 # **A whole day headless is ten minutes, and at 4K about twenty-five.** The
 # SubagentStop hook sweeps any `tt-*` Chrome older than five minutes, which is

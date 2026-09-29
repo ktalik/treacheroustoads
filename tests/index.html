@@ -7234,6 +7234,158 @@ check('models have id and name', models.models.every((m) => m.id && m.name));
   check('video: a 4K file carries 3840×2160 in its track header and its sample entry',
     bigView.getUint32(tkhdAt + 84) === 3840 * 0x10000 && bigView.getUint32(tkhdAt + 88) === 2160 * 0x10000
     && bigView.getUint16(avc1At + 32) === 3840 && bigView.getUint16(avc1At + 34) === 2160);
+
+  // Iteration 70: the soundtrack. The encoder and the decoder live in
+  // `tests/live-video.html`; here are the playlist, the placing, the mixing
+  // arithmetic and the second track's boxes.
+  const {
+    trackNamesFromListing, compareTrackNames, speechStarts, addSpeech, finishBlock, soundtrackNote,
+    msToSamples, MUSIC_GAIN, SPEECH_GAIN, AUDIO_SAMPLE_RATE, MUSIC_FOLDER,
+  } = await import('../src/video/audio.js');
+  const { AAC_FRAME, esdsBox } = await import('../src/video/mp4.js');
+  // The shape `py -m http.server` answers a folder with, plus what must not count.
+  const listing = `<ul>
+    <li><a href="Simon%20Swerwer%20-%20ZTIQ.ogg">Simon Swerwer - ZTIQ.ogg</a></li>
+    <li><a href="Simon%20Swerwer%20-%20Thebalanceddunes.ogg">x</a></li>
+    <li><a href="Simon%20Swerwer%20-%20The%20Elves%20of%20the%20Coast.ogg">x</a></li>
+    <li><a href="b%20Track%2010.MP3">x</a></li><li><a href="B%20Track%202.mp3">x</a></li>
+    <li><a href="a.ogg">x</a></li><li><a href="a.ogg">again</a></li>
+    <li><a href="../elsewhere.mp3">x</a></li><li><a href="sub/">x</a></li><li><a href="sub%2Fin.ogg">x</a></li>
+    <li><a href="notes.txt">x</a></li><li><a href="cover.wav">x</a></li><li><a href=".hidden.ogg">x</a></li>
+    <li><a href="bad%E0%A4%A.ogg">x</a></li></ul>`;
+  check('audio: the playlist is every .mp3 and .ogg in the folder listing, once, alphabetical and numeric, case ignored',
+    JSON.stringify(trackNamesFromListing(listing)) === JSON.stringify([
+      'a.ogg', 'B Track 2.mp3', 'b Track 10.MP3',
+      'Simon Swerwer - The Elves of the Coast.ogg', 'Simon Swerwer - Thebalanceddunes.ogg', 'Simon Swerwer - ZTIQ.ogg',
+    ]));
+  check('audio: an empty or foreign answer is an empty playlist, never an error',
+    trackNamesFromListing('') .length === 0 && trackNamesFromListing(null).length === 0
+    && trackNamesFromListing('<html>404 Not Found</html>').length === 0);
+  check('audio: the order is total, so the same on every machine',
+    compareTrackNames('a.ogg', 'A.ogg') !== 0 && Math.sign(compareTrackNames('a.ogg', 'A.ogg')) === -Math.sign(compareTrackNames('A.ogg', 'a.ogg')));
+  const soundTimeline = compileTimeline([
+    { cursor: 0, beat: 0, thought: null, duration: 5200, words: [], speech: false }, // a title card
+    { cursor: 0, beat: 1, thought: null, duration: 2000, words: [400], speech: true },
+    { cursor: 0, beat: 1, thought: 0, duration: 4000, words: [600], speech: false }, // its card
+    { cursor: 0, beat: 2, thought: null, duration: 3000, words: [300], speech: false }, // an act
+    { cursor: 1, beat: 0, thought: null, duration: 3000, words: [300], speech: true },
+  ]);
+  check('audio: the speech sound starts where a spoken bubble does, and nowhere else',
+    speechStarts(soundTimeline).join() === '5200,14200'
+    && speechStarts(truncateTimeline(soundTimeline, 10000)).join() === '5200');
+  check('audio: milliseconds become 48kHz samples', AUDIO_SAMPLE_RATE === 48000 && msToSamples(1000) === 48000 && msToSamples(5200) === 249600);
+  {
+    const sound = [Float32Array.from([0.1, 0.2, 0.3, 0.4]), Float32Array.from([-0.1, -0.2, -0.3, -0.4])];
+    const l1 = new Float32Array(5);
+    const r1 = new Float32Array(5);
+    const l2 = new Float32Array(5);
+    const r2 = new Float32Array(5);
+    addSpeech(l1, r1, 0, [3], sound, 2);
+    addSpeech(l2, r2, 5, [3], sound, 2);
+    const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 1e-6);
+    check('audio: a speech sound that straddles two blocks is split between them, at its gain, left and right',
+      near(l1, [0, 0, 0, 0.2, 0.4]) && near(l2, [0.6, 0.8, 0, 0, 0]) && near(r1, [0, 0, 0, -0.2, -0.4]));
+    const l3 = Float32Array.from([2, -2, 0.5, 0.5]);
+    const r3 = Float32Array.from([0.5, 0.5, 0.5, 0.5]);
+    const clamped = finishBlock(l3, r3, 96, 100, 2);
+    check('audio: the mix is clamped to full scale and fades to nothing at the very end',
+      clamped === 2 && l3[0] === 1 && l3[1] === -1 && Math.abs(l3[2] - 0.5) < 1e-6 && Math.abs(l3[3] - 0.25) < 1e-6
+      && Math.abs(r3[3] - 0.25) < 1e-6);
+  }
+  check('audio: the loudest the two files can sum to stays under full scale at the chosen levels',
+    // Measured peaks: 1.309 (ZTIQ, decoded) and 0.165 (bubble_4.wav).
+    1.309 * MUSIC_GAIN + 0.165 * SPEECH_GAIN < 1);
+  check('audio: what the soundtrack could not do is one line, and nothing is said when all is well',
+    soundtrackNote({ found: 11 }) === null
+    && soundtrackNote({ found: 0 }) === `No music: there are no .mp3 or .ogg files in ${MUSIC_FOLDER}.`
+    && soundtrackNote({ found: 3, skipped: ['x.ogg'] }) === 'Skipped “x.ogg”, which would not play.'
+    && soundtrackNote({ found: 1, skipped: ['x.ogg'] }).startsWith('No music: none of the files')
+    && soundtrackNote({ supported: false }) === 'The video is silent: this browser cannot encode AAC audio.'
+    && soundtrackNote({ found: 2, speechSound: false }).startsWith('No speech sound'));
+
+  // The second track. `asc` is what Chrome's encoder hands back for AAC-LC,
+  // 48kHz, stereo: object type 2, frequency index 3, channel configuration 2.
+  const asc = Uint8Array.from([0x11, 0x90]);
+  const aacFrames = [Uint8Array.from([0x21, 1, 2]), Uint8Array.from([0x21, 3]), Uint8Array.from([0x21, 4, 5, 6])];
+  const silent = mp4Bytes({ width: 1920, height: 1080, avcC, samples: samples.map((s) => ({ ...s })) });
+  const sounded = mp4Bytes({
+    width: 1920, height: 1080, avcC, samples: samples.map((s) => ({ ...s })),
+    audio: { sampleRate: 48000, channels: 2, bitrate: 128000, asc, frames: aacFrames },
+  });
+  check('audio: without a soundtrack the file is byte for byte the one iteration 69 wrote',
+    silent.length === file.length && silent.every((b, i) => b === file[i]));
+  const sv = new DataView(sounded.buffer, sounded.byteOffset);
+  const skind = (at) => String.fromCharCode(...sounded.slice(at + 4, at + 8));
+  const kids = (from, to) => {
+    const found = [];
+    for (let at = from; at < to; at += sv.getUint32(at)) found.push({ at, type: skind(at), size: sv.getUint32(at) });
+    return found;
+  };
+  const stop = kids(0, sounded.length);
+  const smoov = stop[1];
+  const traks = kids(smoov.at + 8, smoov.at + smoov.size).filter((b) => b.type === 'trak');
+  check('audio: the file is still ftyp, moov, mdat, and moov holds two tracks',
+    stop.map((b) => b.type).join() === 'ftyp,moov,mdat' && traks.length === 2
+    && stop.reduce((sum, b) => sum + b.size, 0) === sounded.length);
+  const inTrak = (trak, path) => {
+    let hit = trak;
+    for (const type of path) {
+      const skip = hit.type === 'stsd' ? 16 : 8;
+      hit = kids(hit.at + skip, hit.at + hit.size).find((b) => b.type === type);
+      if (!hit) return null;
+    }
+    return hit;
+  };
+  const [vtrak, atrak] = traks;
+  const ahdlr = inTrak(atrak, ['mdia', 'hdlr']);
+  const amdhd = inTrak(atrak, ['mdia', 'mdhd']);
+  const astbl = ['mdia', 'minf', 'stbl'];
+  const astts = inTrak(atrak, [...astbl, 'stts']);
+  const astsz = inTrak(atrak, [...astbl, 'stsz']);
+  const astco = inTrak(atrak, [...astbl, 'stco']);
+  const vstco = inTrak(vtrak, [...astbl, 'stco']);
+  const amp4a = inTrak(atrak, [...astbl, 'stsd', 'mp4a']);
+  check('audio: the second track is sound, 48kHz, as long as its frames, 1024 samples each',
+    skind(ahdlr.at + 12) === 'soun' && inTrak(atrak, ['mdia', 'minf', 'smhd'])
+    && sv.getUint32(amdhd.at + 20) === 48000 && sv.getUint32(amdhd.at + 24) === 3 * AAC_FRAME
+    && sv.getUint32(astts.at + 12) === 1 && sv.getUint32(astts.at + 16) === 3 && sv.getUint32(astts.at + 20) === 1024
+    && sv.getUint32(astsz.at + 16) === 3 && [3, 2, 4].every((n, i) => sv.getUint32(astsz.at + 20 + 4 * i) === n));
+  const smdat = stop[2];
+  const videoBytes = samples.reduce((sum, s) => sum + s.data.length, 0);
+  check('audio: the frames follow the video in mdat, and each track’s chunk offset lands on its first sample',
+    sv.getUint32(vstco.at + 16) === smdat.at + 8 && sv.getUint32(astco.at + 16) === smdat.at + 8 + videoBytes
+    && sounded[sv.getUint32(astco.at + 16)] === 0x21 && sounded[sv.getUint32(astco.at + 16) + 3] === 0x21
+    && smdat.size === 8 + videoBytes + 9);
+  check('audio: the sample entry says two channels, 16 bits, 48kHz',
+    sv.getUint16(amp4a.at + 24) === 2 && sv.getUint16(amp4a.at + 26) === 16 && sv.getUint32(amp4a.at + 32) === 48000 * 0x10000);
+  const aesds = kids(amp4a.at + 36, amp4a.at + amp4a.size).find((b) => b.type === 'esds');
+  // ES_Descriptor(3) › DecoderConfigDescriptor(4) › DecoderSpecificInfo(5) = the AudioSpecificConfig.
+  const e = aesds.at + 12;
+  const dcd = e + 2 + 3;
+  const dsi = dcd + 2 + 13;
+  check('audio: esds carries MPEG-4 audio and the encoder’s AudioSpecificConfig byte for byte',
+    sounded[e] === 0x03 && sounded[dcd] === 0x04 && sounded[dcd + 2] === 0x40 && sounded[dcd + 3] === 0x15
+    && sv.getUint32(dcd + 7) === 128000 && sv.getUint32(dcd + 11) === 128000 && sounded[dsi] === 0x05 && sounded[dsi + 1] === 2
+    && sounded[dsi + 2] === 0x11 && sounded[dsi + 3] === 0x90 && sounded[dsi + 4] === 0x06
+    && aesds.size === esdsBox({ asc, bitrate: 128000 }).length);
+  const mvhd = kids(smoov.at + 8, smoov.at + smoov.size).find((b) => b.type === 'mvhd');
+  const vtkhd = inTrak(vtrak, ['tkhd']);
+  const atkhd = inTrak(atrak, ['tkhd']);
+  check('audio: two track ids, the next one is 3, and the movie is as long as its longer track',
+    sv.getUint32(vtkhd.at + 20) === 1 && sv.getUint32(atkhd.at + 20) === 2 && sv.getUint16(atkhd.at + 44) === 0x0100
+    && sv.getUint32(mvhd.at + 8 + 96) === 3
+    && sv.getUint32(mvhd.at + 24) === Math.max(279000 / 90, Math.round(3 * 1024 / 48)));
+  // The video's own track is the one it always was, but for where its chunk starts.
+  const plainTrak = (() => {
+    const top0 = boxes(0, file.length);
+    const moov0 = top0[1];
+    return boxes(moov0.at + 8, moov0.at + moov0.size).find((b) => b.type === 'trak');
+  })();
+  const vBytes = sounded.slice(vtrak.at, vtrak.at + vtrak.size);
+  const pBytes = file.slice(plainTrak.at, plainTrak.at + plainTrak.size);
+  const stcoIn = vstco.at + 16 - vtrak.at;
+  check('audio: the video track is unchanged by the soundtrack, except its chunk offset',
+    vBytes.length === pBytes.length && vBytes.every((b, i) => (i >= stcoIn && i < stcoIn + 4) || b === pBytes[i]));
 }
 
 const total = log.length;

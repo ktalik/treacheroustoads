@@ -6242,7 +6242,10 @@ check('the copy screen creates rather than edits',
   check('video: while running it shows the share of the episode done and the time taken, and can be cancelled',
     running.line === 'Filming… 43% · 1:05' && running.cancel && !running.button);
   const done = videoControlState({ day: getDay(filmed.id, 1), job: { state: 'done', name: 'X - Day 1.mp4', stats: { mediaMs: 1200000, bytes: 12_300_000, wallMs: 190000 } } });
-  check('video: when done it says what was saved and how long it is', /Saved .X - Day 1\.mp4. — 20:00 of video, 12\.3 MB, made in 3:10\./.test(done.line) && done.again);
+  check('video: when done it says what was saved and how long it is', /Saved .X - Day 1\.mp4. — 20:00 of video, 12\.3 MB, made in 3:10\.$/.test(done.line) && done.again);
+  const noMusic = videoControlState({ day: getDay(filmed.id, 1), job: { state: 'done', name: 'X - Day 1.mp4', stats: { mediaMs: 1200000, bytes: 12_300_000, wallMs: 190000, soundNote: 'No music: there are no .mp3 or .ogg files in assets/music/.' } } });
+  check('video: what the soundtrack could not do is said after the file, in the same quiet line',
+    noMusic.line.endsWith('made in 3:10. No music: there are no .mp3 or .ogg files in assets/music/.') && noMusic.tone === 'done');
   const failed = videoControlState({ day: getDay(filmed.id, 1), job: { state: 'failed', message: UNSUPPORTED } });
   check('video: a refusal is said in words and in the quiet register, never as a fault',
     failed.tone === 'failed' && failed.line === UNSUPPORTED && /Chromium/.test(failed.line) && !failed.button.disabled);
@@ -6321,6 +6324,25 @@ check('the copy screen creates rather than edits',
     return filmHost.querySelector('.title-card:not(.is-boat)');
   });
   check('video: a phase header films with its title card up', Boolean(titled));
+  // Iteration 70: the soundtrack's speech sound goes exactly where a spoken
+  // bubble is drawn — never on a title or boat card, an act, or a thought card.
+  {
+    let agree = 0;
+    const disagree = [];
+    let spoken = 0;
+    let cardsSilent = true;
+    for (const s of timeline.segments) {
+      const frame = filmView.film.frame(positionAt(timeline, s.start), s.start);
+      const drawn = Boolean(frame.querySelector('.iso-bubble:not(.is-act)'));
+      if (drawn === s.speech) agree += 1; else disagree.push(`${s.cursor}:${s.beat}:${s.thought}`);
+      if (s.speech) spoken += 1;
+      if (frame.querySelector('.title-card:not(.is-boat)') && s.speech) cardsSilent = false;
+    }
+    check(`video: a segment is marked as speech exactly when the frame shows a spoken bubble (${agree} of ${timeline.segments.length}${disagree.length ? `; not ${disagree.slice(0, 5).join(', ')}` : ''})`,
+      disagree.length === 0 && spoken > 0);
+    check('video: no title card carries the speech sound, nor any thought card',
+      cardsSilent && timeline.segments.every((s) => s.thought === null || !s.speech));
+  }
   const titleCardAt = (ms) => {
     const frame = filmView.film.frame(positionAt(timeline, titled.start + ms), titled.start + ms);
     filmHost.replaceChildren(frame);

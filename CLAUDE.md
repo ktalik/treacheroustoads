@@ -189,6 +189,7 @@ Views are **functions returning a DOM node**, not components. `src/app.js` mount
 | `src/video/record.js` | A day filmed to an MP4: the film view, the frame loop, `VideoEncoder` |
 | `src/video/raster.js` | A stage frame drawn to a canvas through an SVG image; animations and scroll baked |
 | `src/video/timeline.js`, `mp4.js`, `jobs.js` | Where the playhead is at time t; the MP4 muxer; the one video job |
+| `src/video/audio.js` | The video's soundtrack: the music folder's listing, the mix, `AudioEncoder` (AAC) |
 | `src/views/*.js` | One file per route |
 | `src/components/modelPicker.js` | Searchable model combobox |
 | `src/components/markdown.js` | The Markdown subset the prompts use, rendered to DOM |

@@ -24,7 +24,8 @@ hand. Time in the file is decoupled from the time spent making it.
 |---|---|
 | `src/video/timeline.js` | Pure. Segments end to end; `positionAt(t)`, `nextChange(t)`, the 30fps grid |
 | `src/video/raster.js` | A mounted stage frame → an SVG `<foreignObject>` image → a canvas; bakes animations and scroll |
-| `src/video/mp4.js` | Pure. `ftyp` + `moov` + one `mdat`, variable sample durations |
+| `src/video/mp4.js` | Pure. `ftyp` + `moov` + one `mdat`, variable sample durations; an optional AAC track |
+| `src/video/audio.js` | The soundtrack: the music folder's listing, the mix, `AudioEncoder` (iteration 70) |
 | `src/video/record.js` | The loop: film view, timeline, raster, `VideoEncoder`, mux |
 | `src/video/jobs.js` | The one job in flight, outside every view; auto-download when done |
 | `views/season.js` | `videoControl` / `videoControlState` beside each day row |
@@ -75,7 +76,8 @@ every node's computed style was most of a frame's render cost.
 ## Drawing a frame
 
 - **The stylesheet goes in, read from `document.styleSheets`, never fetched** — a video makes
-  no network request at all, and `tests/live-video.html` stubs `fetch` to throw to prove it.
+  no network request for its pictures, and `tests/live-video.html` stubs `fetch` to throw to prove it
+  (since iteration 70 the soundtrack's own files are the one thing let through).
   The image's root is `<svg>`, so `rem` is pointed at it (`:root { font-size }` copied from
   `<html>`) and the wrapper carries `<body>`'s computed font and colour.
 - **A `data:` URL, never a `blob:` one.** Chrome 154 taints the canvas for a foreignObject
@@ -167,6 +169,82 @@ job carries its `resolution` from the button to `recordDay` to the file name.
 - **A decoded 1080p frame is 1920 × 1088** (`codedHeight`: 16-pixel macroblocks). Anything checking
   a decoded size reads `displayWidth`/`displayHeight`.
 
+## The soundtrack (iteration 70)
+
+Konrad's request: the `.mp3`/`.ogg` files in `assets/music/` "one after another, in loop if
+needed", and `assets/sounds/bubble_4.wav` "when a player or host is speaking". His answers to the
+two questions it left open: **once per line**, at the moment the bubble appears (not per word,
+not looped), and the music in **alphabetical order**, round again from the first. Title cards and
+boat cards make no sound. The player in the browser stays silent — only the file has sound.
+
+`src/video/audio.js` makes it; `mp4.js` wraps it as a second track.
+
+- **The music is found by reading the folder's listing**, because `assets/music/` is gitignored
+  (the files are Konrad's to have, not the repository's to publish) and so no manifest could
+  keep in step with it. `py -m http.server` answers `GET assets/music/` with an HTML list;
+  `trackNamesFromListing` takes every `.mp3`/`.ogg` link straight inside the folder, decoded, once.
+  **Alphabetical is `localeCompare(…, 'en', {sensitivity: 'base', numeric: true})`**, with
+  code-unit order as the tie-break so the order is total: case ignored, "Track 2" before
+  "Track 10". A 404, or a server that lists nothing (PyCharm's), is a video **with no music**,
+  said in one line after the file name in the day's status — never a failure. A track that will
+  not decode is skipped and named in that line.
+- **The speech sound goes where the stage draws a spoken bubble.** `film.segments()` carries
+  `speech: thought === null && bubbleKind(beat) === 'speech'` — the player's own predicate
+  (2.29), so an **act** bubble (narration), a thought card, a title card and a caption are all
+  silent. `tests/ui.html` renders every segment of a filmed day and asserts the flag is true
+  exactly when the frame shows `.iso-bubble:not(.is-act)`. **A boat card rides the first line of
+  its boat**, which is a player speaking: the card itself is silent and the line under it keeps its
+  sound (read as Konrad's "no sound on boat cards" being about the card; flagged for him).
+- **Made while the frames are.** The soundtrack needs only the timeline, so `recordDay` starts it
+  before the first frame and awaits it after the last: decoding and AAC encoding run off the main
+  thread and the mixing is one second of samples at a time between them. On the dry-run day it
+  was never waited for (0.00s after the last frame). **What it costs**, the same 24-minute day in a
+  real window back to back, with and without: 1080p **368 → 373s (+1.2%)** and **88.7 → 112.5MB**;
+  4K **599 → 620s (+3.6%)** and **294 → 317MB**. The soundtrack itself is ~35s of work and 23.6MB
+  (128 kbps × 1439s); the JS heap peak rises ~35–40MB (one decoded track).
+- **As long as the video track, not the timeline.** The video's last sample runs to the 30fps
+  grid, a few ms past the timeline's end; a soundtrack cut to the timeline came out exactly one
+  AAC frame short (the live page caught it). It is `frameAtOrAfter(total) * FRAME_MS` long, and
+  the encoder's frames are cut at `ceil(samples / 1024)`, so the sound ends within one frame
+  (21.3ms) after the picture.
+- **One track decoded at a time.** A decoded four-minute track is ~90MB of float PCM and a
+  24-minute day plays seven, so `playlist()` decodes the next only when the current one runs out
+  and lets it go. `decodeAudioData` in an `OfflineAudioContext` at 48kHz resamples anything
+  else; all eleven files are 48kHz stereo already. Tracks join back to back with no crossfade:
+  every one begins at exactly zero and ends within 6·10⁻⁴ of it, so there is no click to hide.
+- **A file request that fails outright is retried** (four attempts, 1–3s apart) before its track
+  is skipped. Measured: the second video made in one page lost its first four tracks to
+  `TypeError: Failed to fetch` and fetched the fifth; a transient refusal is not a track that will
+  not play. A status (404) or a decoding error is final.
+- **Levels** (`MUSIC_GAIN` 0.25, -12 dB; `SPEECH_GAIN` 3.5, +10.9 dB): the music is a bed; the
+  blip as recorded peaks at only 0.165, under the bed's loud passages, so it is brought up to
+  ~0.58 against a bed whose RMS is 0.02–0.10 under the title cards. The loudest the files can sum
+  to (1.309 × 0.25 + 0.165 × 3.5 = 0.90) is under full scale, so nothing clips by construction;
+  the clamp is a guard and `stats.sound.clamped` counts it (0 on every run; peak 0.65–0.79).
+  The whole mix fades out over the last 2s. **Chosen by measurement, not by ear** — Konrad to
+  judge; both are constants.
+- **AAC-LC, `mp4a.40.2`, 48kHz stereo, 128 kbps**, WebCodecs `AudioEncoder`. Chrome 154 here
+  supports AAC-LC, HE-AAC and Opus encoding (not FLAC or MP3). AAC is the one every OS player
+  plays in an MP4. A browser without it gets a silent file and the line says so.
+- **No priming offset, so no `edts`.** An impulse at sample *n* comes back out of the WebCodecs
+  round trip at sample *n* (from 600 onwards; the first ~500 samples of a stream are lost to the
+  codec's cold start, which is silence at the head of every track), and the finished file,
+  decoded by Chrome's own MP4 demuxer (`decodeAudioData`), puts every one of 88 speech sounds at
+  a lag of **0 samples** from where it was placed. A player that honours an `elst` and one that
+  does not play it the same.
+- **The muxer**: without `audio`, `mp4Parts` writes the file byte for byte as before (asserted).
+  With it, `moov` gains track 2 — `tkhd` (volume 1.0, alternate group 1), `mdhd` at the sample
+  rate, `hdlr soun`, `smhd`, `stsd` → `mp4a` → `esds` (ES_Descriptor › DecoderConfigDescriptor
+  0x40/audio › DecoderSpecificInfo = the AudioSpecificConfig the encoder hands back, `11 90`),
+  one `stts` run of 1024, `stsz`, and no `stss` (every AAC frame is a sync sample) — and `mdat`
+  gains the AAC frames **after** the video's. **One chunk per track, not interleaved**: the file is
+  made in memory and played from disk, where a reader seeks by `stco`; the video track's own
+  boxes are unchanged but for their chunk offset (asserted). `mvhd` lasts as long as the longer
+  track. The 4GB guard counts both.
+- **The only requests a video makes are for these files**, from its own origin. The live page's
+  `fetch` stub now lets `/assets/music/` and `/assets/sounds/` through and throws on anything
+  else.
+
 ## The button
 
 `dayItem` in `views/season.js`: the row is a link and a button inside a link navigates, so the
@@ -206,3 +284,15 @@ line offers **Save again**, for a browser that holds back a second automatic dow
   `<video>` loads the file but never presents a frame (so pictures are checked through
   `VideoDecoder`), and a hidden window — the off-screen `--headful` run — never loads media at
   all (so there the `<video>` check is a NOTE).
+- **Since iteration 70 both passes check the sound**, and the page needs `assets/music/` copied
+  in (it is gitignored; without it the checks say "no music" and still run). The second track's
+  boxes are walked by hand; then the **whole file is decoded by Chrome's own demuxer**
+  (`decodeAudioData`, ~3–4s for a day) and read back: both tracks as long as each other within
+  one AAC frame; the speech sound found at every line by normalised correlation with
+  `bubble_4.wav` (0.81–1.00), at a lag of **0 samples** searched ±10ms, which is the A/V sync; no
+  such match at any title card (best 0.11); music RMS 0.02–0.10 in the middle of every title
+  card's hold; silence in the last 20ms; the tracks in alphabetical order from the first; nothing
+  clamped. `&sound=0` films without the soundtrack, for measuring what it costs. **Never edit
+  `run-live-video.sh` while it runs** — `sh` reads a script as it goes, and a comment added above
+  the wait loop made the running copy execute half a line ("e: command not found") and lose the
+  run.
