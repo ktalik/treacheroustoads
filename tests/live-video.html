@@ -5,7 +5,8 @@
 // Section 20, end to end in a real browser: a dry-run day is generated, filmed
 // to an MP4 with WebCodecs, and the file is read back by a <video>. Then the
 // opening of the same day is filmed again at 4K (iteration 69), and that file
-// is checked for its size and its pictures the same way.
+// is checked for its size and its pictures the same way. Both passes check the
+// soundtrack (iteration 70) and the track's name in the corner (iteration 71).
 //
 // **Not in `run-tests.sh`, for the same reason `live-store.html` is not**: the
 // suite is dumped under `--virtual-time-budget`, and under virtual time the
@@ -20,6 +21,7 @@
 // - `&short4k=30` is how many seconds of the opening the 4K pass films
 //   (default 30; `0` skips it);
 // - `&bitrate=8000000` overrides the whole-day film's bitrate (for measuring);
+// - `&titles=0` films without the track's name (iteration 71; for measuring);
 // - `&sound=0` films without the soundtrack (iteration 70; for measuring what
 //   it costs — the sound checks are then skipped);
 // - `&day=0` skips the whole-day film (only the 4K opening is made);
@@ -44,6 +46,7 @@ const short4k = Number(query.get('short4k') ?? 30);
 const bitrate = query.get('bitrate') ? Number(query.get('bitrate')) : null;
 const canvasAt = (query.get('canvas') ?? '').split(',').filter(Boolean).map(Number);
 const withSound = query.get('sound') !== '0';
+const withTitles = query.get('titles') !== '0';
 const out = [];
 const check = (label, ok) => {
   out.push((ok ? 'PASS ' : 'FAIL ') + label);
@@ -101,6 +104,19 @@ const shift = (a, b) => {
   return (Math.abs(ma[0] - mb[0]) + Math.abs(ma[1] - mb[1]) + Math.abs(ma[2] - mb[2])) / 3;
 };
 
+// The top-right corner of a frame (the track's name, iteration 71): the right
+// quarter of the width and the top 7% of the height, shrunk to a fixed size.
+const cornerCanvas = document.createElement('canvas');
+cornerCanvas.width = 240;
+cornerCanvas.height = 40;
+const cornerContext = cornerCanvas.getContext('2d', { willReadFrequently: true });
+const corner = (source) => {
+  const w = source.displayWidth ?? source.naturalWidth ?? source.width;
+  const h = source.displayHeight ?? source.naturalHeight ?? source.height;
+  cornerContext.drawImage(source, w * 0.75, 0, w * 0.25, h * 0.07, 0, 0, cornerCanvas.width, cornerCanvas.height);
+  return cornerContext.getImageData(0, 0, cornerCanvas.width, cornerCanvas.height).data;
+};
+
 /**
  * Films the day (or its opening) at one resolution and checks the file.
  * `whole` is the full-day film, which also answers "quick" and the moments.
@@ -143,6 +159,10 @@ async function filmAndCheck({ seasonId, resolution, untilMs = null, compareAt = 
   // of it and compared. That is the end-to-end check: what was drawn is what
   // the file shows, at the right place in it.
   const kept = new Map();
+  // The first track starts at 0:00, so its name is fully up at 7s and gone by 16s.
+  const seen = [];
+  const titleWanted = withSound && withTitles ? [['mid', 7000], ['after', 16000]] : [];
+  const titleShots = new Map();
   let drawn = 0;
   let byTime = 0;
   const moments = whole && query.get('moments') === '1';
@@ -155,8 +175,19 @@ async function filmAndCheck({ seasonId, resolution, untilMs = null, compareAt = 
   const momentTaken = new Set();
   const shots = [...canvasAt];
   const { blob, name, stats } = await recordDay({
-    seasonId, dayNumber: 1, resolution, untilMs, bitrate: whole ? bitrate : null, soundtrack: withSound,
-    inspect: async (canvas, t, { frame, position }) => {
+    seasonId, dayNumber: 1, resolution, untilMs, bitrate: whole ? bitrate : null, soundtrack: withSound, titles: withTitles,
+    inspect: async (canvas, t, { frame, position, title, stageImage }) => {
+      // Iteration 71: every sample's track name, and two of them kept whole in
+      // the corner — mid-hold and after the fade — beside the stage alone.
+      seen.push({ t, title: title?.title ?? null, opacity: title?.opacity ?? 0 });
+      while (titleWanted.length && t >= titleWanted[0][1]) {
+        const [label] = titleWanted.shift();
+        titleShots.set(drawn, {
+          label, t, title: title?.title ?? null, opacity: title?.opacity ?? 0,
+          canvas: corner(canvas), stage: corner(stageImage),
+        });
+        if (upload) await realFetch(`/upload/${preset.id}-title-${label}.png`, { method: 'POST', body: await pngOf(canvas) });
+      }
       if (frame.querySelector('.title-card:not(.is-boat)')) titleStarts.add(t - position.elapsed);
       if (frame.querySelector('.title-card.is-boat')) boatStarts.add(t - position.elapsed);
       // `&moments=1` saves one canvas of each kind of overlay, part-way through
@@ -282,6 +313,7 @@ async function filmAndCheck({ seasonId, resolution, untilMs = null, compareAt = 
     keys.has(0) && keys.size >= Math.floor(stats.mediaMs / 1000 / 60));
 
   const decoded = new Map();
+  const decodedCorners = new Map();
   const uploads = [];
   let index = 0;
   let decodedSize = null;
@@ -289,6 +321,7 @@ async function filmAndCheck({ seasonId, resolution, untilMs = null, compareAt = 
     output: (frame) => {
       const at = index;
       decodedSize ??= [frame.displayWidth, frame.displayHeight];
+      if (titleShots.has(at)) decodedCorners.set(at, corner(frame));
       if (kept.has(at)) {
         decoded.set(at, shrink(frame));
         if (upload) {
@@ -311,7 +344,7 @@ async function filmAndCheck({ seasonId, resolution, untilMs = null, compareAt = 
     codedHeight: height,
   });
   let offset = view.getUint32(stco + 16);
-  const lastWanted = Math.max(...kept.keys());
+  const lastWanted = Math.max(...kept.keys(), ...titleShots.keys());
   for (let i = 0; i <= lastWanted; i += 1) {
     decoder.decode(new EncodedVideoChunk({
       type: keys.has(i) ? 'key' : 'delta', timestamp: starts[i], data: bytes.subarray(offset, offset + sizes[i]),
@@ -342,6 +375,7 @@ async function filmAndCheck({ seasonId, resolution, untilMs = null, compareAt = 
     check(`${tag}: and sits in the file at the moment it was drawn`, Math.abs(starts[at] / 90 - drawnFrame.t) < 1);
   }
 
+  if (withTitles) checkTitles({ tag, stats, seen, titleShots, decodedCorners, untilMs });
   if (withSound) await checkSound({ tag, bytes, view, type, stats, titleStarts, boatStarts, whole });
 
   // And a <video> reads it. In a window the browser thinks is hidden — the
@@ -370,6 +404,71 @@ async function filmAndCheck({ seasonId, resolution, untilMs = null, compareAt = 
     }
     URL.revokeObjectURL(video.src);
   }
+}
+
+/**
+ * The track's name (iteration 71): which names, when, for how long, every
+ * frame of every fade drawn, and a decoded frame showing it mid-hold and not
+ * after it has gone.
+ */
+function checkTitles({ tag, stats, seen, titleShots, decodedCorners, untilMs }) {
+  const FRAME = 1000 / 30;
+  if (!withSound) {
+    check(`${tag}: a video without music has no track name on it`, stats.titles.length === 0 && seen.every((s) => !s.title));
+    return;
+  }
+  const tracks = stats.sound?.tracks ?? [];
+  if (!tracks.length) {
+    check(`${tag}: a video without music has no track name on it`, stats.titles.length === 0 && seen.every((s) => !s.title));
+    return;
+  }
+  const entries = stats.titles;
+  check(`${tag}: a name for every track the music played, in the same order, the file name without its extension `
+    + `(${entries.length}: “${entries[0]?.title}”…)`,
+  entries.length === tracks.length && entries.every((e, i) => e.name === tracks[i]
+    && e.title === tracks[i].replace(/\.[^.]*$/, '') && !/\.(mp3|ogg)$/i.test(e.title)));
+  const end = untilMs ?? stats.mediaMs;
+  const whole = entries.filter((e) => e.start + 14000 <= Math.min(e.end, end));
+  const timing = whole.map((e) => {
+    const mine = seen.filter((s) => s.title === e.title && s.t >= e.start && s.t < e.end);
+    const first = mine[0]?.t ?? NaN;
+    const fullFrom = mine.find((s) => s.opacity === 1)?.t ?? NaN;
+    const after = seen.find((s) => s.t > fullFrom && !(s.title === e.title && s.opacity === 1))?.t ?? NaN;
+    return { e, appears: first - e.start, held: after - fullFrom };
+  });
+  note(`${tag}: names at ${entries.map((e) => `${(e.start / 1000).toFixed(1)}s`).join(', ')}`);
+  note(`${tag}: ${whole.length} names shown whole; each appears ${timing.map((x) => x.appears.toFixed(1)).join(', ')}ms after its track starts, `
+    + `fully visible ${timing.map((x) => (x.held / 1000).toFixed(2)).join(', ')}s; ${stats.titleSamples} samples carry a name, `
+    + `${stats.reusedFrames} reused the stage picture, frames waited ${(stats.titleWaitMs / 1000).toFixed(2)}s for the track log`);
+  check(`${tag}: each name appears within a frame of its track starting, and is fully visible for 10 seconds (to the frame)`,
+    whole.length > 0 && timing.every((x) => x.appears > 0 && x.appears <= FRAME + 0.5
+      && x.held >= 10000 - 0.5 && x.held <= 10000 + FRAME + 0.5));
+  let skipped = 0;
+  for (let i = 0; i + 1 < seen.length; i += 1) {
+    if (seen[i].opacity > 0 && seen[i].opacity < 1 && seen[i + 1].t - seen[i].t > FRAME + 0.5) skipped += 1;
+  }
+  const fading = seen.filter((s) => s.opacity > 0 && s.opacity < 1).length;
+  check(`${tag}: no frame of a fade is skipped (${fading} fading samples, all one frame long)`, fading > 0 && skipped === 0);
+  const shots = [...titleShots.entries()];
+  const mid = shots.find(([, s]) => s.label === 'mid');
+  const after = shots.find(([, s]) => s.label === 'after');
+  if (mid) {
+    const [at, shot] = mid;
+    const back = decodedCorners.get(at);
+    const toDrawn = back ? difference(back, shot.canvas) : NaN;
+    const toStage = back ? difference(back, shot.stage) : NaN;
+    check(`${tag}: a decoded frame mid-hold (${(shot.t / 1000).toFixed(1)}s) shows “${shot.title}” in the top-right corner `
+      + `(corner differs ${toDrawn.toFixed(2)} from the frame drawn, ${toStage.toFixed(2)} from the stage without the name)`,
+    shot.title === entries[0].title && shot.opacity === 1 && toDrawn * 2 < toStage && toStage > 5);
+  }
+  if (after) {
+    const [at, shot] = after;
+    const back = decodedCorners.get(at);
+    const toStage = back ? difference(back, shot.stage) : NaN;
+    check(`${tag}: and one after it has faded (${(shot.t / 1000).toFixed(1)}s) shows no name (corner differs ${toStage.toFixed(2)} from the stage alone)`,
+      shot.title === null && toStage < 10);
+  }
+  check(`${tag}: both of those frames were decoded`, Boolean(mid && after) && decodedCorners.size === 2);
 }
 
 /**
@@ -511,10 +610,13 @@ try {
   note(`day 1 generated: ${players} players, ${actions} actions a phase, ${scenes.length} shots, ${beats} beats`);
   note(`browser: ${navigator.userAgent}`);
 
-  // The whole day, far-apart frames so each is a different picture.
+  // The whole day, far-apart frames so each is a different picture. Chosen by
+  // time, not by drawn-frame index: since iteration 71 a fading track name
+  // draws extra frames, and frame 400 moved back into the arrival, where it was
+  // too like frame 0 for the comparison to tell them apart.
   // `&day=0` skips it, to try the short 4K pass alone in a minute rather than ten.
   if (query.get('day') !== '0') {
-    await filmAndCheck({ seasonId: season.id, resolution: mainResolution, compareAt: [0, 400, 1500, 3000], whole: true });
+    await filmAndCheck({ seasonId: season.id, resolution: mainResolution, compareAtMs: [0, 300000, 700000, 1100000], whole: true });
   }
   // The opening at 4K (iteration 69): the size, and pictures that decode.
   if (short4k > 0 && mainResolution !== '4k') {

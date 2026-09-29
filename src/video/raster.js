@@ -186,6 +186,16 @@ export function frameSvg(frame, { width, height, scale = 1, css, host, rootFontS
  * without a further wait, which is what the next line needs.
  */
 export async function drawSvg(svgText, context) {
+  const image = await loadSvg(svgText);
+  context.drawImage(image, 0, 0, context.canvas.width, context.canvas.height);
+}
+
+/**
+ * The SVG text as a decoded image, ready to draw — and to draw again: a frame
+ * whose stage has not changed since the last one reuses it (iteration 71's
+ * fading title is drawn over the same stage picture thirty times a second).
+ */
+export async function loadSvg(svgText) {
   const image = new Image();
   image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgText)}`;
   try {
@@ -198,5 +208,5 @@ export async function drawSvg(svgText, context) {
     throw new Error('A frame of the video could not be drawn: the browser refused the picture of the stage'
       + (fault ? ` (${fault})` : '') + '.');
   }
-  context.drawImage(image, 0, 0, context.canvas.width, context.canvas.height);
+  return image;
 }

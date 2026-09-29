@@ -7388,6 +7388,108 @@ check('models have id and name', models.models.every((m) => m.id && m.name));
     vBytes.length === pBytes.length && vBytes.every((b, i) => (i >= stcoIn && i < stcoIn + 4) || b === pBytes[i]));
 }
 
+// ---- iteration 71: the track's name on screen --------------------------------
+//
+// The schedule the mix writes as it plays, the opacity curve the frames draw
+// the name at, when the frame loop must draw every frame, and where the plate
+// goes. The pictures themselves are checked in `tests/live-video.html`.
+{
+  const { trackTitle, trackSchedule, trackLog } = await import('../src/video/audio.js');
+  const {
+    titleOpacity, titleSpan, nowPlayingAt, titleMotion, titleCorner, drawNowPlaying,
+    TITLE_FADE_IN_MS, TITLE_HOLD_MS, TITLE_FADE_OUT_MS, TITLE_MARGIN_PX, TITLE_MAX_SHARE,
+  } = await import('../src/video/nowplaying.js');
+
+  check('now playing: a track is called by its file name without its last extension, nothing else changed',
+    trackTitle('Simon Swerwer - Bonecrafter.mp3') === 'Simon Swerwer - Bonecrafter'
+    && trackTitle('Simon Swerwer - Whip Vine.ogg') === 'Simon Swerwer - Whip Vine'
+    && trackTitle('A.B - C.ogg') === 'A.B - C' && trackTitle('Track 10.MP3') === 'Track 10'
+    && trackTitle('no extension') === 'no extension');
+
+  // 48kHz samples: 4 s, 6 s and 5 s tracks under a 12 s video, played round again.
+  const played = [{ name: 'a.ogg', samples: 192000 }, { name: 'b.mp3', samples: 288000 },
+    { name: 'a.ogg', samples: 192000 }, { name: 'b.mp3', samples: 288000 }];
+  const schedule = trackSchedule(played, 12000);
+  check('now playing: the schedule lays the played tracks end to end, a track that comes round again included',
+    JSON.stringify(schedule.map((e) => [e.title, e.start, e.end])) === JSON.stringify([['a', 0, 4000], ['b', 4000, 10000], ['a', 10000, 12000]]));
+  check('now playing: the last track is cut at the end of the video, and one starting after it is dropped',
+    schedule.at(-1).end === 12000 && schedule.length === 3 && trackSchedule(played, 4000).length === 1);
+  check('now playing: no music is no schedule', trackSchedule([], 60000).length === 0 && trackSchedule(null, 60000).length === 0);
+
+  const logged = trackLog(20000);
+  let answered = false;
+  const waiting = logged.until(5000).then(() => { answered = true; });
+  await Promise.resolve();
+  const before = answered;
+  logged.add('a.ogg', 240000); // 5 s: a track starting at exactly 5 s is not yet known
+  await Promise.resolve(); await Promise.resolve();
+  const atEdge = answered;
+  logged.add('b.ogg', 48000);
+  await waiting;
+  const finished = trackLog(20000);
+  finished.finish();
+  let released = false;
+  await finished.until(19000).then(() => { released = true; });
+  check('now playing: the track log answers only once every track starting by that moment is known, and a finished log answers at once',
+    !before && !atEdge && answered && released && logged.entries().length === 2 && logged.entries()[1].start === 5000);
+
+  const long = { title: 'x', start: 1000, end: 200000 };
+  const span = titleSpan(long);
+  let risingOk = true;
+  let fallingOk = true;
+  let fullMs = 0;
+  let last = -1;
+  for (let t = 0; t <= 20000; t += 10) {
+    const o = titleOpacity(t, long);
+    if (t >= span.start && t <= span.full && o < last) risingOk = false;
+    if (t >= span.going && t <= span.gone && t > span.going && o > last) fallingOk = false;
+    if (o === 1) fullMs += 10;
+    last = o;
+  }
+  check(`now playing: the name fades in over ${TITLE_FADE_IN_MS}ms, only ever rising, and out over ${TITLE_FADE_OUT_MS}ms, only ever falling`,
+    titleOpacity(1000, long) === 0 && titleOpacity(999, long) === 0 && risingOk && fallingOk
+    && titleOpacity(1000 + TITLE_FADE_IN_MS / 2, long) === 0.5 && titleOpacity(span.gone, long) === 0
+    && titleOpacity(span.gone - 1, long) > 0);
+  check(`now playing: and is fully visible for exactly ${TITLE_HOLD_MS / 1000} seconds (${fullMs}ms sampled at 10ms)`,
+    TITLE_HOLD_MS === 10000 && Math.abs(fullMs - TITLE_HOLD_MS) <= 10
+    && titleOpacity(span.full, long) === 1 && titleOpacity(span.going, long) === 1);
+  const short = { title: 'y', start: 0, end: 3000 };
+  const peak = Math.max(...Array.from({ length: 301 }, (_, i) => titleOpacity(i * 10, short)));
+  check('now playing: a track shorter than the whole life ends the name with itself, never reaching full strength if it cannot',
+    titleOpacity(2999, short) > 0 && titleOpacity(3000, short) === 0 && peak < 1 && peak > 0.5);
+
+  const entries = [{ title: 'a', start: 0, end: 60000 }, { title: 'b', start: 60000, end: 120000 }];
+  check('now playing: the name on screen is the current track’s, and none once it has faded',
+    nowPlayingAt(entries, 5000)?.title === 'a' && nowPlayingAt(entries, 30000) === null
+    && nowPlayingAt(entries, 61000)?.title === 'b' && nowPlayingAt([], 0) === null);
+  const m = (t) => titleMotion(entries, t);
+  check('now playing: every frame is drawn while it fades, and a held frame lasts only until it next changes',
+    m(0).moving && m(1500).moving && !m(2000).moving && m(2000).next === 12000
+    && m(12000).moving && !m(14000).moving && m(14000).next === 60000 && !m(30000).moving
+    && m(60000).moving && titleMotion([], 0).next === Infinity && !titleMotion([], 0).moving);
+
+  const ballotFrame = document.createElement('div');
+  ballotFrame.innerHTML = '<div class="stage-chart is-ballot"></div>';
+  const floorFrame = document.createElement('div');
+  floorFrame.innerHTML = '<div class="stage-chart"></div>';
+  check('now playing: the name yields the top-right corner to the ballot, and only to the ballot',
+    titleCorner(ballotFrame) === 'bottom' && titleCorner(floorFrame) === 'top' && titleCorner(null) === 'top');
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 1920;
+  canvas.height = 1080;
+  const context = canvas.getContext('2d');
+  const drawOptions = { opacity: 1, scale: 1.5, width: 1280, height: 720, fontFamily: 'sans-serif' };
+  const top = drawNowPlaying(context, { ...drawOptions, title: 'Simon Swerwer - Whip Vine' });
+  const bottom = drawNowPlaying(context, { ...drawOptions, title: 'Simon Swerwer - Whip Vine', corner: 'bottom' });
+  const huge = drawNowPlaying(context, { ...drawOptions, title: 'Simon Swerwer - '.repeat(12) });
+  check(`now playing: the plate sits ${TITLE_MARGIN_PX}px in from the top-right corner, or the bottom-right one`,
+    top.x + top.w === 1280 - TITLE_MARGIN_PX && top.y === TITLE_MARGIN_PX
+    && bottom.x === top.x && bottom.y + bottom.h === 720 - TITLE_MARGIN_PX && top.w < 1280 * 0.3);
+  check('now playing: a name too long for the corner is set smaller, and past that cut, never wider than its share',
+    huge.w <= 1280 * TITLE_MAX_SHARE + 1 && huge.size < top.size);
+}
+
 const total = log.length;
 const failures = log.filter((line) => line.startsWith('FAIL')).length;
 log.push('');

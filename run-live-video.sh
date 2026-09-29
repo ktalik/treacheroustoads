@@ -6,7 +6,10 @@
 # Both files carry the soundtrack (iteration 70), which is read back through
 # Chrome's own demuxer: two tracks, the sound as long as the picture, the
 # speech sound at every spoken line and in step with it, none at a title card,
-# music where only music plays. It needs `assets/music/` (gitignored — copy it
+# music where only music plays. And the track's name in the corner (iteration
+# 71): every track named, each within a frame of its start, fully up for ten
+# seconds, no frame of a fade skipped, and a decoded frame showing the name
+# mid-hold and none after it. It needs `assets/music/` (gitignored — copy it
 # in from the main checkout); without it the video has no music and the page
 # says so rather than failing.
 #

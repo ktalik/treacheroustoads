@@ -24,9 +24,10 @@ import { el } from '../dom.js';
 import { getSeason, getDay } from '../store.js';
 import { dayView } from '../views/day.js';
 import { compileTimeline, truncateTimeline, positionAt, nextChange, frameAtOrAfter, positionKey, FRAME_MS } from './timeline.js';
-import { appStylesheet, bakeAnimations, bakeScroll, frameSvg, drawSvg } from './raster.js';
+import { appStylesheet, bakeAnimations, bakeScroll, frameSvg, loadSvg } from './raster.js';
 import { mp4Parts, msToTicks } from './mp4.js';
-import { makeSoundtrack, speechStarts } from './audio.js';
+import { makeSoundtrack, speechStarts, trackLog } from './audio.js';
+import { nowPlayingAt, titleMotion, titleCorner, drawNowPlaying } from './nowplaying.js';
 
 /**
  * The frame is laid out at this size in CSS pixels — 16:9, so the file plays
@@ -180,11 +181,13 @@ function abortError() {
  * @param {number} [options.untilMs]  test hook: film only the episode's first `untilMs`
  * @param {boolean} [options.soundtrack]  false makes a silent file (measuring; and
  *   a browser with no AAC encoder gets one anyway, said in `stats.soundNote`)
+ * @param {boolean} [options.titles]  false leaves the track's name off the
+ *   picture (iteration 71; measuring what it costs)
  * @returns {Promise<{blob: Blob, name: string, stats: object}>}
  */
 export async function recordDay({
   seasonId, dayNumber, onProgress = () => {}, signal = null, resolution = DEFAULT_RESOLUTION,
-  inspect = null, bitrate = null, untilMs = null, soundtrack = true,
+  inspect = null, bitrate = null, untilMs = null, soundtrack = true, titles = true,
 }) {
   const preset = resolutionOf(resolution);
   const { scale } = preset;
@@ -213,6 +216,8 @@ export async function recordDay({
   const context = canvas.getContext('2d');
   const css = appStylesheet();
   const rootFontSize = getComputedStyle(document.documentElement).fontSize;
+  // The stage's own face, for the track's name (iteration 71).
+  const fontFamily = getComputedStyle(host).fontFamily;
 
   const chunks = [];
   let description = null;
@@ -239,6 +244,11 @@ export async function recordDay({
     width: canvas.width, height: canvas.height,
     mediaMs: timeline.total, nominalFrames: frameAtOrAfter(timeline.total),
     frames: 0, renderMs: 0, rasterMs: 0, encodeWaitMs: 0, encodeMs: 0,
+    // Iteration 71: how many times the stage was rendered, how many samples
+    // showed the track's name, how many samples reused the stage picture before
+    // them (a name fading over a still stage), and how long the frames waited
+    // to learn when a track starts.
+    stageDraws: 0, titleSamples: 0, reusedFrames: 0, titleWaitMs: 0,
   };
   const durations = [];
   const timestamps = [];
@@ -250,14 +260,19 @@ export async function recordDay({
   // A cancelled or failed film stops it too.
   const soundStop = new AbortController();
   signal?.addEventListener('abort', () => soundStop.abort(), { once: true });
+  // As long as the video *track*, which ends on the 30fps grid and so runs a
+  // few ms past the timeline: cut to the timeline, the sound came up a whole
+  // AAC frame short of the picture.
+  const soundMs = Math.max(1, frameAtOrAfter(timeline.total)) * FRAME_MS;
+  // Which track starts when: written by the mix as it plays each one, read by
+  // the frames to put its name on screen (iteration 71). No soundtrack, no names.
+  const tracks = soundtrack ? trackLog(soundMs) : null;
   const sound = soundtrack
-    // As long as the video *track*, which ends on the 30fps grid and so runs a
-    // few ms past the timeline: cut to the timeline, the sound came up a whole
-    // AAC frame short of the picture.
     ? makeSoundtrack({
-      totalMs: Math.max(1, frameAtOrAfter(timeline.total)) * FRAME_MS,
+      totalMs: soundMs,
       speechMs: speechStarts(timeline),
       signal: soundStop.signal,
+      tracks,
     })
       .then((made) => ({ made }), (error) => ({ error }))
     : null;
@@ -267,41 +282,82 @@ export async function recordDay({
     let frameIndex = 0;
     let lastKeyAt = -Infinity;
     const lastFrame = Math.max(1, frameAtOrAfter(timeline.total));
+    // The stage's picture, and the frame index it holds until (exclusive).
+    let stage = null;
     while (frameIndex < lastFrame) {
       if (signal?.aborted) throw abortError();
       if (encodeError) throw encodeError;
       const t = frameIndex * FRAME_MS;
       const position = positionAt(timeline, t);
-
-      const renderStart = performance.now();
-      const frame = film.frame(position, t);
-      host.replaceChildren(frame);
-      film.settle(frame);
-      const motion = bakeAnimations(frame, { now: t, arrivals: film.arrivals() });
-      bakeScroll(frame);
-      const svgText = frameSvg(frame, {
-        width: VIDEO_WIDTH, height: VIDEO_HEIGHT, scale, css, host, rootFontSize,
-      });
-      stats.renderMs += performance.now() - renderStart;
-
-      // Drawn every `FRAME_MS` while anything moves, and otherwise held until
-      // the playhead next moves. A ceremony on the registry is asked
-      // separately, because it paints by moving nodes rather than by CSS and
-      // so `bakeAnimations` cannot see it.
-      const moving = motion.forever || motion.motionUntil > t || film.ceremonyUntil() > t;
       const key = positionKey(position);
-      let next = frameIndex + 1;
-      if (!moving) {
-        next = Math.max(next, frameAtOrAfter(nextChange(timeline, t)));
+
+      if (!stage || frameIndex >= stage.until) {
+        const renderStart = performance.now();
+        const frame = film.frame(position, t);
+        host.replaceChildren(frame);
+        film.settle(frame);
+        const motion = bakeAnimations(frame, { now: t, arrivals: film.arrivals() });
+        bakeScroll(frame);
+        const svgText = frameSvg(frame, {
+          width: VIDEO_WIDTH, height: VIDEO_HEIGHT, scale, css, host, rootFontSize,
+        });
+        stats.renderMs += performance.now() - renderStart;
+
+        // Drawn every `FRAME_MS` while anything moves, and otherwise held until
+        // the playhead next moves. A ceremony on the registry is asked
+        // separately, because it paints by moving nodes rather than by CSS and
+        // so `bakeAnimations` cannot see it.
+        const moving = motion.forever || motion.motionUntil > t || film.ceremonyUntil() > t;
+        let until = frameIndex + 1;
+        if (!moving) {
+          until = Math.max(until, frameAtOrAfter(nextChange(timeline, t)));
+        }
+
+        const rasterStart = performance.now();
+        const image = await loadSvg(svgText);
+        stats.rasterMs += performance.now() - rasterStart;
+        stage = { image, until: Math.min(until, lastFrame), frame, corner: titleCorner(frame) };
+        stats.stageDraws += 1;
+      } else {
+        // Only the track's name is changing (iteration 71): the stage is the
+        // picture it was, so it is neither rendered nor rasterised again.
+        stats.reusedFrames += 1;
+      }
+      let next = stage.until;
+
+      // The track's name (iteration 71), drawn over the stage at the film's own
+      // time. While it fades every frame is drawn; while it holds, or when there
+      // is none, the sample lasts as long as the stage's does or until the name
+      // next starts to change, whichever is sooner.
+      let title = null;
+      if (tracks && titles) {
+        const waitStart = performance.now();
+        await tracks.until(next * FRAME_MS);
+        stats.titleWaitMs += performance.now() - waitStart;
+        const entries = tracks.entries();
+        const change = titleMotion(entries, t);
+        next = change.moving ? frameIndex + 1
+          : Math.min(next, Math.max(frameIndex + 1, frameAtOrAfter(change.next)));
+        title = nowPlayingAt(entries, t);
       }
       next = Math.min(next, lastFrame);
 
-      const rasterStart = performance.now();
-      await drawSvg(svgText, context);
-      stats.rasterMs += performance.now() - rasterStart;
+      context.drawImage(stage.image, 0, 0, canvas.width, canvas.height);
+      if (title) {
+        drawNowPlaying(context, {
+          title: title.title, opacity: title.opacity, scale, width: VIDEO_WIDTH, height: VIDEO_HEIGHT,
+          fontFamily, corner: stage.corner,
+        });
+        stats.titleSamples += 1;
+      }
       // A test hook: `tests/live-video.html` looks at the canvas itself, which is
       // the only way to tell a drawing fault from a decoding one.
-      if (inspect) await inspect(canvas, t, { position, frame, totalMs: timeline.total });
+      // `stageImage` is the picture under the track's name, for telling the two apart.
+      if (inspect) {
+        await inspect(canvas, t, {
+          position, frame: stage.frame, totalMs: timeline.total, title, stageImage: stage.image,
+        });
+      }
 
       const duration = (next - frameIndex) * FRAME_MS;
       const timestamp = Math.round(t * 1000);
@@ -358,6 +414,8 @@ export async function recordDay({
     stats.soundNote = made.note;
     stats.sound = made.stats;
   }
+  // When each track's name was up (iteration 71), for `tests/live-video.html`.
+  stats.titles = tracks ? tracks.entries() : [];
 
   const parts = mp4Parts({
     width: canvas.width,

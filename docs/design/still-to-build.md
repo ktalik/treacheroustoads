@@ -111,6 +111,26 @@ check it by eye after every merge rather than trusting a grep.
 - **The Windows player was not driven by a test** (iteration 70): AAC-LC in an MP4 is what the OS
   player plays, and Chrome's own demuxer reads the file back in step, but Konrad to confirm the
   file plays with sound in Films & TV / Media Player, in step with the bubbles.
+- **A track's name moves corners if a ballot appears while it is up** (iteration 71). It yields
+  the top-right corner to the Round Table's tally and sits bottom-right while the tally is up,
+  so a track starting within ~14s before a vote has its name jump down the frame when the first
+  paper is read (and back if it is still up when the vote ends). Deciding the corner once per
+  name would need to know, when it appears, whether a ballot is coming — a look ahead the frame
+  loop does not have. The alternative, the name following the ballot's bottom edge, steps down
+  with every paper read.
+- **The name ignores what else is on screen** (iteration 71): it is drawn over a title card's
+  veil, a thought card's corner, the ending's veil — everything but the ballot. Measured clear of
+  every overlay looked at (it sits in the 12–42px strip at the top-right, where only the ballot
+  lives), but it is a caption over the picture by design, not a stage overlay that yields.
+- **The fade timings are read, not asked** (iteration 71): 2s in, 10s at full strength, 2s out,
+  eased. "Staying on screen for 10 seconds" could also mean 10s in all; Konrad to say. Three
+  constants in `nowplaying.js`. A small quaver before the name was added unasked (one block in
+  `drawNowPlaying`).
+- **The name uses the film host's system font through canvas `fillText`**, not the DOM: same face,
+  but canvas text is not subject to the stage's CSS (no `text-shadow`, no `letter-spacing`) —
+  the plate is what makes it readable over a bright or a dark room.
+- **The name is as good as the file name** (iteration 71). Only the last extension is dropped;
+  an underscored or numbered file name ("01_bonecrafter_final.mp3") is shown as it is.
 - **The team dot is red and green and nothing else** (section 19 point 1). 5.12's chip carries
   the words because those two colours are no distinction to a colour-blind viewer, and a dot
   beside a name has no room for any. The roster's `TOADS` plate is the only worded version, on
