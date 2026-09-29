@@ -12,3 +12,4 @@ bash.exe.stackdump
 
 # Claude Code agent worktrees.
 .claude/worktrees/
+/assets/music/
