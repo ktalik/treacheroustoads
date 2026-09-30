@@ -80,6 +80,17 @@ given entry id. Four things this rests on:
   dialog — and it is unchanged: a snapshot only lands between rounds, so a line mid-round
   still rewinds to the boundary before it. What 3.8 fixes is where the playhead goes
   *afterwards*, which was wrong in the exact case too.
+- **Regenerating from a day's ending line re-runs the ending and nothing else** (section 21
+  point 2, iteration 72). The ending writes its line straight after the Toads Meeting's phase
+  checkpoint, whose `nextId` *is* that line's id, and nothing snapshots between the line and the
+  end of the day; so `checkpointForEntry` lands on the meeting's boundary (the dialog's "a
+  little before this line" — nothing above the line is remade), `restoreDay` puts the season
+  back as the meeting left it, sealed name included, and `runDay` starts at the ending phase.
+  That phase asks no model anything (no header, no floor loop, no host turn; the finale skips
+  the editor as well), so the dialog quotes "Between 0 and 0 model calls". This is how a day
+  generated before the finale existed gets it: the code decides the ending, the log keeps
+  everything else. Proven on a day made by the previous commit's own code (the iteration
+  record) and kept in `tests/ui.html`.
 - **A resumed session must not re-announce the day it was handed.** `session.seen` is
   seeded from `log.entries`, the same way the engine seeds `emitted`. `flushUnseen()` — the
   safety net that gets a failed call's own explanation onto the screen — forwards every

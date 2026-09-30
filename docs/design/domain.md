@@ -124,6 +124,22 @@ and no ceremony, and even the phase **header** is skipped — a header names the
 shot, which is what the animation hangs on. `estimateCalls` mirrors that with
 `present = 0`; without an editor the whole phase costs nothing at all.
 
+**On the night that gives the Toads the castle the same phase is the season's last ending**
+(section 21, iteration 72; the rule is in `game-rules.md`, the drawing in `animation.md`). The
+phase does not change — same id, same time, same title — and `phase.finale` (`pond-at-night`)
+names the room it is played in instead of the stair, because the stair seats nobody and this
+ending has a cast to show. The engine decides at the ending, where `day.overnight` is the name
+tonight's meeting sealed: `decisiveNight` → `finaleRooms(phase, alive)` seats everyone still
+playing, Molly stays out of occupancy (`host: false` holds), and `runFinale` writes four lines.
+Three things keep it as cheap as the stair, and the first was learned by spending: **the floor
+loop is skipped explicitly** (`legs = []` when `finale`) — the stair is free only because its
+room is empty, and the finale's room is not, so its first run asked two metaprompts after "The
+end."; **the editor is not asked** — `cutting = editor && !finale`, the four beats go on camera
+whole as an uncut shot and the editing room records "Kept whole"; and there is no header, so
+no title line. `estimateCalls` charges the ending's cut unless the walk *starts* at an ending
+that `decisiveNight` says is the finale — the one case where it can know, and the one the
+Regenerate dialog on the ending's line asks about.
+
 **The night is applied before the day is staged** (3.1). `overnightPhaseId(dayNumber)` in
 `engine.js` is the phase that opens the envelope: `phasesForDay(n)[0].id`, and `null` on day
 1, which has no breakfast and no night behind it. Read off the schedule, never hardcoded to
@@ -143,6 +159,12 @@ Two orderings inside that phase are the whole of the bug it fixes, and both must
 - **The announcement itself stays after the header**, so the log still reads as a room being
   told something. It is written from the same `overnight` outcome, and a shielded target is
   in its audience because they are standing there.
+
+**A sealed name that has already left opens nothing** (section 21): the morning skips a target
+whose `removed` is set, because a night that won the season was opened the evening before. The
+season page offers no day after a finale, but a caller can still run one, and without the guard
+it would take the same player out a second time and announce it. `estimateCalls` skips them the
+same way.
 
 Removing at the greeting instead ran the entire breakfast with the taken player alive:
 metaprompted every round, on the stage, and greeted by Molly at a table she was about to

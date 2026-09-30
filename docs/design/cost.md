@@ -210,4 +210,14 @@ and is right to; see "The notebook is a budget, and it survives the night" for t
 and the measured prompt weight. Anything that grows what a prompt *carries* rather than how
 many prompts there are belongs there rather than here.
 
-
+**The season's last ending costs nothing, editor or not** (section 21, iteration 72). The
+finale is four authored lines: no header (so no title line), no floor loop (skipped explicitly —
+its room holds the cast, and its first run spent two metaprompts after "The end."), no host
+turn, and the editor is not asked (its four beats go on camera whole). So the ending phase is
+0 calls on a decisive night where the stair is 0 without an editor and 1 with one.
+`estimateCalls` knows only when its walk *starts* at the ending (`finaleAhead`): that is the
+Regenerate dialog on the ending's line — the one action section 21 point 2 needs — and it
+quotes "Between 0 and 0". A whole-day walk still charges the ending's cut, which over-quotes by
+at most one call on the day that ends a season, the safe direction. `tests/estimate.html`
+asserts 0 quoted, 0 made and 0 stand-in answers from the ending, with and without an editor,
+and the stair's one cut when the Shield blocks the night.

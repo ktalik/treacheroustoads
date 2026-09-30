@@ -400,6 +400,40 @@ export const LOCATIONS = {
     walk: { x: 6, y: 5.4, r: 4.4 },
   },
 
+  // The season's last ending (section 21): the envelope opened at the Round
+  // Table, on the night it gives the Toads the castle.
+  //
+  // **Built like the stair it replaces, not like the Pond it stands for**, and
+  // the reason is the frame. A room's viewBox is fitted to its grid, and the
+  // Pond's 12×10 is built for a whole cast voting: in the owner's ~1536×718
+  // window the three or four players left at the end came out the size of a
+  // thumbnail, and the name card had nowhere to go but on top of them. The
+  // stair solved both on the other nights — `ground: 'void'`, a 9×9 grid that
+  // is the *frame* rather than a floor, and everything drawn in the left third
+  // so the words can take the right half. This does the same with a table in
+  // it: the same scale as the stair, so the two endings of a season look like
+  // one family, and a ring of seats at the stair's own axis.
+  //
+  // The ring seats the largest cast a decisive night can leave — seven, three
+  // Toads and four Frogs before the name is read. `host` is where Molly stands,
+  // at the top of `aisle`, the circle the departing player walks round;
+  // `exit` is where they walk off into the dark (`finale.js`). The aisle is
+  // deliberately **not** called `walk`: that is the choosing's circuit, and
+  // only the Pond has one.
+  'pond-at-night': {
+    id: 'pond-at-night',
+    name: 'The Pond, at night',
+    grid: { w: 9, h: 9 },
+    ground: 'void',
+    walls: [],
+    objects: [
+      { id: 'night-round-table', kind: 'furniture', name: 'the Round Table', shape: 'disc', x: 3.75, y: 9.25, r: 1.15, height: 0.72 },
+    ],
+    host: { x: 3.75, y: 6.05 },
+    anchors: (count) => ring(3.75, 9.25, 2.1, count, { gapTop: true }),
+    aisle: { x: 3.75, y: 9.25, r: 3.2 },
+    exit: { x: 0.5, y: 9.5 },
+  },
   'chimney-room': {
     id: 'chimney-room',
     name: 'The Chimney Room',

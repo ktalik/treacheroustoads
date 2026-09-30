@@ -15,7 +15,7 @@ import { interviewCost } from './ceremonies.js';
 import { fakeModel } from './fakeModel.js';
 import { chat } from '../llm.js';
 import { phasesForDay, phaseActions } from '../schedule.js';
-import { toadCountFor, livingPlayers, livingToads, hasEditor } from './rules.js';
+import { toadCountFor, livingPlayers, livingToads, hasEditor, decisiveNight } from './rules.js';
 
 /**
  * What a day will actually cost in model calls, so the user can decide before
@@ -49,6 +49,17 @@ export function estimateCalls({ season, day, actionsPerPhase = DEFAULT_ACTIONS_P
   let min = 0;
   let exact = true;
   const editor = hasEditor(season);
+  /**
+   * Whether the walk starts *at* an ending that will be the season's last
+   * (section 21) — which only a walk from the ending itself can know, because
+   * only then is `day.overnight` the name tonight's meeting sealed rather than
+   * last night's, and the day's own removals already made. That is exactly the
+   * Regenerate dialog on the ending's line, which is where it matters: the
+   * finale goes on camera whole and asks the editor for nothing. Anywhere
+   * earlier the ending is charged its cut, which is the ceiling it should be.
+   */
+  const finaleAhead = phases[0]?.id === ENDING_PHASE
+    && Boolean(decisiveNight(season, day.overnight?.targetId ?? null));
   /**
    * Both ends of one **leg's** floor loop, for `present` people and `budget`
    * actions.
@@ -94,7 +105,9 @@ export function estimateCalls({ season, day, actionsPerPhase = DEFAULT_ACTIONS_P
     // morning said twice, so they are one phase now and this is charged once.
     if (phase.id === overnightPhaseId(day.number) && day.overnight?.targetId) {
       const target = season.players.find((player) => player.id === day.overnight.targetId);
-      if (!target?.pondShield) alive -= 1;
+      // Already gone when the night was the season's last and was opened at the
+      // end of its own day (section 21): `alive` has counted them out already.
+      if (target && !target.removed && !target.pondShield) alive -= 1;
     }
 
     // Her one line over the phase's title card (5.1) — one call per phase that
@@ -197,8 +210,9 @@ export function estimateCalls({ season, day, actionsPerPhase = DEFAULT_ACTIONS_P
     // start being dealt after day 1 both have to move together.
     if (phase.id === 'toads-meeting') both(toads + (day.number === 1 ? toads : 0));
 
-    // One editor cut per phase — none at all when the editor is off.
-    if (editor) both(1);
+    // One editor cut per phase — none at all when the editor is off, and none
+    // for the season's last ending, which goes on camera whole (section 21).
+    if (editor && !(phase.id === ENDING_PHASE && finaleAhead)) both(1);
   }
 
   // The floor loop makes every day a range, whatever the cast does.

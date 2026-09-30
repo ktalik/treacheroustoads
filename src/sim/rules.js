@@ -128,15 +128,50 @@ export function winner(season) {
 }
 
 /**
+ * Whether the name the Toads have just sealed gives them the castle (`PROJECT.md`
+ * section 21 point 1) — and so whether the envelope is opened tonight, at the
+ * end of this day, instead of at a breakfast that would only exist to open it.
+ *
+ * **The real rules, on a copy.** `applyToadsChoice` is what the next morning
+ * would do, so The Pond Shield blocks a removal here exactly as it would there:
+ * a shielded target is not removed, and then the night is not decisive and the
+ * stair keeps its cliffhanger. It runs on a copy of the cast because this is a
+ * question, not the event — the real call spends the Shield, and spending it
+ * here would leave the holder unprotected at the breakfast that really opens
+ * the envelope. `winner()` then answers on the copy, so "decisive" is the win
+ * condition itself rather than a count restated beside it.
+ *
+ * Only a night that *changes* the answer counts. A season already won — at the
+ * Round Table, or at a breakfast — is not "the Toads have just voted and have
+ * the castle", and its ending is the stair's end-of-season card as before.
+ *
+ * @param {object} season
+ * @param {?string} targetId  the sealed name, `day.overnight.targetId`
+ * @returns {?{targetId: string}} null when the night leaves the game open
+ */
+export function decisiveNight(season, targetId) {
+  if (!targetId || winner(season)) return null;
+  const sealed = season.players.find((player) => player.id === targetId);
+  // A name that is not in the living cast opens nothing.
+  if (!sealed || sealed.removed) return null;
+  const copy = { ...season, players: season.players.map((player) => ({ ...player })) };
+  const outcome = applyToadsChoice(copy, targetId);
+  if (!outcome.removedId) return null;
+  remove(copy, outcome.removedId, { day: 0, reason: 'toads' });
+  return winner(copy) === TOAD ? { targetId } : null;
+}
+
+/**
  * Two Frogs leave on every day after the first, and the day's schedule is why:
  * the name the Toads sealed last night is opened in the day's **first** phase
  * (3.1), and the Round Table votes somebody out that afternoon. Day 1 is the
  * exception — it has no vote at all (1.23) and no night behind it.
+ *
+ * Since section 21 the one night that is *not* opened the next morning is the
+ * one that gives the Toads the castle: that envelope is opened at the end of
+ * its own day (`decisiveNight`), so the season's last day can take a third.
  */
 export const REMOVALS_PER_DAY = 2;
-
-/** In the order the day takes them, which is what the walk below reports. */
-const DAY_REMOVALS = ['toads-meeting', 'round-table'];
 
 /**
  * How many episodes a season of this size is likely to run (6.2), assuming the
@@ -147,6 +182,14 @@ const DAY_REMOVALS = ['toads-meeting', 'round-table'];
  * day 2, and stops the moment `winner()` says somebody has won — so the two can
  * only agree. A formula would be shorter and would drift the first time the win
  * condition or the Toad count moved.
+ *
+ * **A night that wins it ends its own day** (section 21), and the walk asks
+ * `decisiveNight` — the game's own rule — at every night rather than booking
+ * each night to the next morning. That moved every cast whose last removal is
+ * a night's by one episode: five players are one episode now (the first night
+ * leaves two Toads and two Frogs, so there is no day 2 to open it at), seven
+ * are two. It also took away the step where an eighth player used to shorten
+ * the season, since both now finish on day 2.
  *
  * This is deliberately **not** the arithmetic `PROJECT.md` §6.2 spells out
  * ("2 Toads are selected day 1, and every day one Frog is removed"). Both of
@@ -176,23 +219,43 @@ export function estimateEpisodes(playerCount) {
     })),
   };
 
-  let episodes = 1;
+  let episodes = 0;
   const removalsByDay = [];
+  /** A night's name that did not win it: opened the next morning (3.1). */
+  let sealed = null;
 
-  // Day 1 deals the roles and removes nobody.
-  while (!winner(season)) {
+  for (;;) {
     episodes += 1;
     let removed = 0;
-    for (const reason of DAY_REMOVALS) {
-      if (winner(season)) break;
-      const frog = livingFrogs(season)[0];
-      if (!frog) break;
-      remove(season, frog.id, { day: episodes, reason });
+    // The morning: last night's envelope, then the afternoon's vote. Day 1 has
+    // neither — no night behind it and no vote (1.23).
+    if (sealed) {
+      remove(season, sealed, { day: episodes, reason: 'toads-meeting' });
       removed += 1;
+      sealed = null;
+    }
+    if (episodes > 1 && !winner(season)) {
+      const frog = livingFrogs(season)[0];
+      if (frog) {
+        remove(season, frog.id, { day: episodes, reason: 'round-table' });
+        removed += 1;
+      }
+    }
+    // The night. A name that wins it is opened tonight and the season ends on
+    // this day; any other waits for breakfast.
+    if (!winner(season)) {
+      const frog = livingFrogs(season)[0];
+      if (frog && decisiveNight(season, frog.id)) {
+        remove(season, frog.id, { day: episodes, reason: 'toads-meeting' });
+        removed += 1;
+      } else if (frog) {
+        sealed = frog.id;
+      }
     }
     removalsByDay.push(removed);
+    if (winner(season)) break;
     // Cannot happen while Frogs outnumber Toads, and is the loop's only floor.
-    if (!removed) break;
+    if (!sealed && !removed && episodes > 1) break;
   }
 
   return {

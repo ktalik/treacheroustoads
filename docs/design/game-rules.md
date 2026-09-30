@@ -219,7 +219,8 @@ The three that change who is playing:
   them out in order as room speech, and removes the plurality. The departing player may
   lie about their role at the exit door; Molly's correction is final.
 - **The Toads Meeting** is Toads-only and seals a name that Molly opens at the next
-  greeting. It is **two** generators, not one, and the split is the point of 2.37:
+  greeting — or that same evening, when the name gives the Toads the castle (section 21, "The
+  season's last ending" below). It is **two** generators, not one, and the split is the point of 2.37:
   `runToadsArrival` is the phase's *opening* and `runToadsMeeting` its epilogue.
 
   **A ceremony runs after the floor loop, which is wrong for an arrival.** That ordering is
@@ -281,9 +282,10 @@ the point, so `estimateNote()` prints the Toad count, the two removals a day and
 winning as soon as they are no longer outnumbered" underneath the number, every figure read
 back out of the walk. Konrad has both numbers now and either is a one-line change.
 
-**The estimate is not monotonic in cast size**, and that is asserted rather than smoothed
-over: an eighth player *shortens* the season, because it buys a third Toad and a third Toad
-needs one fewer Frog removed. Seven players run three episodes and eight run two.
+**The estimate used to fall at eight players** — an eighth buys a third Toad, and a third Toad
+needs one fewer Frog removed — and section 21 took that step away: a night that wins it now
+ends its own day, so seven players (whose last removal is the second night) run two episodes
+like eight, and five run one. It is asserted rather than smoothed over in both directions.
 `tests/index.html` holds the whole 5..20 table hand-walked, never taken from the function's
 own output.
 
@@ -306,3 +308,52 @@ checkpoint — replaying the phase re-judges it, exactly as replaying the greeti
 the competition.
 
 
+### The season's last ending (section 21, iteration 72)
+
+**The night that gives the Toads the castle is opened at the end of its own day.** Before this,
+`winner()` counted the living, so at the ending phase a sealed name that *would* leave the Toads
+not outnumbered was not yet counted: the stair played its cliffhanger ("read out at breakfast…
+Day N+1 begins at eight") and the season page offered a day whose only purpose was to open an
+envelope and stop. Konrad's "5 Players Game 1" day 2 is exactly that day.
+
+- **`decisiveNight(season, targetId)` in `rules.js` is the rule**: it runs `applyToadsChoice`
+  and `remove` — the morning's own functions — on a *copy* of the cast and asks `winner()` of
+  the copy. So The Pond Shield still blocks it (a shielded name is not removed, so the night is
+  not decisive, the stair keeps its cliffhanger, and the Shield is unspent for the breakfast
+  that really opens it), and "decisive" is the win condition itself, not a count restated. It
+  is null when the season was already won (a Round Table that ended it, or a breakfast): that
+  is not "the Toads have just voted and have the castle", and the stair's end-of-season card
+  stays. Asking spends nothing; `tests/index.html` asserts the cast is byte-identical after.
+- **`runFinale` in `ceremonies.js` makes the removal and writes four authored `system` lines**
+  (`FINALE_STEPS`: open, name, leave, end; `finaleText`) in `phase.finale`'s room
+  (`pond-at-night`) with everyone still playing placed in it, the leaver included — they are
+  sitting there when the name is read — and takes the leaver out of occupancy after the
+  "leave" line, so the closing line's audience is the castle as it now stands. Each line
+  carries `detail.finale: {step, target, day}` (+ `winner` on the last). No header, no title
+  card, no floor loop, no host turn, **no model call** — the name comes from the log's sealed
+  id, never from a model, for `endingText()`'s reason. The words keep the authored-text rules:
+  say what a removal is (packs and leaves), no spaced em dash, nobody named but the leaver.
+- **The season is won when the day's `done` is yielded** (`winner(season)` is now `TOAD`), so
+  `saveOutcome` writes the winner and the removal and the season page shows its banner and
+  offers no next day. `removeLastDay` inverts such a day exactly — `tests/storage.html` plays
+  seven-player seasons until one's day 2 really ends on the finale and asserts the property.
+- **Every day, day 1 included.** Five players are two Toads and three Frogs, so the first
+  night's name leaves two of each: **a five-player season is now one episode**, ending on the
+  finale of day 1 (unless the Shield is in the way). Seven players end on day 2's night. The
+  old code let such a season run on — it won at the next breakfast, nothing checked mid-day,
+  and a Round Table that then voted out a Toad put the game back in play, which is how a
+  five-player season ever reached a day 2 with an envelope that wins it.
+- **A day after a finale opens nothing.** The season page does not offer one, but a caller can
+  still run it (the suites do): the morning's overnight application skips a sealed name that
+  has already left, and `estimateCalls` does not count them out twice.
+
+`estimateEpisodes` walks the same rule (see "How long a season will be" above): a night that
+wins it is booked to its own day, anything else to the next morning. The table moved for
+every cast whose last removal is a night's — 5 → 1, 7 → 2, 9 → 2, 11 → 3, 13 → 4, … — and the
+old "an eighth player shortens the season" step is gone, since seven and eight now both run
+two. `estimateNote()` says so in its last clause.
+
+**Scope, stated:** the Toads' own night only. A season the Round Table ends keeps the stair
+with its end-of-season card, and so does a season won at a breakfast. Giving those the same
+screen minus the envelope would be a small change (the finale's room, the dots and the closing
+card, no name card) and was not asked for.

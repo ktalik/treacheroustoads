@@ -29,11 +29,11 @@ import { phasesForDay, phaseActions } from '../schedule.js';
 import { normalizeEmotion, emotionLine } from '../emotions.js';
 import {
   applyToadsChoice, remove, winner, livingPlayers, livingToads, hasEditor,
-  shieldHolder, awardShield, TOAD,
+  shieldHolder, awardShield, decisiveNight, TOAD,
 } from './rules.js';
 import { snapshotDay } from './checkpoint.js';
 import {
-  runToadSelection, runRoundTable, runToadsArrival, runToadsMeeting, runInterviews,
+  runToadSelection, runRoundTable, runToadsArrival, runToadsMeeting, runInterviews, runFinale,
   WELCOME_RULES,
 } from './ceremonies.js';
 import {
@@ -385,6 +385,30 @@ export function roomsForPhase(phase, players) {
 }
 
 /**
+ * The room the season's last ending is played in (section 21 point 1), with
+ * everyone still in the game in it.
+ *
+ * Kept apart from `roomsForPhase` rather than folded into it because the phase
+ * is the same one either way — `ending`, at eight — and which room it uses is
+ * decided by the night, not by the schedule: the stair on every other day, and
+ * `phase.finale` (the Pond) on the night that gives the Toads the castle. The
+ * stair seats nobody (`anchors: null`), and this is the one ending that has a
+ * cast to show.
+ */
+export function finaleRooms(phase, players) {
+  const location = getLocation(phase.finale);
+  return [{
+    id: location.id,
+    name: location.name,
+    locationId: location.id,
+    locationName: location.name,
+    objects: location.objects,
+    players: [...players],
+    sealed: false,
+  }];
+}
+
+/**
  * What one player can handle right now — the same answer for the metaprompt and
  * for the turn, so a frog cannot be asked "do you want to pick that up?" and
  * then be offered a different field when they say yes.
@@ -427,6 +451,14 @@ export async function* runDay({
   /** Everything appended since we last handed the batch to the editor. */
   let pending = [];
   const editor = hasEditor(season);
+  /**
+   * Whether this phase's lines go to the editor as a batch. It is `editor` for
+   * every phase but one: the season's last ending (section 21) is authored,
+   * and an editor keeping "the first two beats" of it would cut the name, the
+   * departure or "the end" — so it goes on camera whole, the way an uncut
+   * phase does, and costs no cut. Reset at every phase.
+   */
+  let cutting = editor;
   /** No editor: the phase's cut, built line by line. Reset at every phase. */
   let cut = null;
   /** The phase currently running, for the cut and the events it yields. */
@@ -454,7 +486,7 @@ export async function* runDay({
       yield { type: 'entry', entry };
     }
     if (!fresh.length) return;
-    if (editor) {
+    if (cutting) {
       pending.push(...fresh);
       return;
     }
@@ -481,9 +513,20 @@ export async function* runDay({
     // with boat one whole on the record — which is just as much "the phase's
     // opening has already happened" as landing mid-round is.
     const resumingMidPhase = index === startPhase && (startAction > 0 || startLeg > 0);
+    /**
+     * The night that gives the Toads the castle (section 21 point 1): asked at
+     * the ending, where the name the meeting just sealed is on `day.overnight`
+     * and the day's own removals have all happened. `decisiveNight` runs the
+     * morning's own rules on a copy, so The Pond Shield still blocks it — and a
+     * blocked night is not decisive, so the stair keeps its cliffhanger.
+     */
+    const finale = !resumingMidPhase && phase.id === ENDING_PHASE && phase.finale
+      ? decisiveNight(season, day.overnight?.targetId ?? null)
+      : null;
+    cutting = editor && !finale;
     // A phase boundary is a hard cut: the last shot of the previous one is
     // closed and never extended again, so the checkpoint's scene count holds.
-    cut = editor ? null : uncutCut(phase, index === startPhase ? startShots : 0);
+    cut = cutting ? null : uncutCut(phase, index === startPhase ? startShots : 0);
 
     /**
      * Whoever the Toads sealed last night is gone **before the day's first
@@ -503,8 +546,14 @@ export async function* runDay({
      * The announcement itself is written below, after the header, so the log
      * still reads as a room being told something.
      */
+    //
+    // A name that has already left opens nothing: the night that gave the
+    // Toads the castle was opened at the end of its own day (section 21), and a
+    // day after it — which the season page does not offer, but a caller can
+    // still run — must not take the same player out a second time.
     const overnight = !resumingMidPhase && phase.id === overnightPhaseId(day.number)
       && day.overnight?.targetId
+      && !season.players.find((player) => player.id === day.overnight.targetId)?.removed
       ? applyToadsChoice(season, day.overnight.targetId)
       : null;
     // A Shield holder produced it and stays; there is nothing to remove.
@@ -512,7 +561,7 @@ export async function* runDay({
 
     // Recomputed every phase: the Round Table and the night both remove people.
     const alive = livingPlayers(season);
-    const rooms = roomsForPhase(phase, alive);
+    const rooms = finale ? finaleRooms(phase, alive) : roomsForPhase(phase, alive);
 
     if (!resumingMidPhase) {
       // Put everyone where the phase says they are (1.4). On a mid-phase resume
@@ -530,7 +579,16 @@ export async function* runDay({
     // `roomsForPhase` put nobody on it. One entry means one shot, which is
     // what the animation hangs on.
     if (phase.id === ENDING_PHASE) {
-      if (!resumingMidPhase) {
+      // …unless tonight's envelope gives the Toads the castle (section 21):
+      // then it is opened here, in front of everyone, and the season ends on
+      // it. Still no header — the finale is the same phase, carrying on from
+      // the Toads Meeting, and a title card would be a fourth card in a row of
+      // words — and still no floor loop and no model call.
+      if (finale) {
+        yield* runFinale({
+          season, day, log, agents, phase, room: rooms[0], targetId: finale.targetId, drainEntries,
+        });
+      } else if (!resumingMidPhase) {
         const ending = endingText({ day, winner: winner(season) });
         append(log, {
           roomId: rooms[0].id,
@@ -782,7 +840,15 @@ export async function* runDay({
     // here and there is nothing for it to buy. No legs means no rounds, no
     // metaprompts, no closing line and no reflections; the whole of the phase
     // is its host turn and the ceremony in the epilogue below.
-    const legs = phase.floor === false ? [] : legsOf(phase, rooms);
+    //
+    // **Nor does the finale** (section 21). The ending costs nothing on every
+    // other night because the stair seats nobody and the loop finds an empty
+    // room; the finale's room holds the whole cast, so the same loop would ask
+    // every one of them whether they wanted the floor — and, on its first run,
+    // that is exactly what it did: two metaprompts after "The end." The finale
+    // is four authored lines and nothing else, and saying so here rather than
+    // relying on an empty room is what keeps it free.
+    const legs = phase.floor === false || finale ? [] : legsOf(phase, rooms);
     // Each leg's share of the phase's actions, by how many people are in it.
     //
     // `phaseActions` rather than `actionsPerPhase` since section 8 point 1: the
@@ -1292,18 +1358,22 @@ export async function* runDay({
       yield* drainEntries();
       sceneCount += scenes.length;
       yield { type: 'scenes', scenes, phase };
-    } else if (!editor && cut.shots.length) {
+    } else if (!cutting && cut.shots.length) {
       // Nothing to hand over — the shots went out as they were written. All
       // that is left is to say so on the record, where the editor's decisions
       // would otherwise be.
       append(log, {
         roomId: 'editing-room',
         kind: 'edit',
-        actorName: 'No editor',
+        actorName: editor ? 'Video Editor' : 'No editor',
         phaseId: phase.id,
         time: phase.time,
-        text: `Uncut: all ${cut.beatCount} beat(s) kept across ${cut.shots.length} shot(s), `
-          + 'each one playable as soon as it was written.',
+        text: editor
+          // The finale with an editor on (section 21): kept whole, not cut.
+          ? `Kept whole: the season's ending is authored, so all ${cut.beatCount} beat(s) go on `
+            + `camera uncut, in ${cut.shots.length} shot(s).`
+          : `Uncut: all ${cut.beatCount} beat(s) kept across ${cut.shots.length} shot(s), `
+            + 'each one playable as soon as it was written.',
       });
       yield* drainEntries();
     }

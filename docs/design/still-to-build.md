@@ -13,8 +13,8 @@ all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI twea
 `## 12`** (Small fixes), **all of `## 13`** (Competition time size), **all of `## 14`**
 (Track the interviews and results), **all of `## 15`** (Personal notes that last), **all of
 `## 16`** (Two tabs must not lose a season), **all of `## 17`** (Remove Agatha Christie
-effect), **all of `## 18`** (Bug fixes), **all of `## 19`** (Small improvements) and
-**all of `## 20`** (Videos).
+effect), **all of `## 18`** (Bug fixes), **all of `## 19`** (Small improvements),
+**all of `## 20`** (Videos) and **all of `## 21`** (Last episode ending).
 Ending titles (an earlier `## 20`) were built in iteration 67, then removed with their section at
 Konrad's request — do not rebuild
 them; the ending screen is the stair and its card, nothing after them.
@@ -30,6 +30,26 @@ each of the last four merges that touched it, and twice it was declared fixed wh
 still doubled. A merge joins the two lists cleanly, so no conflict marker ever appears —
 check it by eye after every merge rather than trusting a grep.
 
+- **Konrad's own "5 Players Game 1" was never opened by this iteration** (section 21 point 2):
+  it lives only in his browser's IndexedDB. The procedure (the iteration 72 record) was proven
+  on dry-run days of the same shape made by the previous commit's own code, and it carries its
+  own check — the Regenerate dialog on the ending's line must say "Between 0 and 0 model calls"
+  (or, dry, "0 to 0 scripted responses"). Anything else means that day's night does not give
+  the Toads the castle (the Shield in the way, most likely), and regenerating it would only
+  rewrite the stair.
+- **A five-player season is one episode now** (section 21): two Toads and three Frogs, so the
+  first night's name leaves two of each and the finale is played at the end of day 1. That is
+  the win condition taken at its word; if Konrad wants a floor of two days for the smallest
+  cast, it is a rule change (a Toad count, or a later first night), not a screen change. The
+  configuration screen's estimate says "about 1 episode" for five.
+- **Only the Toads' own night gets the finale** (section 21's wording). A season the Round Table
+  ends keeps the stair and its end-of-season card, and the Toads Meeting still meets and seals a
+  name that nobody opens. Giving that case the finale's room, dots and closing card without the
+  envelope would be small and was not asked for.
+- **The finale's cards sit in the right half of the frame, as the stair's does**, so in a very
+  narrow stage (the log column dragged wide) they come closer to the ring; the ring is kept left
+  of the viewBox's centre for exactly that reason. Checked at 1536 × 718 and in the 1280 × 720
+  video layout, not at every column width.
 - **A video is made in Chromium only** (section 20), by Konrad's decision. Any other browser
   is told, in one sentence, that it is not supported; nothing was built or checked for it.
 - **Making a video is 3–5× faster than watching it, not 30×** (section 20). The cost is the

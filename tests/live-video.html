@@ -170,6 +170,10 @@ async function filmAndCheck({ seasonId, resolution, untilMs = null, compareAt = 
     ['title', '.title-card:not(.is-boat)'], ['boat', '.title-card.is-boat'], ['card', '.thought-layer'],
     ['chart', '.stage-chart'], ['kicker', '.stage-chart-kicker'], ['robe', '.iso-robe'],
     ['ending', '.ending-layer'], ['pref', '.stage-roster-pref'], ['emotion', '.iso-emotion-pop'],
+    // The season's last ending (section 21), one kind per step — a five-player
+    // day 1 ends on it unless the Shield is in the way.
+    ['finale-open', '.finale-layer.is-open'], ['finale-name', '.finale-layer.is-name'],
+    ['finale-leave', '.finale-layer.is-leave'], ['finale-end', '.ending-layer.is-finale'],
   ];
   const momentSince = new Map();
   const momentTaken = new Set();

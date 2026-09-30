@@ -54,8 +54,10 @@
 //                 whose point is words rather than movement — the ending card
 //                 (2.40). It is HTML for the reason written at the top of
 //                 `chart.js`: anything inside the isometric `<svg>` is scaled by
-//                 the viewBox, so prose is tiny in a wide frame. Only one entry
-//                 has one; the view calls it with `?.`.
+//                 the viewBox, so prose is tiny in a wide frame. The two
+//                 endings have one — the stair's card and the finale's
+//                 (section 21); the view calls it with `?.`, and hands it the
+//                 frame's own `nameOf`, `colorOf` and `teamOf`.
 //
 // The arithmetic stays in the module that owns each animation. This file is an
 // adapter and a list.
@@ -72,6 +74,9 @@ import {
   STAIR_MS, STAIR_TURNS,
 } from './staircase.js';
 import { fieldFor, fieldScene, fieldFrame, fieldEnd, paintField, LABEL_MS } from './field.js';
+import {
+  finaleFor, finaleScene, finaleFrame, finaleEnd, paintFinale, finaleCard, finaleBound, FINALE_MS,
+} from './finale.js';
 
 /** Day 1's choosing: eyes shut, two laps of the table, a hand on each Toad (2.36). */
 export const CHOOSING = {
@@ -168,16 +173,40 @@ export const FIELD = {
 };
 
 /**
+ * The season's last ending (section 21): the envelope opened in front of
+ * everyone, the name, the departure, and the Toads have the castle.
+ *
+ * Four beats, one step each, and one entry owns all four — `for` says which
+ * step, and every member answers per step. `t` is in seconds (`durationMs` is
+ * one second), so the bound is the step's own length and a function of the
+ * `for` data, like the field's.
+ */
+export const FINALE = {
+  id: 'finale',
+  for: finaleFor,
+  animates: () => true,
+  sceneOptions: () => ({}),
+  scene: finaleScene,
+  end: finaleEnd,
+  maxEnd: finaleBound,
+  durationMs: FINALE_MS,
+  frame: finaleFrame,
+  paint: paintFinale,
+  overlay: finaleCard,
+};
+
+/**
  * Every animation the stage knows, in the order they are asked.
  *
  * At most one owns a beat. Their windows do not overlap today — the choosing is
  * day 1's Round Table, the next two are the Toads Meeting, the ending is a
- * phase of its own and the field is one line of the competition — and
+ * phase of its own, the field is one line of the competition, and the finale
+ * is the ending phase on the one night that has it instead of the stair — and
  * `tests/index.html` asserts that across a whole generated day rather than
  * trusting it. If two ever did claim the same beat, the first in this list
  * wins, deterministically.
  */
-export const CEREMONIES = [CHOOSING, ROBES, SEALING, ENDING, FIELD];
+export const CEREMONIES = [CHOOSING, ROBES, SEALING, ENDING, FIELD, FINALE];
 
 /**
  * Which animation, if any, owns the beat `entryId` — and what it is doing.

@@ -46,7 +46,9 @@ export function estimateNote(playerCount) {
       `${toadCount} Toads dealt on day 1 for a cast of ${playerCount}, `
       + `${removalsPerDay} Frogs leaving every day from day 2 — the name in last night’s `
       + 'envelope, then the Round Table’s vote — and the Toads winning as soon as they are '
-      + 'no longer outnumbered.',
+      // Section 21: the night that wins it is opened that same evening, so the
+      // season ends on that day rather than at a breakfast the next.
+      + 'no longer outnumbered, on the night itself when it is their own envelope that does it.',
   };
 }
 

@@ -215,4 +215,22 @@ deliberately not a frog's** (5.3): see "A hood, not a nose cone".
 
 **Portable items** (`items.js`) are the other half: a closed catalogue of twelve kinds, each with a glyph in `iso.js`. Adding a kind without a glyph is a test failure, exactly like the emotions. An item's state — where it lies, who is carrying it — lives on the log, not on the location, because it is one day's worth of state and has to travel into the checkpoint.
 
+### A room placed by the frame, not the floor: `pond-at-night` (section 21)
 
+The finale's room is the second location, after the stair, whose grid is a **frame** rather
+than a floor: `ground: 'void'`, 9 × 9 (the stair's own, so the two endings are drawn at one
+scale), and everything in it — the Round Table, a ring of up to seven, Molly's `host` spot at
+the top of an `aisle` circle, the `exit` the leaver walks off into — placed by where it lands
+on screen rather than by the diamond. Two numbers came out of screenshots at 1536 × 718:
+
+- **The ring sits left of centre** (`x − y ≈ −5.5`), so the ring, Molly and her envelope all
+  project left of the viewBox's middle and the finale's cards take the right half, as the
+  stair's card does. Centred, the name card sat on Molly and the envelope.
+- **…and low enough that `BUBBLE_HEADROOM` does not bind** (`x + y ≈ 13`). `renderScene` adds
+  bubble headroom above the highest occupant; with the ring high in the frame that shrank the
+  whole scene by a fifth, and it has no bubbles to make room for. Lower than that and the walk
+  out past the bottom of the aisle clipped the leaver's tag at the frame's edge.
+
+`aisle` is deliberately not `walk`: `walkCircle` reads `walk`, and only the Pond has the
+choosing's circuit (a check in `tests/index.html` says so). The aisle clears the seats by 1.1
+tiles — a frog's width — so the leaver passes behind the others rather than through them.

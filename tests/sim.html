@@ -4,18 +4,19 @@ import { createLog, personalLog, visibleLog, getNotes, NOTES_LIMIT, isInvisible,
 import { createAgents, actionSchema, SCHEMA_FOR_PURPOSE, shortTease,
   MAX_TEASE_WORDS } from '../src/sim/agents.js';
 import { TOAD_RULES, WELCOME_RULES, TOAD_PREFERENCES, INTERVIEW_QUESTIONS,
-  TOAD_QUESTION_INDEX } from '../src/sim/ceremonies.js';
+  TOAD_QUESTION_INDEX, FINALE_STEPS, finaleText } from '../src/sim/ceremonies.js';
 import { runDay, roomsForPhase, applyAction, toScenes, HOST_TASKS,
   SILENCE_NOTE, SILENCE_PLEA } from '../src/sim/engine.js';
 import { phasesForDay, phaseActions } from '../src/schedule.js';
 import { EMOTIONS } from '../src/emotions.js';
-import { fakeModel, resetFakeModel, setFakeSilence, setFakeTaskDone } from '../src/sim/fakeModel.js';
+import { fakeModel, resetFakeModel, setFakeSilence, setFakeTaskDone, fakeCallCount } from '../src/sim/fakeModel.js';
 import { colorForSeat } from '../src/world/palette.js';
 import { chat, schemaViolations, InvalidJsonError, CALL_ATTEMPTS,
   withRetry, resetLlmMemory, escalationFor, MAX_ESCALATION } from '../src/llm.js';
 import { createSession } from '../src/sim/session.js';
 import { setKeyOverride } from '../src/env.js';
-import { TOAD } from '../src/sim/rules.js';
+import { TOAD, winner } from '../src/sim/rules.js';
+import { stageCast } from '../src/views/day.js';
 // A private thought that is not a card (2.50) is a claim about `thoughts.js`,
 // so it is checked against the real thing rather than against its marker.
 import { thoughtsFor, titleText } from '../src/world/thoughts.js';
@@ -1431,7 +1432,18 @@ for (const [label, payload] of badAnswers) {
     id: 'leak', name: 'Leak',
     molly: { modelId: SENTINEL + '-vendor/' + SENTINEL + '-molly' },
     editor: { enabled: true, modelId: SENTINEL + '-vendor/' + SENTINEL + '-editor' },
-    players: Array.from({ length: 5 }, (_, i) => ({
+    // **Eight, not five, since section 21.** Five players are two Toads and
+    // three Frogs, so the first night's name leaves two of each and is opened
+    // that same evening as the season's last ending — unless the Shield is in
+    // the way, which is decided at random one run in several. Two whole days
+    // of *ordinary* play are what this run is for (the day-2 vote, the exit
+    // door, the morning envelope), so it takes a cast whose nights never end
+    // the season: at eight the Toads win on day 2's vote if at all, and the
+    // finale has a run of its own below where every branch is chosen rather
+    // than rolled. Not six or seven: six rows a boat of one, whose lone
+    // passenger closes on one reflection, and seven's second night is the one
+    // that wins it.
+    players: Array.from({ length: 8 }, (_, i) => ({
       id: 'L' + i, seat: i + 1, name: null, color: colorForSeat(i + 1),
       modelId: SENTINEL + '-vendor/' + SENTINEL + '-cast-' + i,
       modelName: SENTINEL + ' Cast ' + i,
@@ -2136,13 +2148,23 @@ for (const [label, payload] of badAnswers) {
     check('every closing line says how the loop ended',
       endings.every((entry) => typeof entry.detail.quiet === 'boolean')
       && endings.some((entry) => entry.detail.quiet === false));
-    check('every closing line comes after the reflections of its own phase',
+    // Per **loop**, not per phase: the arrival runs one loop per boat (5.9),
+    // and this run has two boats since section 21 took it to eight players, so
+    // boat one's closing line rightly comes before boat two's reflections. What
+    // must hold is that each loop's own reflections sit between the loop before
+    // it and its closing line, and that none is written after a phase's last.
+    check('every closing line comes after the reflections of its own loop',
       endings.every((entry) => {
         const log = leakLog1.entries.includes(entry) ? leakLog1 : leakLog2;
-        const mine = log.entries.filter((one) => one.roomId === 'the-thoughts'
-          && one.phaseId === entry.phaseId && kindOf(one) === 'reflection');
-        return mine.length > 0
-          && mine.every((one) => log.entries.indexOf(one) < log.entries.indexOf(entry));
+        const isMine = (one) => one.roomId === 'the-thoughts'
+          && one.phaseId === entry.phaseId && kindOf(one) === 'reflection';
+        const closes = log.entries.filter((one) => one.detail?.floorEnd && one.phaseId === entry.phaseId);
+        const at = log.entries.indexOf(entry);
+        const before = closes[closes.indexOf(entry) - 1];
+        const from = before ? log.entries.indexOf(before) + 1 : 0;
+        const own = log.entries.slice(from, at).filter(isMine);
+        const late = log.entries.slice(log.entries.indexOf(closes.at(-1)) + 1).filter(isMine);
+        return own.length > 0 && late.length === 0;
       }));
   }
 
@@ -2374,6 +2396,148 @@ for (const [label, payload] of badAnswers) {
     // exception list is a place for a fourth use to hide.
     check('no prompt the game sends contains a violent word at all',
       sent.every((payload) => !/kill|murder|harm|dying|dead/i.test(String(payload))));
+  }
+}
+
+// --- the season's last ending, on the engine (section 21) ---------------
+//
+// Run from the ending phase alone, on a cast built by hand, so every branch is
+// chosen rather than rolled: the night that wins it, the same night with the
+// Shield in the envelope's way, a season the vote already ended, and a night
+// that leaves the Frogs ahead. What a model is asked is counted twice — the
+// wrapper here and `fakeCallCount()` — because the claim is *none at all*.
+{
+  const cast = (overrides = {}) => [
+    { id: 'n0', seat: 1, name: 'Bramble', role: TOAD },
+    { id: 'n1', seat: 2, name: 'Cinder', role: 'Frog' },
+    { id: 'n2', seat: 3, name: 'Dill', role: 'Frog' },
+    { id: 'n3', seat: 4, name: 'Fennel', role: TOAD, removed: { day: 2, reason: 'round-table' } },
+    { id: 'n4', seat: 5, name: 'Gorse', role: 'Frog', removed: { day: 2, reason: 'toads' } },
+  ].map((player) => ({
+    ...player, color: colorForSeat(player.seat), modelId: `fake/${player.id}`, ...(overrides[player.id] ?? {}),
+  }));
+  const seasonOf = ({ editor = false, overrides = {}, extra = [] } = {}) => ({
+    id: 'fin', name: 'Finale', molly: { modelId: 'fake/molly' },
+    editor: editor ? { modelId: 'fake/editor' } : { enabled: false, modelId: '' },
+    players: [...cast(overrides), ...extra],
+  });
+  let asked = 0;
+  const counting = async (args) => { asked += 1; return fakeModel(args); };
+  async function runEnding(season, dayNumber = 2) {
+    const day = { number: dayNumber, status: 'generating', scenes: [], overnight: { targetId: 'n1', decidedBy: ['n0'] } };
+    const log = createLog();
+    const agents = createAgents({ season, log, callModel: counting });
+    const events = [];
+    const startPhase = phasesForDay(dayNumber).findIndex((phase) => phase.id === 'ending');
+    resetFakeModel();
+    asked = 0;
+    for await (const event of runDay({ season, day, log, agents, actionsPerPhase: 4, startPhase })) events.push(event);
+    return { day, log, events, calls: asked, fake: fakeCallCount() };
+  }
+  const shotsOf = (events) => events.filter((e) => e.type === 'scenes').flatMap((e) => e.scenes);
+
+  for (const editor of [false, true]) {
+    const label = editor ? 'with an editor' : 'with no editor';
+    const season = seasonOf({ editor });
+    const { log, events, calls, fake } = await runEnding(season);
+    const lines = log.entries.filter((e) => e.detail?.finale);
+    check(`the night that wins it is opened tonight, ${label}: four lines, in order`,
+      lines.map((e) => e.detail.finale.step).join() === FINALE_STEPS.join()
+      && lines.every((e) => e.roomId === 'pond-at-night' && e.kind === 'system' && !e.actorId && e.phaseId === 'ending')
+      && lines.every((e, i) => e.text === finaleText(FINALE_STEPS[i], 'Cinder')));
+    check(`and it asks no model anything, ${label} (${calls} calls, ${fake} stand-in answers)`,
+      calls === 0 && fake === 0 && !log.entries.some((e) => e.roomId === 'call-log'));
+    check(`the removal is the morning's own, made tonight, and the season is the Toads', ${label}`,
+      season.players.find((p) => p.id === 'n1').removed?.reason === 'toads'
+      && season.players.find((p) => p.id === 'n1').removed?.day === 2
+      && winner(season) === TOAD
+      && events.at(-1).type === 'done' && events.at(-1).winner === TOAD
+      && events.some((e) => e.type === 'removal' && e.playerId === 'n1' && e.reason === 'toads'));
+    check(`everyone still playing hears it, the leaver until they leave, ${label}`, (() => {
+      const alive = ['n0', 'n1', 'n2'];
+      const heard = (e, ids) => ids.every((id) => (e.audience ?? []).includes(id));
+      return lines.slice(0, 3).every((e) => heard(e, alive) && e.audience.length === 3)
+        && heard(lines[3], ['n0', 'n2']) && !lines[3].audience.includes('n1')
+        // Molly is drawn by the animation and is in no audience (`host: false`).
+        && lines.every((e) => !(e.audience ?? []).includes('molly'));
+    })());
+    check(`it writes no phase header, so it has no title card, ${label}`,
+      !log.entries.some((e) => e.detail?.location) && !log.entries.some((e) => e.detail?.ending));
+    check(`it names nobody but the leaver: no Toad is named in a word of it, ${label}`,
+      lines.every((e) => !/Bramble|Fennel/.test(e.text) && !e.text.includes('n0')));
+    check(`it is one shot, every beat of it, and the leaver is drawn in it, ${label}`, (() => {
+      const shots = shotsOf(events);
+      const cast = shots[0] ? stageCast(shots[0]) : new Set();
+      return shots.length === 1 && shots[0].roomId === 'pond-at-night' && shots[0].beats.length === 4
+        && cast.has('n1') && cast.has('n0') && cast.has('n2')
+        && !cast.has('n3') && !cast.has('n4') && !cast.has('molly');
+    })());
+    check(`the editor is not asked to cut it: it goes on camera whole, ${label}`,
+      editor
+        ? log.entries.some((e) => e.roomId === 'editing-room' && /^Kept whole/.test(e.text))
+        : log.entries.some((e) => e.roomId === 'editing-room' && /^Uncut/.test(e.text)));
+    check(`the day's last checkpoint holds the removal, ${label}`, (() => {
+      const last = events.filter((e) => e.type === 'checkpoint').at(-1);
+      return last?.checkpoint?.players.find((p) => p.id === 'n1')?.removed?.reason === 'toads';
+    })());
+  }
+
+  // The Shield: the same night, blocked — so it is not decisive, the stair
+  // keeps its cliffhanger, and the Shield is still in the pocket for the
+  // breakfast that really opens the envelope.
+  {
+    const season = seasonOf({ overrides: { n1: { pondShield: true } } });
+    const { log, calls } = await runEnding(season);
+    const stair = log.entries.filter((e) => e.detail?.ending);
+    check('The Pond Shield still blocks it: the stair, the cliffhanger, and the Shield unspent',
+      stair.length === 1 && stair[0].roomId === 'the-spiral-stair' && /read out at breakfast/.test(stair[0].text)
+      && !log.entries.some((e) => e.detail?.finale)
+      && season.players.find((p) => p.id === 'n1').pondShield === true
+      && !season.players.find((p) => p.id === 'n1').removed
+      && winner(season) === null && calls === 0);
+  }
+  // A season the vote already ended: that is not "the Toads have just voted".
+  {
+    const season = seasonOf({ overrides: { n2: { removed: { day: 2, reason: 'round-table' } } } });
+    const { log } = await runEnding(season);
+    const stair = log.entries.filter((e) => e.detail?.ending);
+    check('a season already won keeps the stair and its end-of-season card, and opens nothing',
+      stair.length === 1 && stair[0].detail.ending.winner === TOAD
+      && stair[0].detail.ending.title === 'End of the season'
+      && !log.entries.some((e) => e.detail?.finale)
+      && !season.players.find((p) => p.id === 'n1').removed);
+  }
+  // A night that leaves the Frogs ahead: every other night of every season.
+  {
+    const extra = [{ id: 'n5', seat: 6, name: 'Hazel', role: 'Frog', color: colorForSeat(6), modelId: 'fake/n5' }];
+    const season = seasonOf({ extra });
+    const { log, calls } = await runEnding(season);
+    const stair = log.entries.filter((e) => e.detail?.ending);
+    check('a night that leaves the Frogs ahead is the stair exactly as before',
+      stair.length === 1 && stair[0].text.includes('Day 3 begins at eight')
+      && log.entries.filter((e) => e.roomId === 'the-spiral-stair').length === 1
+      && !log.entries.some((e) => e.detail?.finale)
+      && !season.players.find((p) => p.id === 'n1').removed && calls === 0);
+  }
+  // And a day after a finale — which the season page does not offer, but a
+  // caller can still run — must not take the same player out twice, and no
+  // prompt of it may carry a word of the finale.
+  {
+    const season = seasonOf();
+    const done = await runEnding(season);
+    const log3 = createLog();
+    const day3 = { number: 3, status: 'pending', scenes: [], overnight: done.day.overnight };
+    const sentOn3 = [];
+    const watching = async (args) => { sentOn3.push(JSON.stringify(args.messages)); return fakeModel(args); };
+    for await (const _ of runDay({
+      season, day: day3, log: log3, agents: createAgents({ season, log: log3, callModel: watching }), actionsPerPhase: 2,
+    })) { /* drained */ }
+    const finaleWords = done.log.entries.filter((e) => e.detail?.finale).map((e) => e.text);
+    check('a day after the finale opens no envelope, and the leaver left once, on day 2',
+      !log3.entries.some((e) => /The envelope named /.test(e.text))
+      && season.players.find((p) => p.id === 'n1').removed?.day === 2);
+    check('and no prompt of it carries a word of the finale',
+      sentOn3.length > 0 && sentOn3.every((payload) => finaleWords.every((line) => !payload.includes(line))));
   }
 }
 

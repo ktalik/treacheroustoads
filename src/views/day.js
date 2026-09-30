@@ -2207,7 +2207,15 @@ export function dayView({ params, film = false }) {
       // the registry, and the ending is the only entry that has one — asking
       // the registry rather than testing `ceremony.id` is the coupling the
       // registry exists for.
-      active ? active.ceremony.overlay?.(active.data, { animate: enterBeat }) ?? null : null,
+      //
+      // The lookups are the ones the rest of the frame is drawn with, handed
+      // over rather than re-derived, so the finale's name card (section 21)
+      // names and colours the player exactly as their tag and the roster do.
+      active
+        ? active.ceremony.overlay?.(active.data, {
+            animate: enterBeat, nameOf, colorOf: seatColorOf, teamOf,
+          }) ?? null
+        : null,
       el(
         'div',
         { class: 'stage-caption' },

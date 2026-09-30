@@ -447,4 +447,10 @@ What it cost the roster, measured on `tests/ui.html`'s worst-case ten-player row
 the widest row is 275 of 288px. At 1536 × 760 the column binds and it costs 0.30px. Every name
 is listed at every size. See `.claude/iterations/66-team-dots.md`.
 
-
+**The finale leans on the dots rather than drawing its own** (section 21, iteration 72). "Show
+all players with their names and Toad/Frog indicators" is what the stage already does once
+everyone still playing is in the finale's room: each tag carries its `teamsAt` dot and the
+roster lists them. The one thing the finale adds is taking the leaver *off* both: `paintFinale`
+removes the leaver's frog and tag on the closing beat, because the roster is read off the tags
+and a tag faded to nothing still has a name in it. The name card (`finaleCard`) draws the same
+dot beside the name, from the `teamOf` lookup `day.js` now hands every `overlay`.

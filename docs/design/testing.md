@@ -245,4 +245,17 @@ live in. It is zero by default and zero means no timer at all, so nothing else c
 pace or count; `resetFakeModel()` puts it back. Same kind of knob, and there for the same
 reason, as `createAgents({retryDelayMs})`.
 
+**`fakeCallCount()` is not a knob, it is a meter** (iteration 72): every stand-in answer since
+the last `resetFakeModel()`, whatever schema it was for. It exists for one kind of claim —
+"that made no call at all" — which a per-schema counter cannot make, because a check can only
+look at the schemas it thought of. The season's last ending and regenerating from a day's
+ending line are both asserted at zero with it (`tests/sim.html`, `estimate.html`, `ui.html`).
 
+**A five-player test season now ends on day 1** (section 21): two Toads and three Frogs, so the
+first night's name leaves two of each and the finale is played that evening — unless the
+Shield is in the way, which the stand-in decides at random. So a check written against "two
+ordinary days" of a small cast now needs a cast whose nights do not win it: the sentinel run in
+`tests/sim.html` went to eight players (six rows a boat of one, seven's second night wins it),
+`tests/game.html`'s consistency block to six, `tests/storage.html`'s three-day fixture to ten.
+Where a test wants a finale on a *real* generated day it rolls seasons until one has it
+(`storage.html`, `ui.html`) rather than editing one into shape, and says how many it rolled.

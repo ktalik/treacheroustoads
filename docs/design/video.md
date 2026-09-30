@@ -348,7 +348,9 @@ line offers **Save again**, for a browser that holds back a second automatic dow
   extension; each within a frame of its track's start and at full strength for 10s to the frame;
   no fading sample longer than one frame; and the top-right corner of a decoded frame mid-hold
   nearer the frame drawn than the stage without the name, and after the fade equal to the stage
-  alone. `&titles=0` films without the name. **Never edit
+  alone. `&titles=0` films without the name. **Since iteration 72** `&moments=1` has a kind
+  per step of the season's last ending (`finale-open`, `-name`, `-leave`, `-end`); a
+  five-player day 1 ends on it unless the Shield is in the way. **Never edit
   `run-live-video.sh` while it runs** — `sh` reads a script as it goes, and a comment added above
   the wait loop made the running copy execute half a line ("e: command not found") and lose the
   run.

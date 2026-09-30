@@ -57,7 +57,9 @@ import { robesFor, robesScene, robesFrame, robesEnd, paintRobes, hoodBack, fileI
 import { sealingFor, sealingScene, sealingFrame, sealingEnd, paintSealing, SEALING_MS,
   WRITE_UNTIL, FOLD_UNTIL, SEAL_UNTIL, LEAVE_UNTIL, ALONE_UNTIL, ARRIVE_UNTIL }
   from '../src/world/sealing.js';
-import { CEREMONIES, ROBES, FIELD, ceremonyFor, ceremonyMs, ceremonyBound } from '../src/world/ceremony.js';
+import { CEREMONIES, ROBES, FIELD, FINALE, ceremonyFor, ceremonyMs, ceremonyBound } from '../src/world/ceremony.js';
+import { finaleFor, finaleScene, finaleFrame, finaleEnd, paintFinale, finaleCard, leavePath,
+  FINALE_SECONDS, FINALE_MS } from '../src/world/finale.js';
 import { fieldFor, fieldScene, fieldFrame, fieldEnd, paintField, LABEL_MS,
   ringPose, RING_R, RING_CY, RING_PULSES, RING_WINDOW, RING_FADE,
   RING_MIN_SCALE, RING_MAX_SCALE } from '../src/world/field.js';
@@ -67,7 +69,7 @@ import { endingFor, stairScene, stairFrame, stairEnd, paintEnding, endingCard, s
 import { appearanceForSeat, EYE_TYPES, BROW_TYPES, HOST_BROW, HOST_EYES, LEG_TYPES, BELLY_TYPES,
   EYE_SIZES, LEG_SIZES, BUILDS, HOST_APPEARANCE, MAX_BUILD } from '../src/world/appearance.js';
 import { ITEM_KINDS, normalizeKind, equipmentFor, MAX_COMPETITION_ITEMS } from '../src/world/items.js';
-import { newToads, winner, toadCountFor, estimateEpisodes, REMOVALS_PER_DAY,
+import { newToads, winner, toadCountFor, estimateEpisodes, REMOVALS_PER_DAY, decisiveNight,
   TOAD, FROG } from '../src/sim/rules.js';
 import { EMOTIONS, normalizeEmotion } from '../src/emotions.js';
 import { renderMarkdown } from '../src/components/markdown.js';
@@ -91,7 +93,7 @@ import * as agentsModule from '../src/sim/agents.js';
 import { TOAD_RULES, WELCOME_RULES, INTERVIEW_QUESTIONS, MAX_INTERVIEW_SPEECHES,
   interviewOver, interviewCost, mollyMayComment,
   TOAD_PREFERENCES, PREFERENCE_WORDS, normalizePreference,
-  TOAD_QUESTION_INDEX, interviewQuestionIndex } from '../src/sim/ceremonies.js';
+  TOAD_QUESTION_INDEX, interviewQuestionIndex, FINALE_STEPS, finaleText } from '../src/sim/ceremonies.js';
 import { applyDefaults, applyPreset, resolveModel, defaultCastModel, presetById,
   DEFAULT_CREW_MODEL, DEFAULT_CAST_MODELS, PRESETS } from '../src/defaults.js';
 import { createLog, setNotes, getNotes, NOTES_LIMIT } from '../src/sim/logs.js';
@@ -156,21 +158,27 @@ check('MIN_PLAYERS is 5', MIN_PLAYERS === 5);
 
 // --- how long will this season be (6.2) ---------------------------------
 // Hand-walked, never taken from the function's own output. The walk for each
-// row: deal `toadCountFor(n)` Toads on day 1 and remove nobody; from day 2
-// take two Frogs (last night's envelope, then the Round Table); stop the
-// moment the Toads are no longer outnumbered.
+// row: deal `toadCountFor(n)` Toads on day 1; every night the Toads seal a
+// Frog, and from day 2 the Round Table votes one out; stop the moment the
+// Toads are no longer outnumbered. **Since section 21 a night that wins it
+// ends its own day** — the envelope is opened that evening — so a night's
+// name is booked to the next morning only when it does not.
 //
 //   ten players -> 3 Toads, 7 Frogs
-//   day 1        7                          3 >= 7? no
-//   day 2        7 -> 6 -> 5                3 >= 5? no
-//   day 3        5 -> 4 -> 3                3 >= 3, the Toads win
+//   day 1        night seals one, 3 >= 6? no -> opened at breakfast
+//   day 2        7 -> 6 (breakfast) -> 5 (vote); night seals one, 3 >= 4? no
+//   day 3        5 -> 4 (breakfast) -> 3 (vote)  3 >= 3, the Toads win
+//
+//   five players -> 2 Toads, 3 Frogs
+//   day 1        night seals one, 2 >= 2: the Toads win, and it is opened
+//                that evening — there is no day 2 (it was 2 before section 21)
 //
 // PROJECT.md 6.2's literal arithmetic — two Toads, one Frog a day — would say
 // six for that cast; the assumptions are on the configuration screen for
 // exactly that reason.
 const EPISODE_TABLE = [
-  [5, 2], [6, 2], [7, 3], [8, 2], [9, 3], [10, 3], [11, 4], [12, 4],
-  [13, 5], [14, 5], [15, 6], [16, 6], [17, 7], [18, 7], [19, 8], [20, 8],
+  [5, 1], [6, 2], [7, 2], [8, 2], [9, 2], [10, 3], [11, 3], [12, 4],
+  [13, 4], [14, 5], [15, 5], [16, 6], [17, 6], [18, 7], [19, 7], [20, 8],
 ];
 check('the season-length estimate matches the hand-walked table',
   EPISODE_TABLE.every(([cast, episodes]) => estimateEpisodes(cast).episodes === episodes));
@@ -184,14 +192,14 @@ check('the estimate ends on a state winner() calls a Toad win',
   EPISODE_TABLE.every(([cast]) => winner(estimateEpisodes(cast).season) === TOAD));
 check('the estimate says so itself',
   EPISODE_TABLE.every(([cast]) => estimateEpisodes(cast).outcome === TOAD));
-// **The estimate is not monotonic in cast size**, and the one step where it
-// falls is worth asserting rather than smoothing over: an eighth player buys a
-// third Toad (`toadCountFor`), and a third Toad needs one fewer Frog removed to
-// stop being outnumbered. So seven players run three episodes and eight run
-// two. It is monotonic on either side of that step, where the Toad count is
-// fixed and only the Frogs grow.
-check('adding the eighth player shortens the season, because it deals a third Toad',
-  estimateEpisodes(7).episodes === 3 && estimateEpisodes(8).episodes === 2
+// **The estimate used to fall at eight players** — an eighth player buys a
+// third Toad, and a third Toad needs one fewer Frog removed — and section 21
+// took that step away: seven players' last removal is the second night, which
+// now ends day 2 instead of opening day 3, so seven and eight both run two.
+// Asserted rather than smoothed over, because the step was asserted before and
+// its going is a consequence of the rule, not of the table.
+check('the eighth player no longer shortens the season: seven and eight both run two',
+  estimateEpisodes(7).episodes === 2 && estimateEpisodes(8).episodes === 2
   && toadCountFor(7) === 2 && toadCountFor(8) === 3);
 check('the estimate is monotonic within a Toad count', (() => {
   const band = (from, to) => {
@@ -205,8 +213,15 @@ check('the estimate is monotonic within a Toad count', (() => {
   };
   return band(MIN_PLAYERS, 7) && band(8, MAX_SEATS);
 })());
-check('no legal cast finishes in under two episodes', (() => {
-  for (let cast = MIN_PLAYERS; cast <= MAX_SEATS; cast += 1) {
+// The smallest legal cast is the one section 21 changes most: two Toads and
+// three Frogs, so the first night's name leaves two of each and the season is
+// over before there is a breakfast to open it at.
+check('five players are one episode: the first night gives the Toads the castle', (() => {
+  const walk = estimateEpisodes(MIN_PLAYERS);
+  return MIN_PLAYERS === 5 && walk.episodes === 1 && walk.removalsByDay.join() === '1';
+})());
+check('and every larger legal cast runs at least two', (() => {
+  for (let cast = MIN_PLAYERS + 1; cast <= MAX_SEATS; cast += 1) {
     if (estimateEpisodes(cast).episodes < 2) return false;
   }
   return true;
@@ -219,13 +234,20 @@ check('only Frogs ever leave in the estimate', (() => {
   const { season } = estimateEpisodes(14);
   return season.players.filter((p) => p.removed).every((p) => p.role === FROG);
 })());
-check('every day but the last takes two Frogs', (() => {
+// Day 1 takes nobody unless its own night wins it; every day between the
+// first and the last takes two (the breakfast envelope and the vote); and the
+// last can take a third, when it is a night that wins it (section 21).
+check('every day between the first and the last takes two Frogs', (() => {
   const { removalsByDay } = estimateEpisodes(13);
-  const last = removalsByDay.pop();
-  return removalsByDay.every((n) => n === REMOVALS_PER_DAY)
-    && last >= 1 && last <= REMOVALS_PER_DAY;
+  const inner = removalsByDay.slice(1, -1);
+  return removalsByDay[0] === 0 && inner.length > 0
+    && inner.every((n) => n === REMOVALS_PER_DAY);
 })());
-check('the last day can take just one', estimateEpisodes(9).removalsByDay.at(-1) === 1);
+check('a night that wins it is taken on its own day, as a third',
+  estimateEpisodes(9).removalsByDay.join() === '0,3'
+  && estimateEpisodes(13).removalsByDay.join() === '0,2,2,3');
+check('and a vote that wins it ends the day on the vote',
+  estimateEpisodes(10).removalsByDay.join() === '0,2,2');
 check('a cast the Toads already own does not run a day', estimateEpisodes(4).episodes === 1);
 check('the estimate explains what it assumed', (() => {
   const { assumed } = estimateNote(10);
@@ -3039,15 +3061,19 @@ check('every ceremony on the registry has the whole contract', CEREMONIES.every(
   // resolved in exactly one place, and it is `ceremonyBound`.
   && Number.isFinite(one.durationMs)
   && (Number.isFinite(one.maxEnd) ? one.maxEnd >= 1 : typeof one.maxEnd === 'function')));
-check('the registry is the five animations, in a fixed order',
-  CEREMONIES.map((one) => one.id).join() === 'choosing,robes,sealing,ending,field');
-check('exactly one bound is data-dependent, and the rest are constants',
-  CEREMONIES.filter((one) => typeof one.maxEnd === 'function').map((one) => one.id).join() === 'field'
+check('the registry is the six animations, in a fixed order',
+  CEREMONIES.map((one) => one.id).join() === 'choosing,robes,sealing,ending,field,finale');
+// Two bounds are data now: the field's is one label per prop (4.6), and the
+// finale's is its step's own length in seconds (section 21).
+check('exactly two bounds are data-dependent, and the rest are constants',
+  CEREMONIES.filter((one) => typeof one.maxEnd === 'function').map((one) => one.id).join() === 'field,finale'
   && ceremonyBound(CEREMONIES[0], {}) === CEREMONIES[0].maxEnd
-  && ceremonyBound(FIELD, { count: 4 }) === 4);
-// `overlay` is the one optional member (2.40), and exactly one entry has it.
-check('only the ending brings an HTML layer of its own',
-  CEREMONIES.filter((one) => typeof one.overlay === 'function').map((one) => one.id).join() === 'ending');
+  && ceremonyBound(FIELD, { count: 4 }) === 4
+  && ceremonyBound(FINALE, { step: 'end' }) === FINALE_SECONDS.end);
+// `overlay` is optional (2.40): the two endings of a season are the only
+// animations whose point is words.
+check('only the two endings bring an HTML layer of their own',
+  CEREMONIES.filter((one) => typeof one.overlay === 'function').map((one) => one.id).join() === 'ending,finale');
 check('all three windows in one log, and each beat is claimed exactly once', (() => {
   // A whole day 1, compressed: the choosing at the Pond, then the night in the
   // chamber. Written out rather than trusted, because "they never overlap" is
@@ -3068,13 +3094,15 @@ check('all three windows in one log, and each beat is claimed exactly once', (()
       text: 'Waiting on the field: the long rope.',
       detail: { placed: [{ id: 'item-1', name: 'the long rope' }] },
     },
+    // …and the season's last ending, on the one day that has one (section 21).
+    { id: 'x9', roomId: 'pond-at-night', text: 'The envelope names p1.', detail: { finale: { step: 'name', target: 'p1' } } },
   ];
   const idOf = (id) => ceremonyFor(entries, id)?.ceremony.id ?? null;
   const claims = (id) => CEREMONIES.filter((one) => one.for(entries, id)).length;
   return idOf('x2') === 'choosing' && idOf('x4') === 'robes' && idOf('x6') === 'sealing'
-    && idOf('x7') === 'ending' && idOf('x8') === 'field'
+    && idOf('x7') === 'ending' && idOf('x8') === 'field' && idOf('x9') === 'finale'
     && idOf('x3') === null && idOf('x5') === null
-    && ['x1', 'x2', 'x3', 'x4', 'x5', 'x6', 'x7', 'x8'].every((id) => claims(id) <= 1);
+    && ['x1', 'x2', 'x3', 'x4', 'x5', 'x6', 'x7', 'x8', 'x9'].every((id) => claims(id) <= 1);
 })());
 check('and if two ever did claim one, the first on the registry wins', (() => {
   // The overlap the log above rules out, forced: an eyes-shut window left open
@@ -3121,7 +3149,10 @@ check('a ceremony beat is held for its own length, plus a tail', (() => {
     && ceremonyMs(CEREMONIES[3], {}, 700) === STAIR_MS * STAIR_TURNS + 700
     // …and the field for three seconds per prop, which is the whole of 4.6.
     && ceremonyMs(FIELD, { count: 3 }, 700) === LABEL_MS * 3 + 700
-    && ceremonyMs(FIELD, { count: 2 }, 700) === LABEL_MS * 2 + 700;
+    && ceremonyMs(FIELD, { count: 2 }, 700) === LABEL_MS * 2 + 700
+    // …and the finale for each step's own seconds (section 21).
+    && FINALE_STEPS.every((step) => ceremonyMs(FINALE, { step }, 700)
+      === Math.round(FINALE_MS * FINALE_SECONDS[step] + 700));
 })());
 check('maxEnd is never short of the end the ticker actually stops on', (() => {
   const built = buildScene({ phase: choosingPhase, players: cast(8), eyesClosed: true });
@@ -3291,6 +3322,208 @@ check('the ending card is HTML with the title and the words on it', (() => {
 check('a render that did not move the playhead settles the card',
   endingCard(endingFor(stairEntries, 'q2'), { animate: false }).classList.contains('is-settled'));
 check('no marker, no card', endingCard(null) === null);
+
+// --- the season's last ending (section 21) ------------------------------
+//
+// The night that gives the Toads the castle is opened at the end of its own
+// day, in front of everyone, and the season ends on it. The engine half is in
+// `tests/sim.html`, `game.html` and `estimate.html`; these are the rule, the
+// words, the room and the drawing, as data.
+{
+  const endingPhase = phasesForDay(2).find((phase) => phase.id === ENDING_PHASE);
+  check('the ending phase names the room its finale is played in, and it is a room',
+    endingPhase.finale === 'pond-at-night'
+    && phasesForDay(1).find((phase) => phase.id === ENDING_PHASE).finale === 'pond-at-night'
+    && typeof getLocation('pond-at-night')?.anchors === 'function'
+    // Still the stair on every other night: the phase's own location is untouched.
+    && endingPhase.location === 'the-spiral-stair');
+  // Seven: three Toads and four Frogs before the name is read is the most a
+  // decisive night can leave, since after it the Toads must not be outnumbered.
+  check('the finale room seats seven with a frog\u2019s width between every pair', (() => {
+    const seats = placeOccupants('pond-at-night', cast(7), null);
+    for (const a of seats) for (const b of seats) {
+      if (a !== b && Math.hypot(a.x - b.x, a.y - b.y) < 1.1) return false;
+    }
+    return seats.length === 7;
+  })());
+  check('Molly stands on the aisle, and the aisle clears the seats and the table', (() => {
+    const room = getLocation('pond-at-night');
+    const table = room.objects.find((object) => object.shape === 'disc');
+    const onAisle = Math.abs(Math.hypot(room.host.x - room.aisle.x, room.host.y - room.aisle.y) - room.aisle.r) < 1e-6;
+    const seats = placeOccupants('pond-at-night', cast(7), null);
+    return onAisle && room.aisle.x === table.x && room.aisle.y === table.y
+      && seats.every((seat) => room.aisle.r - Math.hypot(seat.x - table.x, seat.y - table.y) >= 1.05)
+      && !room.walk; // the choosing's circuit is the Pond's alone
+  })());
+
+  // The rule.
+  const three = () => ({ players: [
+    { id: 't1', role: TOAD }, { id: 'f1', role: FROG }, { id: 'f2', role: FROG },
+  ] });
+  check('a name that leaves the Toads not outnumbered is decisive',
+    decisiveNight(three(), 'f1')?.targetId === 'f1');
+  check('The Pond Shield blocks it, and then the night is not decisive', (() => {
+    const season = three();
+    season.players[1].pondShield = true;
+    return decisiveNight(season, 'f1') === null;
+  })());
+  check('asking spends nothing: the Shield and the cast are exactly as they were', (() => {
+    const season = three();
+    season.players[1].pondShield = true;
+    const before = JSON.stringify(season);
+    decisiveNight(season, 'f1');
+    decisiveNight(season, 'f2');
+    return JSON.stringify(season) === before;
+  })());
+  check('a night that leaves the Frogs ahead is not decisive', (() => {
+    const season = three();
+    season.players.push({ id: 'f3', role: FROG });
+    return decisiveNight(season, 'f1') === null;
+  })());
+  check('a season already won is not one the Toads have just won', (() => {
+    const season = three();
+    season.players[2].removed = { day: 2, reason: 'round-table' };
+    return winner(season) === TOAD && decisiveNight(season, 'f1') === null;
+  })());
+  check('no name, a name nobody has, or a name already gone opens nothing', (() => {
+    const season = three();
+    season.players.push({ id: 'f9', role: FROG, removed: { day: 1, reason: 'toads' } });
+    return decisiveNight(season, null) === null && decisiveNight(season, 'nobody') === null
+      && decisiveNight(season, 'f9') === null;
+  })());
+
+  // The words.
+  const lines = FINALE_STEPS.map((step) => finaleText(step, 'Hazel'));
+  check('the finale is four lines, in order: open, name, leave, end',
+    FINALE_STEPS.join() === 'open,name,leave,end' && lines.every((line) => typeof line === 'string' && line));
+  check('only the departing player is named, and the opening names nobody',
+    !lines[0].includes('Hazel') && lines.slice(1).every((line) => line.includes('Hazel')));
+  check('the closing line is Konrad\u2019s: the Toads have the castle, the end',
+    /The Toads have the castle\. The end\.$/.test(lines[3]));
+  check('no spaced em dash, so no line of it reads as a phase header',
+    lines.every((line) => !/ \u2014 /.test(line)));
+  check('it says what a removal is: packing and leaving, and nothing violent',
+    /packs, and leaves the castle/.test(lines[2])
+    && lines.every((line) => !/kill|murder|harm|dying|dead|die\b|hurt|detective|culprit|\bsuspect\b/i.test(line)));
+  check('an unknown step is refused rather than written', (() => {
+    try { finaleText('encore', 'Hazel'); return false; } catch { return true; }
+  })());
+
+  // The drawing.
+  const entries = FINALE_STEPS.map((step, i) => ({
+    id: `f${i + 1}`, roomId: 'pond-at-night', kind: 'system',
+    text: finaleText(step, 'p2'), detail: { finale: { step, target: 'p2', day: 2 } },
+  }));
+  entries.push({ id: 'f9', roomId: 'mollys-mind', text: 'hidden', detail: { finale: { step: 'end', target: 'p2' } } });
+  check('each finale beat is claimed by the finale, with its own step',
+    FINALE_STEPS.every((step, i) => finaleFor(entries, `f${i + 1}`)?.step === step
+      && ceremonyFor(entries, `f${i + 1}`)?.ceremony.id === 'finale')
+    && finaleFor(entries, 'f9') === null && finaleFor(entries, 'nope') === null);
+  const finalePhaseScene = (n = 5) => buildScene({
+    phase: endingPhase, players: cast(n), roomId: 'pond-at-night', host: false,
+    teamOf: (id) => (id === 'p0' ? TOAD : FROG),
+  });
+  const sceneFor = (step, n = 5) => finaleScene(finalePhaseScene(n), { step, target: 'p2' });
+  check('the finale plays in its own room, with nobody but the players seated', (() => {
+    const built = finalePhaseScene();
+    return built.location.id === 'pond-at-night'
+      && built.occupants.length === 5 && built.occupants.every((o) => o.kind === 'player');
+  })());
+  check('maxEnd is each step\u2019s length and never short of where the ticker stops',
+    FINALE_STEPS.every((step) => FINALE.maxEnd({ step }) === FINALE_SECONDS[step]
+      && FINALE.maxEnd({ step }) >= finaleEnd(sceneFor(step))));
+  check('the envelope opens during the first step: sealed and shut, then open with the sheet out', (() => {
+    const start = finaleFrame(0, sceneFor('open'));
+    const done = finaleFrame(FINALE_SECONDS.open, sceneFor('open'));
+    return start.envelope.flap === 0 && start.envelope.seal === 1 && start.sheet.opacity === 0
+      && done.envelope.flap === 1 && done.envelope.seal === 0 && done.sheet.opacity === 1;
+  })());
+  check('every later step starts with it already open, so stepping onto one shows the same picture',
+    ['name', 'leave', 'end'].every((step) => {
+      const frame = finaleFrame(0, sceneFor(step));
+      return frame.envelope.flap === 1 && frame.envelope.seal === 0 && frame.sheet.opacity === 1;
+    }));
+  check('the leaver is in their seat until the leaving, and gone after it', (() => {
+    const seat = sceneFor('name').leaver;
+    const named = finaleFrame(2, sceneFor('name')).leaver;
+    const gone = finaleFrame(0, sceneFor('end')).leaver;
+    const last = finaleFrame(FINALE_SECONDS.leave, sceneFor('leave')).leaver;
+    return named.x === seat.x && named.y === seat.y && named.opacity === 1
+      && last.opacity === 0 && gone.gone === true && gone.opacity === 0;
+  })());
+  check('from every seat of seven the walk out avoids the table and Molly, and ends at the exit', (() => {
+    const room = getLocation('pond-at-night');
+    const table = room.objects.find((object) => object.shape === 'disc');
+    for (let seat = 0; seat < 7; seat += 1) {
+      const scene = finaleScene(finalePhaseScene(7), { step: 'leave', target: `p${seat}` });
+      for (let k = 0; k <= 1.0001; k += 0.02) {
+        const at = leavePath(k, scene);
+        if (Math.hypot(at.x - table.x, at.y - table.y) < table.r + 0.5) return false;
+        if (Math.hypot(at.x - room.host.x, at.y - room.host.y) < 0.9) return false;
+      }
+      const end = leavePath(1, scene);
+      if (Math.abs(end.x - room.exit.x) > 1e-6 || Math.abs(end.y - room.exit.y) > 1e-6) return false;
+    }
+    return true;
+  })());
+  check('the closing frame takes the leaver\u2019s frog and tag off the stage, and nobody else\u2019s', (() => {
+    const built = finalePhaseScene();
+    const svg = renderScene(built);
+    paintFinale(svg, finaleFrame(0, finaleScene(built, { step: 'end', target: 'p2' })));
+    const named = namedOccupants(svg);
+    return !named.includes('p2') && named.length === 4
+      && !svg.querySelector('.iso-frog[data-occupant="p2"]')
+      && svg.querySelectorAll('.iso-robe[data-robe="molly"]').length === 1
+      && svg.querySelectorAll('.iso-envelope').length === 1
+      // The dots stay on the ones who are left (section 19), one visible each.
+      && svg.querySelectorAll('.iso-label[data-occupant] .iso-label-dot:not([visibility])').length === 4;
+  })());
+  check('a repaint moves the nodes it owns rather than adding more', (() => {
+    const built = finalePhaseScene();
+    const svg = renderScene(built);
+    const scene = finaleScene(built, { step: 'leave', target: 'p2' });
+    paintFinale(svg, finaleFrame(0.5, scene));
+    const before = svg.querySelector('.iso-frog[data-occupant="p2"]').getAttribute('transform');
+    paintFinale(svg, finaleFrame(2.5, scene));
+    return svg.querySelectorAll('.iso-robe[data-robe="molly"]').length === 1
+      && svg.querySelectorAll('.iso-envelope').length === 1
+      && svg.querySelectorAll('.iso-sheet').length === 1
+      && svg.querySelector('.iso-frog[data-occupant="p2"]').getAttribute('transform') !== before;
+  })());
+  check('Molly is her robe with her head in it, and not an occupant', (() => {
+    const built = finalePhaseScene();
+    const svg = renderScene(built);
+    paintFinale(svg, finaleFrame(3, finaleScene(built, { step: 'open', target: 'p2' })));
+    const robeNode = svg.querySelector('.iso-robe[data-robe="molly"]');
+    return Boolean(robeNode) && !robeNode.dataset.occupant && !robeNode.dataset.seat
+      && !svg.querySelector('[data-occupant="molly"]');
+  })());
+
+  // The cards.
+  const ctx = { nameOf: (id) => (id === 'p2' ? 'Hazel' : id), colorOf: () => '#e0b450', teamOf: () => FROG };
+  check('the opening and the leaving carry their own line, low-key', ['open', 'leave'].every((step) => {
+    const data = finaleFor(entries, `f${FINALE_STEPS.indexOf(step) + 1}`);
+    const node = finaleCard(data, { animate: true, ...ctx });
+    return node.classList.contains('finale-layer') && node.textContent.includes(data.text);
+  }));
+  check('the name card names them in their seat\u2019s colour with their team\u2019s dot', (() => {
+    const node = finaleCard(finaleFor(entries, 'f2'), { animate: true, ...ctx });
+    const name = node.querySelector('.finale-name');
+    return name.textContent === 'Hazel' && name.style.color !== ''
+      && node.querySelector('.finale-dot')?.style.background.length > 0
+      && /The envelope names/.test(node.textContent);
+  })());
+  check('the closing card is the stair card\u2019s own, and says the Toads have the castle, the end', (() => {
+    const node = finaleCard(finaleFor(entries, 'f4'), { animate: true, ...ctx });
+    return node.classList.contains('ending-layer') && node.classList.contains('is-finale')
+      && node.querySelector('.ending-title').textContent === 'The Toads have the castle.'
+      && node.querySelector('.ending-text').textContent === 'The end.';
+  })());
+  check('a render that did not move the playhead settles every finale card',
+    FINALE_STEPS.every((step, i) => finaleCard(finaleFor(entries, `f${i + 1}`), { animate: false, ...ctx })
+      .classList.contains('is-settled')));
+  check('no marker, no finale card', finaleCard(null) === null);
+}
 
 // --- a Toad's first night (2.38) ----------------------------------------
 check('the first night in the chamber is day 1, and only day 1', (() => {

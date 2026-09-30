@@ -99,7 +99,22 @@ export function setFakeTaskDone(predicate) {
   taskDone = typeof predicate === 'function' ? predicate : null;
 }
 
+/**
+ * Every stand-in answer given since the last `resetFakeModel()`, whatever it
+ * was for. Read-only and counted for nothing but checks: the one question it
+ * answers is "did that make a call at all?", which a per-schema counter cannot
+ * — the season's last ending (section 21) is asserted to make **none**, and a
+ * check that could only look at the schemas it thought of would miss the one it
+ * did not.
+ */
+let answered = 0;
+
+export function fakeCallCount() {
+  return answered;
+}
+
 export function resetFakeModel() {
+  answered = 0;
   counters.clear();
   setFakePace(0);
   setFakeSilence(null);
@@ -108,6 +123,7 @@ export function resetFakeModel() {
 
 /** Drop-in replacement for llm.chat with the same `{model, messages, schema}` shape. */
 export async function fakeModel({ model, messages, schema }) {
+  answered += 1;
   if (paceMs) await new Promise((resolve) => setTimeout(resolve, paceMs));
   const prompt = messages.map((message) => message.content).join('\n');
   const key = schema?.name ?? 'text';
