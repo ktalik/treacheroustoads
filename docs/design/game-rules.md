@@ -268,7 +268,7 @@ The three that change who is playing:
 **How long a season will be is walked, never solved** (6.2). `estimateEpisodes(playerCount)`
 in `rules.js` deals `toadCountFor(n)` Toads, removes `REMOVALS_PER_DAY` Frogs a day from day
 2, and stops the moment **`winner()`** says somebody has won — it calls the win condition
-rather than restating it, so `toads.length >= frogs.length` lives in one place and the
+rather than restating it, so `toads.length > frogs.length` lives in one place and the
 estimate cannot drift from the game. It asks after *every* removal, not once a day, so the
 last day of a season takes one Frog rather than two. It returns the cast as it left it, and
 the check that matters feeds that straight back to `winner()` and asserts `TOAD`.
@@ -279,15 +279,15 @@ code has dealt **three** above eight players since 1.23, and a day from day 2 re
 **two** — the name in last night's envelope, opened in the day's first phase (3.1), and the
 Round Table's vote. Ten players is **3** episodes here and 5, 6 or 7 on various readings of
 the point, so `estimateNote()` prints the Toad count, the two removals a day and "the Toads
-winning as soon as they are no longer outnumbered" underneath the number, every figure read
+winning once they outnumber the Frogs" underneath the number, every figure read
 back out of the walk. Konrad has both numbers now and either is a one-line change.
 
-**The estimate used to fall at eight players** — an eighth buys a third Toad, and a third Toad
-needs one fewer Frog removed — and section 21 took that step away: a night that wins it now
-ends its own day, so seven players (whose last removal is the second night) run two episodes
-like eight, and five run one. It is asserted rather than smoothed over in both directions.
+**The estimate is not monotonic in cast size**, and that is asserted rather than smoothed
+over: an eighth player *shortens* the season, because it buys a third Toad and a third Toad
+needs one fewer Frog removed. Seven players run three episodes and eight run two.
 `tests/index.html` holds the whole 5..20 table hand-walked, never taken from the function's
-own output.
+own output. (Section 21's first draft, on the old "not outnumbered" rule, moved that table —
+five players to one episode — and Konrad's strict rule moved it back; see below.)
 
 **A competition result is judged, not computed** (2.31). Nothing decides who won — see
 "Still to build" — so `agents.competitionResult()` asks Molly, in the same shape as her
@@ -312,7 +312,7 @@ the competition.
 
 **The night that gives the Toads the castle is opened at the end of its own day.** Before this,
 `winner()` counted the living, so at the ending phase a sealed name that *would* leave the Toads
-not outnumbered was not yet counted: the stair played its cliffhanger ("read out at breakfast…
+outnumbering the Frogs was not yet counted: the stair played its cliffhanger ("read out at breakfast…
 Day N+1 begins at eight") and the season page offered a day whose only purpose was to open an
 envelope and stop. Konrad's "5 Players Game 1" day 2 is exactly that day.
 
@@ -337,21 +337,41 @@ envelope and stop. Konrad's "5 Players Game 1" day 2 is exactly that day.
   `saveOutcome` writes the winner and the removal and the season page shows its banner and
   offers no next day. `removeLastDay` inverts such a day exactly — `tests/storage.html` plays
   seven-player seasons until one's day 2 really ends on the finale and asserts the property.
-- **Every day, day 1 included.** Five players are two Toads and three Frogs, so the first
-  night's name leaves two of each: **a five-player season is now one episode**, ending on the
-  finale of day 1 (unless the Shield is in the way). Seven players end on day 2's night. The
-  old code let such a season run on — it won at the next breakfast, nothing checked mid-day,
-  and a Round Table that then voted out a Toad put the game back in play, which is how a
-  five-player season ever reached a day 2 with an envelope that wins it.
+- **The Toads win only when they outnumber the Frogs — strictly** (Konrad's ruling on this
+  iteration; the rule was `>=`, "not outnumbered", before it). `winner()` is the one place it
+  lives and everything asks it. A tie goes on, which settles what a tie reaches:
+  - **a night entered level** — two and two, one and one — is always decisive (the Toads seal a
+    Frog, and the next count is theirs), so it is the finale unless the Shield blocks the name;
+  - **a Round Table of two** (one Toad, one Frog) votes one each, since nobody may vote for
+    themselves; Molly settles the tie out loud with an authored line (`runRoundTable`, no model
+    call), and whichever she sends to the door, the next count ends the season — the Toads' if
+    it was the Frog, the Frogs' if it was the Toad. The meeting after it finds one side empty
+    and seals nothing, and the ending is the stair's end-of-season card.
+- **Which casts reach it.** Every day can end on it, day 1 included, but only a night entered
+  level does. With two Toads (up to seven players) that is: six players on day 2 when the vote
+  takes a Frog (two and two, then two and one); **five players only when the Shield has saved
+  a name at a breakfast** — two and three after day 2's breakfast, two and two after a vote
+  that takes a Frog, two and one at night; or, after a vote took a Toad on day 2, one and two,
+  a Shield at day 3's breakfast, a vote that takes a Frog, one and one, one and none. Without a
+  Shield a five-player season ends at a vote: day 2's (two and one) or day 3's Round Table of
+  two. The largest cast a decisive night can hold is three and three.
+- **Konrad's "5 Players Game 1" day 2 may not be one of those.** A five-player day 2 that
+  breakfast left two and two and whose vote took a Toad has a night that leaves one and one —
+  a tie, so the game goes on to day 3, and regenerating its ending writes the stair again. The
+  Regenerate dialog on the ending's line now says which, in words, read off the checkpoint it
+  restarts from (see `resume.md`). The old code had called two and two a win and would have
+  ended such a season at day 2's breakfast, which is why these days look the way they do.
 - **A day after a finale opens nothing.** The season page does not offer one, but a caller can
   still run it (the suites do): the morning's overnight application skips a sealed name that
   has already left, and `estimateCalls` does not count them out twice.
 
 `estimateEpisodes` walks the same rule (see "How long a season will be" above): a night that
-wins it is booked to its own day, anything else to the next morning. The table moved for
-every cast whose last removal is a night's — 5 → 1, 7 → 2, 9 → 2, 11 → 3, 13 → 4, … — and the
-old "an eighth player shortens the season" step is gone, since seven and eight now both run
-two. `estimateNote()` says so in its last clause.
+wins it is booked to its own day, anything else to the next morning. With the strict rule the
+episode counts are exactly the table from before section 21 — a cast that needs an odd number
+of Frogs removed now wins on a night, on the day it would otherwise have won at the next
+morning's vote — and only the last day's make-up moved (a third removal, at night). The first
+draft of section 21, still on `>=`, had moved it (five players to one episode); `estimateNote()`
+says "once they outnumber the Frogs, on the night itself when it is their own envelope".
 
 **Scope, stated:** the Toads' own night only. A season the Round Table ends keeps the stair
 with its end-of-season card, and so does a season won at a breakfast. Giving those the same

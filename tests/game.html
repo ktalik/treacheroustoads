@@ -63,10 +63,14 @@ check('Frogs win when the last Toad goes', (() => {
   remove(season, 'a', { day: 2, reason: 'round-table' });
   return winner(season) === 'Frog';
 })());
-check('Toads win once they are not outnumbered', (() => {
+// Strictly more (iteration 72, Konrad's ruling): one Toad and one Frog is a
+// tie, and a tie is nobody's win.
+check('Toads win once they outnumber the Frogs, and not at a tie', (() => {
   const season = { players: [{ id: 'a', role: 'Toad' }, { id: 'b', role: 'Frog' }, { id: 'c', role: 'Frog' }] };
   check2(winner(season) === null, 'game continues while Frogs lead');
   remove(season, 'b', { day: 2, reason: 'toads' });
+  check2(winner(season) === null, 'one Toad and one Frog: the game goes on');
+  remove(season, 'c', { day: 3, reason: 'toads' });
   return winner(season) === 'Toad';
 })());
 function check2(ok, label) { check(label, ok); }
@@ -349,11 +353,10 @@ check('Molly announced it at breakfast', shielded || log2.entries.some((e) =>
   e.phaseId === openedIn && /packed and left the castle at first light/.test(e.text)));
 
 check('day 2 held a vote', events2.some((e) => e.type === 'removal'));
-// Section 21: seven players are two Toads and five Frogs, so day 2's night —
-// after the breakfast envelope and the vote — is the one that leaves two of
-// each, and is opened that evening as the season's last ending. Unless the
-// Shield or a Toad voted out got in the way, which the stand-in decides; the
-// checks below hold whichever it was, and say which.
+// Section 21: under the strict rule (the Toads must outnumber) seven players'
+// day 2 never ends on the finale — two Toads against at least three Frogs after
+// the vote, so the night leaves them level at best. The checks below still hold
+// whichever way it went, and say which, so a change to the rule shows here.
 const finale2 = log2.entries.filter((e) => e.detail?.finale);
 const finaleTarget = finale2[0]?.detail.finale.target ?? null;
 check(`day 2 ends on the finale exactly when its night wins it (${finaleTarget ? 'it did' : 'it did not'})`,
@@ -423,13 +426,9 @@ check('day 2 used the standard schedule', phasesForDay(2).some((p) => p.id === '
 // dropped beat could make this pass or fail for reasons of its own.
 {
   resetFakeModel();
-  // Six, not five, since section 21: five players' first night leaves two
-  // Toads and two Frogs and is opened that same evening, so there would be no
-  // breakfast envelope on day 2 for this block to watch. At six the first night
-  // never wins it.
   const twoDaySeason = {
     id: 'c', name: 'Consistency', molly: { modelId: 'fake/molly' }, editor: { enabled: false },
-    players: Array.from({ length: 6 }, (_, i) => ({
+    players: Array.from({ length: 5 }, (_, i) => ({
       id: 'c' + i, seat: i + 1, name: null, color: colorForSeat(i + 1), modelId: 'fake/p' + i,
     })),
   };

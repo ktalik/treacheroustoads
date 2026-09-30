@@ -255,7 +255,7 @@ four-beat animation can take.
   at the Pond itself; at 1536 × 718 its 12 × 10 grid drew the three or four players left as
   thumbnails and the name card had nowhere to go but over them. The new location is the stair's
   frame — `ground: 'void'`, a 9 × 9 grid that is the *frame* rather than a floor — with a Round
-  Table, a ring for up to seven (the most a decisive night can leave) and Molly's spot at the top
+  Table, a ring for up to seven (a decisive night holds at most six, three and three) and Molly's spot at the top
   of an `aisle`, all placed off-centre so the ring takes the left of the viewBox and the words
   the right half, exactly where the stair card goes. The ring is also placed low enough that
   `BUBBLE_HEADROOM` does not bind, so the scale is the stair's. The aisle is deliberately not

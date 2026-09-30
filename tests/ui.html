@@ -5768,7 +5768,7 @@ check('the copy screen creates rather than edits',
     /3 Toads dealt on day 1 for a cast of 8/.test(estimate()));
   check('the estimate says two Frogs leave a day, and from when',
     /2 Frogs leaving every day from day 2/.test(estimate()));
-  check('the estimate says the Toads are the ones winning', /outnumbered/.test(estimate()));
+  check('the estimate says the Toads are the ones winning', /outnumber the Frogs/.test(estimate()));
 
   setCount(12);
   await sleep(10);
@@ -5833,11 +5833,9 @@ check('the copy screen creates rather than edits',
   document.body.append(probe);
   const accent = getComputedStyle(probe).color;
 
-  // Five seats is one episode since section 21: two Toads, three Frogs, and the
-  // first night's name leaves two of each and is opened that same evening.
-  check('the episode count is an element of its own', !!countEl && countEl.textContent === '1');
+  check('the episode count is an element of its own', !!countEl && countEl.textContent === '2');
   check('the sentence around it still reads as one sentence',
-    lineEl.textContent === 'That is about 1 episode.');
+    lineEl.textContent === 'That is about 2 episodes.');
   check('the count is the theme accent', getComputedStyle(countEl).color === accent);
   check('and it is not the colour of the words round it',
     getComputedStyle(countEl).color !== getComputedStyle(lineEl).color);
@@ -5846,7 +5844,7 @@ check('the copy screen creates rather than edits',
   check('the assumptions did not get quieter for it',
     /3 Toads dealt on day 1 for a cast of 5|2 Toads dealt on day 1 for a cast of 5/
       .test(host7b.querySelector('.cast-estimate').textContent)
-    && /outnumbered/.test(host7b.querySelector('.cast-estimate').textContent));
+    && /outnumber the Frogs/.test(host7b.querySelector('.cast-estimate').textContent));
   probe.remove();
 
   // 6.2b — new seats are populated as they appear, cycling the list of five.
@@ -6417,25 +6415,24 @@ check('the copy screen creates rather than edits',
 
 // --- section 21 point 2: an existing day 2, given the new ending ---------
 //
-// Konrad's "5 Players Game 1" was generated before the finale existed: its day
-// 2 ends on the stair's cliffhanger ("Day 3 begins at eight") although that
-// night's envelope gives the Toads the castle. The point asks for that day to
-// have the new ending, and the claim is that **"Regenerate from this line" on
-// the ending's line is the whole of it, and costs nothing**: the rewind lands
-// on the phase boundary after the Toads Meeting, only the ending phase runs,
-// and it asks no model anything.
+// A day generated before the finale existed ends on the stair although its
+// night's envelope gives the Toads the castle. The point asks for such a day
+// (Konrad's "5 Players Game 1" day 2) to have the new ending, and the claim is
+// that **"Regenerate from this line" on the ending's line is the whole of it,
+// and costs nothing**: the rewind lands on the phase boundary after the Toads
+// Meeting, only the ending phase runs, and it asks no model anything.
 //
 // "Generated before" is reproduced by generating with the ending phase's
 // `finale` field taken off — the one thing this iteration added that decides
-// which ending is written — and put back before the regenerate. A dry-run
-// season of Konrad's shape: five players, no editor, two days, generated on
-// the engine and saved the way the day view saves a day (the regenerate is
-// what goes through the view). "Konrad's shape" is a day 2 whose breakfast
-// took a Frog, whose vote took a Toad, and whose night leaves one of each —
-// which the stand-in's ties and Shield decide, so a few seasons are rolled
-// until one has it. The one-off proof against a day made by the previous
-// commit's own code, clicked through by hand, is in the iteration record;
-// this is the same path, kept.
+// which ending is written — and put back before the regenerate. The night must
+// be decisive under the strict rule (the Toads must outnumber, iteration 72):
+// six players, no editor, two days — two Toads and four Frogs, so a day 2 whose
+// vote took a Frog is entered at night two and two, and its name leaves two
+// and one. Generated on the engine and saved the way the day view saves a day
+// (the regenerate is what goes through the view); the stand-in's ties and
+// Shield decide whether a season gets there, so a few are rolled. The one-off
+// proof against a day made by the previous commit's own code is in the
+// iteration record; this is the same path, kept.
 {
   const endingPhase = phasesForDay(2).find((phase) => phase.id === 'ending');
   const finaleRoom = endingPhase.finale;
@@ -6468,18 +6465,18 @@ check('the copy screen creates rather than edits',
   resetFakeModel();
   delete endingPhase.finale;
   try {
-    while (!old && attempts < 12) {
+    while (!old && attempts < 30) {
       attempts += 1;
       const candidate = createSeason({
         name: '5 Players Game 1', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
         editor: { enabled: false, modelId: '', modelName: '' },
-        players: Array.from({ length: 5 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
+        players: Array.from({ length: 6 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
       });
       await engineDay(candidate.id, 1);
       addNextDay(candidate.id);
       await engineDay(candidate.id, 2);
       const two = getDay(candidate.id, 2);
-      const shaped = two.log.entries.some((e) => /Day 3 begins at eight/.test(e.text))
+      const shaped = two.log.entries.some((e) => e.detail?.ending)
         && Boolean(decisiveNight(getSeason(candidate.id), two.overnight?.targetId ?? null));
       if (shaped) old = candidate;
       else deleteSeason(candidate.id);
@@ -6487,7 +6484,7 @@ check('the copy screen creates rather than edits',
   } finally {
     endingPhase.finale = finaleRoom;
   }
-  check(`a dry-run season of Konrad's shape was made (${attempts} season(s) rolled)`, Boolean(old));
+  check(`a dry-run season whose day 2 night is decisive was made (${attempts} season(s) rolled)`, Boolean(old));
   const oldHost = document.createElement('div');
   document.body.append(oldHost);
   oldHost.append(dayView({ params: { seasonId: old.id, dayNumber: '2' }, rerender() {} }));
@@ -6500,6 +6497,11 @@ check('the copy screen creates rather than edits',
   const stair = before.log.entries.find((e) => e.detail?.ending);
   check('the old day 2 ends on the stair, promising a day 3',
     Boolean(stair) && /Day 3 begins at eight/.test(stair.text) && !getSeason(old.id).winner);
+  check('its night leaves two Toads and one Frog', (() => {
+    const live = getSeason(old.id);
+    const alive = live.players.filter((p) => !p.removed && p.id !== before.overnight.targetId);
+    return alive.filter((p) => p.role === TOAD).length === 2 && alive.filter((p) => p.role !== TOAD).length === 1;
+  })());
 
   // Where Konrad clicks: the ending's line in the day log, then Regenerate.
   oldHost.querySelector(`.log-row[data-entry="${stair.id}"]`).click();
@@ -6509,6 +6511,11 @@ check('the copy screen creates rather than edits',
   const regen = document.querySelector('.modal-backdrop');
   check('the Regenerate dialog quotes nothing to remake it: "Between 0 and 0 model calls"',
     /Between 0 and 0 model calls/.test(regen.textContent));
+  // The call count alone cannot tell the finale from the stair on a day with no
+  // editor — both cost nothing — so the dialog says which in words, read off the
+  // checkpoint it will restart from. Section 21 point 2's procedure reads it.
+  check('and says in words that the day will end on the season\u2019s last ending',
+    /Tonight\u2019s envelope gives the Toads the castle/.test(regen.textContent));
   check('and restarts inside the ending, remaking only its one line',
     /1 line\(s\) on camera, starting inside 20:00/.test(regen.textContent));
   const dry = regen.querySelector('input[type="checkbox"]');

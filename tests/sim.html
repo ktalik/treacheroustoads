@@ -1432,18 +1432,17 @@ for (const [label, payload] of badAnswers) {
     id: 'leak', name: 'Leak',
     molly: { modelId: SENTINEL + '-vendor/' + SENTINEL + '-molly' },
     editor: { enabled: true, modelId: SENTINEL + '-vendor/' + SENTINEL + '-editor' },
-    // **Eight, not five, since section 21.** Five players are two Toads and
-    // three Frogs, so the first night's name leaves two of each and is opened
-    // that same evening as the season's last ending — unless the Shield is in
-    // the way, which is decided at random one run in several. Two whole days
-    // of *ordinary* play are what this run is for (the day-2 vote, the exit
-    // door, the morning envelope), so it takes a cast whose nights never end
-    // the season: at eight the Toads win on day 2's vote if at all, and the
-    // finale has a run of its own below where every branch is chosen rather
-    // than rolled. Not six or seven: six rows a boat of one, whose lone
-    // passenger closes on one reflection, and seven's second night is the one
-    // that wins it.
-    players: Array.from({ length: 8 }, (_, i) => ({
+    // **Seven, not five, since section 21.** Two whole days of *ordinary*
+    // play are what this run is for (the day-2 vote, the exit door, the morning
+    // envelope), so it takes a cast whose nights can never end the season on
+    // days 1 and 2 whatever the stand-in's vote and Shield do. A night ends it
+    // only when entered level (the Toads must outnumber): five reaches two and
+    // two on day 2 if the Shield saves a name at breakfast and the vote takes a
+    // Frog, which the stand-in decides at random; seven cannot (two Toads, at
+    // least three Frogs after day 2's vote). Six rows a boat of one, whose lone
+    // passenger closes on one reflection. The finale has a run of its own below
+    // where every branch is chosen rather than rolled.
+    players: Array.from({ length: 7 }, (_, i) => ({
       id: 'L' + i, seat: i + 1, name: null, color: colorForSeat(i + 1),
       modelId: SENTINEL + '-vendor/' + SENTINEL + '-cast-' + i,
       modelName: SENTINEL + ' Cast ' + i,
@@ -2411,8 +2410,11 @@ for (const [label, payload] of badAnswers) {
     { id: 'n0', seat: 1, name: 'Bramble', role: TOAD },
     { id: 'n1', seat: 2, name: 'Cinder', role: 'Frog' },
     { id: 'n2', seat: 3, name: 'Dill', role: 'Frog' },
-    { id: 'n3', seat: 4, name: 'Fennel', role: TOAD, removed: { day: 2, reason: 'round-table' } },
+    // Two Toads, two Frogs: level, which is not a win (iteration 72), so the
+    // name sealed tonight — Cinder — makes it two and one.
+    { id: 'n3', seat: 4, name: 'Fennel', role: TOAD },
     { id: 'n4', seat: 5, name: 'Gorse', role: 'Frog', removed: { day: 2, reason: 'toads' } },
+    { id: 'n5', seat: 6, name: 'Hazel', role: 'Frog', removed: { day: 2, reason: 'round-table' } },
   ].map((player) => ({
     ...player, color: colorForSeat(player.seat), modelId: `fake/${player.id}`, ...(overrides[player.id] ?? {}),
   }));
@@ -2454,10 +2456,10 @@ for (const [label, payload] of badAnswers) {
       && events.at(-1).type === 'done' && events.at(-1).winner === TOAD
       && events.some((e) => e.type === 'removal' && e.playerId === 'n1' && e.reason === 'toads'));
     check(`everyone still playing hears it, the leaver until they leave, ${label}`, (() => {
-      const alive = ['n0', 'n1', 'n2'];
+      const alive = ['n0', 'n1', 'n2', 'n3'];
       const heard = (e, ids) => ids.every((id) => (e.audience ?? []).includes(id));
-      return lines.slice(0, 3).every((e) => heard(e, alive) && e.audience.length === 3)
-        && heard(lines[3], ['n0', 'n2']) && !lines[3].audience.includes('n1')
+      return lines.slice(0, 3).every((e) => heard(e, alive) && e.audience.length === 4)
+        && heard(lines[3], ['n0', 'n2', 'n3']) && !lines[3].audience.includes('n1')
         // Molly is drawn by the animation and is in no audience (`host: false`).
         && lines.every((e) => !(e.audience ?? []).includes('molly'));
     })());
@@ -2469,8 +2471,8 @@ for (const [label, payload] of badAnswers) {
       const shots = shotsOf(events);
       const cast = shots[0] ? stageCast(shots[0]) : new Set();
       return shots.length === 1 && shots[0].roomId === 'pond-at-night' && shots[0].beats.length === 4
-        && cast.has('n1') && cast.has('n0') && cast.has('n2')
-        && !cast.has('n3') && !cast.has('n4') && !cast.has('molly');
+        && cast.has('n1') && cast.has('n0') && cast.has('n2') && cast.has('n3')
+        && !cast.has('n4') && !cast.has('n5') && !cast.has('molly');
     })());
     check(`the editor is not asked to cut it: it goes on camera whole, ${label}`,
       editor
@@ -2499,6 +2501,7 @@ for (const [label, payload] of badAnswers) {
   // A season the vote already ended: that is not "the Toads have just voted".
   {
     const season = seasonOf({ overrides: { n2: { removed: { day: 2, reason: 'round-table' } } } });
+    check('two Toads against one Frog is a win already', winner(season) === TOAD);
     const { log } = await runEnding(season);
     const stair = log.entries.filter((e) => e.detail?.ending);
     check('a season already won keeps the stair and its end-of-season card, and opens nothing',
@@ -2507,9 +2510,10 @@ for (const [label, payload] of badAnswers) {
       && !log.entries.some((e) => e.detail?.finale)
       && !season.players.find((p) => p.id === 'n1').removed);
   }
-  // A night that leaves the Frogs ahead: every other night of every season.
+  // A night that only makes it level — two and two, which goes on (iteration
+  // 72) — and so every other night of every season.
   {
-    const extra = [{ id: 'n5', seat: 6, name: 'Hazel', role: 'Frog', color: colorForSeat(6), modelId: 'fake/n5' }];
+    const extra = [{ id: 'n6', seat: 7, name: 'Iris', role: 'Frog', color: colorForSeat(7), modelId: 'fake/n6' }];
     const season = seasonOf({ extra });
     const { log, calls } = await runEnding(season);
     const stair = log.entries.filter((e) => e.detail?.ending);
@@ -2518,6 +2522,15 @@ for (const [label, payload] of badAnswers) {
       && log.entries.filter((e) => e.roomId === 'the-spiral-stair').length === 1
       && !log.entries.some((e) => e.detail?.finale)
       && !season.players.find((p) => p.id === 'n1').removed && calls === 0);
+  }
+  // One Toad against two Frogs: the name makes it one and one, a tie, which is
+  // not a win — the stair, and a day 3 where a Round Table of two decides it.
+  {
+    const season = seasonOf({ overrides: { n3: { removed: { day: 2, reason: 'round-table' } } } });
+    const { log } = await runEnding(season);
+    check('a night that leaves one Toad and one Frog is not decisive: the stair, and the game goes on',
+      log.entries.filter((e) => e.detail?.ending).length === 1
+      && !log.entries.some((e) => e.detail?.finale) && winner(season) === null);
   }
   // And a day after a finale — which the season page does not offer, but a
   // caller can still run — must not take the same player out twice, and no

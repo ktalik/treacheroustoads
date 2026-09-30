@@ -116,14 +116,27 @@ export function remove(season, playerId, { day, reason }) {
 
 /**
  * Who, if anyone, has won. The Frogs win by removing every Toad; the Toads win
- * once they are not outnumbered, because from there the vote cannot go against
- * them. `null` means the game continues.
+ * once they **outnumber** the Frogs — strictly more of them, Konrad's ruling on
+ * iteration 72. A tie is not a win: two and two, or one and one, and the game
+ * goes on. (It was "not outnumbered", `>=`, until then.) `null` means the game
+ * continues.
+ *
+ * What a tie reaches, since it no longer ends anything: at the **night**, the
+ * Toads seal one of the Frogs and the next count is a win — so a night entered
+ * level is the season's last (`decisiveNight`, the finale). At a **Round Table
+ * of two** — one Toad, one Frog — each can only vote for the other, the vote
+ * is one each, and Molly settles the tie out loud (`runRoundTable`, no model
+ * call): whichever of them goes, the next count ends the season, for the Toads
+ * if she sends the Frog and for the Frogs if she sends the Toad.
+ *
+ * This is the one place the rule lives; the finale, the season-length estimate
+ * and the configuration screen's sentence all ask it rather than restating it.
  */
 export function winner(season) {
   const toads = livingToads(season);
   const frogs = livingFrogs(season);
   if (!toads.length) return FROG;
-  if (toads.length >= frogs.length) return TOAD;
+  if (toads.length > frogs.length) return TOAD;
   return null;
 }
 
@@ -185,11 +198,12 @@ export const REMOVALS_PER_DAY = 2;
  *
  * **A night that wins it ends its own day** (section 21), and the walk asks
  * `decisiveNight` — the game's own rule — at every night rather than booking
- * each night to the next morning. That moved every cast whose last removal is
- * a night's by one episode: five players are one episode now (the first night
- * leaves two Toads and two Frogs, so there is no day 2 to open it at), seven
- * are two. It also took away the step where an eighth player used to shorten
- * the season, since both now finish on day 2.
+ * each night to the next morning. With `winner()`'s strict rule (the Toads
+ * must *outnumber* the Frogs) that changes no episode count: the table is the
+ * one it was before section 21, because a cast that needs an odd number of
+ * Frogs removed now wins on a night, and ends the day it would otherwise have
+ * ended at the next morning's vote. What changed is *which* removal ends it,
+ * and so what the last day's `removalsByDay` holds.
  *
  * This is deliberately **not** the arithmetic `PROJECT.md` §6.2 spells out
  * ("2 Toads are selected day 1, and every day one Frog is removed"). Both of
@@ -254,7 +268,7 @@ export function estimateEpisodes(playerCount) {
     }
     removalsByDay.push(removed);
     if (winner(season)) break;
-    // Cannot happen while Frogs outnumber Toads, and is the loop's only floor.
+    // Cannot happen while the game is open, and is the loop's only floor.
     if (!sealed && !removed && episodes > 1) break;
   }
 

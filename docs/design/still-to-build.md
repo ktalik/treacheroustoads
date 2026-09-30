@@ -32,16 +32,18 @@ check it by eye after every merge rather than trusting a grep.
 
 - **Konrad's own "5 Players Game 1" was never opened by this iteration** (section 21 point 2):
   it lives only in his browser's IndexedDB. The procedure (the iteration 72 record) was proven
-  on dry-run days of the same shape made by the previous commit's own code, and it carries its
-  own check — the Regenerate dialog on the ending's line must say "Between 0 and 0 model calls"
-  (or, dry, "0 to 0 scripted responses"). Anything else means that day's night does not give
-  the Toads the castle (the Shield in the way, most likely), and regenerating it would only
-  rewrite the stair.
-- **A five-player season is one episode now** (section 21): two Toads and three Frogs, so the
-  first night's name leaves two of each and the finale is played at the end of day 1. That is
-  the win condition taken at its word; if Konrad wants a floor of two days for the smallest
-  cast, it is a rule change (a Toad count, or a later first night), not a screen change. The
-  configuration screen's estimate says "about 1 episode" for five.
+  on dry-run days made by the previous commit's own code whose night is decisive under the
+  strict rule, and it carries its own check: the Regenerate dialog on the ending's line says in
+  words whether "Tonight's envelope gives the Toads the castle" or "does not end the season".
+  **Under the strict rule a five-player day 2 is decisive only if a Shield saved a name at its
+  breakfast** — the likelier shape of his day (breakfast took a Frog, the vote a Toad) leaves
+  one Toad and one Frog, a tie, and the season goes on to a day 3. If so, section 21 point 2
+  cannot be met on day 2 at all, and the finale comes later if it comes: day 3's breakfast
+  leaves one and one and the Round Table of two ends it at the vote, with the stair.
+- **The win is strict: the Toads must outnumber the Frogs** (Konrad, iteration 72). Ties go on.
+  A Round Table of one Toad and one Frog is one vote each and Molly settles it at random, out
+  loud — which decides the season by a coin, in effect. Accepted; a different tie rule (e.g. a
+  revote, or the Toads winning a tied table) would be Konrad's to make.
 - **Only the Toads' own night gets the finale** (section 21's wording). A season the Round Table
   ends keeps the stair and its end-of-season card, and the Toads Meeting still meets and seals a
   name that nobody opens. Giving that case the finale's room, dots and closing card without the

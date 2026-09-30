@@ -87,7 +87,11 @@ given entry id. Four things this rests on:
   little before this line" — nothing above the line is remade), `restoreDay` puts the season
   back as the meeting left it, sealed name included, and `runDay` starts at the ending phase.
   That phase asks no model anything (no header, no floor loop, no host turn; the finale skips
-  the editor as well), so the dialog quotes "Between 0 and 0 model calls". This is how a day
+  the editor as well), so the dialog quotes "Between 0 and 0 model calls". **That number
+  cannot tell the finale from the stair on a day with no editor** — both cost nothing — so the
+  dialog also says in words which the rewind will write ("Tonight's envelope gives the Toads
+  the castle…" / "…does not end the season…"), asked with `decisiveNight` of the restart
+  checkpoint's own cast and sealed name, never of the season as the day left it. This is how a day
   generated before the finale existed gets it: the code decides the ending, the log keeps
   everything else. Proven on a day made by the previous commit's own code (the iteration
   record) and kept in `tests/ui.html`.

@@ -50,8 +50,10 @@ function pickRandom(items) {
 export const TOAD_RULES = [
   'Two or three of you are Toads now. I will not say which, and I will not say how many — '
   + 'that part is the game.',
-  'Toads: you win by not being found. Pass for a Frog until there are as many of you left '
-  + 'as there are of them.',
+  // Iteration 72, Konrad's ruling: the Toads must *outnumber* the Frogs, so a
+  // tie is not the end. Said the same way in `WELCOME_RULES`.
+  'Toads: you win by not being found. Pass for a Frog until there are more of you left '
+  + 'than there are of them.',
   'Frogs: you win by voting the Toads out at this table, one name at a time, until none '
   + 'are left.',
   // Section 17: "their meeting at night" is now "the Toads Meeting, at seven",
@@ -111,7 +113,7 @@ export const WELCOME_RULES = [
   'Now, the rules, so that nobody has to guess at them. Today every one of you is a Frog. '
   + 'This evening I will choose two or three of you to be Toads, and only they will ever '
   + 'know which.',
-  'Toads win by passing for Frogs, and they go on until there are as many of them left as '
+  'Toads win by passing for Frogs, and they go on until there are more of them left than '
   + 'there are Frogs. Frogs win by voting the Toads out, one name at a time, until there '
   + 'are none left.',
   'Every day has the same shape. A competition in the morning, which you play together and '
@@ -965,7 +967,7 @@ export function finaleText(step, who) {
     case 'leave':
       return `${who} gets up from the table, packs, and leaves the castle tonight.`;
     case 'end':
-      return `With ${who} gone, the Frogs no longer outnumber the Toads. `
+      return `With ${who} gone, the Toads outnumber the Frogs. `
         + 'The Toads have the castle. The end.';
     default:
       throw new Error(`finaleText: there is no finale step "${step}"`);
