@@ -24,10 +24,10 @@ import { preferencesFor } from '../world/preferences.js';
 import { HOST_COLOR, TEAM_COLORS } from '../world/palette.js';
 import { shortModelName } from '../openrouter.js';
 import { createSession, estimateCalls } from '../sim/session.js';
-import { DEFAULT_ACTIONS_PER_PHASE } from '../sim/engine.js';
+import { DEFAULT_ACTIONS_PER_PHASE, ENDING_PHASE } from '../sim/engine.js';
 import { isInvisible, INVISIBLE_ROOMS } from '../sim/logs.js';
 import { checkpointForEntry, entryNumber } from '../sim/checkpoint.js';
-import { hasEditor } from '../sim/rules.js';
+import { hasEditor, decisiveNight } from '../sim/rules.js';
 import { envStatus, setKeyOverride, getKeyOverride } from '../env.js';
 
 const MIN_BEAT_MS = 3000;
@@ -1534,6 +1534,16 @@ export function dayView({ params, film = false }) {
     const spoken = losing.filter((entry) => !isInvisible(entry.roomId)).length;
     const phase = phases[from.phaseIndex] ?? phases.at(-1);
     const exact = from.nextId === target + 1;
+    // Whether the ending the rewind will write is the season's last (section
+    // 21), asked of the checkpoint's own cast and sealed name — the state the
+    // run restarts from, not the season as the day left it. Said in words
+    // because a day with no editor costs nothing either way, so the call count
+    // alone cannot tell the finale from the stair; section 21 point 2's
+    // procedure reads this line.
+    const endingNext = phase.id === ENDING_PHASE;
+    const endsSeason = endingNext && Boolean(phase.finale) && Boolean(decisiveNight(
+      { players: (from.players ?? []).map((player) => ({ ...player })) }, from.overnight?.targetId ?? null,
+    ));
 
     let dryRun = false;
     // The terms the day was generated on, not the default: remaking half a day
@@ -1568,6 +1578,14 @@ export function dayView({ params, film = false }) {
           {},
           `This line is kept. Everything after it is discarded and made again — `
           + `${spoken} line(s) on camera, starting inside ${phase.time} — ${phase.title}.`,
+        ),
+        endingNext && el(
+          'p',
+          { class: 'regen-ending' },
+          endsSeason
+            ? 'Tonight’s envelope gives the Toads the castle, so the day will end on the season’s '
+              + 'last ending: the envelope opened in front of everyone, and the end.'
+            : 'Tonight’s envelope does not end the season, so the day ends on the stair, as before.',
         ),
         // The engine restarts on a completed action, so a line in the middle of
         // a ceremony rewinds further than the user pointed. Say so rather than

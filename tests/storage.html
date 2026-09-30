@@ -681,18 +681,17 @@ const rollback = createSeason({
   // No editor: every visible beat reaches the episode, so the scenes a removal
   // deletes are the log's own (2.3).
   editor: { enabled: false },
-  // Ten seats: `toadCountFor` gives three Toads, so day 2's vote and night
+  // Seven seats: `toadCountFor` gives two Toads, so day 2's vote and night
   // still leave the Frogs ahead and the season is genuinely in play when the
-  // copy is taken. It was seven until section 21: seven's second night leaves
-  // two Toads and two Frogs, is opened that same evening, and the season was
-  // over before day 3 was played on top of it. The day that ends a season that
-  // way has a property check of its own, below.
-  players: Array.from({ length: 10 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
+  // copy is taken — under the strict rule (iteration 72) a night can only end
+  // it when entered level, and seven cannot be level before day 3. The day that
+  // ends a season on a night has a property check of its own, below.
+  players: Array.from({ length: 7 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
 });
 
 await playDay(rollback.id, 1);
 check('day 1 played', getSeason(rollback.id).days[0].status === 'generated');
-check('day 1 dealt the roles', getSeason(rollback.id).players.filter((p) => p.role === 'Toad').length === 3);
+check('day 1 dealt the roles', getSeason(rollback.id).players.filter((p) => p.role === 'Toad').length === 2);
 check('day 1 reached the browser’s own store, so both stores can be compared',
   await settled(async () => Boolean(await browserStore.read(logPath(rollback.id, 1)))));
 addNextDay(rollback.id);
@@ -767,7 +766,7 @@ check('removing day 2 leaves the season as day 1 left it', (() => {
   const live = getSeason(rollback.id);
   return back.ok === true && back.restoredTo === 1
     && live.days.length === 1
-    && live.players.every((p) => p.name) && live.players.filter((p) => p.role === 'Toad').length === 3;
+    && live.players.every((p) => p.name) && live.players.filter((p) => p.role === 'Toad').length === 2;
 })());
 const firstRemoval = removeLastDay(rollback.id, 1);
 const configured = getSeason(rollback.id);
@@ -779,7 +778,7 @@ check('the season looks freshly configured again', configured.players.every((p) 
 check('no winner and no competitions are left behind',
   configured.winner === undefined && configured.pastCompetitions === undefined);
 check('the cast, the crew and the colours are untouched',
-  configured.players.length === 10 && configured.players.every((p, i) => p.modelId === 'fake/p' + i)
+  configured.players.length === 7 && configured.players.every((p, i) => p.modelId === 'fake/p' + i)
   && configured.molly.modelId === 'fake/molly');
 check('a season always keeps a day 1, pending and empty',
   configured.days.length === 1 && configured.days[0].number === 1
@@ -801,12 +800,13 @@ check('the old day 2 files went with it',
 // breakfast after it. That is exactly what `removeLastDay` has to be the
 // inverse of, so the property is asked again of such a day.
 //
-// Seven players — two Toads, five Frogs — so after the first night's name, the
-// breakfast and the vote, day 2's own night leaves two of each. Whether it
-// *does* is the stand-in's to decide (a Shield in the name's way, or a vote
-// that took a Toad), so seasons are rolled until one's day 2 really ended on
-// the finale — a day the engine made, not one edited into shape — and the
-// copy is the season as day 1 left it.
+// Six players — two Toads, four Frogs — so after the first night's name, the
+// breakfast and the vote, day 2 is entered at night level, two and two, and
+// its night leaves two Toads and one Frog (the Toads must outnumber, iteration
+// 72). Whether it *does* is the stand-in's to decide (a Shield in the name's
+// way, or a vote that took a Toad), so seasons are rolled until one's day 2
+// really ended on the finale — a day the engine made, not one edited into
+// shape — and the copy is the season as day 1 left it.
 {
   let decisive = null;
   let afterOne = null;
@@ -816,7 +816,7 @@ check('the old day 2 files went with it',
     rolled += 1;
     const candidate = createSeason({
       name: 'Decisive', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' }, editor: { enabled: false },
-      players: Array.from({ length: 7 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
+      players: Array.from({ length: 6 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
     });
     await playDay(candidate.id, 1);
     const copy = gameStateOf(getSeason(candidate.id));
@@ -837,7 +837,7 @@ check('the old day 2 files went with it',
   check('REMOVING THE DAY A NIGHT WON PUTS THE SEASON BACK EXACTLY AS IT STOOD AFTER DAY 1',
     back.ok === true && gameStateOf(getSeason(decisive.id)) === afterOne);
   check('…the finale\u2019s name back in the game and the winner gone with it',
-    livingPlayers(getSeason(decisive.id)).length === 7 && !getSeason(decisive.id).winner
+    livingPlayers(getSeason(decisive.id)).length === 6 && !getSeason(decisive.id).winner
     && !getSeason(decisive.id).players.find((p) => p.id === target).removed);
   deleteSeason(decisive.id);
 }

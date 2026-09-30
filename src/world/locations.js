@@ -414,8 +414,9 @@ export const LOCATIONS = {
   // it: the same scale as the stair, so the two endings of a season look like
   // one family, and a ring of seats at the stair's own axis.
   //
-  // The ring seats the largest cast a decisive night can leave — seven, three
-  // Toads and four Frogs before the name is read. `host` is where Molly stands,
+  // The ring seats seven, one more than the largest cast a decisive night can
+  // hold — three Toads and three Frogs before the name is read, since a night
+  // is decisive only when it is entered level (the Toads must outnumber). `host` is where Molly stands,
   // at the top of `aisle`, the circle the departing player walks round;
   // `exit` is where they walk off into the dark (`finale.js`). The aisle is
   // deliberately **not** called `walk`: that is the choosing's circuit, and

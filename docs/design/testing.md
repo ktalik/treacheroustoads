@@ -251,11 +251,11 @@ the last `resetFakeModel()`, whatever schema it was for. It exists for one kind 
 look at the schemas it thought of. The season's last ending and regenerating from a day's
 ending line are both asserted at zero with it (`tests/sim.html`, `estimate.html`, `ui.html`).
 
-**A five-player test season now ends on day 1** (section 21): two Toads and three Frogs, so the
-first night's name leaves two of each and the finale is played that evening — unless the
-Shield is in the way, which the stand-in decides at random. So a check written against "two
-ordinary days" of a small cast now needs a cast whose nights do not win it: the sentinel run in
-`tests/sim.html` went to eight players (six rows a boat of one, seven's second night wins it),
-`tests/game.html`'s consistency block to six, `tests/storage.html`'s three-day fixture to ten.
+**A test season whose nights must not end it needs the right cast** (section 21). A night ends
+the season only when entered level (the Toads must outnumber the Frogs), so five players reach
+the finale on day 2 whenever the stand-in's Shield saves a name at breakfast and the vote takes
+a Frog — at random. The sentinel run in `tests/sim.html` went from five to **seven** for that
+(seven cannot be level before day 3; six rows a boat of one). `game.html`'s consistency block
+and `storage.html`'s three-day fixture are back at their original five and seven.
 Where a test wants a finale on a *real* generated day it rolls seasons until one has it
 (`storage.html`, `ui.html`) rather than editing one into shape, and says how many it rolled.

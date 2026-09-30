@@ -160,25 +160,37 @@ check('MIN_PLAYERS is 5', MIN_PLAYERS === 5);
 // Hand-walked, never taken from the function's own output. The walk for each
 // row: deal `toadCountFor(n)` Toads on day 1; every night the Toads seal a
 // Frog, and from day 2 the Round Table votes one out; stop the moment the
-// Toads are no longer outnumbered. **Since section 21 a night that wins it
-// ends its own day** — the envelope is opened that evening — so a night's
-// name is booked to the next morning only when it does not.
+// Toads **outnumber** the Frogs — strictly more, Konrad's ruling on iteration
+// 72; a tie goes on. **Since section 21 a night that wins it ends its own
+// day** — the envelope is opened that evening — so a night's name is booked
+// to the next morning only when it does not.
 //
 //   ten players -> 3 Toads, 7 Frogs
-//   day 1        night seals one, 3 >= 6? no -> opened at breakfast
-//   day 2        7 -> 6 (breakfast) -> 5 (vote); night seals one, 3 >= 4? no
-//   day 3        5 -> 4 (breakfast) -> 3 (vote)  3 >= 3, the Toads win
+//   day 1        night seals one, 3 > 6? no -> opened at breakfast
+//   day 2        7 -> 6 (breakfast) -> 5 (vote); night seals one, 3 > 4? no
+//   day 3        5 -> 4 (breakfast) -> 3 (vote), 3 > 3? no;
+//                night seals one, 3 > 2: the Toads win, opened that evening
 //
 //   five players -> 2 Toads, 3 Frogs
-//   day 1        night seals one, 2 >= 2: the Toads win, and it is opened
-//                that evening — there is no day 2 (it was 2 before section 21)
+//   day 1        night seals one, 2 > 2? no -> opened at breakfast
+//   day 2        3 -> 2 (breakfast) -> 1 (vote)  2 > 1, the Toads win
+//
+//   seven players -> 2 Toads, 5 Frogs
+//   day 2        5 -> 4 -> 3; night seals one, 2 > 2? no
+//   day 3        3 -> 2 (breakfast) -> 1 (vote)  2 > 1, the Toads win
+//
+// The strict rule puts every row back where it stood before section 21 (whose
+// first draft used "not outnumbered" and made five one episode): a cast that
+// needs an odd number of Frogs removed now wins on a night, on the day it would
+// otherwise have won at the next morning's vote — so the count is unmoved and
+// only the last day's make-up differs.
 //
 // PROJECT.md 6.2's literal arithmetic — two Toads, one Frog a day — would say
 // six for that cast; the assumptions are on the configuration screen for
 // exactly that reason.
 const EPISODE_TABLE = [
-  [5, 1], [6, 2], [7, 2], [8, 2], [9, 2], [10, 3], [11, 3], [12, 4],
-  [13, 4], [14, 5], [15, 5], [16, 6], [17, 6], [18, 7], [19, 7], [20, 8],
+  [5, 2], [6, 2], [7, 3], [8, 2], [9, 3], [10, 3], [11, 4], [12, 4],
+  [13, 5], [14, 5], [15, 6], [16, 6], [17, 7], [18, 7], [19, 8], [20, 8],
 ];
 check('the season-length estimate matches the hand-walked table',
   EPISODE_TABLE.every(([cast, episodes]) => estimateEpisodes(cast).episodes === episodes));
@@ -192,14 +204,13 @@ check('the estimate ends on a state winner() calls a Toad win',
   EPISODE_TABLE.every(([cast]) => winner(estimateEpisodes(cast).season) === TOAD));
 check('the estimate says so itself',
   EPISODE_TABLE.every(([cast]) => estimateEpisodes(cast).outcome === TOAD));
-// **The estimate used to fall at eight players** — an eighth player buys a
-// third Toad, and a third Toad needs one fewer Frog removed — and section 21
-// took that step away: seven players' last removal is the second night, which
-// now ends day 2 instead of opening day 3, so seven and eight both run two.
-// Asserted rather than smoothed over, because the step was asserted before and
-// its going is a consequence of the rule, not of the table.
-check('the eighth player no longer shortens the season: seven and eight both run two',
-  estimateEpisodes(7).episodes === 2 && estimateEpisodes(8).episodes === 2
+// **The estimate is not monotonic in cast size**, and that is asserted rather
+// than smoothed over: an eighth player *shortens* the season, because it buys a
+// third Toad and a third Toad needs one fewer Frog removed. Seven players run
+// three episodes and eight run two. It is monotonic on either side of that
+// step, where the Toad count is fixed and only the Frogs grow.
+check('adding the eighth player shortens the season, because it deals a third Toad',
+  estimateEpisodes(7).episodes === 3 && estimateEpisodes(8).episodes === 2
   && toadCountFor(7) === 2 && toadCountFor(8) === 3);
 check('the estimate is monotonic within a Toad count', (() => {
   const band = (from, to) => {
@@ -213,15 +224,14 @@ check('the estimate is monotonic within a Toad count', (() => {
   };
   return band(MIN_PLAYERS, 7) && band(8, MAX_SEATS);
 })());
-// The smallest legal cast is the one section 21 changes most: two Toads and
-// three Frogs, so the first night's name leaves two of each and the season is
-// over before there is a breakfast to open it at.
-check('five players are one episode: the first night gives the Toads the castle', (() => {
+// A tie is not a win (iteration 72): five players' first night leaves two
+// Toads and two Frogs and the game goes on to day 2, where the vote ends it.
+check('five players: the first night leaves two of each, and day 2\u2019s vote ends it', (() => {
   const walk = estimateEpisodes(MIN_PLAYERS);
-  return MIN_PLAYERS === 5 && walk.episodes === 1 && walk.removalsByDay.join() === '1';
+  return MIN_PLAYERS === 5 && walk.episodes === 2 && walk.removalsByDay.join() === '0,2';
 })());
-check('and every larger legal cast runs at least two', (() => {
-  for (let cast = MIN_PLAYERS + 1; cast <= MAX_SEATS; cast += 1) {
+check('no legal cast finishes in under two episodes', (() => {
+  for (let cast = MIN_PLAYERS; cast <= MAX_SEATS; cast += 1) {
     if (estimateEpisodes(cast).episodes < 2) return false;
   }
   return true;
@@ -243,18 +253,25 @@ check('every day between the first and the last takes two Frogs', (() => {
   return removalsByDay[0] === 0 && inner.length > 0
     && inner.every((n) => n === REMOVALS_PER_DAY);
 })());
+// Hand-walked like the table: six is 2 v 4 -> 2 v 3 at night 1, breakfast
+// and vote leave 2 v 2, and night 2 leaves 2 v 1; ten ends on night 3 the same
+// way; nine and thirteen end on a vote.
 check('a night that wins it is taken on its own day, as a third',
-  estimateEpisodes(9).removalsByDay.join() === '0,3'
-  && estimateEpisodes(13).removalsByDay.join() === '0,2,2,3');
+  estimateEpisodes(6).removalsByDay.join() === '0,3'
+  && estimateEpisodes(10).removalsByDay.join() === '0,2,3');
 check('and a vote that wins it ends the day on the vote',
-  estimateEpisodes(10).removalsByDay.join() === '0,2,2');
-check('a cast the Toads already own does not run a day', estimateEpisodes(4).episodes === 1);
+  estimateEpisodes(9).removalsByDay.join() === '0,2,2'
+  && estimateEpisodes(13).removalsByDay.join() === '0,2,2,2,2');
+// Below the legal floor, and the walk still ends: four is two and two, and the
+// first night's name gives the Toads the castle that evening.
+check('a cast of four ends on its first night', estimateEpisodes(4).episodes === 1
+  && estimateEpisodes(4).removalsByDay.join() === '1');
 check('the estimate explains what it assumed', (() => {
   const { assumed } = estimateNote(10);
   return assumed.includes('3 Toads')
     && assumed.includes('cast of 10')
     && assumed.includes('2 Frogs leaving every day from day 2')
-    && /outnumbered/.test(assumed);
+    && /once they outnumber the Frogs/.test(assumed);
 })());
 // 6.2a: the count comes back as its own part, so the view can colour and
 // enlarge it without picking a number out of its own sentence with a regex.
@@ -1173,7 +1190,8 @@ check('the two blocks of rules agree about how each side wins', (() => {
   const welcome = WELCOME_RULES.join(' ').toLowerCase();
   const toads = TOAD_RULES.join(' ').toLowerCase();
   const bothSay = (re) => re.test(welcome) && re.test(toads);
-  return bothSay(/as many of them left as there are frogs|as many of you left/)
+  // Strictly more (iteration 72): a tie is not a Toad win, and both say so.
+  return bothSay(/more of them left than there are frogs|more of you left than/)
     && bothSay(/voting the toads out|by voting the toads out/)
     && bothSay(/leaves the castle|go home safe and well|that player leaves/);
 })());
@@ -3337,8 +3355,9 @@ check('no marker, no card', endingCard(null) === null);
     && typeof getLocation('pond-at-night')?.anchors === 'function'
     // Still the stair on every other night: the phase's own location is untouched.
     && endingPhase.location === 'the-spiral-stair');
-  // Seven: three Toads and four Frogs before the name is read is the most a
-  // decisive night can leave, since after it the Toads must not be outnumbered.
+  // A night is decisive only when it is entered level (the Toads must
+  // outnumber), so three and three — six — is the most one can hold; the ring
+  // is checked at seven for margin.
   check('the finale room seats seven with a frog\u2019s width between every pair', (() => {
     const seats = placeOccupants('pond-at-night', cast(7), null);
     for (const a of seats) for (const b of seats) {
@@ -3357,19 +3376,31 @@ check('no marker, no card', endingCard(null) === null);
   })());
 
   // The rule.
+  // Two and two: level, which is not a win (iteration 72), and a name sealed
+  // tonight makes it two and one.
   const three = () => ({ players: [
-    { id: 't1', role: TOAD }, { id: 'f1', role: FROG }, { id: 'f2', role: FROG },
+    { id: 't1', role: TOAD }, { id: 't2', role: TOAD }, { id: 'f1', role: FROG }, { id: 'f2', role: FROG },
   ] });
-  check('a name that leaves the Toads not outnumbered is decisive',
+  check('a name that leaves the Toads outnumbering the Frogs is decisive',
     decisiveNight(three(), 'f1')?.targetId === 'f1');
+  check('a name that only makes it level is not: one and one goes on', (() => {
+    const season = { players: [
+      { id: 't1', role: TOAD }, { id: 'f1', role: FROG }, { id: 'f2', role: FROG },
+    ] };
+    return decisiveNight(season, 'f1') === null;
+  })());
+  check('the rule is strict: a tie is nobody\u2019s win, and one more is the Toads\u2019',
+    winner({ players: [{ id: 'a', role: TOAD }, { id: 'b', role: FROG }] }) === null
+    && winner({ players: [{ id: 'a', role: TOAD }, { id: 'c', role: TOAD }, { id: 'b', role: FROG }, { id: 'd', role: FROG }] }) === null
+    && winner({ players: [{ id: 'a', role: TOAD }, { id: 'c', role: TOAD }, { id: 'b', role: FROG }] }) === TOAD);
   check('The Pond Shield blocks it, and then the night is not decisive', (() => {
     const season = three();
-    season.players[1].pondShield = true;
+    season.players[2].pondShield = true;
     return decisiveNight(season, 'f1') === null;
   })());
   check('asking spends nothing: the Shield and the cast are exactly as they were', (() => {
     const season = three();
-    season.players[1].pondShield = true;
+    season.players[2].pondShield = true;
     const before = JSON.stringify(season);
     decisiveNight(season, 'f1');
     decisiveNight(season, 'f2');
@@ -3382,7 +3413,7 @@ check('no marker, no card', endingCard(null) === null);
   })());
   check('a season already won is not one the Toads have just won', (() => {
     const season = three();
-    season.players[2].removed = { day: 2, reason: 'round-table' };
+    season.players[3].removed = { day: 2, reason: 'round-table' };
     return winner(season) === TOAD && decisiveNight(season, 'f1') === null;
   })());
   check('no name, a name nobody has, or a name already gone opens nothing', (() => {
@@ -3394,6 +3425,8 @@ check('no marker, no card', endingCard(null) === null);
 
   // The words.
   const lines = FINALE_STEPS.map((step) => finaleText(step, 'Hazel'));
+  check('the closing line says the Toads now outnumber the Frogs',
+    /the Toads outnumber the Frogs\./.test(lines[3]));
   check('the finale is four lines, in order: open, name, leave, end',
     FINALE_STEPS.join() === 'open,name,leave,end' && lines.every((line) => typeof line === 'string' && line));
   check('only the departing player is named, and the opening names nobody',

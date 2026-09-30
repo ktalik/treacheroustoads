@@ -138,6 +138,9 @@ check('the floor of the range rises with the budget too',
       { id: 'a', seat: 1, name: 'A', color: colorForSeat(1), modelId: 'f/a', role: 'Toad' },
       { id: 'b', seat: 2, name: 'B', color: colorForSeat(2), modelId: 'f/b', role: 'Frog' },
       { id: 'c', seat: 3, name: 'C', color: colorForSeat(3), modelId: 'f/c', role: 'Frog' },
+      // Two Toads, two Frogs: level, so the name sealed tonight wins it (the
+      // Toads must outnumber, iteration 72).
+      { id: 'd', seat: 4, name: 'D', color: colorForSeat(4), modelId: 'f/d', role: 'Toad' },
     ],
   });
   const endAt = phasesForDay(2).findIndex((phase) => phase.id === 'ending');
