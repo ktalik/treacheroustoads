@@ -309,6 +309,14 @@ prompts disagreed about who was playing.
   `winner: null` in its own last snapshot. Trusting that would quietly put a finished
   season back in play. Guarded on roles having been dealt, or an empty cast calls it for
   the Frogs.
+- **A day a night won is inverted the same way** (section 21). The finale makes its removal
+  and the winner at the end of the day that sealed the name instead of at a breakfast after it,
+  so both land on day N rather than N+1 — and day N-1's checkpoint predates both, so nothing
+  needed to change. `tests/storage.html` plays seven-player seasons until one's day 2 really
+  ends on the finale, and asserts that removing it gives back the season day 1 left: the
+  leaver in the game again, no winner. (Its main three-day fixture went from seven players to
+  ten for the same section: seven's second night now ends the season, and day 3 was being
+  played on a finished one.)
 - **Two refusals, both with a reason**, returned as `{ok: false, reason}` and never a bare
   boolean: any day that is not `season.days.at(-1)`, and a previous day carrying no
   checkpoint (a day generated before checkpoints existed). Do not guess, do not replay, do

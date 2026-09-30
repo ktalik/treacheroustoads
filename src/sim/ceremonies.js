@@ -6,8 +6,10 @@
 
 import { append, place, THOUGHTS_ROOM } from './logs.js';
 import { normalizeEmotion } from '../emotions.js';
-import { toadCountFor, tallyVotes, remove, livingPlayers, livingToads, livingFrogs, newToads, TOAD, FROG }
-  from './rules.js';
+import {
+  toadCountFor, tallyVotes, remove, livingPlayers, livingToads, livingFrogs, newToads, applyToadsChoice,
+  TOAD, FROG,
+} from './rules.js';
 
 function pickRandom(items) {
   return items[Math.floor(Math.random() * items.length)];
@@ -920,4 +922,105 @@ export async function* runToadsMeeting({ season, day, log, agents, phase, room, 
   });
   yield* drainEntries();
   yield { type: 'sealed', targetId };
+}
+
+/**
+ * The steps of the season's last ending, in order (`PROJECT.md` section 21
+ * point 1): Molly opens the envelope, the name is read, that player leaves, and
+ * the Toads have the castle. One `system` line each, so the log reads as the
+ * room being told, and one beat each, so the stage can hang one part of the
+ * animation on each (`src/world/finale.js`).
+ */
+export const FINALE_STEPS = ['open', 'name', 'leave', 'end'];
+
+/**
+ * The words of the finale — authored, never generated, for `endingText()`'s
+ * reason: Molly knows what is in the envelope, and a fixed string cannot say
+ * anything it was not written to say. Here the name *is* said, on purpose, and
+ * it comes from the log's own sealed id rather than from a model.
+ *
+ * Three rules, and they are the ones every authored line in this file keeps:
+ *
+ * - **It says what a removal is** (5.8): the player packs and leaves the castle.
+ *   Nothing is denied and no genre is named. These lines are written after the
+ *   season's last prompt and reach none, but that is luck of timing and the
+ *   wording should not depend on it.
+ * - **No spaced em dash in a `system` line**, which would read as a phase
+ *   header to anything counting them (`endingText`'s note).
+ * - **It names nobody but the departing player.** The Toads are "the Toads":
+ *   their dots are on the stage, which is where the reveal is, and the log's own
+ *   lines stay about the envelope.
+ *
+ * @param {string} step  one of `FINALE_STEPS`
+ * @param {string} who   the departing player's name
+ * @returns {string}
+ */
+export function finaleText(step, who) {
+  switch (step) {
+    case 'open':
+      return 'Molly calls everyone still in the castle to the Round Table, and opens the envelope '
+        + 'from tonight’s meeting there and then, instead of at breakfast.';
+    case 'name':
+      return `The envelope names ${who}. The Toads settled on it at their meeting at seven.`;
+    case 'leave':
+      return `${who} gets up from the table, packs, and leaves the castle tonight.`;
+    case 'end':
+      return `With ${who} gone, the Frogs no longer outnumber the Toads. `
+        + 'The Toads have the castle. The end.';
+    default:
+      throw new Error(`finaleText: there is no finale step "${step}"`);
+  }
+}
+
+/**
+ * The night that gives the Toads the castle, opened at the end of its own day
+ * (`PROJECT.md` section 21 point 1).
+ *
+ * The engine calls this only when `decisiveNight` has said the sealed name ends
+ * the season, so there is no breakfast for the envelope to wait for: the
+ * removal the morning would have made is made here, with the same functions and
+ * the same `reason`, and the season is won when the day's `done` is yielded.
+ *
+ * **Who is in the room, line by line, is the audience mechanism and nothing
+ * else.** Everyone still playing is placed in the room before the first line,
+ * the departing player included — they are sitting there while the name is
+ * read — and they are taken out of occupancy after the line that says they
+ * leave, so the closing line is not addressed to somebody who has gone. The
+ * stage's cast is the union of a shot's audiences, so they are *drawn* for the
+ * whole shot; `finale.js` is what takes them away, as an animation, which is
+ * what the point asks for.
+ *
+ * No model is asked anything (the estimate and `tests/estimate.html` both say
+ * so), and every `detail.finale` marker names the departing player by id —
+ * `detail` reaches no prompt, and this is after the last prompt of the season.
+ */
+export function* runFinale({ season, day, log, agents, phase, room, targetId, drainEntries }) {
+  // The state change first, exactly as the morning's envelope makes it (3.1).
+  // `decisiveNight` has already ruled out the Shield, so this removes.
+  const outcome = applyToadsChoice(season, targetId);
+  if (!outcome.removedId) return;
+  remove(season, outcome.removedId, { day: day.number, reason: 'toads' });
+  const who = agents.names[targetId];
+
+  for (const step of FINALE_STEPS) {
+    append(log, {
+      roomId: room.id, kind: 'system', phaseId: phase.id, time: phase.time,
+      text: finaleText(step, who),
+      detail: {
+        finale: {
+          step,
+          target: targetId,
+          day: day.number,
+          ...(step === 'end' ? { winner: TOAD } : {}),
+        },
+      },
+    });
+    // Gone from the room once they have left it — the closing line is the
+    // castle as it now stands.
+    if (step === 'leave') delete log.occupancy[targetId];
+    yield* drainEntries();
+  }
+  yield {
+    type: 'removal', playerId: targetId, reason: 'toads', role: outcome.target.role === TOAD ? TOAD : FROG,
+  };
 }

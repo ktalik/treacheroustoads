@@ -13,7 +13,7 @@ import { createLog } from '../src/sim/logs.js';
 import { createAgents } from '../src/sim/agents.js';
 import { runDay } from '../src/sim/engine.js';
 import { estimateCalls, judgeCost } from '../src/sim/session.js';
-import { fakeModel, resetFakeModel, setFakeSilence, setFakeTaskDone } from '../src/sim/fakeModel.js';
+import { fakeModel, resetFakeModel, setFakeSilence, setFakeTaskDone, fakeCallCount } from '../src/sim/fakeModel.js';
 import { interviewCost } from '../src/sim/ceremonies.js';
 import { colorForSeat } from '../src/world/palette.js';
 import { livingToads, toadCountFor } from '../src/sim/rules.js';
@@ -121,6 +121,50 @@ check('the floor of the range rises with the budget too',
     endingOnly(false).calls === 0 && endingOnly(false).min === 0);
   check('the ending screen still costs one cut when there is an editor',
     endingOnly(true).calls === 1);
+}
+
+// Section 21: the season's last ending — the night that gives the Toads the
+// castle, opened at the end of its own day — is four authored lines and costs
+// **nothing**, editor or not: it goes on camera whole rather than being cut.
+// Asserted on the real engine, run from the ending phase alone, and on the
+// estimate from the same place, which is what the Regenerate dialog quotes
+// when it is pointed at the ending's line — the one action Konrad's existing
+// day 2 needs (section 21 point 2).
+{
+  const decisive = (editor) => ({
+    id: 'fin', molly: { modelId: 'f/m' },
+    editor: editor ? { modelId: 'f/e' } : { enabled: false },
+    players: [
+      { id: 'a', seat: 1, name: 'A', color: colorForSeat(1), modelId: 'f/a', role: 'Toad' },
+      { id: 'b', seat: 2, name: 'B', color: colorForSeat(2), modelId: 'f/b', role: 'Frog' },
+      { id: 'c', seat: 3, name: 'C', color: colorForSeat(3), modelId: 'f/c', role: 'Frog' },
+    ],
+  });
+  const endAt = phasesForDay(2).findIndex((phase) => phase.id === 'ending');
+  for (const editor of [false, true]) {
+    const season = decisive(editor);
+    const day = { number: 2, status: 'pending', scenes: [], overnight: { targetId: 'b', decidedBy: ['a'] } };
+    const quoted = estimateCalls({ season, day, actionsPerPhase: 10, fromPhase: endAt });
+    resetFakeModel();
+    const log = createLog();
+    const agents = createAgents({ season, log, callModel: fakeModel });
+    for await (const _ of runDay({ season, day, log, agents, actionsPerPhase: 10, startPhase: endAt })) { /* drain */ }
+    const made = log.entries.filter((entry) => entry.roomId === 'call-log').length;
+    const label = editor ? 'with an editor' : 'without one';
+    check(`the season's last ending costs nothing ${label} — quoted ${quoted.min}..${quoted.calls}, `
+      + `made ${made}, stand-in answers ${fakeCallCount()}`,
+      quoted.calls === 0 && quoted.min === 0 && made === 0 && fakeCallCount() === 0
+      && log.entries.filter((entry) => entry.detail?.finale).length === 4);
+  }
+  // …and the same ending on a night the Shield blocks is the stair, at the
+  // stair's price: nothing without an editor, one cut with one.
+  {
+    const season = decisive(true);
+    season.players[1].pondShield = true;
+    const day = { number: 2, status: 'pending', scenes: [], overnight: { targetId: 'b', decidedBy: ['a'] } };
+    check('a night the Shield blocks is quoted as the stair, one cut with an editor',
+      estimateCalls({ season, day, actionsPerPhase: 10, fromPhase: endAt }).calls === 1);
+  }
 }
 
 // 2.50: the choosing asks every player how they feel, so it costs a whole cast

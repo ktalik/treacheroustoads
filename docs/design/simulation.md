@@ -325,3 +325,16 @@ lap-pair, so those frames hold her still at the gap rather than walking a third 
 Keep event generation and scene presentation separate: an episode is "day events" *plus*
 "how they are presented on camera."
 
+### The finale and 3.1's audience rule (section 21)
+
+3.1's rule is that somebody who has left must be out of occupancy **before** the phase header,
+because `stageCast` unions a shot's audiences and anyone in one beat's audience is drawn for
+the whole shot. The finale is the one place that union is wanted: the player the envelope
+names *is* in the room while it is opened and read, so they are placed with everyone else and
+are in the audience of the first three lines, and are taken out of occupancy after the line
+that says they leave — the closing line's audience is the castle as it now stands. They are
+therefore drawn for the whole shot, and `finale.js` takes them away as an animation (the walk
+to the exit, the fade, and the frog and tag removed on the closing beat). Their removal is made
+on the season at the top of `runFinale`, before any line, exactly as the morning makes it; no
+prompt follows it in the same day, and a day after it (which the season page does not offer)
+is day-scoped and carries no word of it — `tests/sim.html` runs one and looks.

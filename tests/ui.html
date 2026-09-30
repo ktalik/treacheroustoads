@@ -2,7 +2,7 @@
 <link rel="stylesheet" href="../assets/styles.css">
 <body><pre id="out">running…</pre><div id="host"></div><div id="host2"></div><div id="host3"></div><div id="host4"></div>
 <script type="module">
-import { createSeason, getSeason, getSeasons, getDay, saveDayProgress, getPref, setPref, deleteSeason,
+import { createSeason, getSeason, getSeasons, getDay, saveDayProgress, saveOutcome, getPref, setPref, deleteSeason,
   addNextDay, useStateStore, flushSaves, saveStatus, useStorageManager,
   useTabChannel } from '../src/store.js';
 import { TOAD, FROG } from '../src/sim/rules.js';
@@ -26,7 +26,14 @@ import { RING_R, RING_CY, RING_MIN_SCALE, RING_MAX_SCALE } from '../src/world/fi
 import { chartPanel, SILENCE_KICKER, MAX_CHART_ROWS, KICKER_BLINK_MS,
   blinkDelay } from '../src/world/chart.js';
 import { SILENCE_NOTE } from '../src/sim/engine.js';
-import { setFakePace, resetFakeModel } from '../src/sim/fakeModel.js';
+import { setFakePace, resetFakeModel, fakeCallCount } from '../src/sim/fakeModel.js';
+import { phasesForDay } from '../src/schedule.js';
+import { decisiveNight, winner } from '../src/sim/rules.js';
+import { createLog } from '../src/sim/logs.js';
+import { createAgents } from '../src/sim/agents.js';
+import { runDay } from '../src/sim/engine.js';
+import { carriedNotes } from '../src/sim/checkpoint.js';
+import { fakeModel } from '../src/sim/fakeModel.js';
 
 const out = [];
 // The title reports progress, so a run cut off by the virtual-time budget says
@@ -5826,9 +5833,11 @@ check('the copy screen creates rather than edits',
   document.body.append(probe);
   const accent = getComputedStyle(probe).color;
 
-  check('the episode count is an element of its own', !!countEl && countEl.textContent === '2');
+  // Five seats is one episode since section 21: two Toads, three Frogs, and the
+  // first night's name leaves two of each and is opened that same evening.
+  check('the episode count is an element of its own', !!countEl && countEl.textContent === '1');
   check('the sentence around it still reads as one sentence',
-    lineEl.textContent === 'That is about 2 episodes.');
+    lineEl.textContent === 'That is about 1 episode.');
   check('the count is the theme accent', getComputedStyle(countEl).color === accent);
   check('and it is not the colour of the words round it',
     getComputedStyle(countEl).color !== getComputedStyle(lineEl).color);
@@ -6404,6 +6413,170 @@ check('the copy screen creates rather than edits',
   hostV.firstElementChild?.dispatchEvent(new Event('view:teardown'));
   hostV.remove();
   deleteSeason(filmed.id);
+}
+
+// --- section 21 point 2: an existing day 2, given the new ending ---------
+//
+// Konrad's "5 Players Game 1" was generated before the finale existed: its day
+// 2 ends on the stair's cliffhanger ("Day 3 begins at eight") although that
+// night's envelope gives the Toads the castle. The point asks for that day to
+// have the new ending, and the claim is that **"Regenerate from this line" on
+// the ending's line is the whole of it, and costs nothing**: the rewind lands
+// on the phase boundary after the Toads Meeting, only the ending phase runs,
+// and it asks no model anything.
+//
+// "Generated before" is reproduced by generating with the ending phase's
+// `finale` field taken off — the one thing this iteration added that decides
+// which ending is written — and put back before the regenerate. A dry-run
+// season of Konrad's shape: five players, no editor, two days, generated on
+// the engine and saved the way the day view saves a day (the regenerate is
+// what goes through the view). "Konrad's shape" is a day 2 whose breakfast
+// took a Frog, whose vote took a Toad, and whose night leaves one of each —
+// which the stand-in's ties and Shield decide, so a few seasons are rolled
+// until one has it. The one-off proof against a day made by the previous
+// commit's own code, clicked through by hand, is in the iteration record;
+// this is the same path, kept.
+{
+  const endingPhase = phasesForDay(2).find((phase) => phase.id === 'ending');
+  const finaleRoom = endingPhase.finale;
+  const engineDay = async (seasonId, number) => {
+    const live = getSeason(seasonId);
+    const day = live.days.find((d) => d.number === number);
+    const log = createLog({ notes: carriedNotes(live, number) });
+    const agents = createAgents({ season: live, log, callModel: fakeModel });
+    const scenes = [];
+    const checkpoints = [];
+    let checkpoint = null;
+    for await (const event of runDay({ season: live, day, log, agents, actionsPerPhase: 4 })) {
+      if (event.type === 'scenes') scenes.push(...event.scenes);
+      if (event.type === 'checkpoint') {
+        checkpoints.push(event.checkpoint);
+        if (event.scope !== 'action') checkpoint = event.checkpoint;
+      }
+    }
+    saveDayProgress(seasonId, number, {
+      scenes, log, status: 'generated', checkpoint, checkpoints,
+      competition: day.competition ?? null, competitionResult: day.competitionResult ?? null,
+    });
+    saveOutcome(seasonId, {
+      players: live.players, overnight: day.overnight ?? null, dayNumber: number,
+      winner: winner(live), pastCompetitions: live.pastCompetitions ?? [],
+    });
+  };
+  let old = null;
+  let attempts = 0;
+  resetFakeModel();
+  delete endingPhase.finale;
+  try {
+    while (!old && attempts < 12) {
+      attempts += 1;
+      const candidate = createSeason({
+        name: '5 Players Game 1', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
+        editor: { enabled: false, modelId: '', modelName: '' },
+        players: Array.from({ length: 5 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
+      });
+      await engineDay(candidate.id, 1);
+      addNextDay(candidate.id);
+      await engineDay(candidate.id, 2);
+      const two = getDay(candidate.id, 2);
+      const shaped = two.log.entries.some((e) => /Day 3 begins at eight/.test(e.text))
+        && Boolean(decisiveNight(getSeason(candidate.id), two.overnight?.targetId ?? null));
+      if (shaped) old = candidate;
+      else deleteSeason(candidate.id);
+    }
+  } finally {
+    endingPhase.finale = finaleRoom;
+  }
+  check(`a dry-run season of Konrad's shape was made (${attempts} season(s) rolled)`, Boolean(old));
+  const oldHost = document.createElement('div');
+  document.body.append(oldHost);
+  oldHost.append(dayView({ params: { seasonId: old.id, dayNumber: '2' }, rerender() {} }));
+  await sleep(80);
+  {
+    const playBtn = oldHost.querySelector('.btn-play');
+    if (/Pause/.test(playBtn.textContent)) playBtn.click();
+  }
+  const before = JSON.parse(JSON.stringify(getDay(old.id, 2)));
+  const stair = before.log.entries.find((e) => e.detail?.ending);
+  check('the old day 2 ends on the stair, promising a day 3',
+    Boolean(stair) && /Day 3 begins at eight/.test(stair.text) && !getSeason(old.id).winner);
+
+  // Where Konrad clicks: the ending's line in the day log, then Regenerate.
+  oldHost.querySelector(`.log-row[data-entry="${stair.id}"]`).click();
+  await sleep(40);
+  [...oldHost.querySelectorAll('.transport > button')].find((b) => b.textContent === 'Regenerate').click();
+  await sleep(40);
+  const regen = document.querySelector('.modal-backdrop');
+  check('the Regenerate dialog quotes nothing to remake it: "Between 0 and 0 model calls"',
+    /Between 0 and 0 model calls/.test(regen.textContent));
+  check('and restarts inside the ending, remaking only its one line',
+    /1 line\(s\) on camera, starting inside 20:00/.test(regen.textContent));
+  const dry = regen.querySelector('input[type="checkbox"]');
+  dry.checked = true;
+  dry.dispatchEvent(new Event('change'));
+  check('dry, it says "0 to 0 scripted responses, nothing spent"',
+    /0 to 0 scripted responses, nothing spent/.test(regen.textContent));
+  resetFakeModel();
+  [...regen.querySelectorAll('button')].find((b) => b.textContent === 'Regenerate from here').click();
+  await sleep(50);
+  for (let i = 0; i < 400 && oldHost.querySelector('.pulse'); i += 1) await sleep(50);
+  await sleep(100);
+
+  const after = getDay(old.id, 2);
+  const cutAt = Number(stair.id.slice(1));
+  const fresh = after.log.entries.filter((e) => Number(e.id.slice(1)) >= cutAt);
+  const finale = fresh.filter((e) => e.detail?.finale);
+  check(`REGENERATING FROM THE ENDING ASKS NO MODEL ANYTHING (${fakeCallCount()} stand-in answers)`,
+    fakeCallCount() === 0 && !fresh.some((e) => e.roomId === 'call-log'));
+  check('and the day now ends on the finale, four lines at the Round Table',
+    finale.length === 4 && finale.every((e) => e.roomId === 'pond-at-night')
+    && !after.log.entries.some((e) => e.detail?.ending));
+  check('everything up to the old ending is exactly as it was, the meeting and its seal included',
+    before.log.entries.filter((e) => Number(e.id.slice(1)) < cutAt)
+      .every((e, i) => JSON.stringify(e) === JSON.stringify(after.log.entries[i]))
+    && after.overnight?.targetId === before.overnight.targetId);
+  check('the season is over: the Toads have the castle, and no day 3 is offered',
+    getSeason(old.id).winner === TOAD && after.status === 'generated'
+    && getSeason(old.id).players.find((p) => p.id === before.overnight.targetId).removed?.reason === 'toads');
+  check('the episode ends on one shot of four beats in the finale\u2019s room', (() => {
+    const last = after.scenes.at(-1);
+    return last.roomId === 'pond-at-night' && last.beats.length === 4
+      && after.scenes.filter((scene) => scene.phaseId === 'ending').length === 1;
+  })());
+
+  // And the player shows it: each beat's card, and the leaver gone at the end.
+  // (Only if there is a finale to show — the checks above have already failed
+  // loudly if there is not, and a throw here would hide which.)
+  if (finale.length === 4) {
+  const stepOnto = async (entry) => {
+    oldHost.querySelector(`.log-row[data-entry="${entry.id}"]`).click();
+    await sleep(60);
+  };
+  await stepOnto(finale[0]);
+  check('the opening beat draws Molly\u2019s robe and the envelope in the finale\u2019s room',
+    Boolean(oldHost.querySelector('.iso-robe[data-robe="molly"]'))
+    && Boolean(oldHost.querySelector('.iso-envelope'))
+    && Boolean(oldHost.querySelector('.finale-layer.is-caption'))
+    && /The Pond, at night/.test(oldHost.querySelector('.stage-where').textContent));
+  await stepOnto(finale[1]);
+  const leaverName = getSeason(old.id).players.find((p) => p.id === before.overnight.targetId).name;
+  check('the name card names the player the envelope named',
+    oldHost.querySelector('.finale-name')?.textContent === leaverName);
+  check('every player still in the game is on the stage, named, with a team dot', (() => {
+    const labels = [...oldHost.querySelectorAll('.iso-stage .iso-label[data-occupant]')];
+    const living = getSeason(old.id).players.filter((p) => !p.removed || p.id === before.overnight.targetId);
+    return labels.length === living.length
+      && labels.every((label) => label.querySelector('.iso-label-dot:not([visibility])'));
+  })());
+  await stepOnto(finale[3]);
+  check('the closing beat: the Toads have the castle, the end',
+    oldHost.querySelector('.ending-layer.is-finale .ending-title')?.textContent === 'The Toads have the castle.'
+    && oldHost.querySelector('.ending-layer.is-finale .ending-text')?.textContent === 'The end.');
+  check('and the leaver is off the stage and off the roster',
+    !oldHost.querySelector(`.iso-stage [data-occupant="${before.overnight.targetId}"]`)
+    && ![...oldHost.querySelectorAll('.stage-roster-row')].some((row) => row.textContent.includes(leaverName)));
+  }
+  oldHost.remove();
 }
 
 const failures = out.filter((l) => l.startsWith('FAIL')).length;

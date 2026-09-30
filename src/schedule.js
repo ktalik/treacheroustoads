@@ -145,6 +145,16 @@ export const STANDARD_PHASES = [
     title: 'The Envelope',
     summary:
       'Molly climbs away with the sealed envelope, and the day closes.',
+    // …except on the night that gives the Toads the castle (`PROJECT.md`
+    // section 21 point 1), when there is no breakfast for the envelope to wait
+    // for: it is opened here, in front of everyone still playing, and that needs
+    // a room people can stand in — the stair has `anchors: null`. The Pond at
+    // night, because the Round Table is where every name in the game has been
+    // read out; its own location, pulled in, so the few players left are big
+    // enough to read (see `locations.js`). Data on the phase for `floor:
+    // false`'s reason: the engine reads it, and a view never has to know which
+    // room the finale is in (it is on the shot, as `roomId`).
+    finale: 'pond-at-night',
   },
 ];
 

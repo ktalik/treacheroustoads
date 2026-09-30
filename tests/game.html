@@ -16,7 +16,7 @@ import { runDay, passthroughScenes, HOST_TASKS, SILENCE_PLEA,
   VOTE_PHASE, halfwayNote } from '../src/sim/engine.js';
 import { fakeModel, resetFakeModel, setFakeTaskDone } from '../src/sim/fakeModel.js';
 import { tallyVotes, toadCountFor, applyToadsChoice, winner, livingPlayers, livingToads, livingFrogs, remove, hasEditor,
-  shieldHolder, awardShield } from '../src/sim/rules.js';
+  shieldHolder, awardShield, TOAD } from '../src/sim/rules.js';
 import { estimateCalls } from '../src/sim/session.js';
 import { INTERVIEW_QUESTIONS } from '../src/sim/ceremonies.js';
 import { isInvisible as invisible } from '../src/sim/logs.js';
@@ -349,11 +349,27 @@ check('Molly announced it at breakfast', shielded || log2.entries.some((e) =>
   e.phaseId === openedIn && /packed and left the castle at first light/.test(e.text)));
 
 check('day 2 held a vote', events2.some((e) => e.type === 'removal'));
+// Section 21: seven players are two Toads and five Frogs, so day 2's night —
+// after the breakfast envelope and the vote — is the one that leaves two of
+// each, and is opened that evening as the season's last ending. Unless the
+// Shield or a Toad voted out got in the way, which the stand-in decides; the
+// checks below hold whichever it was, and say which.
+const finale2 = log2.entries.filter((e) => e.detail?.finale);
+const finaleTarget = finale2[0]?.detail.finale.target ?? null;
+check(`day 2 ends on the finale exactly when its night wins it (${finaleTarget ? 'it did' : 'it did not'})`,
+  finaleTarget
+    ? finale2.length === 4 && winner(season) === TOAD && events2.at(-1).winner === TOAD
+      && season.players.find((p) => p.id === finaleTarget).removed?.reason === 'toads'
+      && !log2.entries.some((e) => e.detail?.ending)
+    : log2.entries.filter((e) => e.detail?.ending).length === 1);
+check('and the finale asks no model anything',
+  !log2.entries.some((e) => e.roomId === 'call-log' && e.phaseId === 'ending' && e.detail?.purpose !== 'cut'));
 const votedOut = events2.find((e) => e.type === 'removal');
 check('the voted-out player is removed', season.players.find((p) => p.id === votedOut.playerId).removed.reason === 'round-table');
 check('every living player cast one vote', (() => {
   const ballots = log2.entries.filter((e) => e.roomId === 'mollys-mind' && / wrote /.test(e.text));
-  return ballots.length === livingPlayers(season).length + 1; // +1: the one just voted out
+  // +1: the one just voted out; +1 more when the night was opened tonight.
+  return ballots.length === livingPlayers(season).length + 1 + (finaleTarget ? 1 : 0);
 })());
 check('ballots were written in secret', log2.entries
   .filter((e) => / wrote /.test(e.text)).every((e) => e.audience.length === 0));
@@ -374,9 +390,10 @@ check('a lie at the door is corrected', (() => {
     : /That is not true/.test(verdict.text);
 })());
 check('the Round Table removed someone on day 2, and the night did unless the Shield held',
-  season.players.filter((p) => p.removed).length === (shielded ? 1 : 2));
+  season.players.filter((p) => p.removed).length === (shielded ? 1 : 2) + (finaleTarget ? 1 : 0));
 check('the removed are absent from later phases', (() => {
-  const goneIds = season.players.filter((p) => p.removed).map((p) => p.id);
+  // The finale's name was still in the castle all evening: it left at eight.
+  const goneIds = season.players.filter((p) => p.removed && p.id !== finaleTarget).map((p) => p.id);
   const evening = log2.entries.filter((e) => e.phaseId === 'evening');
   return evening.every((e) => !goneIds.includes(e.actorId));
 })());
@@ -386,7 +403,9 @@ check('the removed are absent from later phases', (() => {
 check('day 2 sealed an envelope of its own', (() => {
   if (!day2.overnight?.targetId) return false;
   const target = season.players.find((p) => p.id === day2.overnight.targetId);
-  return target.role === 'Frog' && !target.removed && day2.overnight !== day1.overnight;
+  // Living when it was sealed; gone since only if it was opened tonight.
+  return target.role === 'Frog' && (!target.removed || target.id === finaleTarget)
+    && day2.overnight !== day1.overnight;
 })());
 check('day 2 used the standard schedule', phasesForDay(2).some((p) => p.id === 'round-table'));
 
@@ -404,9 +423,13 @@ check('day 2 used the standard schedule', phasesForDay(2).some((p) => p.id === '
 // dropped beat could make this pass or fail for reasons of its own.
 {
   resetFakeModel();
+  // Six, not five, since section 21: five players' first night leaves two
+  // Toads and two Frogs and is opened that same evening, so there would be no
+  // breakfast envelope on day 2 for this block to watch. At six the first night
+  // never wins it.
   const twoDaySeason = {
     id: 'c', name: 'Consistency', molly: { modelId: 'fake/molly' }, editor: { enabled: false },
-    players: Array.from({ length: 5 }, (_, i) => ({
+    players: Array.from({ length: 6 }, (_, i) => ({
       id: 'c' + i, seat: i + 1, name: null, color: colorForSeat(i + 1), modelId: 'fake/p' + i,
     })),
   };

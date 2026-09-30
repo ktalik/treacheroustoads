@@ -176,7 +176,8 @@ owns each animation; this file is an adapter and a list.
 - **`paint` moves nodes; it never re-renders.** A render per frame restarts the karaoke, the
   emotion pop and the chart. `slotByDepth()` in `stage.js` is how an animation's *own* nodes
   (a robe, a robed Molly, an envelope, a whole staircase) get into the painter's stack.
-- **`overlay` is the one optional member** (2.40), and only the ending has one: an HTML layer
+- **`overlay` is the one optional member** (2.40), and only the two endings have one — the
+  stair and, since section 21, the finale: an HTML layer
   over `.stage-frame` for an animation whose point is *words*. It is HTML for the reason
   written at the top of `chart.js` — anything inside the isometric `<svg>` is scaled by the
   viewBox, so prose is tiny in a wide frame and enormous in a narrow one. `day.js` calls it
@@ -237,6 +238,55 @@ figure on the stair is not standing on the floor, and `envelope().pose({scale})`
 full size in her hands it is 36 units across against 48 units of shoulder and read as a
 shield. The location is `host: false`, so she is a node this module owns and removes, exactly
 like the sealing's Molly.
+
+### The season's last ending (section 21, iteration 72)
+
+`src/world/finale.js` is the seventh entry on the registry (`FINALE`), and the only one that
+owns **several** beats as a sequence: the four lines `runFinale` writes (open, name, leave,
+end) each carry `detail.finale.step`, `for` says which, and every member answers per step.
+`t` is in **seconds** (`durationMs` is `FINALE_MS`, 1000) so each step's bound is the plain
+number in `FINALE_SECONDS` (5, 5, 4.5, 8) and `maxEnd` is a function of the `for` data — the
+second such bound after the field's. Every later step starts from where the one before
+finished (envelope open, sheet up, leaver gone), so stepping straight onto the third beat
+shows the same picture as watching the first two — "derived, never stored" in the only form a
+four-beat animation can take.
+
+- **Where: `pond-at-night`, built like the stair, not like the Pond.** The first version played
+  at the Pond itself; at 1536 × 718 its 12 × 10 grid drew the three or four players left as
+  thumbnails and the name card had nowhere to go but over them. The new location is the stair's
+  frame — `ground: 'void'`, a 9 × 9 grid that is the *frame* rather than a floor — with a Round
+  Table, a ring for up to seven (the most a decisive night can leave) and Molly's spot at the top
+  of an `aisle`, all placed off-centre so the ring takes the left of the viewBox and the words
+  the right half, exactly where the stair card goes. The ring is also placed low enough that
+  `BUBBLE_HEADROOM` does not bind, so the scale is the stair's. The aisle is deliberately not
+  called `walk` (only the Pond has the choosing's circuit, and a check says so).
+- **Molly is her robe, hood back, head in** (`robe(…, {host: true})`, `data-robe="molly"`) — the
+  figure that collected the envelope from the chamber an hour earlier and the one the stair shows
+  on every other night — drawn by `paint` at the room's `host` spot, never an occupant, so
+  `host: false` holds and she is in no audience. No speech bubbles: the words are cards.
+- **The envelope is opened on camera**: the seal shrinks away, the flap stands up, and the sheet
+  rises out of it (`envelope().pose`, `sheet().pose` from 2.39), held beside her at hand height.
+- **Everyone left is on the stage with their name and dot for free.** Every beat's audience
+  carries the living cast, so `stageCast` draws them and `teamsAt` (section 19) gives each tag
+  its dot — "all players with their names and Toad/Frog indicators" needed nothing new. The
+  roster lists them too.
+- **The leaver walks out and is gone.** `leavePath` goes out to the aisle, round it to the exit's
+  side and off into the dark at `exit`; **round it the long way when the short way passes
+  Molly's spot** (the first screenshot had the leaver walk through her robe). The frog and the
+  tag fade together in the last second, and on the closing beat `paint` **removes both nodes** —
+  the roster is read off the stage's tags and a tag at opacity 0 still has a name in it. A shot's
+  cast is the union of its beats' audiences, so the leaver is drawn for the whole shot; the
+  animation is what takes them away, which is what the point asks for.
+- **The cards** (`finaleCard`, the `overlay` member): a caption card with the line itself on the
+  open and leave beats (`.finale-layer.is-caption.is-open|is-leave`), the name card on the
+  second (`.is-name`: "The envelope names", the name in its seat colour with its team dot, "The
+  Toads settled on it at their meeting at seven."), and on the last the stair card's own
+  clothes (`.ending-layer.is-finale`): "Treacherous Toads", **"The Toads have the castle."**,
+  **"The end."** `day.js` now hands `overlay` the frame's own `nameOf`, `seatColorOf` and
+  `teamOf`, so the card names and colours the player exactly as the tag and the roster do.
+  The same `animate`/`is-settled` contract as every card.
+- **The film uses it unchanged** — the registry is the film's too (`video.md`); `tests/live-
+  video.html`'s `&moments=1` has one kind per step.
 
 ### A robe is a function of nothing (2.37)
 

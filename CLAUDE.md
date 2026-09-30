@@ -181,6 +181,7 @@ Views are **functions returning a DOM node**, not components. `src/app.js` mount
 | `src/world/robes.js` | The Toads' robed arrival: the file-in, the hold, the unhooding |
 | `src/world/sealing.js` | The envelope written, sealed, left, and collected |
 | `src/world/staircase.js` | The ending screen: the endless stair, and the card over it |
+| `src/world/finale.js` | The season's last ending: the envelope opened, the name, the leaver walking out, the closing card |
 | `src/world/field.js` | The competition's props naming themselves, one label at a time |
 | `src/world/locations.js` | Rooms as structures: walls, objects, where occupants stand — and, for the hall alone, a room built to the size of the cast |
 | `src/world/items.js` | The twelve portable item kinds, and where equipment is laid out |

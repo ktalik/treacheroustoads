@@ -1869,6 +1869,57 @@ body:has(.player-page) { height: 100dvh; overflow: hidden; }
    playhead draws the finished card and nothing moves. */
 .ending-layer.is-settled, .ending-layer.is-settled * { animation: none; }
 
+/* ---------- the season's last ending (section 21) ---------- */
+
+/* The closing card is the stair card's own, so the two endings of a season are
+   one family; only "The end." is its own line, a size up. */
+.ending-layer.is-finale .finale-the-end {
+  font-size: 1.45rem; letter-spacing: .04em; color: #f2fbf6;
+}
+
+/* The other three beats' words, in the stair card's place: the right half of
+   the frame, where `pond-at-night` leaves room for them exactly as the stair
+   does (see `locations.js`). HTML over the frame for the stair card's reason;
+   geometry in px, only the type in rem. */
+.finale-layer {
+  position: absolute; inset: 0; z-index: 3;
+  pointer-events: none;
+  /* Lighter than the stair's veil: the ring on the left is the picture, and
+     it has names on it that must stay readable. */
+  background: linear-gradient(90deg, rgba(4, 11, 9, 0) 34%, rgba(4, 11, 9, .28) 50%, rgba(4, 11, 9, .72) 66%);
+  animation: ending-veil .8s ease-out both;
+}
+.finale-card {
+  position: absolute; right: 5%; top: 50%; transform: translateY(-50%);
+  width: min(460px, 44%);
+  display: grid; gap: 8px;
+  animation: ending-in 1.1s cubic-bezier(.2, .9, .3, 1) both;
+}
+.finale-kicker {
+  margin: 0; font-size: .62rem; letter-spacing: .34em; text-transform: uppercase;
+  color: var(--accent);
+}
+.finale-caption {
+  margin: 0;
+  font-size: .98rem; line-height: 1.6; color: #d4e8de;
+  text-shadow: 0 1px 12px rgba(2, 8, 7, .95);
+}
+.finale-name {
+  margin: 0; display: flex; align-items: center; gap: 14px;
+  font-size: 2.6rem; line-height: 1.1; font-weight: 600; letter-spacing: .01em;
+  text-shadow: 0 2px 18px rgba(2, 8, 7, .95);
+  overflow-wrap: anywhere;
+}
+.finale-dot {
+  flex: none; width: 18px; height: 18px; border-radius: 50%;
+  box-shadow: 0 0 0 2px rgba(4, 11, 9, .9);
+}
+.finale-note {
+  margin: 0; font-size: .92rem; line-height: 1.55; color: #b9d2c8;
+  text-shadow: 0 1px 12px rgba(2, 8, 7, .95);
+}
+.finale-layer.is-settled, .finale-layer.is-settled * { animation: none; }
+
 @keyframes ending-veil { from { opacity: 0; } to { opacity: 1; } }
 @keyframes ending-in {
   from { opacity: 0; transform: translateY(calc(-50% + 18px)); }
