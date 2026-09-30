@@ -3411,10 +3411,10 @@ check('no marker, no card', endingCard(null) === null);
     season.players.push({ id: 'f3', role: FROG });
     return decisiveNight(season, 'f1') === null;
   })());
-  check('a season already won is not one the Toads have just won', (() => {
+  check('a season the Toads already won still opens its sealed name as the finale', (() => {
     const season = three();
     season.players[3].removed = { day: 2, reason: 'round-table' };
-    return winner(season) === TOAD && decisiveNight(season, 'f1') === null;
+    return winner(season) === TOAD && decisiveNight(season, 'f1')?.targetId === 'f1';
   })());
   check('no name, a name nobody has, or a name already gone opens nothing', (() => {
     const season = three();

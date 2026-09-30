@@ -44,10 +44,10 @@ check it by eye after every merge rather than trusting a grep.
   A Round Table of one Toad and one Frog is one vote each and Molly settles it at random, out
   loud — which decides the season by a coin, in effect. Accepted; a different tie rule (e.g. a
   revote, or the Toads winning a tied table) would be Konrad's to make.
-- **Only the Toads' own night gets the finale** (section 21's wording). A season the Round Table
-  ends keeps the stair and its end-of-season card, and the Toads Meeting still meets and seals a
-  name that nobody opens. Giving that case the finale's room, dots and closing card without the
-  envelope would be small and was not asked for.
+- **A Frog win still ends on the stair** (section 21 is about the Toads). A Toad win reaches the
+  finale whenever the meeting seals an unshielded name, including a season the Round Table had
+  already handed them; a Frog win has no envelope and keeps the end-of-season card. A shielded
+  last name on a won season also falls back to the stair — rare, and not asked about.
 - **The finale's cards sit in the right half of the frame, as the stair's does**, so in a very
   narrow stage (the log column dragged wide) they come closer to the ring; the ring is kept left
   of the viewBox's centre for exactly that reason. Checked at 1536 × 718 and in the 1280 × 720

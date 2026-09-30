@@ -2498,17 +2498,18 @@ for (const [label, payload] of badAnswers) {
       && !season.players.find((p) => p.id === 'n1').removed
       && winner(season) === null && calls === 0);
   }
-  // A season the vote already ended: that is not "the Toads have just voted".
+  // A season the vote already ended, whose meeting still sealed a Frog:
+  // Konrad's "5 Players Game 1" day 2. It ends on the finale, not the stair.
   {
     const season = seasonOf({ overrides: { n2: { removed: { day: 2, reason: 'round-table' } } } });
     check('two Toads against one Frog is a win already', winner(season) === TOAD);
     const { log } = await runEnding(season);
     const stair = log.entries.filter((e) => e.detail?.ending);
-    check('a season already won keeps the stair and its end-of-season card, and opens nothing',
-      stair.length === 1 && stair[0].detail.ending.winner === TOAD
-      && stair[0].detail.ending.title === 'End of the season'
-      && !log.entries.some((e) => e.detail?.finale)
-      && !season.players.find((p) => p.id === 'n1').removed);
+    check('a season the Toads already won still ends on the finale and opens its envelope',
+      stair.length === 0
+      && log.entries.some((e) => e.detail?.finale)
+      && season.players.find((p) => p.id === 'n1').removed?.reason === 'toads'
+      && winner(season) === TOAD);
   }
   // A night that only makes it level — two and two, which goes on (iteration
   // 72) — and so every other night of every season.
