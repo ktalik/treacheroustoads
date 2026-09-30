@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" width="800" height="800">
+  <defs>
+    <radialGradient id="pond" cx="50%" cy="42%" r="62%">
+      <stop offset="0" stop-color="#1c4a3c"/>
+      <stop offset=".55" stop-color="#10201b"/>
+      <stop offset="1" stop-color="#081210"/>
+    </radialGradient>
+    <linearGradient id="skin" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6fe0b4"/>
+      <stop offset=".6" stop-color="#3fb98d"/>
+      <stop offset="1" stop-color="#2b8f70"/>
+    </linearGradient>
+    <linearGradient id="belly" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#bff0d8"/>
+      <stop offset="1" stop-color="#8fd8b6"/>
+    </linearGradient>
+    <radialGradient id="iris" cx="50%" cy="55%" r="55%">
+      <stop offset="0" stop-color="#ffe98a"/>
+      <stop offset=".7" stop-color="#e2b857"/>
+      <stop offset="1" stop-color="#b88a2a"/>
+    </radialGradient>
+    <clipPath id="eyeL"><circle cx="282" cy="318" r="74"/></clipPath>
+    <clipPath id="eyeR"><circle cx="518" cy="318" r="74"/></clipPath>
+    <clipPath id="disc"><circle cx="400" cy="400" r="400"/></clipPath>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4fd1a5"/>
+      <stop offset="1" stop-color="#e2b857"/>
+    </linearGradient>
+  </defs>
+  <g clip-path="url(#disc)">
+
+  <!-- the pond -->
+  <circle cx="400" cy="400" r="400" fill="url(#pond)"/>
+  <!-- ripples -->
+  <g fill="none" stroke="#4fd1a5" stroke-opacity=".14" stroke-width="6">
+    <ellipse cx="400" cy="640" rx="300" ry="62"/>
+    <ellipse cx="400" cy="640" rx="360" ry="82" stroke-opacity=".08"/>
+  </g>
+
+  <g transform="translate(400 430) scale(1.18) translate(-400 -430)">
+  <ellipse cx="400" cy="648" rx="230" ry="26" fill="#000" opacity=".35"/>
+  <!-- the head: wide, flat, two domes for the eyes -->
+  <path d="M150 470
+           C150 380 190 330 215 318
+           C212 250 256 215 282 215
+           C330 215 360 250 362 288
+           C388 282 412 282 438 288
+           C440 250 470 215 518 215
+           C544 215 588 250 585 318
+           C610 330 650 380 650 470
+           C650 580 540 640 400 640
+           C260 640 150 580 150 470 Z"
+        fill="url(#skin)" stroke="#06100e" stroke-width="16" stroke-linejoin="round"/>
+
+  <!-- throat / belly -->
+  <path d="M250 560 C300 610 500 610 550 560 C520 620 280 620 250 560 Z" fill="url(#belly)" opacity=".9"/>
+
+  <!-- warts: this one is a toad -->
+  <g fill="#2b8f70" opacity=".75">
+    <circle cx="205" cy="455" r="13"/>
+    <circle cx="232" cy="420" r="8"/>
+    <circle cx="595" cy="455" r="13"/>
+    <circle cx="568" cy="420" r="8"/>
+    <circle cx="400" cy="330" r="9"/>
+    <circle cx="372" cy="360" r="6"/>
+    <circle cx="428" cy="360" r="6"/>
+  </g>
+
+  <!-- eyes: white ball, gold iris, a toad's horizontal slit, lids down — the scheming look -->
+  <g>
+    <circle cx="282" cy="318" r="74" fill="#f2f6f4"/>
+    <circle cx="518" cy="318" r="74" fill="#f2f6f4"/>
+    <g clip-path="url(#eyeL)">
+      <circle cx="296" cy="336" r="48" fill="url(#iris)"/>
+      <rect x="258" y="327" width="78" height="17" rx="8.5" fill="#06100e"/>
+      <circle cx="310" cy="352" r="7" fill="#fff" opacity=".85"/>
+      <!-- the lid, sloping down toward the nose -->
+      <path d="M190 200 L380 200 L380 318 L200 272 Z" fill="#3fb98d"/>
+      <path d="M200 272 L380 318" stroke="#06100e" stroke-width="12" stroke-linecap="round"/>
+    </g>
+    <g clip-path="url(#eyeR)">
+      <circle cx="504" cy="336" r="48" fill="url(#iris)"/>
+      <rect x="464" y="327" width="78" height="17" rx="8.5" fill="#06100e"/>
+      <circle cx="518" cy="352" r="7" fill="#fff" opacity=".85"/>
+      <path d="M610 200 L420 200 L420 318 L600 272 Z" fill="#3fb98d"/>
+      <path d="M600 272 L420 318" stroke="#06100e" stroke-width="12" stroke-linecap="round"/>
+    </g>
+    <circle cx="282" cy="318" r="74" fill="none" stroke="#06100e" stroke-width="14"/>
+    <circle cx="518" cy="318" r="74" fill="none" stroke="#06100e" stroke-width="14"/>
+  </g>
+
+  <!-- nostrils -->
+  <g fill="#06100e">
+    <ellipse cx="378" cy="438" rx="7" ry="5"/>
+    <ellipse cx="422" cy="438" rx="7" ry="5"/>
+  </g>
+
+  <!-- the smirk: lopsided, one corner up -->
+  <path d="M232 492 C300 540 430 548 548 478" fill="none" stroke="#06100e" stroke-width="15" stroke-linecap="round"/>
+  <path d="M548 478 C560 470 570 462 574 450" fill="none" stroke="#06100e" stroke-width="13" stroke-linecap="round"/>
+
+  </g>
+  </g>
+  <circle cx="400" cy="400" r="390" fill="none" stroke="url(#ring)" stroke-width="20"/>
+</svg>
