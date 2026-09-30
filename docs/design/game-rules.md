@@ -320,10 +320,14 @@ envelope and stop. Konrad's "5 Players Game 1" day 2 is exactly that day.
   and `remove` — the morning's own functions — on a *copy* of the cast and asks `winner()` of
   the copy. So The Pond Shield still blocks it (a shielded name is not removed, so the night is
   not decisive, the stair keeps its cliffhanger, and the Shield is unspent for the breakfast
-  that really opens it), and "decisive" is the win condition itself, not a count restated. It
-  is null when the season was already won (a Round Table that ended it, or a breakfast): that
-  is not "the Toads have just voted and have the castle", and the stair's end-of-season card
-  stays. Asking spends nothing; `tests/index.html` asserts the cast is byte-identical after.
+  that really opens it), and "decisive" is the win condition itself, not a count restated.
+  **A season the Toads had already won still gets the finale** when the meeting sealed a name
+  (Konrad's ruling after iteration 72, on "5 Players Game 1" day 2: the Round Table left two
+  Toads against one Frog and the meeting sealed the last Frog). The first version returned null
+  whenever `winner()` already answered, which put that day back on the stair's end-of-season
+  card and made the Regenerate dialog say the night "does not end the season" on a season that
+  had ended. It now returns null only for a Frog win, which never has a sealed name anyway.
+  Asking spends nothing; `tests/index.html` asserts the cast is byte-identical after.
 - **`runFinale` in `ceremonies.js` makes the removal and writes four authored `system` lines**
   (`FINALE_STEPS`: open, name, leave, end; `finaleText`) in `phase.finale`'s room
   (`pond-at-night`) with everyone still playing placed in it, the leaver included — they are
@@ -373,7 +377,7 @@ morning's vote — and only the last day's make-up moved (a third removal, at ni
 draft of section 21, still on `>=`, had moved it (five players to one episode); `estimateNote()`
 says "once they outnumber the Frogs, on the night itself when it is their own envelope".
 
-**Scope, stated:** the Toads' own night only. A season the Round Table ends keeps the stair
-with its end-of-season card, and so does a season won at a breakfast. Giving those the same
-screen minus the envelope would be a small change (the finale's room, the dots and the closing
-card, no name card) and was not asked for.
+**Scope, stated:** any Toad win the meeting then seals a name on. Since the meeting runs
+whenever both sides still have someone, a Round Table that hands the Toads the castle is
+followed by a sealed Frog and so ends on the finale too. The stair's end-of-season
+card is left for a Frog win, and for a Toad win whose sealed name was shielded.

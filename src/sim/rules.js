@@ -154,16 +154,22 @@ export function winner(season) {
  * the envelope. `winner()` then answers on the copy, so "decisive" is the win
  * condition itself rather than a count restated beside it.
  *
- * Only a night that *changes* the answer counts. A season already won — at the
- * Round Table, or at a breakfast — is not "the Toads have just voted and have
- * the castle", and its ending is the stair's end-of-season card as before.
+ * **A season the Toads have already won still counts** (Konrad, after
+ * iteration 72, on "5 Players Game 1" day 2 — the day point 2 names). There the
+ * Round Table left two Toads against one Frog, the meeting still sealed the last
+ * Frog, and the first version of this — which asked only for a night that
+ * *changed* the answer — fell back to the stair and told the Regenerate dialog
+ * the night "does not end the season" on a season that had ended. So the rule
+ * is simply: a sealed name, not shielded, after which the Toads have the castle.
+ * A Frog win never reaches here with a name, because the meeting seals nothing
+ * once the Toads are gone.
  *
  * @param {object} season
  * @param {?string} targetId  the sealed name, `day.overnight.targetId`
  * @returns {?{targetId: string}} null when the night leaves the game open
  */
 export function decisiveNight(season, targetId) {
-  if (!targetId || winner(season)) return null;
+  if (!targetId || winner(season) === FROG) return null;
   const sealed = season.players.find((player) => player.id === targetId);
   // A name that is not in the living cast opens nothing.
   if (!sealed || sealed.removed) return null;
