@@ -259,3 +259,19 @@ a Frog — at random. The sentinel run in `tests/sim.html` went from five to **s
 and `storage.html`'s three-day fixture are back at their original five and seven.
 Where a test wants a finale on a *real* generated day it rolls seasons until one has it
 (`storage.html`, `ui.html`) rather than editing one into shape, and says how many it rolled.
+**A day the Round Table wins** (section 21 point 3) is rolled the same way at five players
+(breakfast takes a Frog, the vote a Frog: about one season in two). Where a test needs a
+particular vote it steers it instead: a `callModel` wrapper that answers the
+`round_table_vote` schema with a chosen id and hands everything else to `fakeModel`
+(`tests/sim.html`, `estimate.html`); a tie is settled by Molly's `pickRandom(leaders)`, so a
+test that needs her to send the first leader stubs `Math.random` to 0 for that run and puts it
+back. "Generated before the rule" is reproduced, as in iteration 72, by taking the phase fields
+off for the generation (`endsAtTheTable`, `finale`) and putting them back before the regenerate.
+
+**Screenshots of an animation under virtual time freeze the clock, not the CSS.** The ticker
+reads `Date.now()`, so overriding it after `t` holds the stage at `t`; but pausing CSS
+animations at the same moment caught every card at its first keyframe — under
+`--virtual-time-budget` the compositor's animation clock did not advance at all until a frame
+was drawn (measured: `currentTime` 0 for 2.5s of virtual time, then finished). Leave CSS running
+and accept settled cards in the picture; the film (`live-video.html`, `&moments=1`) is where an
+entrance part-way through is looked at.

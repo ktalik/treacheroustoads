@@ -174,7 +174,9 @@ export const FIELD = {
 
 /**
  * The season's last ending (section 21): the envelope opened in front of
- * everyone, the name, the departure, and the Toads have the castle.
+ * everyone, the name, the departure, and the Toads have the castle — or, on
+ * the day the Round Table won it (point 3), the vote revealed where the
+ * envelope was opened. One entry for both: `for` carries `by`.
  *
  * Four beats, one step each, and one entry owns all four — `for` says which
  * step, and every member answers per step. `t` is in seconds (`durationMs` is

@@ -350,7 +350,9 @@ line offers **Save again**, for a browser that holds back a second automatic dow
   nearer the frame drawn than the stage without the name, and after the fade equal to the stage
   alone. `&titles=0` films without the name. **Since iteration 72** `&moments=1` has a kind
   per step of the season's last ending (`finale-open`, `-name`, `-leave`, `-end`); a
-  six-player day 2 reaches it when the vote takes a Frog. **Never edit
+  six-player day 2 reaches it when the vote takes a Frog. **Since iteration 73** `&table=1`
+  films a **day 2 that ended at the Round Table** instead of day 1, rolling five-player seasons
+  until one does (`players=5`), and `&moments=1` adds `finale-vote`; the file is then "Day 2". **Never edit
   `run-live-video.sh` while it runs** — `sh` reads a script as it goes, and a comment added above
   the wait loop made the running copy execute half a line ("e: command not found") and lose the
   run.

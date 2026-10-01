@@ -140,6 +140,25 @@ no title line. `estimateCalls` charges the ending's cut unless the walk *starts*
 that `decisiveNight` says is the finale — the one case where it can know, and the one the
 Regenerate dialog on the ending's line asks about.
 
+**On the day the Round Table's vote gives the Toads the castle, the day ends at the table**
+(section 21 point 3, iteration 73; the rule is in `game-rules.md`). Two phase fields carry it,
+both read by the engine *and* the estimate *and* the Regenerate dialog:
+
+- **`endsAtTheTable: true`** on `evening` and `toads-meeting` — the phases not played once
+  `wonAtTheTable(season, day.number)` holds. `runDay` `continue`s past them, asked at every
+  phase of the cast as it stands, so a resume from the vote's checkpoint skips them too; a
+  skipped phase leaves no checkpoint, so the vote's phase checkpoint (named for `evening`) is
+  followed directly by the ending's. Day 1 shares the `evening` object and carries the flag
+  harmlessly: day 1 has no vote, so nothing can be won at a table.
+- **`tableFinale: {room, time, title}`** on the ending — the room (`pond-by-day`), the hour (the
+  Round Table's 16:00, held to it by a test) and the name ("The last count") the finale is played
+  under, since there is no envelope and it is not eight o'clock. The view captions the finale's
+  shot from it (by the shot's room) and the timeline relabels the ending step from it.
+
+`phasesForDay` stays the schedule: the phase list, every index and every id are unchanged, and
+what a day *played* is `playedPhases(dayNumber, endedAtTable)` — answered by the log
+(`tableFinaleIn`) once the day is written, never by the season (see `wonAtTheTable`'s contract).
+
 **The night is applied before the day is staged** (3.1). `overnightPhaseId(dayNumber)` in
 `engine.js` is the phase that opens the envelope: `phasesForDay(n)[0].id`, and `null` on day
 1, which has no breakfast and no night behind it. Read off the schedule, never hardcoded to

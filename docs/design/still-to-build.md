@@ -44,10 +44,27 @@ check it by eye after every merge rather than trusting a grep.
   A Round Table of one Toad and one Frog is one vote each and Molly settles it at random, out
   loud — which decides the season by a coin, in effect. Accepted; a different tie rule (e.g. a
   revote, or the Toads winning a tied table) would be Konrad's to make.
-- **A Frog win still ends on the stair** (section 21 is about the Toads). A Toad win reaches the
-  finale whenever the meeting seals an unshielded name, including a season the Round Table had
-  already handed them; a Frog win has no envelope and keeps the end-of-season card. A shielded
-  last name on a won season also falls back to the stair — rare, and not asked about.
+- **A Frog win still ends on the stair, and a Frog win at the Round Table does not stop the day**
+  (section 21 is about the Toads; point 3 says "when the Toads outnumber the Frogs"). A Toad win
+  on the night's envelope ends on point 1's finale and a Toad win at the Round Table ends the day
+  at the table on point 3's (iteration 73). The last Toad voted out, though, still plays the
+  evening and a meeting with nobody in it, and ends on the stair's end-of-season card — the
+  behaviour from before section 21, kept on purpose. Whether a Frog win at the table should also
+  stop the day, and whether it should have a finale of its own, is Konrad's to ask for.
+- **Konrad's "5 Players Game 1" day 2 was not opened by iteration 73 either** (section 21
+  point 3): the procedure in the iteration 73 record — the last line of day 2, Regenerate, "The
+  Round Table's vote gave the Toads the castle…", "Between 0 and 0 model calls" — was proven on
+  dry-run days made by the previous commit's own code (with and without an editor, dry and not:
+  0 stand-in answers, 0 network requests). If his dialog says anything else, his day 2 is not the
+  8b7fe10 shape and the procedure does not apply.
+- **The papers on the Round Table's finale are small** (section 21 point 3). One sheet per vote
+  lies on the table, turned over one by one, but at 1536 × 718 the table is mostly behind the
+  player seated in front of it and the papers read as a pale pile; the vote itself is on the card.
+  Molly's held-up paper reads well. Not enlarged: the ring and the table are point 1's, and
+  growing either moves point 1's picture too.
+- **"Carry on" from a run stopped inside the evening of a day the table won keeps the half it
+  had** (iteration 73). Only a day made before the rule can be in that state; the engine skips
+  the rest, and Regenerate (which moves the restart point back to the vote) is the clean way out.
 - **The finale's cards sit in the right half of the frame, as the stair's does**, so in a very
   narrow stage (the log column dragged wide) they come closer to the ring; the ring is kept left
   of the viewBox's centre for exactly that reason. Checked at 1536 × 718 and in the 1280 × 720

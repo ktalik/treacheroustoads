@@ -26,8 +26,9 @@ import { shortModelName } from '../openrouter.js';
 import { createSession, estimateCalls } from '../sim/session.js';
 import { DEFAULT_ACTIONS_PER_PHASE, ENDING_PHASE } from '../sim/engine.js';
 import { isInvisible, INVISIBLE_ROOMS } from '../sim/logs.js';
-import { checkpointForEntry, entryNumber } from '../sim/checkpoint.js';
-import { hasEditor, decisiveNight } from '../sim/rules.js';
+import { checkpointForEntry, entryNumber, tableLanding } from '../sim/checkpoint.js';
+import { hasEditor, seasonFinale, wonAtTheTable } from '../sim/rules.js';
+import { tableFinaleIn } from '../sim/ceremonies.js';
 import { envStatus, setKeyOverride, getKeyOverride } from '../env.js';
 
 const MIN_BEAT_MS = 3000;
@@ -1472,9 +1473,14 @@ export function dayView({ params, film = false }) {
     const checkpoint = state.checkpoint;
     if (!checkpoint || state.status === 'generated') return null;
     if (checkpoint.phaseIndex <= 0 || checkpoint.phaseIndex >= phases.length) return null;
+    // A run that stopped after a vote that won it carries on at the ending:
+    // the phases between are not played (section 21 point 3).
+    const won = Boolean(wonAtTheTable({ players: checkpoint.players ?? [] }, day.number));
+    const next = phases.slice(checkpoint.phaseIndex).find((phase) => !(won && phase.endsAtTheTable))
+      ?? phases[checkpoint.phaseIndex];
     return {
       after: phases[checkpoint.phaseIndex - 1],
-      next: phases[checkpoint.phaseIndex],
+      next,
       phaseIndex: checkpoint.phaseIndex,
     };
   }
@@ -1518,7 +1524,13 @@ export function dayView({ params, film = false }) {
    */
   function openRegenerateDialog() {
     const beat = currentBeat();
-    const from = beat ? checkpointForEntry(state.checkpoints, beat.id) : null;
+    const nearest = beat ? checkpointForEntry(state.checkpoints, beat.id) : null;
+    // On a day whose Round Table gave the Toads the castle, a restart point
+    // after the vote is moved back to the vote's own (section 21 point 3): such
+    // a day ends at the table, and restarting inside its evening would keep half
+    // of an evening the rules no longer play. Said in the dialog below.
+    const from = tableLanding(state.checkpoints, nearest, day.number);
+    const landedAtTable = Boolean(from) && from !== nearest;
 
     // An empty day has nothing to lose, so the whole-day dialog is the right
     // one. A day with lines in it must never be sent there behind the user's
@@ -1540,10 +1552,19 @@ export function dayView({ params, film = false }) {
     // because a day with no editor costs nothing either way, so the call count
     // alone cannot tell the finale from the stair; section 21 point 2's
     // procedure reads this line.
-    const endingNext = phase.id === ENDING_PHASE;
-    const endsSeason = endingNext && Boolean(phase.finale) && Boolean(decisiveNight(
-      { players: (from.players ?? []).map((player) => ({ ...player })) }, from.overnight?.targetId ?? null,
-    ));
+    //
+    // Since section 21 point 3 the question is asked of the same function the
+    // engine asks (`seasonFinale`), and a restart point after a vote that won it
+    // is answered "the table": the day's next phase is the ending, whatever the
+    // checkpoint's own phase id says, because the evening and the meeting will
+    // be skipped.
+    const fromCast = { players: (from.players ?? []).map((player) => ({ ...player })) };
+    const tableWon = Boolean(wonAtTheTable(fromCast, day.number));
+    const endingNext = phase.id === ENDING_PHASE || tableWon;
+    const finaleNext = endingNext && Boolean(phasesForDay(day.number).find((p) => p.id === ENDING_PHASE)?.finale)
+      ? seasonFinale(fromCast, day.number, from.overnight?.targetId ?? null)
+      : null;
+    const endsSeason = Boolean(finaleNext);
 
     let dryRun = false;
     // The terms the day was generated on, not the default: remaking half a day
@@ -1556,7 +1577,9 @@ export function dayView({ params, film = false }) {
     const estimate = el('p', { class: 'muted small' });
     function updateEstimate() {
       const { calls, min } = estimateCalls({
-        season, day, actionsPerPhase, fromPhase: from.phaseIndex,
+        // `at`: the walk starts from the checkpoint's cast, which is the one
+        // the run will restore — not the season as the day left it.
+        season, day, actionsPerPhase, fromPhase: from.phaseIndex, at: from,
       });
       estimate.textContent = dryRun
         ? `Dry run — ${min} to ${calls} scripted responses, nothing spent.`
@@ -1576,21 +1599,37 @@ export function dayView({ params, film = false }) {
         el(
           'p',
           {},
-          `This line is kept. Everything after it is discarded and made again — `
-          + `${spoken} line(s) on camera, starting inside ${phase.time} — ${phase.title}.`,
+          landedAtTable
+            ? `Everything after the Round Table’s vote is discarded and made again — `
+              + `${spoken} line(s) on camera, this one included.`
+            : `This line is kept. Everything after it is discarded and made again — `
+              + `${spoken} line(s) on camera, starting `
+              + (tableWon ? 'straight after the Round Table’s vote.' : `inside ${phase.time} — ${phase.title}.`),
         ),
         endingNext && el(
           'p',
           { class: 'regen-ending' },
-          endsSeason
-            ? 'Tonight’s envelope gives the Toads the castle, so the day will end on the season’s '
-              + 'last ending: the envelope opened in front of everyone, and the end.'
-            : 'Tonight’s envelope does not end the season, so the day ends on the stair, as before.',
+          finaleNext?.by === 'table'
+            ? 'The Round Table’s vote gave the Toads the castle, so the day ends at the table: no '
+              + 'evening, no Toads Meeting, and the season’s last ending straight after the vote.'
+            : endsSeason
+              ? 'Tonight’s envelope gives the Toads the castle, so the day will end on the season’s '
+                + 'last ending: the envelope opened in front of everyone, and the end.'
+              : 'Tonight’s envelope does not end the season, so the day ends on the stair, as before.',
+        ),
+        // Moved back to the vote (section 21 point 3), further than the user
+        // pointed — say so, and why.
+        landedAtTable && el(
+          'p',
+          { class: 'muted small regen-table' },
+          'This line comes after the vote, so the restart point is the end of the Round Table: a day '
+          + 'the table has won does not play the rest of its afternoon, and keeping part of it would '
+          + 'leave an evening the game no longer has.',
         ),
         // The engine restarts on a completed action, so a line in the middle of
         // a ceremony rewinds further than the user pointed. Say so rather than
         // quietly doing something else.
-        !exact && el(
+        !exact && !landedAtTable && el(
           'p',
           { class: 'muted small' },
           'The nearest point the simulation can restart from is a little before this line, '
@@ -2238,7 +2277,16 @@ export function dayView({ params, film = false }) {
         'div',
         { class: 'stage-caption' },
         el('div', { class: 'stage-where' }, built.location.name),
-        el('div', { class: 'stage-time' }, `${phase.time} · ${phase.title}`),
+        // The Round Table's finale (section 21 point 3) is the ending phase in
+        // a room of its own, straight after the vote: its hour and its name are
+        // the vote's, not the envelope's eight o'clock. Read off the shot's
+        // room, so it holds on every beat of the shot.
+        el('div', { class: 'stage-time' }, (() => {
+          const shown = phase.tableFinale && scene?.roomId === phase.tableFinale.room
+            ? phase.tableFinale
+            : phase;
+          return `${shown.time} · ${shown.title}`;
+        })()),
         scene
           ? el(
               'p',
@@ -3234,27 +3282,40 @@ export function dayView({ params, film = false }) {
     const scene = currentScene();
     const activePhase = scene?.phaseId ?? null;
     const cutPhases = new Set(state.scenes.map((item) => item.phaseId));
+    // A day that ended at the Round Table (section 21 point 3) did not play its
+    // evening or its Toads Meeting, and its ending was the vote's finale. Read
+    // off the log, the only honest source once a day is written — so the bar
+    // does not show two phases that never happened as merely uncut, nor the
+    // finale under the envelope's name and hour.
+    const atTable = tableFinaleIn(state.entries);
 
     return el(
       'ol',
       { class: 'timeline' },
-      phases.map((phase) =>
-        el(
+      phases.map((phase) => {
+        const skipped = atTable && Boolean(phase.endsAtTheTable);
+        const shown = atTable && phase.id === ENDING_PHASE && phase.tableFinale
+          ? { ...phase, ...phase.tableFinale }
+          : phase;
+        return el(
           'li',
           {
             class: 'timeline-step'
               + (phase.id === activePhase ? ' is-current' : '')
-              + (cutPhases.has(phase.id) ? ' is-cut' : ''),
-            title: `${phase.time} — ${phase.title}`,
+              + (cutPhases.has(phase.id) ? ' is-cut' : '')
+              + (skipped ? ' is-skipped' : ''),
+            title: skipped
+              ? `${phase.time} — ${phase.title}: not played, the day ended at the Round Table`
+              : `${shown.time} — ${shown.title}`,
             onclick: () => {
               const index = state.scenes.findIndex((candidate) => candidate.phaseId === phase.id);
               if (index >= 0) goToScene(index);
             },
           },
-          el('span', { class: 'timeline-time' }, phase.time),
-          el('span', { class: 'timeline-title' }, phase.title),
-        ),
-      ),
+          el('span', { class: 'timeline-time' }, shown.time),
+          el('span', { class: 'timeline-title' }, shown.title),
+        );
+      }),
     );
   }
 

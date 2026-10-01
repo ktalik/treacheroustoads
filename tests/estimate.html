@@ -170,6 +170,102 @@ check('the floor of the range rises with the budget too',
   }
 }
 
+// Section 21 point 3: a day whose Round Table gives the Toads the castle ends
+// at the table. Walked from the vote, the quote is a range whose floor is the
+// day ending there (no evening, no meeting, no cut for the finale) and whose
+// ceiling is the day going on (a Toad sent out instead); walked from after the
+// vote it is exactly nothing. Both held against the engine with the votes
+// steered, and the calls after the vote counted: none.
+{
+  const tableSeason = (editor) => ({
+    id: 'tbl', molly: { modelId: 'f/m' },
+    editor: editor ? { modelId: 'f/e' } : { enabled: false },
+    players: [
+      { id: 'a', seat: 1, name: 'A', color: colorForSeat(1), modelId: 'f/a', role: 'Toad' },
+      { id: 'b', seat: 2, name: 'B', color: colorForSeat(2), modelId: 'f/b', role: 'Frog' },
+      { id: 'c', seat: 3, name: 'C', color: colorForSeat(3), modelId: 'f/c', role: 'Frog' },
+      { id: 'd', seat: 4, name: 'D', color: colorForSeat(4), modelId: 'f/d', role: 'Toad' },
+      { id: 'e', seat: 5, name: 'E', color: colorForSeat(5), modelId: 'f/e5', role: 'Frog', removed: { day: 2, reason: 'toads' } },
+    ],
+  });
+  const voteAt = phasesForDay(2).findIndex((phase) => phase.id === 'round-table');
+  const eveningAt = phasesForDay(2).findIndex((phase) => phase.id === 'evening');
+  async function playFromTable(editor, against) {
+    const season = tableSeason(editor);
+    const day = { number: 2, status: 'pending', scenes: [], overnight: { targetId: 'e', decidedBy: ['a'] } };
+    const quoted = estimateCalls({ season, day, actionsPerPhase: 4, fromPhase: voteAt });
+    resetFakeModel();
+    const log = createLog();
+    const steer = async (args) => (args.schema?.name === 'round_table_vote'
+      ? { text: '', data: { target: against, reason: 'So.' }, model: args.model }
+      : fakeModel(args));
+    const agents = createAgents({ season, log, callModel: steer });
+    let atVote = null;
+    let cp = null;
+    for await (const event of runDay({ season, day, log, agents, actionsPerPhase: 4, startPhase: voteAt })) {
+      if (event.type === 'checkpoint' && event.scope === 'phase' && event.phase.id === 'round-table') {
+        atVote = log.entries.filter((entry) => entry.roomId === 'call-log').length;
+        cp = event.checkpoint;
+      }
+    }
+    const made = log.entries.filter((entry) => entry.roomId === 'call-log').length;
+    return { season, day, quoted, made, atVote, cp, log };
+  }
+  for (const editor of [false, true]) {
+    const label = editor ? 'with an editor' : 'without one';
+    const won = await playFromTable(editor, 'b');
+    const lost = await playFromTable(editor, 'a');
+    check(`from the vote, ${label}: a day the table wins is inside the quote, at its floor's end — `
+      + `quoted ${won.quoted.min}..${won.quoted.calls}, made ${won.made}`,
+      won.made >= won.quoted.min && won.made <= won.quoted.calls);
+    check(`and a day it does not win is inside the same quote — made ${lost.made}`,
+      lost.made >= won.quoted.min && lost.made <= won.quoted.calls && lost.made > won.made);
+    check(`nothing is asked after the vote, ${label} (${won.made - won.atVote} calls)`,
+      won.atVote !== null && won.made === won.atVote
+      && won.log.entries.filter((entry) => entry.detail?.finale?.by === 'table').length === 4);
+    // What the Regenerate dialog quotes from the vote's own checkpoint: the
+    // walk starts at the evening, which will not be played.
+    const fromVote = estimateCalls({
+      season: won.season, day: won.day, actionsPerPhase: 4, fromPhase: eveningAt, at: won.cp,
+    });
+    check(`from the vote's checkpoint the rest of the day costs nothing, ${label} — quoted ${fromVote.min}..${fromVote.calls}`,
+      fromVote.min === 0 && fromVote.calls === 0);
+  }
+  // `at` is the checkpoint's cast, not the season as the day left it: a day
+  // whose night was its finale has lost the sealed name too, and the season
+  // would call it a table win.
+  {
+    const level = tableSeason(false);
+    level.players.push({ id: 'g', seat: 6, name: 'G', color: colorForSeat(6), modelId: 'f/g', role: 'Frog', removed: { day: 2, reason: 'round-table' } });
+    const day = { number: 2, status: 'pending', scenes: [], overnight: { targetId: 'b', decidedBy: ['a'] } };
+    // The season after an envelope finale: g left at the table (two and two),
+    // b at night (two and one). The checkpoint at the evening: only g gone.
+    const after = tableSeason(false);
+    after.players.push({ id: 'g', seat: 6, name: 'G', color: colorForSeat(6), modelId: 'f/g', role: 'Frog', removed: { day: 2, reason: 'round-table' } });
+    after.players[1].removed = { day: 2, reason: 'toads' };
+    const atEvening = { players: level.players.map((p) => ({ ...p })), overnight: null };
+    const fromSeason = estimateCalls({ season: after, day, actionsPerPhase: 4, fromPhase: eveningAt });
+    const fromCheckpoint = estimateCalls({ season: after, day, actionsPerPhase: 4, fromPhase: eveningAt, at: atEvening });
+    check(`a rewind's quote reads the checkpoint's cast — season ${fromSeason.min}..${fromSeason.calls}, `
+      + `checkpoint ${fromCheckpoint.min}..${fromCheckpoint.calls}`,
+      fromCheckpoint.min > 0 && fromCheckpoint.calls > fromSeason.calls);
+  }
+  // The full day: the floor drops the evening and the meeting when the table
+  // may end it, and the ceiling keeps them.
+  {
+    const season = tableSeason(false);
+    const day = { number: 2, status: 'pending', scenes: [], overnight: null };
+    const whole = estimateCalls({ season, day, actionsPerPhase: 4 });
+    const toVote = estimateCalls({ season, day, actionsPerPhase: 4, fromPhase: voteAt });
+    const night = estimateCalls({
+      season, day, actionsPerPhase: 4, fromPhase: eveningAt,
+    });
+    check(`a day whose table may end it: floor without the night, ceiling with it — `
+      + `${toVote.min}..${toVote.calls}, the night alone ${night.min}..${night.calls}`,
+      toVote.calls - toVote.min >= night.min && whole.min <= whole.calls);
+  }
+}
+
 // 2.50: the choosing asks every player how they feel, so it costs a whole cast
 // on top of Molly's pick — and only on day 1, because only day 1 has a
 // choosing. Counted from that phase onwards with the floor loop switched off,

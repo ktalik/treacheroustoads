@@ -288,6 +288,28 @@ four-beat animation can take.
 - **The film uses it unchanged** — the registry is the film's too (`video.md`); `tests/live-
   video.html`'s `&moments=1` has one kind per step.
 
+**The Round Table's finale is the same entry, not an eighth** (section 21 point 3, iteration
+73). Its markers carry `by: 'table'` and its first step is `vote` rather than `open`
+(`TABLE_FINALE_STEPS`, `FINALE_SECONDS.vote = 6`); `finaleFor` accepts either list by `by`, and
+for the table adds the vote itself — `ballots` (who wrote whom, in reading order) and `tie` —
+read backwards off the day's Round Table lines with `tableVote`, never stored on the finale.
+`finaleScene` passes `by` and lays out `papers` (`paperSpots`: one sheet per ballot on the
+table's top, spread along `x - y` so they sit on one screen row, left to right in reading
+order). `finaleFrame` for the table draws **no envelope** (its node is posed at opacity 0, so a
+repaint finds the same nodes), Molly's paper rising into her hand over `HELD_UP`, and the papers
+turning face up one by one from `PAPER_FIRST`, `PAPER_STEP` apart — the same spacing as the
+card's rows (`.finale-ballot`'s `animation-delay: calc(.6s + var(--row) * .45s)`), so a paper and
+its row arrive together. The name, leave and end steps are point 1's frames with the papers
+held face up. The cards: the vote card (`.finale-layer.is-vote`: "The Round Table's vote", one
+row per paper — voter → "wrote" → target, each in seat colour with its team dot, the rows naming
+the leaver ringed — and "3 of 4 papers for Cinder." or "A tie, and Molly settled it."); the name
+card says "The Round Table sent out" and "With 3 of the 4 papers."; the caption and the closing
+card are point 1's. `paintFinale` now finds its sheets by `data-paper` (`held`, `0`, `1`, …),
+since the table's finale owns several. Screenshots at 1536 × 718 (the iteration 73 record): the
+caption first said "WIDE The Envelope" (the shot's caption is the phase title, now
+`tableFinale.title` for the table) and the room's first name, "The Pond, after the vote", ran
+into the left-hand frog — it is "The Pond, by day", as long as "The Pond, at night".
+
 ### A robe is a function of nothing (2.37)
 
 `robe()` in `iso.js` takes no seat, no appearance and no build. Every hooded figure in the

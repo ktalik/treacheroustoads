@@ -17,6 +17,7 @@
 // Anything generated after that point is discarded and generated again.
 
 import { phasesForDay } from '../schedule.js';
+import { wonAtTheTable } from './rules.js';
 
 /**
  * Everything mutable about a season and a day, as of one moment in it.
@@ -109,6 +110,38 @@ export function checkpointForEntry(checkpoints, entryId) {
     if (!best || checkpoint.nextId >= best.nextId) best = checkpoint;
   }
   return best;
+}
+
+/**
+ * Where a rewind to `from` really lands, on a day whose Round Table gave the
+ * Toads the castle (`PROJECT.md` section 21 point 3).
+ *
+ * Such a day ends at the table: the evening and the Toads Meeting are not
+ * played. A day generated before that rule — or any line picked after the
+ * vote — can have a restart point *inside* those phases, and restarting there
+ * would keep half an evening that, by the rules the engine now plays, never
+ * happened: the engine skips the rest of it, and the finale would follow a
+ * conversation cut off mid-sentence. So a restart point whose own cast says the
+ * table already won is moved back to the **first** checkpoint that says so,
+ * which is the one the vote left at the end of its phase (named for the
+ * evening), and everything after the vote is remade — which costs nothing,
+ * because nothing after the vote asks a model anything.
+ *
+ * Any other restart point is returned as it is.
+ *
+ * @param {Array} checkpoints  the day's, in any order
+ * @param {?object} from       the restart point `checkpointForEntry` chose
+ * @param {number} dayNumber
+ * @returns {?object}
+ */
+export function tableLanding(checkpoints, from, dayNumber) {
+  if (!from || !wonAtTheTable({ players: from.players ?? [] }, dayNumber)) return from;
+  let first = from;
+  for (const checkpoint of checkpoints ?? []) {
+    if ((checkpoint?.nextId ?? Infinity) >= first.nextId) continue;
+    if (wonAtTheTable({ players: checkpoint.players ?? [] }, dayNumber)) first = checkpoint;
+  }
+  return first;
 }
 
 /**

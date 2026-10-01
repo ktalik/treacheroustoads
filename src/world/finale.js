@@ -16,6 +16,12 @@
 //          into the dark, and is gone — name tag and team dot with them;
 //   end    the castle as it now stands, and the closing card.
 //
+// **Section 21 point 3** plays the same entry on the day the Round Table's vote
+// gave the Toads the castle: the markers carry `by: 'table'`, the first step is
+// `vote` (the papers turned face up on the table and a card of who wrote whom,
+// read back off the day's own Round Table lines) where point 1 opens the
+// envelope, and the other three steps are point 1's, in `pond-by-day`.
+//
 // Same rules as every other entry on the registry: derived from the log and
 // never stored, keyed to the beat and not to the render, a `paint` that moves
 // nodes and never re-renders, and `t` measured in **seconds** (`FINALE_MS` is
@@ -35,10 +41,11 @@ import { moveOccupant, slotByDepth } from './stage.js';
 import { robe, envelope, sheet, depth } from './iso.js';
 import { TEAM_COLORS } from './palette.js';
 // The four steps, in the order the engine writes them — one list, owned by the
-// ceremony that writes them.
-import { FINALE_STEPS } from '../sim/ceremonies.js';
+// ceremony that writes them. Two lists since section 21 point 3: the Round
+// Table's finale opens on the vote where point 1's opens the envelope.
+import { FINALE_STEPS, TABLE_FINALE_STEPS, tableVote } from '../sim/ceremonies.js';
 
-export { FINALE_STEPS };
+export { FINALE_STEPS, TABLE_FINALE_STEPS };
 
 /**
  * How long each step holds its beat at 1×, in seconds (`t` is seconds).
@@ -50,7 +57,11 @@ export { FINALE_STEPS };
  * closing card is the last thing in the season, so it stays up long enough to
  * be read twice. The last beat of a day is where playback stops anyway.
  */
-export const FINALE_SECONDS = { open: 5, name: 5, leave: 4.5, end: 8 };
+//
+// `vote` (section 21 point 3) is the Round Table's opening: the papers turned
+// over one by one on the table while the card lists who wrote whom, a row at a
+// time — up to six rows, so a second longer than the envelope's.
+export const FINALE_SECONDS = { open: 5, vote: 6, name: 5, leave: 4.5, end: 8 };
 
 /** One second: `t` is measured in seconds, so a step's end is its length. */
 export const FINALE_MS = 1000;
@@ -62,6 +73,19 @@ const SHEET_OUT = [2.6, 3.8];
 // Where in the leaving the walk and the fade are.
 const WALK = [0.3, 3.3];
 const FADE = [2.9, 4.1];
+// The Round Table's papers (section 21 point 3): Molly's paper rises over the
+// first part of the vote, and the papers on the table turn over one after
+// another — `PAPER_STEP` apart, each taking `PAPER_TURN` — in step with the
+// card's rows (`.finale-ballot` in the stylesheet starts its rows at the same
+// `PAPER_FIRST` and the same spacing, so the paper and its row arrive together).
+const HELD_UP = [0.4, 1.4];
+export const PAPER_FIRST = 0.6;
+export const PAPER_STEP = 0.45;
+const PAPER_TURN = 0.5;
+// Where the papers lie: on the table's top, spread along `x - y` (the screen's
+// horizontal) so a row of six reads as a row rather than a pile.
+const TABLE_TOP = 0.74;
+const PAPER_SPREAD = 0.2;
 
 /**
  * The envelope in her hand, and the sheet above it: how high, how big, how far
@@ -85,19 +109,31 @@ const between = (at, [from, to]) => clamp01((at - from) / (to - from));
  * Reads the log, never the episode: a beat carries no `detail` (CLAUDE.md), so
  * the step and the departing player's id come off the entry itself.
  *
- * @returns {?{key: string, step: string, target: ?string, text: string}}
+ * **The Round Table's finale** (section 21 point 3) carries `by: 'table'` on
+ * its markers, and its data adds the vote itself — every paper, who wrote it
+ * and whom it named, and whether Molly settled a tie — read backwards off the
+ * day's own Round Table lines (`tableVote`), never stored on the finale.
+ *
+ * @returns {?{key: string, step: string, by: string, target: ?string, text: string,
+ *   ballots?: Array<{voterId: string, targetId: string}>, tie?: boolean}}
  */
 export function finaleFor(entries, entryId) {
   const list = entries ?? [];
-  const entry = list.find((one) => one.id === entryId);
+  const index = list.findIndex((one) => one.id === entryId);
+  const entry = list[index];
   if (!entry || isInvisible(entry.roomId)) return null;
   const finale = entry.detail?.finale;
-  if (!finale || !FINALE_STEPS.includes(finale.step)) return null;
+  const by = finale?.by === 'table' ? 'table' : 'envelope';
+  const steps = by === 'table' ? TABLE_FINALE_STEPS : FINALE_STEPS;
+  if (!finale || !steps.includes(finale.step)) return null;
   return {
     key: `finale:${entry.id}`,
     step: finale.step,
+    by,
     target: finale.target ?? null,
     text: typeof entry.text === 'string' ? entry.text : '',
+    // Looking backwards only: the vote is above the finale in the same log.
+    ...(by === 'table' ? tableVote(list.slice(0, index)) : {}),
   };
 }
 
@@ -122,11 +158,28 @@ export function finaleScene(built, data) {
   const centre = built.location.aisle ?? (table ? { x: table.x, y: table.y, r: (table.r ?? 1) + 2 } : null);
   return {
     step: data.step,
+    by: data.by ?? 'envelope',
     host: { x: spot.x, y: spot.y },
     leaver: seat ? { id: seat.id, x: seat.x, y: seat.y } : null,
     door: door ? { x: door.x, y: door.y } : null,
     circle: centre ? { x: centre.x, y: centre.y, r: centre.r } : null,
+    // The Round Table's papers, laid on the table in the order they were read.
+    papers: data.by === 'table' && table ? paperSpots(table, (data.ballots ?? []).length) : [],
   };
+}
+
+/**
+ * Where `count` papers lie on the table, in reading order, left to right on
+ * screen: centred on the table and spread along `x - y`, a pure screen-
+ * horizontal step, so none of them sorts behind another.
+ */
+export function paperSpots(table, count) {
+  const spots = [];
+  for (let index = 0; index < count; index += 1) {
+    const k = (index - (count - 1) / 2) * PAPER_SPREAD;
+    spots.push({ x: table.x + k, y: table.y - k });
+  }
+  return spots;
 }
 
 export function finaleEnd(scene) {
@@ -224,6 +277,34 @@ export function finaleFrame(t, scene) {
   }
 
   const envelopeAt = { x: host.x + ENVELOPE_SIDE, y: host.y - ENVELOPE_SIDE };
+
+  // The Round Table's finale (section 21 point 3): no envelope — the vote was
+  // read at the table — but the papers, turned face up on the table one by
+  // one, and the paper with the name on it held up in Molly's hand.
+  if (scene.by === 'table') {
+    const voting = step === 'vote';
+    const hostIn = voting ? clamp01(at / 0.5) : 1;
+    const up = voting ? ease(between(at, HELD_UP)) : 1;
+    return {
+      step,
+      host: { x: host.x, y: host.y, opacity: hostIn },
+      envelope: { ...envelopeAt, flap: 0, seal: 0, lift: ENVELOPE_LIFT, scale: ENVELOPE_SCALE, opacity: 0 },
+      sheet: {
+        ...envelopeAt,
+        lift: ENVELOPE_LIFT + SHEET_RISE * up,
+        written: 1,
+        opacity: Math.min(1, up * 3) * hostIn,
+      },
+      papers: (scene.papers ?? []).map((spot, index) => ({
+        ...spot,
+        z: TABLE_TOP,
+        written: voting ? ease(between(at, [PAPER_FIRST + index * PAPER_STEP, PAPER_FIRST + index * PAPER_STEP + PAPER_TURN])) : 1,
+        opacity: voting ? clamp01((at - index * 0.08) / 0.4) : 1,
+      })),
+      leaver,
+    };
+  }
+
   return {
     step,
     host: { x: host.x, y: host.y, opacity: hostOpacity },
@@ -237,6 +318,7 @@ export function finaleFrame(t, scene) {
       written: 1,
       opacity: out > 0 ? Math.min(1, out * 3) * hostOpacity : 0,
     },
+    papers: [],
     leaver,
   };
 }
@@ -286,10 +368,28 @@ export function paintFinale(svg, frame) {
   env.pose(frame.envelope);
   slotByDepth(svg, env, depth(frame.envelope.x, frame.envelope.y, 0.6));
 
-  const paper = svg.querySelector('.iso-sheet') ?? sheet();
+  let paper = svg.querySelector('.iso-sheet[data-paper="held"]');
+  if (!paper) {
+    paper = sheet();
+    paper.dataset.paper = 'held';
+  }
   paper.place(frame.sheet.x, frame.sheet.y, 0);
   paper.pose(frame.sheet);
   slotByDepth(svg, paper, depth(frame.sheet.x, frame.sheet.y, 0.62));
+
+  // The Round Table's papers on the table (section 21 point 3), one node each,
+  // found again by index so a re-render lands on the same frame.
+  (frame.papers ?? []).forEach((spot, index) => {
+    let node = svg.querySelector(`.iso-sheet[data-paper="${index}"]`);
+    if (!node) {
+      node = sheet();
+      node.dataset.paper = String(index);
+    }
+    node.place(spot.x, spot.y, spot.z);
+    node.pose({ written: spot.written, lift: 0, opacity: spot.opacity });
+    // Just above the table's own depth, so the table never sorts over them.
+    slotByDepth(svg, node, depth(spot.x, spot.y, spot.z + 0.05));
+  });
 }
 
 // ------------------------------------------------------------------ the cards
@@ -336,24 +436,86 @@ export function finaleCard(data, { animate = true, nameOf, colorOf, teamOf } = {
     );
   }
 
+  // A name in its seat's colour, with the team dot its stage tag carries.
+  const named = (id, cls) => {
+    const mark = TEAM_COLORS[teamOf?.(id)] ?? null;
+    const color = id ? colorOf?.(id) : null;
+    return el(
+      'span',
+      { class: cls, style: color ? `color: ${color}` : null },
+      mark ? el('span', { class: 'finale-dot', style: `background: ${mark}` }) : null,
+      (id && nameOf?.(id)) || 'Somebody',
+    );
+  };
+
+  // The Round Table's vote, revealed (section 21 point 3): every paper, who
+  // wrote it and whom it named, in the order they were read. Each row rises
+  // with its paper on the table (`--row`, the same spacing as `PAPER_STEP`).
+  if (data.step === 'vote') {
+    const ballots = data.ballots ?? [];
+    const got = ballots.filter((ballot) => ballot.targetId === data.target).length;
+    return el(
+      'div',
+      { class: `finale-layer is-vote${settled}`, 'aria-hidden': 'true' },
+      el(
+        'div',
+        { class: 'finale-card' },
+        el('p', { class: 'finale-kicker' }, 'The Round Table’s vote'),
+        el(
+          'ol',
+          { class: 'finale-ballots' },
+          ballots.map((ballot, index) => el(
+            'li',
+            {
+              class: 'finale-ballot' + (ballot.targetId === data.target ? ' is-leaver' : ''),
+              style: `--row:${index}`,
+            },
+            named(ballot.voterId, 'finale-voter'),
+            el('span', { class: 'finale-arrow' }, 'wrote'),
+            named(ballot.targetId, 'finale-target'),
+          )),
+        ),
+        el(
+          'p',
+          { class: 'finale-note finale-count', style: `--row:${ballots.length}` },
+          data.tie
+            ? 'A tie, and Molly settled it.'
+            : `${got} of ${ballots.length} papers for ${(data.target && nameOf?.(data.target)) || 'one name'}.`,
+        ),
+      ),
+    );
+  }
+
   if (data.step === 'name') {
-    const name = (data.target && nameOf?.(data.target)) || 'Somebody';
-    const mark = TEAM_COLORS[teamOf?.(data.target)] ?? null;
-    const color = data.target ? colorOf?.(data.target) : null;
+    const table = data.by === 'table';
+    const ballots = data.ballots ?? [];
+    const got = ballots.filter((ballot) => ballot.targetId === data.target).length;
     return el(
       'div',
       { class: `finale-layer is-name${settled}`, 'aria-hidden': 'true' },
       el(
         'div',
         { class: 'finale-card' },
-        el('p', { class: 'finale-kicker' }, 'The envelope names'),
+        el('p', { class: 'finale-kicker' }, table ? 'The Round Table sent out' : 'The envelope names'),
+        (() => {
+          const mark = TEAM_COLORS[teamOf?.(data.target)] ?? null;
+          const color = data.target ? colorOf?.(data.target) : null;
+          return el(
+            'h2',
+            { class: 'finale-name', style: color ? `color: ${color}` : null },
+            mark ? el('span', { class: 'finale-dot', style: `background: ${mark}` }) : null,
+            (data.target && nameOf?.(data.target)) || 'Somebody',
+          );
+        })(),
         el(
-          'h2',
-          { class: 'finale-name', style: color ? `color: ${color}` : null },
-          mark ? el('span', { class: 'finale-dot', style: `background: ${mark}` }) : null,
-          name,
+          'p',
+          { class: 'finale-note' },
+          !table
+            ? 'The Toads settled on it at their meeting at seven.'
+            : data.tie
+              ? 'The papers were tied, and Molly settled it.'
+              : `With ${got} of the ${ballots.length} papers.`,
         ),
-        el('p', { class: 'finale-note' }, 'The Toads settled on it at their meeting at seven.'),
       ),
     );
   }

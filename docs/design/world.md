@@ -234,3 +234,12 @@ on screen rather than by the diamond. Two numbers came out of screenshots at 153
 `aisle` is deliberately not `walk`: `walkCircle` reads `walk`, and only the Pond has the
 choosing's circuit (a check in `tests/index.html` says so). The aisle clears the seats by 1.1
 tiles — a frog's width — so the leaver passes behind the others rather than through them.
+
+**`pond-by-day` is the same room under another name** (section 21 point 3, iteration 73): the
+Round Table's finale is at four in the afternoon, straight after the vote, and a caption reading
+"The Pond, at night" over 16:00 would be wrong. It is built *from* `pond-at-night` after the
+`LOCATIONS` literal (spread, with its own name and the table's id re-prefixed `day-`, since
+object ids are looked up castle-wide), so the two finales cannot drift apart in the frame; a
+check holds the seating, host spot, aisle and exit identical. Its first name, "The Pond, after
+the vote", was two words too long: at 1536 × 718 the caption ran into the left-hand frog of the
+ring. "The Pond, by day" is the night room's length.

@@ -936,6 +936,54 @@ export async function* runToadsMeeting({ season, day, log, agents, phase, room, 
 export const FINALE_STEPS = ['open', 'name', 'leave', 'end'];
 
 /**
+ * The same ending when the **Round Table's vote** gave the Toads the castle
+ * (section 21 point 3, "similar to the point 1"): the vote is revealed where
+ * the envelope was opened, and the other three steps are point 1's. The first
+ * step has a name of its own rather than reusing `open` because the stage
+ * draws something else on it (papers, not an envelope), and a step id that
+ * meant two things would have to be told apart by a second field everywhere it
+ * is read.
+ */
+export const TABLE_FINALE_STEPS = ['vote', 'name', 'leave', 'end'];
+
+/** The steps of one finale, by what revealed the name. */
+export function finaleSteps(by = 'envelope') {
+  return by === 'table' ? TABLE_FINALE_STEPS : FINALE_STEPS;
+}
+
+/**
+ * The Round Table's papers, as the room heard them read: who wrote whom, in
+ * the order they were read, and whether Molly had to settle a tie.
+ *
+ * Read off the day's own log — the `detail.vote` lines `runRoundTable` wrote
+ * and Molly's closing line — and never stored a second time: the finale's
+ * words are built from it here, and the stage's card from the same lines by
+ * `finale.js`, so the two cannot disagree about the count.
+ *
+ * @param {Array} entries  the day log, up to the finale
+ * @returns {{ballots: Array<{voterId: string, targetId: string}>, tie: boolean}}
+ */
+export function tableVote(entries) {
+  const list = entries ?? [];
+  const ballots = list
+    .filter((entry) => entry.phaseId === 'round-table' && entry.detail?.vote === true && entry.detail?.targetId)
+    .map((entry) => ({ voterId: entry.actorId, targetId: entry.detail.targetId }));
+  const tie = list.some((entry) => entry.phaseId === 'round-table' && Array.isArray(entry.detail?.tie)
+    && entry.detail.tie.length > 1);
+  return { ballots, tie };
+}
+
+/** "3 for Cinder, 1 for Dill": the papers counted, most first. */
+function countWords(ballots, names) {
+  const counts = new Map();
+  for (const { targetId } of ballots) counts.set(targetId, (counts.get(targetId) ?? 0) + 1);
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([id, count]) => `${count} for ${names[id] ?? id}`)
+    .join(', ');
+}
+
+/**
  * The words of the finale — authored, never generated, for `endingText()`'s
  * reason: Molly knows what is in the envelope, and a fixed string cannot say
  * anything it was not written to say. Here the name *is* said, on purpose, and
@@ -949,15 +997,44 @@ export const FINALE_STEPS = ['open', 'name', 'leave', 'end'];
  *   wording should not depend on it.
  * - **No spaced em dash in a `system` line**, which would read as a phase
  *   header to anything counting them (`endingText`'s note).
- * - **It names nobody but the departing player.** The Toads are "the Toads":
- *   their dots are on the stage, which is where the reveal is, and the log's own
- *   lines stay about the envelope.
+ * - **It names nobody but the departing player**, with one exception: the
+ *   Round Table's own count (section 21 point 3) names whoever got a paper.
+ *   Every one of those papers was read out loud at the table a few beats
+ *   earlier, so it is no secret and no reveal. The Toads are still "the
+ *   Toads": their dots are on the stage, which is where the reveal is.
  *
- * @param {string} step  one of `FINALE_STEPS`
+ * @param {string} step  one of `finaleSteps(by)`
  * @param {string} who   the departing player's name
+ * @param {object} [table]  the Round Table's finale only (section 21 point 3)
+ * @param {string} [table.by]  `'table'`, or `'envelope'` (the default)
+ * @param {Array} [table.ballots]  from `tableVote`
+ * @param {boolean} [table.tie]
+ * @param {Object<string,string>} [table.names]  id -> name, for the count
+ * @param {?string} [table.target]  the departing player's id
  * @returns {string}
  */
-export function finaleText(step, who) {
+export function finaleText(step, who, {
+  by = 'envelope', ballots = [], tie = false, names = {}, target = null,
+} = {}) {
+  if (by === 'table') {
+    switch (step) {
+      case 'vote':
+        return 'Molly keeps everyone at the Round Table and turns the papers face up once more: '
+          + `${countWords(ballots, names) || 'no papers'}.`;
+      case 'name': {
+        if (tie) return `The Round Table sent ${who} out. The papers were tied, and Molly settled it.`;
+        const got = ballots.filter((ballot) => ballot.targetId === target).length;
+        return `The Round Table sent ${who} out, with ${got} of the ${ballots.length} papers.`;
+      }
+      case 'leave':
+        // Not "tonight": it is four in the afternoon.
+        return `${who} gets up from the table, packs, and leaves the castle.`;
+      case 'end':
+        return finaleText('end', who);
+      default:
+        throw new Error(`finaleText: there is no Round Table finale step "${step}"`);
+    }
+  }
   switch (step) {
     case 'open':
       return 'Molly calls everyone still in the castle to the Round Table, and opens the envelope '
@@ -975,13 +1052,34 @@ export function finaleText(step, who) {
 }
 
 /**
- * The night that gives the Toads the castle, opened at the end of its own day
- * (`PROJECT.md` section 21 point 1).
+ * Whether a finished day ended at the Round Table (section 21 point 3), read
+ * off its log, which is the only honest place to ask once the day is over
+ * (`wonAtTheTable`'s contract). The timeline and the season page ask it, so a
+ * day that played seven phases does not show nine as if all had happened.
+ */
+export function tableFinaleIn(entries) {
+  return (entries ?? []).some((entry) => entry.detail?.finale?.by === 'table');
+}
+
+/**
+ * The season's last ending, played at the end of its own day (`PROJECT.md`
+ * section 21): the night's envelope (point 1) or the Round Table's vote
+ * (point 3), whichever gave the Toads the castle.
  *
- * The engine calls this only when `decisiveNight` has said the sealed name ends
- * the season, so there is no breakfast for the envelope to wait for: the
- * removal the morning would have made is made here, with the same functions and
- * the same `reason`, and the season is won when the day's `done` is yielded.
+ * **The envelope** (`by: 'envelope'`): the engine calls this only when
+ * `decisiveNight` has said the sealed name ends the season, so there is no
+ * breakfast for the envelope to wait for: the removal the morning would have
+ * made is made here, with the same functions and the same `reason`.
+ *
+ * **The table** (`by: 'table'`): the removal has already happened. The vote
+ * made it, at the exit door, with the exit statement and Molly's word on the
+ * role, and the day has skipped its evening and its meeting to get here. So
+ * nothing is removed and no `removal` is yielded a second time; the finale is
+ * the departure *shown*. The leaver is brought into the room with everyone
+ * else (the engine hands `finaleRooms` them), which is where the point puts
+ * them: still at the table when the vote is revealed, then walking out.
+ *
+ * Either way the season is won when the day's `done` is yielded.
  *
  * **Who is in the room, line by line, is the audience mechanism and nothing
  * else.** Everyone still playing is placed in the room before the first line,
@@ -996,23 +1094,34 @@ export function finaleText(step, who) {
  * so), and every `detail.finale` marker names the departing player by id —
  * `detail` reaches no prompt, and this is after the last prompt of the season.
  */
-export function* runFinale({ season, day, log, agents, phase, room, targetId, drainEntries }) {
-  // The state change first, exactly as the morning's envelope makes it (3.1).
-  // `decisiveNight` has already ruled out the Shield, so this removes.
-  const outcome = applyToadsChoice(season, targetId);
-  if (!outcome.removedId) return;
-  remove(season, outcome.removedId, { day: day.number, reason: 'toads' });
+export function* runFinale({
+  season, day, log, agents, phase, room, targetId, by = 'envelope', time = phase.time, drainEntries,
+}) {
+  let outcome = null;
+  if (by !== 'table') {
+    // The state change first, exactly as the morning's envelope makes it (3.1).
+    // `decisiveNight` has already ruled out the Shield, so this removes.
+    outcome = applyToadsChoice(season, targetId);
+    if (!outcome.removedId) return;
+    remove(season, outcome.removedId, { day: day.number, reason: 'toads' });
+  }
   const who = agents.names[targetId];
+  const table = by === 'table'
+    ? { by, ...tableVote(log.entries), names: agents.names, target: targetId }
+    : {};
 
-  for (const step of FINALE_STEPS) {
+  for (const step of finaleSteps(by)) {
     append(log, {
-      roomId: room.id, kind: 'system', phaseId: phase.id, time: phase.time,
-      text: finaleText(step, who),
+      roomId: room.id, kind: 'system', phaseId: phase.id, time,
+      text: finaleText(step, who, table),
       detail: {
         finale: {
           step,
           target: targetId,
           day: day.number,
+          // Absent on the envelope's lines, which is how they were written
+          // before section 21 point 3, so a day on disk reads the same.
+          ...(by === 'table' ? { by } : {}),
           ...(step === 'end' ? { winner: TOAD } : {}),
         },
       },
@@ -1022,7 +1131,9 @@ export function* runFinale({ season, day, log, agents, phase, room, targetId, dr
     if (step === 'leave') delete log.occupancy[targetId];
     yield* drainEntries();
   }
-  yield {
-    type: 'removal', playerId: targetId, reason: 'toads', role: outcome.target.role === TOAD ? TOAD : FROG,
-  };
+  if (outcome) {
+    yield {
+      type: 'removal', playerId: targetId, reason: 'toads', role: outcome.target.role === TOAD ? TOAD : FROG,
+    };
+  }
 }

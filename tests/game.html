@@ -474,6 +474,13 @@ check('day 2 used the standard schedule', phasesForDay(2).some((p) => p.id === '
   // are still in the room for it — the Round Table's loser hearing Molly read
   // their role out at the exit door. Anything else is the stage showing
   // somebody the prompts have already written out of the game.
+  // The second case is the season's last ending (section 21): its leaver is in
+  // the room for the first three lines and is drawn on the closing one too —
+  // a shot's cast is the union of its beats — where `finale.js` has already
+  // walked them out and takes their frog and tag off the stage. Since point 3
+  // a five-player day 2 that ends at the Round Table reaches it here.
+  const finaleLeaver = new Map(cLog2.entries.filter((e) => e.detail?.finale)
+    .map((e) => [e.id, e.detail.finale.target]));
   check('at every line of day 2 the stage draws only players still in the game', (() => {
     const wrong = [];
     for (const scene of cScenes2) {
@@ -483,6 +490,7 @@ check('day 2 used the standard schedule', phasesForDay(2).some((p) => p.id === '
         if (!alive) continue;
         for (const id of cast) {
           if (alive.has(id) || (beat.audience ?? []).includes(id)) continue;
+          if (finaleLeaver.get(beat.id) === id) continue;
           wrong.push(`${id} drawn at ${beat.id} (${scene.phaseId})`);
         }
       }
