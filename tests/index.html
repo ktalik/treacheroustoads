@@ -21,7 +21,7 @@ import { usableSeasons, importLegacyState, LEGACY_KEY, formatBytes, describeStor
   describePersistence, askPersistence, readEstimate, STORAGE_WARN_AT } from '../src/storage/state.js';
 import { removalWarning, removalPhrase, phraseMatches, renameCheck } from '../src/views/season.js';
 import { estimateNote, presetNote, presetConfirm, MAX_SEATS } from '../src/views/seasonForm.js';
-import { phasesForDay, phaseActions } from '../src/schedule.js';
+import { phasesForDay, phaseActions, playedPhases } from '../src/schedule.js';
 import { loadModels, shortModelName, MAX_SHORT_MODEL } from '../src/openrouter.js';
 import { chartFor, chartPanel, chartIcon, barPct, MIN_BAR_PCT, CHART_ICON_SIZE,
   SILENCE_KICKER, KICKER_BLINK_MS, blinkDelay } from '../src/world/chart.js';
@@ -59,7 +59,7 @@ import { sealingFor, sealingScene, sealingFrame, sealingEnd, paintSealing, SEALI
   from '../src/world/sealing.js';
 import { CEREMONIES, ROBES, FIELD, FINALE, ceremonyFor, ceremonyMs, ceremonyBound } from '../src/world/ceremony.js';
 import { finaleFor, finaleScene, finaleFrame, finaleEnd, paintFinale, finaleCard, leavePath,
-  FINALE_SECONDS, FINALE_MS } from '../src/world/finale.js';
+  FINALE_SECONDS, FINALE_MS, paperSpots, PAPER_FIRST, PAPER_STEP } from '../src/world/finale.js';
 import { fieldFor, fieldScene, fieldFrame, fieldEnd, paintField, LABEL_MS,
   ringPose, RING_R, RING_CY, RING_PULSES, RING_WINDOW, RING_FADE,
   RING_MIN_SCALE, RING_MAX_SCALE } from '../src/world/field.js';
@@ -70,6 +70,7 @@ import { appearanceForSeat, EYE_TYPES, BROW_TYPES, HOST_BROW, HOST_EYES, LEG_TYP
   EYE_SIZES, LEG_SIZES, BUILDS, HOST_APPEARANCE, MAX_BUILD } from '../src/world/appearance.js';
 import { ITEM_KINDS, normalizeKind, equipmentFor, MAX_COMPETITION_ITEMS } from '../src/world/items.js';
 import { newToads, winner, toadCountFor, estimateEpisodes, REMOVALS_PER_DAY, decisiveNight,
+  wonAtTheTable, seasonFinale,
   TOAD, FROG } from '../src/sim/rules.js';
 import { EMOTIONS, normalizeEmotion } from '../src/emotions.js';
 import { renderMarkdown } from '../src/components/markdown.js';
@@ -93,11 +94,12 @@ import * as agentsModule from '../src/sim/agents.js';
 import { TOAD_RULES, WELCOME_RULES, INTERVIEW_QUESTIONS, MAX_INTERVIEW_SPEECHES,
   interviewOver, interviewCost, mollyMayComment,
   TOAD_PREFERENCES, PREFERENCE_WORDS, normalizePreference,
-  TOAD_QUESTION_INDEX, interviewQuestionIndex, FINALE_STEPS, finaleText } from '../src/sim/ceremonies.js';
+  TOAD_QUESTION_INDEX, interviewQuestionIndex, FINALE_STEPS, finaleText,
+  TABLE_FINALE_STEPS, finaleSteps, tableVote, tableFinaleIn } from '../src/sim/ceremonies.js';
 import { applyDefaults, applyPreset, resolveModel, defaultCastModel, presetById,
   DEFAULT_CREW_MODEL, DEFAULT_CAST_MODELS, PRESETS } from '../src/defaults.js';
 import { createLog, setNotes, getNotes, NOTES_LIMIT } from '../src/sim/logs.js';
-import { carriedNotes } from '../src/sim/checkpoint.js';
+import { carriedNotes, tableLanding } from '../src/sim/checkpoint.js';
 import { actionSchema } from '../src/sim/agents.js';
 
 // These run against the real store, and since 6.3 that is IndexedDB. So the
@@ -3556,6 +3558,244 @@ check('no marker, no card', endingCard(null) === null);
     FINALE_STEPS.every((step, i) => finaleCard(finaleFor(entries, `f${i + 1}`), { animate: false, ...ctx })
       .classList.contains('is-settled')));
   check('no marker, no finale card', finaleCard(null) === null);
+}
+
+// --- the castle won at the Round Table (section 21 point 3) -------------
+//
+// The day ends at the table: no evening, no Toads Meeting, and point 1's
+// finale straight after the vote, with the vote where the envelope was. The
+// engine half is in `tests/sim.html`, `estimate.html`, `storage.html` and
+// `ui.html`; these are the schedule, the rule, the words and the drawing.
+{
+  const day2 = phasesForDay(2);
+  const endingPhase = day2.find((phase) => phase.id === ENDING_PHASE);
+  check('exactly the evening and the Toads Meeting are skipped when the table wins',
+    day2.filter((phase) => phase.endsAtTheTable).map((phase) => phase.id).join() === 'evening,toads-meeting'
+    && playedPhases(2, true).map((phase) => phase.id).join()
+      === day2.filter((p) => p.id !== 'evening' && p.id !== 'toads-meeting').map((p) => p.id).join()
+    && playedPhases(2, false) === day2 && playedPhases(2).length === day2.length);
+  check('the table’s finale carries the vote’s hour, a name of its own, and a room of its own',
+    endingPhase.tableFinale?.time === day2.find((phase) => phase.id === 'round-table').time
+    && typeof endingPhase.tableFinale?.title === 'string' && endingPhase.tableFinale.title !== endingPhase.title
+    && endingPhase.tableFinale.room === 'pond-by-day');
+  check('its room is the night room’s geometry under the afternoon’s name, with ids of its own', (() => {
+    const night = getLocation('pond-at-night');
+    const vote = getLocation('pond-by-day');
+    return vote && vote.name !== night.name && !/night/i.test(vote.name)
+      && JSON.stringify(vote.host) === JSON.stringify(night.host)
+      && JSON.stringify(vote.aisle) === JSON.stringify(night.aisle)
+      && JSON.stringify(vote.exit) === JSON.stringify(night.exit)
+      && vote.objects.length === night.objects.length
+      && vote.objects.every((o, i) => o.id !== night.objects[i].id && o.x === night.objects[i].x)
+      && JSON.stringify(placeOccupants('pond-by-day', cast(6), null))
+        === JSON.stringify(placeOccupants('pond-at-night', cast(6), null));
+  })());
+
+  // The rule. Two Toads and two Frogs went to the table; the cast is as the
+  // vote left it.
+  const table = (out, extra = []) => ({ players: [
+    { id: 't1', role: TOAD }, { id: 't2', role: TOAD }, { id: 'f1', role: FROG }, { id: 'f2', role: FROG },
+    ...extra,
+  ].map((p) => (p.id === out ? { ...p, removed: { day: 2, reason: 'round-table' } } : p)) });
+  check('a vote that sends a Frog out and leaves the Toads ahead wins it at the table',
+    wonAtTheTable(table('f1'), 2)?.targetId === 'f1');
+  check('a vote that sends a Toad out does not', wonAtTheTable(table('t1'), 2) === null);
+  check('a vote that only makes it level does not',
+    wonAtTheTable(table('f1', [{ id: 'f3', role: FROG }]), 2) === null);
+  check('only today’s vote counts: yesterday’s removal is not this table', wonAtTheTable(table('f1'), 3) === null);
+  check('a season already over before the vote is not won *at* this table', (() => {
+    const season = table('f1');
+    season.players.find((p) => p.id === 'f2').removed = { day: 2, reason: 'toads' };
+    return winner(season) === TOAD && wonAtTheTable(season, 2) === null;
+  })());
+  check('a Round Table of two that Molly settles against the Frog is a win at the table', (() => {
+    const season = { players: [
+      { id: 't1', role: TOAD }, { id: 'f1', role: FROG, removed: { day: 3, reason: 'round-table' } },
+    ] };
+    return wonAtTheTable(season, 3)?.targetId === 'f1';
+  })());
+  check('the table is asked before the envelope: last night’s name is not tonight’s', (() => {
+    // f2 held the Shield at breakfast and stayed; the table then sent f1 out.
+    // `overnight` still names f2, and the envelope question about it would
+    // say "decisive" for a breakfast that has already happened.
+    const season = table('f1');
+    return seasonFinale(season, 2, 'f2')?.by === 'table' && seasonFinale(season, 2, 'f2')?.targetId === 'f1'
+      && seasonFinale({ players: table(null).players }, 2, null) === null;
+  })());
+  check('and the envelope is still point 1’s when the table did not win it', (() => {
+    const season = table('t1', [{ id: 't3', role: TOAD }]);
+    // t1 out: two Toads, two Frogs at night; sealing f1 makes it two and one.
+    return seasonFinale(season, 2, 'f1')?.by === 'envelope';
+  })());
+  check('asking spends nothing', (() => {
+    const season = table('f1');
+    const before = JSON.stringify(season);
+    wonAtTheTable(season, 2);
+    seasonFinale(season, 2, 'f2');
+    return JSON.stringify(season) === before;
+  })());
+
+  // The words.
+  const names = { t1: 'Bramble', t2: 'Fennel', f1: 'Hazel', f2: 'Dill' };
+  const ballots = [
+    { voterId: 't1', targetId: 'f1' }, { voterId: 'f1', targetId: 't2' },
+    { voterId: 't2', targetId: 'f1' }, { voterId: 'f2', targetId: 'f1' },
+  ];
+  const words = { by: 'table', ballots, tie: false, names, target: 'f1' };
+  const lines = TABLE_FINALE_STEPS.map((step) => finaleText(step, 'Hazel', words));
+  check('the Round Table’s finale is four lines: the vote, the name, the leaving, the end',
+    TABLE_FINALE_STEPS.join() === 'vote,name,leave,end' && finaleSteps('table') === TABLE_FINALE_STEPS
+    && finaleSteps() === FINALE_STEPS && lines.every((line) => typeof line === 'string' && line));
+  check('the vote line counts the papers, most first',
+    /turns the papers face up once more: 3 for Hazel, 1 for Fennel\.$/.test(lines[0]));
+  check('the name line gives the count, or says Molly settled a tie',
+    lines[1] === 'The Round Table sent Hazel out, with 3 of the 4 papers.'
+    && finaleText('name', 'Hazel', { ...words, tie: true }) === 'The Round Table sent Hazel out. The papers were tied, and Molly settled it.');
+  check('the leaving is in the afternoon, and the end is point 1’s own words',
+    lines[2] === 'Hazel gets up from the table, packs, and leaves the castle.' && !/tonight/.test(lines[2])
+    && lines[3] === finaleText('end', 'Hazel') && /The Toads have the castle\. The end\.$/.test(lines[3]));
+  check('no line of it says "envelope", has a spaced em dash, or reaches for a violent or detective word',
+    lines.every((line) => !/envelope/i.test(line) && !/ — /.test(line)
+      && !/kill|murder|harm|dying|dead|die\b|hurt|detective|culprit|\bsuspect\b|verdict|alibi/i.test(line)));
+  check('an unknown step of the table’s finale is refused', (() => {
+    try { finaleText('open', 'Hazel', words); return false; } catch { return true; }
+  })());
+
+  // The vote, read off the log.
+  const voteLines = [
+    { id: 'v1', roomId: 'the-pond', phaseId: 'round-table', kind: 'say', actorId: 't1', detail: { vote: true, targetId: 'f1' } },
+    { id: 'v2', roomId: 'the-pond', phaseId: 'round-table', kind: 'say', actorId: 'f1', detail: { vote: true, targetId: 't2' } },
+    { id: 'v3', roomId: 'the-pond', phaseId: 'round-table', kind: 'say', actorId: 't2', detail: { vote: true, targetId: 'f1' } },
+    { id: 'v4', roomId: 'the-pond', phaseId: 'round-table', kind: 'say', actorId: 'f2', detail: { vote: true, targetId: 'f1' } },
+    { id: 'v5', roomId: 'the-pond', phaseId: 'round-table', kind: 'host', actorId: 'molly', detail: { tally: { f1: 3, t2: 1 } } },
+  ];
+  check('the papers are read off the Round Table’s own lines, in order',
+    JSON.stringify(tableVote(voteLines)) === JSON.stringify({ ballots, tie: false })
+    && tableVote([...voteLines, { id: 'v6', phaseId: 'round-table', detail: { tie: ['f1', 't2'], tally: {} } }]).tie === true);
+  const finaleLines = TABLE_FINALE_STEPS.map((step, i) => ({
+    id: `w${i + 1}`, roomId: 'pond-by-day', kind: 'system', phaseId: 'ending',
+    text: finaleText(step, 'Hazel', words), detail: { finale: { step, target: 'f1', day: 2, by: 'table' } },
+  }));
+  const tableEntries = [...voteLines, ...finaleLines];
+  check('a finished day that ended at the table says so off its log, and one that did not does not',
+    tableFinaleIn(tableEntries) && !tableFinaleIn(voteLines) && !tableFinaleIn(null));
+  check('each beat of the table’s finale is the finale’s, with its step, and carries the vote',
+    TABLE_FINALE_STEPS.every((step, i) => {
+      const data = finaleFor(tableEntries, `w${i + 1}`);
+      return data?.step === step && data.by === 'table' && data.ballots.length === 4
+        && ceremonyFor(tableEntries, `w${i + 1}`)?.ceremony.id === 'finale';
+    }));
+  check('the vote is read backwards only: a paper after the finale is not on its card', (() => {
+    const later = [...tableEntries, { id: 'v9', phaseId: 'round-table', actorId: 'x', detail: { vote: true, targetId: 'f1' } }];
+    return finaleFor(later, 'w1').ballots.length === 4;
+  })());
+  check('the envelope’s beats are still the envelope’s: no `by` on the line means point 1',
+    finaleFor([{ id: 'e1', roomId: 'pond-at-night', detail: { finale: { step: 'open', target: 'f1' } } }], 'e1')?.by === 'envelope'
+    && finaleFor([{ id: 'e1', roomId: 'pond-at-night', detail: { finale: { step: 'vote', target: 'f1' } } }], 'e1') === null);
+
+  // The drawing.
+  const voteScene = (n = 5) => buildScene({
+    phase: endingPhase, players: cast(n), roomId: 'pond-by-day', host: false,
+    teamOf: (id) => (id === 'p0' ? TOAD : FROG),
+  });
+  const sceneOf = (step, n = 5, papers = 4) => finaleScene(voteScene(n),
+    { step, by: 'table', target: 'p2', ballots: Array.from({ length: papers }, (_, i) => ({ voterId: `p${i}`, targetId: 'p2' })) });
+  check('the vote step’s length is its own, and the ticker stops inside it',
+    FINALE.maxEnd({ step: 'vote' }) === FINALE_SECONDS.vote
+    && FINALE.maxEnd({ step: 'vote' }) >= finaleEnd(sceneOf('vote'))
+    && PAPER_FIRST + 5 * PAPER_STEP + 0.5 <= FINALE_SECONDS.vote);
+  check('no envelope at the table: the papers instead, one a vote, and Molly’s held up', (() => {
+    const start = finaleFrame(0, sceneOf('vote'));
+    const done = finaleFrame(FINALE_SECONDS.vote, sceneOf('vote'));
+    return start.envelope.opacity === 0 && done.envelope.opacity === 0
+      && done.papers.length === 4 && done.papers.every((paper) => paper.written === 1 && paper.opacity === 1)
+      && start.papers.every((paper) => paper.written === 0)
+      && start.sheet.opacity === 0 && done.sheet.opacity === 1;
+  })());
+  check('the papers turn over one after another, in the order they were read', (() => {
+    const mid = finaleFrame(PAPER_FIRST + PAPER_STEP * 1.5, sceneOf('vote'));
+    const w = mid.papers.map((paper) => paper.written);
+    return w[0] === 1 && w[1] > 0 && w[3] === 0 && w[0] >= w[1] && w[1] >= w[2];
+  })());
+  check('every later step starts with the papers face up and the envelope nowhere',
+    ['name', 'leave', 'end'].every((step) => {
+      const frame = finaleFrame(0, sceneOf(step));
+      return frame.envelope.opacity === 0 && frame.sheet.opacity === 1
+        && frame.papers.every((paper) => paper.written === 1);
+    }));
+  check('six papers lie on the table top, left to right in reading order, on one screen row', (() => {
+    const disc = getLocation('pond-by-day').objects.find((o) => o.shape === 'disc');
+    const spots = paperSpots(disc, 6);
+    const sx = spots.map((spot) => project(spot.x, spot.y).sx);
+    return spots.every((spot) => Math.hypot(spot.x - disc.x, spot.y - disc.y) < disc.r)
+      && sx.every((x, i) => i === 0 || x > sx[i - 1])
+      && spots.every((spot) => Math.abs(spot.x + spot.y - (disc.x + disc.y)) < 1e-9);
+  })());
+  check('the leaver walks out of the afternoon room exactly as out of the night one', (() => {
+    const scene = sceneOf('leave');
+    const end = leavePath(1, scene);
+    const exit = getLocation('pond-by-day').exit;
+    return Math.abs(end.x - exit.x) < 1e-9 && Math.abs(end.y - exit.y) < 1e-9
+      && finaleFrame(0, sceneOf('end')).leaver.gone === true;
+  })());
+  check('painting the vote puts the papers on the table and no visible envelope; a repaint adds nothing', (() => {
+    const built = voteScene();
+    const svg = renderScene(built);
+    const scene = finaleScene(built, { step: 'vote', by: 'table', target: 'p2', ballots: ballots.slice(0, 3) });
+    paintFinale(svg, finaleFrame(1, scene));
+    paintFinale(svg, finaleFrame(4, scene));
+    return svg.querySelectorAll('.iso-sheet[data-paper]').length === 4
+      && svg.querySelectorAll('.iso-sheet[data-paper="held"]').length === 1
+      && svg.querySelector('.iso-envelope')?.getAttribute('opacity') === '0.00'
+      && svg.querySelectorAll('.iso-robe[data-robe="molly"]').length === 1;
+  })());
+
+  // The cards.
+  const ctx = { nameOf: (id) => names[id] ?? id, colorOf: () => '#e0b450', teamOf: (id) => (id.startsWith('t') ? TOAD : FROG) };
+  check('the vote card lists every paper, who wrote whom, the leaver’s marked, and the count', (() => {
+    const node = finaleCard(finaleFor(tableEntries, 'w1'), { animate: true, ...ctx });
+    const rows = [...node.querySelectorAll('.finale-ballot')];
+    return node.classList.contains('finale-layer') && node.classList.contains('is-vote')
+      && /The Round Table’s vote/.test(node.textContent)
+      && rows.length === 4
+      && rows[0].querySelector('.finale-voter').textContent === 'Bramble'
+      && rows[0].querySelector('.finale-target').textContent === 'Hazel'
+      && rows.filter((row) => row.classList.contains('is-leaver')).length === 3
+      && rows.every((row) => row.querySelectorAll('.finale-dot').length === 2)
+      && rows.map((row) => row.style.getPropertyValue('--row')).join() === '0,1,2,3'
+      && node.querySelector('.finale-count').textContent === '3 of 4 papers for Hazel.';
+  })());
+  check('the name card says the Round Table sent them out, with the count', (() => {
+    const node = finaleCard(finaleFor(tableEntries, 'w2'), { animate: true, ...ctx });
+    return node.querySelector('.finale-name').textContent === 'Hazel'
+      && /The Round Table sent out/.test(node.textContent) && /With 3 of the 4 papers\./.test(node.textContent)
+      && !/envelope/i.test(node.textContent);
+  })());
+  check('the closing card is point 1’s', (() => {
+    const node = finaleCard(finaleFor(tableEntries, 'w4'), { animate: true, ...ctx });
+    return node.querySelector('.ending-title').textContent === 'The Toads have the castle.'
+      && node.querySelector('.ending-text').textContent === 'The end.';
+  })());
+  check('a render that did not move the playhead settles every card of it',
+    TABLE_FINALE_STEPS.every((step, i) => finaleCard(finaleFor(tableEntries, `w${i + 1}`), { animate: false, ...ctx })
+      .classList.contains('is-settled')));
+
+  // Where a rewind lands.
+  const cp = (nextId, out) => ({ nextId, phaseId: 'x', players: table(out).players });
+  check('a restart point after a vote that won it moves back to the first that knows, and no further', (() => {
+    const before = cp(10, null);
+    const atVote = cp(20, 'f1');
+    const evening = cp(30, 'f1');
+    const meeting = cp(40, 'f1');
+    const list = [meeting, before, evening, atVote];
+    return tableLanding(list, meeting, 2) === atVote && tableLanding(list, evening, 2) === atVote
+      && tableLanding(list, atVote, 2) === atVote && tableLanding(list, before, 2) === before
+      && tableLanding(list, null, 2) === null;
+  })());
+  check('a restart point on a day the table did not win is left alone', (() => {
+    const lost = cp(30, 't1');
+    return tableLanding([cp(20, 't1'), lost], lost, 2) === lost;
+  })());
 }
 
 // --- a Toad's first night (2.38) ----------------------------------------

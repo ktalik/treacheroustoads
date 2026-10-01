@@ -316,6 +316,12 @@ prompts disagreed about who was playing.
   ends on the finale, and asserts that removing it gives back the season day 1 left: the
   leaver in the game again, no winner. Six players, the smallest cast whose day 2 reaches a
   decisive night without a Shield (two and two after the vote, two and one at night).
+- **…and so is a day the Round Table won** (section 21 point 3, iteration 73). It skips its
+  evening and meeting, so its `overnight` is still the name day 2's breakfast opened (no meeting
+  replaced it) and its last checkpoint is the ending's, past the end of the day; neither needed a
+  change to `removeLastDay`. `tests/storage.html` rolls five-player seasons until one's day 2
+  ended at the table and asserts the same property: the vote's loser back in the game, no
+  winner, and day 2 open again.
 - **Two refusals, both with a reason**, returned as `{ok: false, reason}` and never a bare
   boolean: any day that is not `season.days.at(-1)`, and a previous day carrying no
   checkpoint (a day generated before checkpoints existed). Do not guess, do not replay, do

@@ -6586,6 +6586,175 @@ check('the copy screen creates rather than edits',
   oldHost.remove();
 }
 
+// --- section 21 point 3: a day the Round Table won, ended at the table ---
+//
+// The day ends at the table once the vote gives the Toads the castle. A day
+// generated before that rule played its evening and its Toads Meeting anyway
+// (Konrad's "5 Players Game 1" day 2), and the claim is that **Regenerate on
+// its last line is the whole of the fix and costs nothing**: the dialog moves
+// the restart point back to the vote's own checkpoint, says so, quotes 0 and 0,
+// and the rewrite is the Round Table's finale straight after the vote.
+//
+// "Generated before" is reproduced by generating with the two phases'
+// `endsAtTheTable` flags and the ending's `finale` taken off — so the day
+// plays its evening and meeting and ends on the stair's end-of-season card —
+// and putting them back before the regenerate. Five players, no editor; the
+// stand-in's votes decide whether a season gets there, so a few are rolled.
+// The proof against days made by the previous commit's own code (which ended
+// on the envelope's finale, the 8b7fe10 case) is in the iteration record.
+{
+  const schedule2 = phasesForDay(2);
+  const flagged = schedule2.filter((phase) => phase.endsAtTheTable);
+  const endingPhase = schedule2.find((phase) => phase.id === 'ending');
+  const finaleRoom = endingPhase.finale;
+  const engineDay = async (seasonId, number) => {
+    const live = getSeason(seasonId);
+    const day = live.days.find((d) => d.number === number);
+    const log = createLog({ notes: carriedNotes(live, number) });
+    const agents = createAgents({ season: live, log, callModel: fakeModel });
+    const scenes = [];
+    const checkpoints = [];
+    let checkpoint = null;
+    for await (const event of runDay({ season: live, day, log, agents, actionsPerPhase: 3 })) {
+      if (event.type === 'scenes') scenes.push(...event.scenes);
+      if (event.type === 'checkpoint') {
+        checkpoints.push(event.checkpoint);
+        if (event.scope !== 'action') checkpoint = event.checkpoint;
+      }
+    }
+    saveDayProgress(seasonId, number, {
+      scenes, log, status: 'generated', checkpoint, checkpoints,
+      competition: day.competition ?? null, competitionResult: day.competitionResult ?? null,
+    });
+    saveOutcome(seasonId, {
+      players: live.players, overnight: day.overnight ?? null, dayNumber: number,
+      winner: winner(live), pastCompetitions: live.pastCompetitions ?? [],
+    });
+  };
+  let old = null;
+  let attempts = 0;
+  resetFakeModel();
+  for (const phase of flagged) delete phase.endsAtTheTable;
+  delete endingPhase.finale;
+  try {
+    while (!old && attempts < 30) {
+      attempts += 1;
+      const candidate = createSeason({
+        name: '5 Players Game 1', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
+        editor: { enabled: false, modelId: '', modelName: '' },
+        players: Array.from({ length: 5 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
+      });
+      await engineDay(candidate.id, 1);
+      if (getSeason(candidate.id).winner) { deleteSeason(candidate.id); continue; }
+      addNextDay(candidate.id);
+      await engineDay(candidate.id, 2);
+      const two = getDay(candidate.id, 2);
+      const atEvening = (two.checkpoints ?? []).find((c) => c.phaseId === 'evening' && !c.actionsDone && !c.legIndex);
+      const living = (atEvening?.players ?? []).filter((p) => !p.removed);
+      const toads = living.filter((p) => p.role === TOAD).length;
+      if (toads === 2 && living.length === 3 && two.log.entries.some((e) => e.phaseId === 'toads-meeting')) old = candidate;
+      else deleteSeason(candidate.id);
+    }
+  } finally {
+    for (const phase of flagged) phase.endsAtTheTable = true;
+    endingPhase.finale = finaleRoom;
+  }
+  check(`a dry-run day 2 whose vote left two Toads and one Frog, then played on, was made (${attempts} rolled)`, Boolean(old));
+  if (old) {
+    const oldHost = document.createElement('div');
+    document.body.append(oldHost);
+    oldHost.append(dayView({ params: { seasonId: old.id, dayNumber: '2' }, rerender() {} }));
+    await sleep(80);
+    {
+      const playBtn = oldHost.querySelector('.btn-play');
+      if (/Pause/.test(playBtn.textContent)) playBtn.click();
+    }
+    const before = JSON.parse(JSON.stringify(getDay(old.id, 2)));
+    const last = before.log.entries.filter((e) => !['call-log', 'editing-room', 'mollys-mind', 'the-floor', 'the-thoughts'].includes(e.roomId)).at(-1);
+    check('the old day 2 played its evening and its meeting after the vote that won it',
+      before.log.entries.some((e) => e.phaseId === 'evening') && before.log.entries.some((e) => e.phaseId === 'toads-meeting')
+      && Boolean(last?.detail?.ending));
+    const voteCheckpoint = before.checkpoints.find((c) => c.phaseId === 'evening' && !c.actionsDone && !c.legIndex);
+
+    // Where Konrad clicks: the last line of the day, then Regenerate.
+    oldHost.querySelector(`.log-row[data-entry="${last.id}"]`).click();
+    await sleep(40);
+    [...oldHost.querySelectorAll('.transport > button')].find((b) => b.textContent === 'Regenerate').click();
+    await sleep(40);
+    const regen = document.querySelector('.modal-backdrop');
+    check('the dialog says the day ends at the table, straight after the vote',
+      /The Round Table’s vote gave the Toads the castle, so the day ends at the table/.test(regen.textContent));
+    check('and that the restart point is the end of the Round Table, before the line picked',
+      /the restart point is the end of the Round Table/.test(regen.textContent)
+      && /Everything after the Round Table’s vote is discarded/.test(regen.textContent));
+    check('and quotes nothing: "Between 0 and 0 model calls"', /Between 0 and 0 model calls/.test(regen.textContent));
+    const dry = regen.querySelector('input[type="checkbox"]');
+    dry.checked = true;
+    dry.dispatchEvent(new Event('change'));
+    check('dry, "0 to 0 scripted responses, nothing spent"', /0 to 0 scripted responses, nothing spent/.test(regen.textContent));
+    resetFakeModel();
+    [...regen.querySelectorAll('button')].find((b) => b.textContent === 'Regenerate from here').click();
+    await sleep(50);
+    for (let i = 0; i < 400 && oldHost.querySelector('.pulse'); i += 1) await sleep(50);
+    await sleep(100);
+
+    const after = getDay(old.id, 2);
+    const cutAt = voteCheckpoint.nextId;
+    const fresh = after.log.entries.filter((e) => Number(e.id.slice(1)) >= cutAt);
+    const lines = fresh.filter((e) => e.detail?.finale);
+    check(`REGENERATING A DAY THE TABLE WON ASKS NO MODEL ANYTHING (${fakeCallCount()} stand-in answers)`,
+      fakeCallCount() === 0 && !fresh.some((e) => e.roomId === 'call-log'));
+    check('the day now ends at the table: no evening, no meeting, and the Round Table’s finale',
+      !after.log.entries.some((e) => e.phaseId === 'evening' || e.phaseId === 'toads-meeting')
+      && lines.length === 4 && lines.every((e) => e.detail.finale.by === 'table' && e.roomId === 'pond-by-day')
+      && !after.log.entries.some((e) => e.detail?.ending));
+    check('everything up to the vote is exactly as it was',
+      before.log.entries.filter((e) => Number(e.id.slice(1)) < cutAt)
+        .every((e, i) => JSON.stringify(e) === JSON.stringify(after.log.entries[i])));
+    const target = lines[0]?.detail.finale.target;
+    check('the season is the Toads’, the leaver is the vote’s, and no day 3 is offered',
+      getSeason(old.id).winner === TOAD && after.status === 'generated'
+      && getSeason(old.id).players.find((p) => p.id === target)?.removed?.reason === 'round-table'
+      && getSeason(old.id).players.filter((p) => p.removed?.day === 2).length === 2);
+    check('the timeline strikes out the two phases the day did not play, and names the finale for the vote',
+      oldHost.querySelectorAll('.timeline-step.is-skipped').length === 2
+      && [...oldHost.querySelectorAll('.timeline-step')].some((li) => /16:00\s*The last count/.test(li.textContent)));
+
+    if (lines.length === 4) {
+      const stepOnto = async (entry) => {
+        oldHost.querySelector(`.log-row[data-entry="${entry.id}"]`).click();
+        await sleep(60);
+      };
+      const leaverName = getSeason(old.id).players.find((p) => p.id === target).name;
+      await stepOnto(lines[0]);
+      check('the vote beat: Molly robed, the papers on the table, no envelope in sight, and the vote card',
+        Boolean(oldHost.querySelector('.iso-robe[data-robe="molly"]'))
+        && oldHost.querySelectorAll('.iso-sheet[data-paper]').length >= 4
+        && oldHost.querySelector('.iso-envelope')?.getAttribute('opacity') === '0.00'
+        && oldHost.querySelectorAll('.finale-layer.is-vote .finale-ballot').length === 4
+        && /The Pond, by day/.test(oldHost.querySelector('.stage-where').textContent)
+        && /16:00 · The last count/.test(oldHost.querySelector('.stage-time').textContent));
+      check('every player at the table is on the stage, named, the leaver too, with team dots', (() => {
+        const labels = [...oldHost.querySelectorAll('.iso-stage .iso-label[data-occupant]')];
+        return labels.length === 4 && labels.some((label) => label.dataset.occupant === target)
+          && labels.every((label) => label.querySelector('.iso-label-dot:not([visibility])'));
+      })());
+      await stepOnto(lines[1]);
+      check('the name card names the player the table sent out',
+        oldHost.querySelector('.finale-name')?.textContent === leaverName
+        && /The Round Table sent out/.test(oldHost.querySelector('.finale-layer').textContent));
+      await stepOnto(lines[3]);
+      check('the closing beat: the Toads have the castle, the end, and the leaver gone from stage and roster',
+        oldHost.querySelector('.ending-layer.is-finale .ending-title')?.textContent === 'The Toads have the castle.'
+        && !oldHost.querySelector(`.iso-stage [data-occupant="${target}"]`)
+        && ![...oldHost.querySelectorAll('.stage-roster-row')].some((row) => row.textContent.includes(leaverName)));
+    }
+    oldHost.firstElementChild?.dispatchEvent(new Event('view:teardown'));
+    oldHost.remove();
+    deleteSeason(old.id);
+  }
+}
+
 const failures = out.filter((l) => l.startsWith('FAIL')).length;
 out.push('', failures ? `${failures} FAILED` : `all ${out.length - 1} UI checks passed`);
 document.title = failures ? `FAIL (${failures})` : 'PASS';

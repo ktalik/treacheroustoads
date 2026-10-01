@@ -321,13 +321,13 @@ envelope and stop. Konrad's "5 Players Game 1" day 2 is exactly that day.
   the copy. So The Pond Shield still blocks it (a shielded name is not removed, so the night is
   not decisive, the stair keeps its cliffhanger, and the Shield is unspent for the breakfast
   that really opens it), and "decisive" is the win condition itself, not a count restated.
-  **A season the Toads had already won still gets the finale** when the meeting sealed a name
-  (Konrad's ruling after iteration 72, on "5 Players Game 1" day 2: the Round Table left two
-  Toads against one Frog and the meeting sealed the last Frog). The first version returned null
-  whenever `winner()` already answered, which put that day back on the stair's end-of-season
-  card and made the Regenerate dialog say the night "does not end the season" on a season that
-  had ended. It now returns null only for a Frog win, which never has a sealed name anyway.
-  Asking spends nothing; `tests/index.html` asserts the cast is byte-identical after.
+  It returns null only for a Frog win (which never has a sealed name anyway), not whenever
+  `winner()` already answers — a season already won before its night (a day after a finale,
+  which only a caller can run) still opens its sealed name. The day that rule was written for,
+  a Round Table that left two Toads against one Frog and a meeting that then sealed the last
+  Frog (commit 8b7fe10, on "5 Players Game 1" day 2), no longer reaches the meeting at all:
+  since iteration 73 it **ends at the table** (below). Asking spends nothing; `tests/index.html`
+  asserts the cast is byte-identical after.
 - **`runFinale` in `ceremonies.js` makes the removal and writes four authored `system` lines**
   (`FINALE_STEPS`: open, name, leave, end; `finaleText`) in `phase.finale`'s room
   (`pond-at-night`) with everyone still playing placed in it, the leaver included — they are
@@ -349,8 +349,10 @@ envelope and stop. Konrad's "5 Players Game 1" day 2 is exactly that day.
   - **a Round Table of two** (one Toad, one Frog) votes one each, since nobody may vote for
     themselves; Molly settles the tie out loud with an authored line (`runRoundTable`, no model
     call), and whichever she sends to the door, the next count ends the season — the Toads' if
-    it was the Frog, the Frogs' if it was the Toad. The meeting after it finds one side empty
-    and seals nothing, and the ending is the stair's end-of-season card.
+    it was the Frog, the Frogs' if it was the Toad. Sending the Frog is a Toad win **at the
+    table**, so the day ends there on the Round Table's finale (below); sending the Toad is a
+    Frog win, and that day still plays its evening, finds the meeting one-sided (it seals
+    nothing) and ends on the stair's end-of-season card.
 - **Which casts reach it.** Every day can end on it, day 1 included, but only a night entered
   level does. With two Toads (up to seven players) that is: six players on day 2 when the vote
   takes a Frog (two and two, then two and one); **five players only when the Shield has saved
@@ -377,7 +379,72 @@ morning's vote — and only the last day's make-up moved (a third removal, at ni
 draft of section 21, still on `>=`, had moved it (five players to one episode); `estimateNote()`
 says "once they outnumber the Frogs, on the night itself when it is their own envelope".
 
-**Scope, stated:** any Toad win the meeting then seals a name on. Since the meeting runs
-whenever both sides still have someone, a Round Table that hands the Toads the castle is
-followed by a sealed Frog and so ends on the finale too. The stair's end-of-season
-card is left for a Frog win, and for a Toad win whose sealed name was shielded.
+**Scope, stated:** a Toad win on the night's envelope ends on point 1's finale; a Toad win at
+the Round Table ends the day at the table on point 3's (below). The stair's end-of-season card
+is left for a Frog win.
+
+### The castle won at the Round Table (section 21 point 3, iteration 73)
+
+"When the Toads outnumber the Frogs team, as a result of The Round Table, show the final end game
+sequence similar to the point 1." **Konrad's ruling, asked before planning: the day ends at the
+table.** Once the vote leaves the Toads outnumbering the Frogs there is no Chimney Room and no
+Toads Meeting that day — nothing is left to decide, and those phases would only spend calls — and
+the finale plays straight after the vote, revealing the vote where point 1 opened the envelope.
+The other reading (play every phase and only swap the stair for a finale) was rejected and is not
+built.
+
+- **`wonAtTheTable(season, dayNumber)` in `rules.js` is the rule**: the Toads have won, the table
+  sent somebody out *today*, and it was that departure that did it (with them back in the cast
+  the game would be open — "as a result of The Round Table"). The last clause keeps a season that
+  was already over (a day after a finale) on its old path. **It answers about the cast it is
+  handed, at the moment it is asked** — that is a contract: while a day runs, the engine asks it
+  after the vote and before the night, the only moment it means anything. After the day the
+  season has also lost the night's name, and an envelope-finale day would read as a table win, so
+  a finished day is read off its log (`tableFinaleIn`, the `by: 'table'` marker) and a rewind asks
+  the checkpoint's own cast. `seasonFinale(season, dayNumber, sealedId)` is the one question the
+  engine, the estimate and the Regenerate dialog ask at the ending: **the table first** — a day the
+  table won ran no meeting, so `overnight` still names *last* night's envelope, and asking
+  `decisiveNight` of it would be asking about a breakfast already opened (a Shield holder who
+  stayed would read as decisive).
+- **The skip is a phase flag, `endsAtTheTable`** on `evening` and `toads-meeting` in
+  `schedule.js`, and `runDay` `continue`s past a flagged phase whenever `wonAtTheTable` holds —
+  asked of the cast at every phase rather than remembered from the vote, so a run resumed or
+  rewound from the vote's checkpoint (whose phase id is `evening`) skips the same phases without
+  being told. A skipped phase writes nothing, yields nothing and leaves no checkpoint.
+  `phasesForDay` stays the schedule (every index and id still resolves against it);
+  `playedPhases(dayNumber, endedAtTable)` is the list a day actually played, for the season page.
+- **`runFinale` with `by: 'table'`** plays in `phase.tableFinale.room` (`pond-by-day`: the night
+  room's geometry under the afternoon's name) at `tableFinale.time` (the Round Table's 16:00).
+  The removal has already happened at the exit door, with the exit statement and Molly's word on
+  the role, so nothing is removed and no second `removal` is yielded; the engine hands
+  `finaleRooms` the player the vote sent out as well, in their seat order, so they are at the
+  table when the vote is revealed and walk out on the third beat — the departure *shown*, not
+  repeated (the plan's option (b)). Steps `TABLE_FINALE_STEPS` = vote, name, leave, end, written
+  by `finaleText(step, who, {by: 'table', ballots, tie, names, target})`:
+  - *vote*: "Molly keeps everyone at the Round Table and turns the papers face up once more:
+    3 for Cinder, 1 for Dill." — the count, from `tableVote(entries)`, which reads the day's own
+    `detail.vote` lines and Molly's tie line, never a stored copy;
+  - *name*: "The Round Table sent Cinder out, with 3 of the 4 papers." or "… The papers were
+    tied, and Molly settled it.";
+  - *leave*: "Cinder gets up from the table, packs, and leaves the castle." (no "tonight": it is
+    four o'clock);
+  - *end*: point 1's own line, "With Cinder gone, the Toads outnumber the Frogs. The Toads have
+    the castle. The end."
+
+  The count names whoever got a paper — the one exception to "names nobody but the leaver", and
+  no secret: every paper was read out at the table a few beats earlier. Each line carries
+  `detail.finale: {step, target, day, by: 'table'}` (+ `winner`); the envelope's lines carry no
+  `by`, exactly as before, so a day on disk reads the same.
+- **No model call after the vote**, asserted on the engine with and without an editor, on a
+  tied table of two, on a resume from the vote's checkpoint, in the estimate and through the day
+  player. The editor is not asked about the finale (kept whole, as point 1); what it is asked
+  about the Round Table itself is unchanged.
+- **A Frog win at the table is out of scope** (point 3 is about the Toads): the last Toad voted
+  out still plays the evening and an empty meeting and ends on the stair's end-of-season card.
+  Whether it too should stop the day is Konrad's to ask for (`still-to-build.md`).
+- **Which casts reach it**: a table entered level, *t* Toads and *t* Frogs, that sends a Frog out
+  — five players on day 2 when breakfast took a Frog (two and two at the table: the 8b7fe10 day,
+  and Konrad's "5 Players Game 1" day 2), and every Round Table of two that Molly settles against
+  the Frog. Other casts get there only after a Toad has left or a Shield has saved a name; six
+  players' day 2 never does (two and three at the table, then level at night: point 1). `estimateEpisodes` already booked a win at the table to its own day (its night block
+  is skipped once `winner()` answers), so the season-length table did not move.

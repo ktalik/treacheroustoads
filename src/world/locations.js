@@ -571,6 +571,23 @@ export const LOCATIONS = {
   },
 };
 
+// The same finale on the day the **Round Table's vote** gives the Toads the
+// castle (section 21 point 3): the day ends at the table, straight after the
+// vote, so it is four in the afternoon and not night. One room drawn two ways
+// would have needed the caption to lie about one of them, so this is the same
+// geometry under the name it has at four — derived from `pond-at-night` rather
+// than written twice, so the two finales cannot drift apart in the frame. The
+// table gets an id of its own because object ids are looked up castle-wide
+// (`findObject`).
+LOCATIONS['pond-by-day'] = {
+  ...LOCATIONS['pond-at-night'],
+  id: 'pond-by-day',
+  name: 'The Pond, by day',
+  objects: LOCATIONS['pond-at-night'].objects.map((object) => ({
+    ...object, id: object.id.replace(/^night-/, 'day-'),
+  })),
+};
+
 export function getLocation(id) {
   return LOCATIONS[id] ?? null;
 }

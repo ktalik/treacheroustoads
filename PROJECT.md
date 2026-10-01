@@ -347,4 +347,4 @@ The current games generate something what I'd like to call an "Agatha Christie e
 
 1. [DONE] When a day in a season is the last one, because The Toads have just voted and have the castle, display an ending screen instead of Molly on the staircase. Show Molly opening the envelope and reveal the vote. Show all players with their names and Toad/Frog indicators. Animate the disappearing of the removed player, and display the ending words saying that Toads have the castle - the end.
 2. [DONE] Update the "5 Players Game 1" Day 2, to contain this, so that I could regenerate a video with this.
-3. [ITERATION 73] When the Toads outnumber the Frogs team, as a result of The Round Table, show the final end game sequence similar to the point 1.
+3. [DONE] When the Toads outnumber the Frogs team, as a result of The Round Table, show the final end game sequence similar to the point 1.

@@ -29,7 +29,7 @@ import { phasesForDay, phaseActions } from '../schedule.js';
 import { normalizeEmotion, emotionLine } from '../emotions.js';
 import {
   applyToadsChoice, remove, winner, livingPlayers, livingToads, hasEditor,
-  shieldHolder, awardShield, decisiveNight, TOAD,
+  shieldHolder, awardShield, seasonFinale, wonAtTheTable, isAlive, TOAD,
 } from './rules.js';
 import { snapshotDay } from './checkpoint.js';
 import {
@@ -395,8 +395,8 @@ export function roomsForPhase(phase, players) {
  * stair seats nobody (`anchors: null`), and this is the one ending that has a
  * cast to show.
  */
-export function finaleRooms(phase, players) {
-  const location = getLocation(phase.finale);
+export function finaleRooms(phase, players, locationId = phase.finale) {
+  const location = getLocation(locationId);
   return [{
     id: location.id,
     name: location.name,
@@ -500,6 +500,21 @@ export async function* runDay({
 
   for (const [index, phase] of phases.entries()) {
     if (index < startPhase) continue;
+    /**
+     * **The day ends at the table** (`PROJECT.md` section 21 point 3, Konrad's
+     * ruling): once this day's vote has given the Toads the castle, the phases
+     * flagged `endsAtTheTable` (the evening and the Toads Meeting) are not
+     * played. Nothing is left to decide, and they would only spend calls.
+     *
+     * Asked of the cast as it stands, at every phase, rather than remembered
+     * from the Round Table: a run resumed or rewound from the checkpoint the
+     * vote left (whose phase is the evening) has restored exactly that cast, so
+     * it skips the same phases without being told — the "resume must not replay
+     * the skipped phases" property is this line, not a flag on the checkpoint.
+     * A skipped phase writes nothing, yields nothing and leaves no checkpoint;
+     * the vote's checkpoint is the last one before the ending's.
+     */
+    if (phase.endsAtTheTable && wonAtTheTable(season, day.number)) continue;
     abortIfNeeded();
     currentPhase = phase;
     /**
@@ -520,13 +535,23 @@ export async function* runDay({
      * morning's own rules on a copy, so The Pond Shield still blocks it — and a
      * blocked night is not decisive, so the stair keeps its cliffhanger.
      */
+    //
+    // …or the Round Table's vote (section 21 point 3), asked first: a day the
+    // table won ran no meeting, so `day.overnight` is still *last* night's name
+    // and the envelope question would be about one breakfast already opened.
+    // `seasonFinale` is the one function the estimate and the Regenerate dialog
+    // ask too.
     const finale = !resumingMidPhase && phase.id === ENDING_PHASE && phase.finale
-      ? decisiveNight(season, day.overnight?.targetId ?? null)
+      ? seasonFinale(season, day.number, day.overnight?.targetId ?? null)
       : null;
     cutting = editor && !finale;
     // A phase boundary is a hard cut: the last shot of the previous one is
     // closed and never extended again, so the checkpoint's scene count holds.
-    cut = cutting ? null : uncutCut(phase, index === startPhase ? startShots : 0);
+    // The Round Table's finale (section 21 point 3) is captioned with its own
+    // name, not the envelope's: same phase id, so the shot still belongs to
+    // the ending.
+    const cutPhase = finale?.by === 'table' && phase.tableFinale ? { ...phase, title: phase.tableFinale.title } : phase;
+    cut = cutting ? null : uncutCut(cutPhase, index === startPhase ? startShots : 0);
 
     /**
      * Whoever the Toads sealed last night is gone **before the day's first
@@ -561,7 +586,18 @@ export async function* runDay({
 
     // Recomputed every phase: the Round Table and the night both remove people.
     const alive = livingPlayers(season);
-    const rooms = finale ? finaleRooms(phase, alive) : roomsForPhase(phase, alive);
+    // The table's finale seats the player the vote sent out as well, in their
+    // own place in the seat order: they are still at the table when the vote
+    // is revealed, and walk out on the finale's third beat (`runFinale`).
+    const rooms = !finale
+      ? roomsForPhase(phase, alive)
+      : finale.by === 'table'
+        ? finaleRooms(
+          phase,
+          season.players.filter((player) => isAlive(player) || player.id === finale.targetId),
+          phase.tableFinale?.room ?? phase.finale,
+        )
+        : finaleRooms(phase, alive);
 
     if (!resumingMidPhase) {
       // Put everyone where the phase says they are (1.4). On a mid-phase resume
@@ -586,7 +622,11 @@ export async function* runDay({
       // words — and still no floor loop and no model call.
       if (finale) {
         yield* runFinale({
-          season, day, log, agents, phase, room: rooms[0], targetId: finale.targetId, drainEntries,
+          season, day, log, agents, phase, room: rooms[0], targetId: finale.targetId, by: finale.by,
+          // The table's finale is straight after the vote, at four, not at
+          // eight (`tableFinale.time` in `schedule.js`).
+          time: finale.by === 'table' ? (phase.tableFinale?.time ?? phase.time) : phase.time,
+          drainEntries,
         });
       } else if (!resumingMidPhase) {
         const ending = endingText({ day, winner: winner(season) });

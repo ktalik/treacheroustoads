@@ -8,6 +8,7 @@ import { TOAD_RULES, WELCOME_RULES, TOAD_PREFERENCES, INTERVIEW_QUESTIONS,
 import { runDay, roomsForPhase, applyAction, toScenes, HOST_TASKS,
   SILENCE_NOTE, SILENCE_PLEA } from '../src/sim/engine.js';
 import { phasesForDay, phaseActions } from '../src/schedule.js';
+import { logFromStored, restoreDay } from '../src/sim/checkpoint.js';
 import { EMOTIONS } from '../src/emotions.js';
 import { fakeModel, resetFakeModel, setFakeSilence, setFakeTaskDone, fakeCallCount } from '../src/sim/fakeModel.js';
 import { colorForSeat } from '../src/world/palette.js';
@@ -2498,18 +2499,25 @@ for (const [label, payload] of badAnswers) {
       && !season.players.find((p) => p.id === 'n1').removed
       && winner(season) === null && calls === 0);
   }
-  // A season the vote already ended, whose meeting still sealed a Frog:
-  // Konrad's "5 Players Game 1" day 2. It ends on the finale, not the stair.
+  // A season today's vote ended: Konrad's "5 Players Game 1" day 2. Since
+  // section 21 point 3 the day ends at the table, so its ending is the
+  // Round Table's finale for the player the vote sent out, and last night's
+  // name on `overnight` is never opened a second time. (Until then this day
+  // ran its meeting and ended on the envelope's finale; the whole day from the
+  // table is the next block.) The fixture's Hazel left at an earlier table, so
+  // she is moved to breakfast here: one Round Table a day.
   {
-    const season = seasonOf({ overrides: { n2: { removed: { day: 2, reason: 'round-table' } } } });
+    const season = seasonOf({ overrides: {
+      n2: { removed: { day: 2, reason: 'round-table' } }, n5: { removed: { day: 1, reason: 'toads' } },
+    } });
     check('two Toads against one Frog is a win already', winner(season) === TOAD);
-    const { log } = await runEnding(season);
-    const stair = log.entries.filter((e) => e.detail?.ending);
-    check('a season the Toads already won still ends on the finale and opens its envelope',
-      stair.length === 0
-      && log.entries.some((e) => e.detail?.finale)
-      && season.players.find((p) => p.id === 'n1').removed?.reason === 'toads'
-      && winner(season) === TOAD);
+    const { log, calls } = await runEnding(season);
+    const lines = log.entries.filter((e) => e.detail?.finale);
+    check('a season today’s vote won ends on the Round Table’s finale, for the player it sent out',
+      log.entries.filter((e) => e.detail?.ending).length === 0
+      && lines.length === 4 && lines.every((e) => e.detail.finale.by === 'table' && e.detail.finale.target === 'n2')
+      && !season.players.find((p) => p.id === 'n1').removed
+      && winner(season) === TOAD && calls === 0);
   }
   // A night that only makes it level — two and two, which goes on (iteration
   // 72) — and so every other night of every season.
@@ -2552,6 +2560,187 @@ for (const [label, payload] of badAnswers) {
       && season.players.find((p) => p.id === 'n1').removed?.day === 2);
     check('and no prompt of it carries a word of the finale',
       sentOn3.length > 0 && sentOn3.every((payload) => finaleWords.every((line) => !payload.includes(line))));
+  }
+}
+
+// --- the castle won at the Round Table (section 21 point 3) -------------
+//
+// Run from the Round Table to the end of the day, with the votes steered so
+// every branch is chosen rather than rolled: the vote that wins it with a Frog
+// left (with and without an editor), the Round Table of two Molly settles
+// against the Frog (no Frog left), a vote that sends a Toad out (the day goes
+// on as before), and a vote that leaves it level (the night's envelope is
+// still point 1's finale). What a model is asked after the vote is counted at
+// the vote's own checkpoint, both by the wrapper and by `fakeCallCount()`.
+{
+  const castOf = (rows) => rows.map(([id, seat, name, role, removed]) => ({
+    id, seat, name, role, ...(removed ? { removed } : {}), color: colorForSeat(seat), modelId: `fake/${id}`,
+  }));
+  // Two Toads and two Frogs at the table; Gorse left at breakfast.
+  const level = () => castOf([
+    ['r0', 1, 'Bramble', TOAD], ['r1', 2, 'Cinder', 'Frog'], ['r2', 3, 'Dill', 'Frog'],
+    ['r3', 4, 'Fennel', TOAD], ['r4', 5, 'Gorse', 'Frog', { day: 2, reason: 'toads' }],
+  ]);
+  const seasonFrom = (players, editor = false) => ({
+    id: 'tbl', name: 'Table', molly: { modelId: 'fake/molly' },
+    editor: editor ? { modelId: 'fake/editor' } : { enabled: false, modelId: '' },
+    players,
+  });
+  const voteIdx = phasesForDay(2).findIndex((phase) => phase.id === 'round-table');
+  async function fromTheTable(season, { against, tieGoesFirst = false } = {}) {
+    const day = { number: 2, status: 'generating', scenes: [], overnight: { targetId: 'r4', decidedBy: ['r0'] } };
+    const log = createLog();
+    let asked = 0;
+    const purposes = [];
+    const steering = async (args) => {
+      asked += 1;
+      purposes.push(args.schema?.name ?? 'text');
+      if (args.schema?.name === 'round_table_vote' && against) {
+        return { text: '', data: { target: against, reason: 'The papers say so.' }, model: args.model };
+      }
+      return fakeModel(args);
+    };
+    const agents = createAgents({ season, log, callModel: steering });
+    const events = [];
+    let atVote = null;
+    resetFakeModel();
+    // Molly's tie-break is `pickRandom(leaders)`: the first leader is the
+    // first name written, which is how a test chooses whom she sends.
+    const random = Math.random;
+    if (tieGoesFirst) Math.random = () => 0;
+    try {
+      for await (const event of runDay({ season, day, log, agents, actionsPerPhase: 2, startPhase: voteIdx })) {
+        events.push(event);
+        if (event.type === 'checkpoint' && event.scope === 'phase' && event.phase.id === 'round-table') {
+          atVote = { asked, fake: fakeCallCount(), checkpoint: event.checkpoint, purposes: purposes.length };
+        }
+      }
+    } finally {
+      Math.random = random;
+    }
+    return { season, day, log, events, asked, fake: fakeCallCount(), atVote, purposes };
+  }
+  const finaleOf = (log) => log.entries.filter((e) => e.detail?.finale);
+  const noNight = (log) => !log.entries.some((e) => e.phaseId === 'evening' || e.phaseId === 'toads-meeting'
+    || e.roomId === 'chimney-room' || e.roomId === 'secret-chamber' || e.roomId === 'castle-nook');
+
+  for (const editor of [false, true]) {
+    const label = editor ? 'with an editor' : 'with no editor';
+    const run = await fromTheTable(seasonFrom(level(), editor), { against: 'r1' });
+    const { season, log, events, atVote } = run;
+    const lines = finaleOf(log);
+    check(`the vote that gives the Toads the castle ends the day at the table, ${label}: no evening, no meeting`,
+      noNight(log) && !events.some((e) => e.type === 'phase' && (e.phase.id === 'evening' || e.phase.id === 'toads-meeting')));
+    check(`and the Round Table’s finale plays straight after the vote, four lines, ${label}`,
+      lines.map((e) => e.detail.finale.step).join() === 'vote,name,leave,end'
+      && lines.every((e) => e.roomId === 'pond-by-day' && e.phaseId === 'ending' && e.time === '16:00'
+        && e.kind === 'system' && !e.actorId && e.detail.finale.by === 'table' && e.detail.finale.target === 'r1')
+      && lines[3].detail.finale.winner === TOAD);
+    check(`ZERO MODEL CALLS AFTER THE VOTE, ${label} (${run.asked - (atVote?.asked ?? NaN)} asked, `
+      + `${run.fake - (atVote?.fake ?? NaN)} stand-in answers)`,
+      Boolean(atVote) && run.asked === atVote.asked && run.fake === atVote.fake);
+    check(`its words are the vote as the room heard it, ${label}`, (() => {
+      const ballots = log.entries.filter((e) => e.phaseId === 'round-table' && e.detail?.vote);
+      const got = ballots.filter((e) => e.detail.targetId === 'r1').length;
+      return /turns the papers face up once more: \d+ for Cinder/.test(lines[0].text)
+        && lines[1].text === `The Round Table sent Cinder out, with ${got} of the ${ballots.length} papers.`
+        && lines[2].text === 'Cinder gets up from the table, packs, and leaves the castle.'
+        && /The Toads have the castle\. The end\.$/.test(lines[3].text);
+    })());
+    check(`one removal, the vote’s, and the season is the Toads’, ${label}`,
+      events.filter((e) => e.type === 'removal').length === 1
+      && events.find((e) => e.type === 'removal')?.reason === 'round-table'
+      && season.players.find((p) => p.id === 'r1').removed?.reason === 'round-table'
+      && !season.players.find((p) => p.id === 'r2').removed
+      && winner(season) === TOAD && events.at(-1).type === 'done' && events.at(-1).winner === TOAD);
+    check(`the player the vote sent out is back at the table until they leave, ${label}`, (() => {
+      const all = ['r0', 'r1', 'r2', 'r3'];
+      const heard = (e, ids) => ids.every((id) => (e.audience ?? []).includes(id));
+      return lines.slice(0, 3).every((e) => heard(e, all) && e.audience.length === 4)
+        && heard(lines[3], ['r0', 'r2', 'r3']) && !lines[3].audience.includes('r1')
+        && lines.every((e) => !(e.audience ?? []).includes('molly') && !(e.audience ?? []).includes('r4'));
+    })());
+    check(`it is one shot, the leaver drawn in it, and the editor keeps it whole, ${label}`, (() => {
+      const shots = events.filter((e) => e.type === 'scenes').flatMap((e) => e.scenes)
+        .filter((shot) => shot.phaseId === 'ending');
+      const drawn = shots[0] ? stageCast(shots[0]) : new Set();
+      return shots.length === 1 && shots[0].roomId === 'pond-by-day' && shots[0].beats.length === 4
+        && ['r0', 'r1', 'r2', 'r3'].every((id) => drawn.has(id)) && !drawn.has('r4')
+        && log.entries.some((e) => e.roomId === 'editing-room' && e.phaseId === 'ending'
+          && (editor ? /^Kept whole/ : /^Uncut/).test(e.text));
+    })());
+    check(`the vote’s checkpoint names the evening, nothing names a skipped phase after it, and the day closes past the end, ${label}`, (() => {
+      const phases = events.filter((e) => e.type === 'checkpoint').map((e) => e.checkpoint);
+      const last = phases.at(-1);
+      return atVote.checkpoint.phaseId === 'evening'
+        && !events.some((e) => e.type === 'checkpoint' && (e.phase.id === 'evening' || e.phase.id === 'toads-meeting'))
+        && last.phaseIndex === phasesForDay(2).length && last.phaseId === null;
+    })());
+    // Resuming at the vote's own checkpoint — what "Regenerate" and "carry on"
+    // both come back to — skips the same phases, and asks nothing.
+    if (!editor) {
+      const again = createLog();
+      Object.assign(again, logFromStored({
+        entries: log.entries, occupancy: log.occupancy, notes: log.notes, items: log.items,
+        step: log.step, nextId: log.nextId,
+      }));
+      const season2 = seasonFrom(level());
+      const day2 = { number: 2, status: 'generating', scenes: [], overnight: null };
+      const restored = restoreDay({ season: season2, day: day2, log: again, scenes: [], checkpoint: atVote.checkpoint });
+      let asked2 = 0;
+      resetFakeModel();
+      const agents2 = createAgents({ season: season2, log: again, callModel: async (a) => { asked2 += 1; return fakeModel(a); } });
+      for await (const _ of runDay({
+        season: season2, day: day2, log: again, agents: agents2, actionsPerPhase: 2, startPhase: restored.phaseIndex,
+      })) { /* drained */ }
+      check('resumed at the vote’s checkpoint, the day skips the same phases, asks nothing, and writes the same finale',
+        asked2 === 0 && fakeCallCount() === 0 && noNight(again)
+        && JSON.stringify(finaleOf(again).map((e) => [e.id, e.text]))
+          === JSON.stringify(lines.map((e) => [e.id, e.text]))
+        && winner(season2) === TOAD);
+    }
+  }
+
+  // A Round Table of two, settled against the Frog: no Frog is left at all.
+  {
+    const two = castOf([
+      ['r0', 1, 'Bramble', TOAD], ['r1', 2, 'Cinder', 'Frog'],
+      ['r2', 3, 'Dill', 'Frog', { day: 2, reason: 'toads' }], ['r3', 4, 'Fennel', TOAD, { day: 1, reason: 'toads' }],
+      ['r4', 5, 'Gorse', 'Frog', { day: 1, reason: 'toads' }],
+    ]);
+    // Bramble writes Cinder, Cinder writes Bramble: a tie, Cinder named first.
+    const run = await fromTheTable(seasonFrom(two), { against: 'r1', tieGoesFirst: true });
+    const lines = finaleOf(run.log);
+    check('a tied Round Table of two that Molly settles against the Frog ends at the table, Frogless',
+      run.log.entries.some((e) => Array.isArray(e.detail?.tie))
+      && noNight(run.log) && lines.length === 4 && lines.every((e) => e.detail.finale.target === 'r1')
+      && lines[1].text === 'The Round Table sent Cinder out. The papers were tied, and Molly settled it.'
+      && winner(run.season) === TOAD && run.asked === run.atVote.asked && run.fake === run.atVote.fake);
+  }
+
+  // A vote that sends a Toad out: the day goes on exactly as before — the
+  // evening, the meeting, and (one and two at night, then one and one) the stair.
+  {
+    const run = await fromTheTable(seasonFrom(level()), { against: 'r0' });
+    check('a vote that sends a Toad out does not end the day: the evening and the meeting are played',
+      run.log.entries.some((e) => e.phaseId === 'evening') && run.log.entries.some((e) => e.phaseId === 'toads-meeting')
+      && !finaleOf(run.log).length && run.log.entries.some((e) => e.detail?.ending)
+      && winner(run.season) === null);
+  }
+
+  // A vote that only makes it level (two and three, a Frog out): the night is
+  // entered level, so point 1's envelope finale still ends the day.
+  {
+    const wider = castOf([
+      ['r0', 1, 'Bramble', TOAD], ['r1', 2, 'Cinder', 'Frog'], ['r2', 3, 'Dill', 'Frog'],
+      ['r3', 4, 'Fennel', TOAD], ['r4', 5, 'Gorse', 'Frog', { day: 2, reason: 'toads' }], ['r5', 6, 'Hazel', 'Frog'],
+    ]);
+    const run = await fromTheTable(seasonFrom(wider), { against: 'r1' });
+    const lines = finaleOf(run.log);
+    check('a vote that leaves it level is not a win at the table: the night is played and its envelope is the finale',
+      run.log.entries.some((e) => e.phaseId === 'toads-meeting')
+      && lines.length === 4 && lines.every((e) => !e.detail.finale.by && e.roomId === 'pond-at-night')
+      && lines[0].detail.finale.step === 'open' && winner(run.season) === TOAD);
   }
 }
 

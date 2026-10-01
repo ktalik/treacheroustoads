@@ -15,7 +15,9 @@ import { interviewCost } from './ceremonies.js';
 import { fakeModel } from './fakeModel.js';
 import { chat } from '../llm.js';
 import { phasesForDay, phaseActions } from '../schedule.js';
-import { toadCountFor, livingPlayers, livingToads, hasEditor, decisiveNight } from './rules.js';
+import {
+  toadCountFor, livingPlayers, livingToads, hasEditor, seasonFinale, wonAtTheTable,
+} from './rules.js';
 
 /**
  * What a day will actually cost in model calls, so the user can decide before
@@ -41,25 +43,55 @@ import { toadCountFor, livingPlayers, livingToads, hasEditor, decisiveNight } fr
  *
  * @returns {{calls: number, min: number, exact: false, castKnown: boolean}}
  */
-export function estimateCalls({ season, day, actionsPerPhase = DEFAULT_ACTIONS_PER_PHASE, fromPhase = 0 }) {
+export function estimateCalls({
+  season, day, actionsPerPhase = DEFAULT_ACTIONS_PER_PHASE, fromPhase = 0, at = null,
+}) {
   const phases = phasesForDay(day.number).slice(fromPhase);
-  let alive = livingPlayers(season).length;
-  let toads = livingToads(season).length;
+  /**
+   * The cast the walk starts from. A rewind restarts from a **checkpoint's**
+   * cast, not from the season as the day left it, and since section 21 point 3
+   * that difference decides what the rest of the day *is*: the season after a
+   * day whose night was its finale has lost that name too, and asking it
+   * whether the table won would answer yes for a day that went on to its
+   * envelope. So the Regenerate dialog passes the checkpoint it will restore
+   * (`at`), and the walk reads the cast and the sealed name off that.
+   */
+  const cast = at?.players ? { players: at.players } : season;
+  const sealedId = at ? (at.overnight?.targetId ?? null) : (day.overnight?.targetId ?? null);
+  let alive = livingPlayers(cast).length;
+  let toads = livingToads(cast).length;
   let calls = 0;
   let min = 0;
   let exact = true;
   const editor = hasEditor(season);
   /**
-   * Whether the walk starts *at* an ending that will be the season's last
-   * (section 21) — which only a walk from the ending itself can know, because
-   * only then is `day.overnight` the name tonight's meeting sealed rather than
-   * last night's, and the day's own removals already made. That is exactly the
-   * Regenerate dialog on the ending's line, which is where it matters: the
-   * finale goes on camera whole and asks the editor for nothing. Anywhere
-   * earlier the ending is charged its cut, which is the ceiling it should be.
+   * Whether the day has already ended at the table (section 21 point 3): the
+   * walk starts after a vote that gave the Toads the castle, so the evening
+   * and the Toads Meeting will not be played (`endsAtTheTable`), and the
+   * ending is the finale. The engine's own predicate on the same cast.
    */
-  const finaleAhead = phases[0]?.id === ENDING_PHASE
-    && Boolean(decisiveNight(season, day.overnight?.targetId ?? null));
+  const endedAtTable = Boolean(wonAtTheTable(cast, day.number));
+  /**
+   * Whether the walk reaches an ending that will be the season's last
+   * (section 21) — known for certain only when the table already won, or when
+   * the walk starts *at* the ending, because only then is the sealed name the
+   * one tonight's meeting chose rather than last night's, and the day's own
+   * removals already made. That is exactly the Regenerate dialog on the
+   * ending's line, which is where it matters: the finale goes on camera whole
+   * and asks the editor for nothing. Anywhere earlier the ending is charged its
+   * cut, which is the ceiling it should be.
+   */
+  const finaleAhead = endedAtTable || (phases[0]?.id === ENDING_PHASE
+    && Boolean(seasonFinale(cast, day.number, sealedId)));
+  /**
+   * Whether the walk has passed a Round Table that *may* end the day: it
+   * assumes a Frog leaves (the dearer case for the meeting), and when that
+   * Frog's departure would leave the Toads outnumbering the Frogs, the day
+   * may end at the table. Then the phases it would skip are charged to the
+   * ceiling only, and the floor is what the day costs if it does end there.
+   * Whether it will is the votes', so this is a range and never a guess.
+   */
+  let mayEndAtTable = false;
   /**
    * Both ends of one **leg's** floor loop, for `present` people and `budget`
    * actions.
@@ -96,6 +128,14 @@ export function estimateCalls({ season, day, actionsPerPhase = DEFAULT_ACTIONS_P
   const both = (n) => { calls += n; min += n; };
 
   for (const phase of phases) {
+    // Not played at all once the table has ended the day (section 21 point 3),
+    // and the engine's `continue` is on the same flag.
+    if (phase.endsAtTheTable && endedAtTable) continue;
+    // Played only if the table does not end the day: the ceiling pays for it,
+    // the floor does not (see `mayEndAtTable`).
+    const minBefore = min;
+    const ceilingOnly = Boolean(phase.endsAtTheTable) && mayEndAtTable;
+
     // The sealed name leaves before the day starts — unless they are carrying
     // The Pond Shield, in which case they stay and cost a call in every phase
     // that follows. Missing that made the estimate come in under.
@@ -103,8 +143,8 @@ export function estimateCalls({ season, day, actionsPerPhase = DEFAULT_ACTIONS_P
     // It happens in the day's first phase (3.1), which since 3.7 is the one
     // morning meeting there is: breakfast and the greeting were the same good
     // morning said twice, so they are one phase now and this is charged once.
-    if (phase.id === overnightPhaseId(day.number) && day.overnight?.targetId) {
-      const target = season.players.find((player) => player.id === day.overnight.targetId);
+    if (phase.id === overnightPhaseId(day.number) && sealedId) {
+      const target = cast.players.find((player) => player.id === sealedId);
       // Already gone when the night was the season's last and was opened at the
       // end of its own day (section 21): `alive` has counted them out already.
       if (target && !target.removed && !target.pondShield) alive -= 1;
@@ -204,6 +244,10 @@ export function estimateCalls({ season, day, actionsPerPhase = DEFAULT_ACTIONS_P
       alive -= 1;
       // Whether that was a Toad is not knowable until the votes are read.
       exact = false;
+      // A Frog's departure that leaves the Toads outnumbering the Frogs — and
+      // was not already a win before it — ends the day here (section 21
+      // point 3). `toads` is zero until roles are dealt, which never holds.
+      if (toads > alive - toads && toads <= alive + 1 - toads) mayEndAtTable = true;
     }
     // One pick each — plus, on day 1 only, one first-night reaction each (2.38).
     // `newToads` is the rule; this is the same rule counted, and if roles ever
@@ -212,7 +256,14 @@ export function estimateCalls({ season, day, actionsPerPhase = DEFAULT_ACTIONS_P
 
     // One editor cut per phase — none at all when the editor is off, and none
     // for the season's last ending, which goes on camera whole (section 21).
-    if (editor && !(phase.id === ENDING_PHASE && finaleAhead)) both(1);
+    // When the table may yet end the day, the ending may be that finale, so
+    // its cut is the ceiling's and not the floor's.
+    if (editor && !(phase.id === ENDING_PHASE && finaleAhead)) {
+      calls += 1;
+      if (!(phase.id === ENDING_PHASE && mayEndAtTable)) min += 1;
+    }
+
+    if (ceilingOnly) min = minBefore;
   }
 
   // The floor loop makes every day a range, whatever the cast does.

@@ -6,7 +6,8 @@ import { getSeason, addNextDay, removeLastDay, updateSeason, validateSeasonConfi
 import { downloadSeason } from '../storage/transfer.js';
 import { navigate } from '../router.js';
 import { livingPlayers, livingToads, hasEditor } from '../sim/rules.js';
-import { phasesForDay } from '../schedule.js';
+import { phasesForDay, playedPhases } from '../schedule.js';
+import { tableFinaleIn } from '../sim/ceremonies.js';
 import { canFilm, RESOLUTIONS, DEFAULT_RESOLUTION, resolutionOf } from '../video/record.js';
 import { startVideo, cancelVideo, saveVideoAgain, videoJob, videoJobFor, onVideoChange } from '../video/jobs.js';
 
@@ -383,6 +384,9 @@ function seasonPage({ params, rerender }) {
 
   const dayRow = (day) => {
     const phases = phasesForDay(day.number);
+    // How many it played: a day that ended at the Round Table (section 21
+    // point 3) did not play its evening or its Toads Meeting.
+    const played = playedPhases(day.number, tableFinaleIn(day.log?.entries)).length;
     // A day that stopped part-way says where it got to, because it can be
     // carried on rather than run again (1.10).
     const through = day.status !== 'generated' && day.checkpoint?.phaseIndex
@@ -397,7 +401,9 @@ function seasonPage({ params, rerender }) {
         { class: 'day-row-meta' },
         through
           ? `${day.checkpoint.phaseIndex} of ${phases.length} phases \u2014 through ${through.title}`
-          : `${phases.length} phases`,
+          : played < phases.length
+            ? `${played} phases — ended at the Round Table`
+            : `${phases.length} phases`,
       ),
       el(
         'span',

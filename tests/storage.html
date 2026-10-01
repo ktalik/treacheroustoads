@@ -41,6 +41,7 @@ import { fakeModel, resetFakeModel } from '../src/sim/fakeModel.js';
 import { colorForSeat } from '../src/world/palette.js';
 import { phasesForDay } from '../src/schedule.js';
 import { livingPlayers, winner } from '../src/sim/rules.js';
+import { tableFinaleIn } from '../src/sim/ceremonies.js';
 
 const out = [];
 // The title reports progress and the root element reports how much virtual time
@@ -840,6 +841,55 @@ check('the old day 2 files went with it',
     livingPlayers(getSeason(decisive.id)).length === 6 && !getSeason(decisive.id).winner
     && !getSeason(decisive.id).players.find((p) => p.id === target).removed);
   deleteSeason(decisive.id);
+}
+
+// --- …and the day the Round Table won (section 21 point 3) ---------------
+//
+// Five players — two Toads, three Frogs — so a day 2 whose breakfast took a
+// Frog goes to the table two and two, and a vote that takes a Frog leaves two
+// and one: the day ends at the table, with no evening and no meeting. Rolled
+// until one really did, like the night's property above, and asked the same
+// question: removing it puts the season back as day 1 left it — including the
+// `overnight` that day 2's breakfast opened and that no meeting replaced.
+{
+  let won = null;
+  let afterOne = null;
+  let rolled = 0;
+  resetFakeModel();
+  while (!won && rolled < 16) {
+    rolled += 1;
+    const candidate = createSeason({
+      name: 'Table', molly: { modelId: 'fake/molly', modelName: 'Fake Molly' }, editor: { enabled: false },
+      players: Array.from({ length: 5 }, (_, i) => ({ modelId: 'fake/p' + i, modelName: 'Fake ' + i })),
+    });
+    await playDay(candidate.id, 1);
+    if (getSeason(candidate.id).winner) { deleteSeason(candidate.id); continue; }
+    const copy = gameStateOf(getSeason(candidate.id));
+    addNextDay(candidate.id);
+    await playDay(candidate.id, 2);
+    const ended = tableFinaleIn(getSeason(candidate.id).days[1].log?.entries);
+    if (ended) { won = candidate; afterOne = copy; } else deleteSeason(candidate.id);
+  }
+  check(`a season whose day 2 ended at the Round Table was played (${rolled} rolled)`, Boolean(won));
+  const day2 = getSeason(won.id).days[1];
+  const lines = day2.log.entries.filter((e) => e.detail?.finale);
+  const target = lines[0]?.detail.finale.target;
+  check('it ended at the table: the vote’s finale, no evening, no meeting, and the Toads have the castle',
+    lines.length === 4 && lines.every((e) => e.detail.finale.by === 'table')
+    && !day2.log.entries.some((e) => e.phaseId === 'evening' || e.phaseId === 'toads-meeting')
+    && getSeason(won.id).winner === 'Toad'
+    && getSeason(won.id).players.find((p) => p.id === target)?.removed?.reason === 'round-table'
+    && !day2.log.entries.some((e) => e.roomId === 'call-log' && e.phaseId === 'ending'));
+  check('its last checkpoint is past the end of the day, and nothing names a skipped phase',
+    day2.checkpoint?.phaseIndex === phasesForDay(2).length
+    && !(day2.checkpoints ?? []).some((c) => c.phaseId === 'toads-meeting' || c.phaseId === 'ending'));
+  const back = removeLastDay(won.id, 2);
+  check('REMOVING THE DAY THE ROUND TABLE WON PUTS THE SEASON BACK EXACTLY AS IT STOOD AFTER DAY 1',
+    back.ok === true && gameStateOf(getSeason(won.id)) === afterOne);
+  check('…the vote’s name back in the game, the winner gone, and day 2 open again',
+    !getSeason(won.id).winner && !getSeason(won.id).players.find((p) => p.id === target).removed
+    && addNextDay(won.id)?.number === 2);
+  deleteSeason(won.id);
 }
 
 // --- a season that ended is in play again -------------------------------

@@ -338,3 +338,14 @@ to the exit, the fade, and the frog and tag removed on the closing beat). Their 
 on the season at the top of `runFinale`, before any line, exactly as the morning makes it; no
 prompt follows it in the same day, and a day after it (which the season page does not offer)
 is day-scoped and carries no word of it — `tests/sim.html` runs one and looks.
+
+**The Round Table's finale brings a player back into occupancy** (section 21 point 3, iteration
+73). The vote's loser left at the exit door — removed on the season and deleted from occupancy
+by `runRoundTable`, as always — and the day then skips its evening and meeting. At the ending
+the engine seats them in the finale's room with everyone still playing
+(`finaleRooms(phase, alive ∪ {loser}, tableFinale.room)`), so they are in the audience of the
+first three lines and out of it from the "leave" line on, exactly as point 1's leaver is. That is
+the one place a removed player is placed anywhere, and it is safe for the reason point 1 is: no
+prompt is built after the vote on such a day (the finale asks no model, and nothing follows it),
+and `tests/sim.html` counts the calls after the vote's checkpoint — none, with or without an
+editor, and none on a resume from that checkpoint.

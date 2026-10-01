@@ -202,6 +202,16 @@ and clicking a step calls `goToScene`, which renders — so every click threw th
 "Arrival by boats". **Anything else that scrolls and is rebuilt gets the same treatment**:
 remember the offset on scroll, re-apply it after mount.
 
+**A day that ended at the Round Table shows its two unplayed phases struck out** (section 21
+point 3, iteration 73): `.timeline-step.is-skipped` (dashed, faded, the title struck through,
+"not played, the day ended at the Round Table" on hover), and the ending's step relabelled with
+`tableFinale` ("16:00 · The last count") — so the bar neither shows the evening and the meeting
+as merely uncut nor files the finale under the envelope's hour. Read off the log
+(`tableFinaleIn`), never off the season. The stage caption takes the same label for the
+finale's shot (by the shot's room), and the season page's day row says "7 phases — ended at the
+Round Table" (`playedPhases`). The Regenerate dialog on such a day moves a restart point after
+the vote back to the vote's own checkpoint and says so (`resume.md`).
+
 **None of the three ever moves the scrollbar *somewhere better*.** There is deliberately no
 `scrollIntoView` for the current phase: the point asks for the bar to stop moving, and a bar
 that re-centres itself on every beat is precisely the bug 2.13 cured the log panel of. The log

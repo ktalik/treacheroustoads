@@ -221,3 +221,24 @@ quotes "Between 0 and 0". A whole-day walk still charges the ending's cut, which
 at most one call on the day that ends a season, the safe direction. `tests/estimate.html`
 asserts 0 quoted, 0 made and 0 stand-in answers from the ending, with and without an editor,
 and the stair's one cut when the Shield blocks the night.
+
+**A day the Round Table may end is a wider range, not a guess** (section 21 point 3, iteration
+73). Once the vote gives the Toads the castle the evening and the Toads Meeting are not played
+and the ending is the finale, so:
+
+- **walked across a vote that may end the day** — the walk assumes a Frog leaves, and when that
+  Frog's departure would leave the Toads outnumbering the Frogs (`mayEndAtTable`) the two
+  `endsAtTheTable` phases are charged to the **ceiling only**, and the ending's editor cut too.
+  The floor is what the day costs if it ends at the table; the ceiling is what it costs if a Toad
+  goes instead and the night is played. Measured from the vote at five players and four actions:
+  quoted 17..78, a table win made 21 and a Toad sent out made 49 (18..82, 22 and 53 with an
+  editor) — both inside, and nothing after the vote;
+- **walked from after a vote that won it** (`endedAtTable`) — both phases are skipped outright
+  and the ending costs nothing, so the Regenerate dialog quotes 0..0, editor or not.
+
+`estimateCalls` takes **`at`**, the checkpoint a rewind restores, and reads the cast and the
+sealed name off it rather than off the season as the day left it — after an envelope-finale day
+the season has lost the night's name too and would call the table the winner, quoting 0 for an
+evening and a meeting that will be played (`tests/estimate.html` holds 0..0 from the season
+against 24..46 from the checkpoint). The Regenerate dialog passes it; the generate and resume
+dialogs do not need it (a stopped run's season *is* its checkpoint's).

@@ -95,6 +95,22 @@ given entry id. Four things this rests on:
   generated before the finale existed gets it: the code decides the ending, the log keeps
   everything else. Proven on a day made by the previous commit's own code (the iteration
   record) and kept in `tests/ui.html`.
+- **On a day the Round Table won, a restart point after the vote moves back to the vote**
+  (section 21 point 3, iteration 73). Such a day ends at the table, so a restart point inside
+  its evening or its meeting — any line picked after the vote on a day generated before the
+  rule, or a run stopped mid-evening — would keep part of an evening the rules no longer play,
+  with the finale after a conversation cut off mid-sentence. `tableLanding(checkpoints, from,
+  dayNumber)` in `checkpoint.js` therefore replaces a restart point whose own cast says the table
+  already won (`wonAtTheTable` of `from.players`) with the **first** checkpoint that says so —
+  the vote's phase checkpoint, named for `evening` — and the Regenerate dialog says so in words
+  ("Everything after the Round Table's vote is discarded…", "…the restart point is the end of
+  the Round Table…") and asks the estimate about that checkpoint (`at: from`). Everything after
+  the vote asks no model anything, so it quotes "Between 0 and 0" with or without an editor.
+  The engine needs nothing for it: resumed at the vote's checkpoint, its cast already says the
+  table won, so `runDay` skips the same phases (`tests/sim.html` resumes there and gets the
+  same finale, id for id). A plain "carry on" from a run stopped *inside* such an evening is
+  not snapped (it resumes mid-phase, the engine skips the rest, and the kept half stays); only
+  a day made by old code can be in that state, and Regenerate is the way out of it.
 - **A resumed session must not re-announce the day it was handed.** `session.seen` is
   seeded from `log.entries`, the same way the engine seeds `emitted`. `flushUnseen()` — the
   safety net that gets a failed call's own explanation onto the screen — forwards every

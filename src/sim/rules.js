@@ -155,14 +155,14 @@ export function winner(season) {
  * condition itself rather than a count restated beside it.
  *
  * **A season the Toads have already won still counts** (Konrad, after
- * iteration 72, on "5 Players Game 1" day 2 — the day point 2 names). There the
- * Round Table left two Toads against one Frog, the meeting still sealed the last
- * Frog, and the first version of this — which asked only for a night that
- * *changed* the answer — fell back to the stair and told the Regenerate dialog
- * the night "does not end the season" on a season that had ended. So the rule
- * is simply: a sealed name, not shielded, after which the Toads have the castle.
- * A Frog win never reaches here with a name, because the meeting seals nothing
- * once the Toads are gone.
+ * iteration 72). The rule is simply: a sealed name, not shielded, after which
+ * the Toads have the castle. A Frog win never reaches here with a name, because
+ * the meeting seals nothing once the Toads are gone. The day that ruling was
+ * made for — a Round Table that left two Toads against one Frog, then a meeting
+ * that sealed the last Frog — no longer reaches the meeting: since section 21
+ * point 3 it ends at the table (`wonAtTheTable`, asked first by
+ * `seasonFinale`). What is left on this path is a season already over before
+ * its night, which only a caller can run.
  *
  * @param {object} season
  * @param {?string} targetId  the sealed name, `day.overnight.targetId`
@@ -178,6 +178,61 @@ export function decisiveNight(season, targetId) {
   if (!outcome.removedId) return null;
   remove(copy, outcome.removedId, { day: 0, reason: 'toads' });
   return winner(copy) === TOAD ? { targetId } : null;
+}
+
+/**
+ * Whether **this day's Round Table** has just given the Toads the castle
+ * (`PROJECT.md` section 21 point 3) — and so whether the day ends at the table:
+ * no evening, no Toads Meeting, and the finale straight after the vote.
+ *
+ * Three things, all read off the cast as it stands: the Toads have won; the
+ * table sent somebody out **today**; and it was that departure that did it —
+ * with them back in the cast the game would still be open. The last is what
+ * "as a result of The Round Table" means, and it keeps a season that was
+ * already over (a day after a finale, which the season page never offers but
+ * a caller can run) on its old path.
+ *
+ * **It answers about the state it is handed, at the moment it is asked**, and
+ * that is a contract rather than a detail. While a day runs, the engine asks
+ * it after the vote and before the night, which is the only moment it is
+ * meaningful. After the day it would also see the night's removals and could
+ * call an envelope finale a table win, so a finished day is read off its log
+ * (`tableFinaleIn`), and a rewind asks it of the checkpoint's own cast — never
+ * of the season as the day left it.
+ *
+ * @param {{players: Array}} season  the cast, as of the moment asked about
+ * @param {number} dayNumber
+ * @returns {?{targetId: string}}  the player the table sent out, or null
+ */
+export function wonAtTheTable(season, dayNumber) {
+  if (winner(season) !== TOAD) return null;
+  const loser = (season.players ?? []).find(
+    (player) => player.removed?.reason === 'round-table' && player.removed?.day === dayNumber,
+  );
+  if (!loser) return null;
+  const without = { players: season.players.map((player) => (player.id === loser.id ? { ...player, removed: null } : player)) };
+  return winner(without) === TOAD ? null : { targetId: loser.id };
+}
+
+/**
+ * Which of the season's last endings, if either, this day's ending phase plays
+ * — the one question the engine, the estimate and the Regenerate dialog all
+ * ask, so they cannot come to disagree about it.
+ *
+ * The table first: a day whose vote won it has not run a Toads Meeting, so
+ * `overnight` still holds *last* night's name, and asking `decisiveNight` of it
+ * would be asking about an envelope that was opened at breakfast.
+ *
+ * @param {{players: Array}} season  the cast at the ending (or the checkpoint)
+ * @param {number} dayNumber
+ * @param {?string} sealedId  tonight's sealed name, `day.overnight.targetId`
+ * @returns {?{targetId: string, by: 'table'|'envelope'}}
+ */
+export function seasonFinale(season, dayNumber, sealedId) {
+  const table = wonAtTheTable(season, dayNumber);
+  if (table) return { ...table, by: 'table' };
+  const night = decisiveNight(season, sealedId);
+  return night ? { ...night, by: 'envelope' } : null;
 }
 
 /**

@@ -25,11 +25,14 @@
 // - `&sound=0` films without the soundtrack (iteration 70; for measuring what
 //   it costs — the sound checks are then skipped);
 // - `&day=0` skips the whole-day film (only the 4K opening is made);
+// - `&table=1` films a day 2 that ended at the Round Table (section 21 point 3)
+//   instead of day 1, rolling seasons until one does;
 // - `&upload=1` POSTs the file and the compared frames, and `&canvas=1,200`
 //   the full canvas at those seconds, to `/upload/<name>` for a server that
 //   accepts them (none in this repository does — it is for looking at the
 //   output while developing). Names carry the resolution.
-import { createSeason, getDay, getSeason, saveDayProgress, saveOutcome, useStateStore } from '../src/store.js';
+import { createSeason, getDay, getSeason, saveDayProgress, saveOutcome, useStateStore, addNextDay } from '../src/store.js';
+import { tableFinaleIn } from '../src/sim/ceremonies.js';
 import { memoryStore } from '../src/storage/files.js';
 import { createSession } from '../src/sim/session.js';
 import { winner } from '../src/sim/rules.js';
@@ -47,6 +50,8 @@ const bitrate = query.get('bitrate') ? Number(query.get('bitrate')) : null;
 const canvasAt = (query.get('canvas') ?? '').split(',').filter(Boolean).map(Number);
 const withSound = query.get('sound') !== '0';
 const withTitles = query.get('titles') !== '0';
+// `&table=1` films a day 2 that ended at the Round Table (section 21 point 3).
+const filmDay = query.get('table') === '1' ? 2 : 1;
 const out = [];
 const check = (label, ok) => {
   out.push((ok ? 'PASS ' : 'FAIL ') + label);
@@ -170,16 +175,18 @@ async function filmAndCheck({ seasonId, resolution, untilMs = null, compareAt = 
     ['title', '.title-card:not(.is-boat)'], ['boat', '.title-card.is-boat'], ['card', '.thought-layer'],
     ['chart', '.stage-chart'], ['kicker', '.stage-chart-kicker'], ['robe', '.iso-robe'],
     ['ending', '.ending-layer'], ['pref', '.stage-roster-pref'], ['emotion', '.iso-emotion-pop'],
-    // The season's last ending (section 21), one kind per step — a five-player
-    // day 1 ends on it unless the Shield is in the way.
+    // The season's last ending (section 21), one kind per step — on film only
+    // when the filmed day is a season's last (`&table=1` makes sure of it).
     ['finale-open', '.finale-layer.is-open'], ['finale-name', '.finale-layer.is-name'],
     ['finale-leave', '.finale-layer.is-leave'], ['finale-end', '.ending-layer.is-finale'],
+    // …and the Round Table's opening step (section 21 point 3, `&table=1`).
+    ['finale-vote', '.finale-layer.is-vote'],
   ];
   const momentSince = new Map();
   const momentTaken = new Set();
   const shots = [...canvasAt];
   const { blob, name, stats } = await recordDay({
-    seasonId, dayNumber: 1, resolution, untilMs, bitrate: whole ? bitrate : null, soundtrack: withSound, titles: withTitles,
+    seasonId, dayNumber: filmDay, resolution, untilMs, bitrate: whole ? bitrate : null, soundtrack: withSound, titles: withTitles,
     inspect: async (canvas, t, { frame, position, title, stageImage }) => {
       // Iteration 71: every sample's track name, and two of them kept whole in
       // the corner — mid-hold and after the fade — beside the stage alone.
@@ -242,7 +249,7 @@ async function filmAndCheck({ seasonId, resolution, untilMs = null, compareAt = 
     fetches === 0 && (withSound ? assetFetches > 0 : assetFetches === 0));
   check(`${tag}: making a video writes nothing to the season`, JSON.stringify(getSeason(seasonId)) === saved);
   check(`${tag}: progress is reported, only ever forwards, and reaches the end`, progressCalls > 0 && monotonic && lastDone === 1);
-  const wantName = preset.id === '1080p' ? 'Live video test - Day 1.mp4' : `Live video test - Day 1 (${tag}).mp4`;
+  const wantName = preset.id === '1080p' ? `Live video test - Day ${filmDay}.mp4` : `Live video test - Day ${filmDay} (${tag}).mp4`;
   check(`${tag}: the file is named after the season and the day (${name})`, name === wantName);
   check(`${tag}: the file is typed video/mp4`, blob.type === 'video/mp4');
 
@@ -587,31 +594,54 @@ async function checkSound({ tag, bytes, view, type, stats, titleStarts, boatStar
 
 try {
   await useStateStore(memoryStore('live-video'));
-  const season = createSeason({
+  const makeSeason = () => createSeason({
     name: 'Live: video / test',
     molly: { modelId: 'fake/molly', modelName: 'Fake Molly' },
     // No editor, the default for a new season: every beat reaches the episode.
     editor: { enabled: false, modelId: 'fake/editor', modelName: 'Fake Editor' },
     players: Array.from({ length: players }, (_, i) => ({ modelId: `fake/p${i}`, modelName: `Fake ${i}` })),
   });
-  const day = getDay(season.id, 1);
-  const scenes = [];
-  const session = createSession({
-    season: getSeason(season.id), day, dryRun: true, actionsPerPhase: actions,
-    onEvent(event) { if (event.type === 'scenes') scenes.push(...event.scenes); },
-  });
-  await session.run();
-  saveDayProgress(season.id, 1, {
-    scenes, log: session.log, status: 'generated',
-    checkpoint: null, checkpoints: [],
-  });
-  const live = getSeason(season.id);
-  saveOutcome(season.id, {
-    players: live.players, overnight: day.overnight ?? null, dayNumber: 1,
-    winner: winner(live), pastCompetitions: live.pastCompetitions ?? [],
-  });
+  const generateDay = async (seasonId, number) => {
+    const day = getDay(seasonId, number);
+    const scenes = [];
+    const session = createSession({
+      season: getSeason(seasonId), day, dryRun: true, actionsPerPhase: actions,
+      onEvent(event) { if (event.type === 'scenes') scenes.push(...event.scenes); },
+    });
+    await session.run();
+    saveDayProgress(seasonId, number, {
+      scenes, log: session.log, status: 'generated',
+      checkpoint: null, checkpoints: [],
+    });
+    const live = getSeason(seasonId);
+    saveOutcome(seasonId, {
+      players: live.players, overnight: day.overnight ?? null, dayNumber: number,
+      winner: winner(live), pastCompetitions: live.pastCompetitions ?? [],
+    });
+    return scenes;
+  };
+  let season = makeSeason();
+  let scenes = await generateDay(season.id, 1);
+  // `&table=1` (section 21 point 3): film a day 2 that ended at the Round
+  // Table instead — rolled until one does, so the Round Table's finale is on
+  // film and its moments are saved.
+  if (filmDay === 2) {
+    let rolled = 1;
+    for (;;) {
+      if (!getSeason(season.id).winner) {
+        addNextDay(season.id);
+        scenes = await generateDay(season.id, 2);
+        if (tableFinaleIn(getDay(season.id, 2).log?.entries)) break;
+      }
+      if (rolled >= 20) throw new Error('no day 2 ended at the Round Table in 20 seasons');
+      rolled += 1;
+      season = makeSeason();
+      scenes = await generateDay(season.id, 1);
+    }
+    note(`a day 2 that ended at the Round Table, in ${rolled} season(s)`);
+  }
   const beats = scenes.reduce((sum, scene) => sum + scene.beats.length, 0);
-  note(`day 1 generated: ${players} players, ${actions} actions a phase, ${scenes.length} shots, ${beats} beats`);
+  note(`day ${filmDay} generated: ${players} players, ${actions} actions a phase, ${scenes.length} shots, ${beats} beats`);
   note(`browser: ${navigator.userAgent}`);
 
   // The whole day, far-apart frames so each is a different picture. Chosen by
@@ -620,7 +650,7 @@ try {
   // too like frame 0 for the comparison to tell them apart.
   // `&day=0` skips it, to try the short 4K pass alone in a minute rather than ten.
   if (query.get('day') !== '0') {
-    await filmAndCheck({ seasonId: season.id, resolution: mainResolution, compareAtMs: [0, 300000, 700000, 1100000], whole: true });
+    await filmAndCheck({ seasonId: season.id, resolution: mainResolution, compareAtMs: filmDay === 2 ? [60000, 200000, 380000, 455000] : [0, 300000, 700000, 1100000], whole: true });
   }
   // The opening at 4K (iteration 69): the size, and pictures that decode.
   if (short4k > 0 && mainResolution !== '4k') {

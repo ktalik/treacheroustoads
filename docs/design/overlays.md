@@ -454,3 +454,13 @@ roster lists them. The one thing the finale adds is taking the leaver *off* both
 removes the leaver's frog and tag on the closing beat, because the roster is read off the tags
 and a tag faded to nothing still has a name in it. The name card (`finaleCard`) draws the same
 dot beside the name, from the `teamOf` lookup `day.js` now hands every `overlay`.
+
+**The Round Table's vote card is a lookup backwards** (section 21 point 3, iteration 73). Its
+rows — every paper, who wrote whom — come from `tableVote` over the entries *above* the finale's
+line (`finaleFor` slices the log at the beat), the same `detail.vote` lines the ballot chart reads
+at the table, so a paper can never appear on the card that the room had not heard. Every name on
+it carries its seat colour and its `teamOf` dot; the player the table sent out is still in the
+room on the first three beats (the engine seats them), so their tag and roster row are there too,
+until `paintFinale` takes them off on the last. The timeline's struck-out steps and the finale's
+caption are read off the log the same way (`tableFinaleIn`, and the shot's room), never off the
+season.

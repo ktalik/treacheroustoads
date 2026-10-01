@@ -109,6 +109,12 @@ export const STANDARD_PHASES = [
     location: 'chimney-room',
     rooms: ['chimney-room', 'castle-nook'],
     host: false,
+    // Not played on the day the Round Table hands the Toads the castle
+    // (`PROJECT.md` section 21 point 3): the day ends at the table. See
+    // `endsAtTheTable` below — a flag on the phase rather than an id tested in
+    // the engine, because the engine, the estimate and the Regenerate dialog
+    // all have to skip the same phases.
+    endsAtTheTable: true,
     time: '17:30',
     title: 'Evening',
     summary: 'Snacks, forums, and individual conversations across the Castle.',
@@ -117,6 +123,9 @@ export const STANDARD_PHASES = [
     id: 'toads-meeting',
     location: 'secret-chamber',
     host: false,
+    // Nor this (section 21 point 3): once the vote has given the Toads the
+    // castle there is nobody left for them to choose who could change it.
+    endsAtTheTable: true,
     time: '19:00',
     title: 'The Toads Meeting',
     summary:
@@ -155,6 +164,19 @@ export const STANDARD_PHASES = [
     // false`'s reason: the engine reads it, and a view never has to know which
     // room the finale is in (it is on the shot, as `roomId`).
     finale: 'pond-at-night',
+    // …and on the day the **Round Table's vote** gives the Toads the castle
+    // (section 21 point 3), the same finale plays straight after the vote, with
+    // the vote where the envelope was. The evening and the Toads Meeting are
+    // not played (`endsAtTheTable` above), so this is still the day's last
+    // phase, but it is not eight o'clock and there is no envelope: the room is
+    // the Pond pulled in the same way under the name it has at four, and the
+    // caption carries the vote's own time. `time` is the Round Table's, and
+    // `tests/index.html` holds the two together.
+    tableFinale: {
+      room: 'pond-by-day',
+      time: '16:00',
+      title: 'The last count',
+    },
   },
 ];
 
@@ -266,6 +288,25 @@ export const FIRST_DAY_PHASES = [
 
 export function phasesForDay(dayNumber) {
   return dayNumber === 1 ? FIRST_DAY_PHASES : STANDARD_PHASES;
+}
+
+/**
+ * The phases a day actually plays (section 21 point 3).
+ *
+ * `phasesForDay` stays the schedule — every day is those phases, in order, and
+ * every index and id resolves against it. What changes is that a day whose
+ * Round Table gives the Toads the castle **ends at the table**: the phases
+ * flagged `endsAtTheTable` are not played, and the ending that follows is the
+ * finale. Whether the table did that is game state, which this file cannot see,
+ * so the caller says (`wonAtTheTable` in `rules.js` while a day is running,
+ * `tableFinaleIn` on a finished day's log).
+ *
+ * @param {number} dayNumber
+ * @param {boolean} endedAtTable
+ */
+export function playedPhases(dayNumber, endedAtTable = false) {
+  const phases = phasesForDay(dayNumber);
+  return endedAtTable ? phases.filter((phase) => !phase.endsAtTheTable) : phases;
 }
 
 /**
