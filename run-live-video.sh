@@ -21,7 +21,7 @@
 #   sh run-live-video.sh --headful 'players=6&actions=4&sound=0'  # silent, to measure the sound's cost
 #
 # **A whole day headless is ten minutes, and at 4K about twenty-five.** The
-# SubagentStop hook sweeps any `tt-*` Chrome older than five minutes, which is
+# end-of-agent hook sweeps any `tt-*` Chrome older than five minutes, which is
 # how a 1080p run was killed at 98% during iteration 69; `clean-chrome.sh`
 # gives `tt-livevid-` profiles two hours instead. For a 4K day set
 # TT_LIVE_SECONDS=2400, or this script gives up at twenty-five minutes.

@@ -38,7 +38,7 @@ without an editor, dry and not dry. The dialog carries its own check.
    - "**Between 0 and 0 model calls** to remake the rest of the day."
 
    If it says anything else — "Tonight's envelope …", or a number above 0 — his day 2 is not this
-   shape; **Cancel** (nothing is changed) and tell Claude what it said.
+   shape; **Cancel** (nothing is changed) and tell AI Agent what it said.
 5. Tick **Dry run** (belt and braces; it then says "Dry run — 0 to 0 scripted responses, nothing
    spent."). Nothing after the vote asks a model, so the result is identical either way.
 6. Press **Regenerate from here**. It finishes at once. Day 2 now ends at the Round Table: no

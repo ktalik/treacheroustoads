@@ -7,7 +7,8 @@
 # Crash artefacts from the Git Bash shell.
 bash.exe.stackdump
 
-# Per-machine Claude Code settings; .claude/settings.json is the shared one.
+# Claude Code's adapter (see .agents/README.md): per-machine settings stay local,
+# .claude/settings.json is the shared one.
 .claude/settings.local.json
 
 # Claude Code agent worktrees.

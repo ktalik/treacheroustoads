@@ -106,7 +106,7 @@ const between = (at, [from, to]) => clamp01((at - from) / (to - from));
 /**
  * What the finale is doing at the beat `entryId`, or null.
  *
- * Reads the log, never the episode: a beat carries no `detail` (CLAUDE.md), so
+ * Reads the log, never the episode: a beat carries no `detail` (AGENTS.md), so
  * the step and the departing player's id come off the entry itself.
  *
  * **The Round Table's finale** (section 21 point 3) carries `by: 'table'` on

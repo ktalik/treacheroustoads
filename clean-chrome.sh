@@ -47,7 +47,7 @@ MAX_AGE_MIN=5
 ERR_AGE_MIN=10
 # **Except a filmed day** (iteration 69). `run-live-video.sh` runs one Chrome
 # for as long as a whole day takes to film — ten minutes headless at 1080p and
-# much longer at 4K — and the SubagentStop hook runs this sweep whenever *any*
+# much longer at 4K — and the end-of-agent hook runs this sweep whenever *any*
 # agent finishes. A 1080p run was killed at 98% that way, its profile deleted
 # from under it, with the script waiting on a result that could never come. So
 # a `tt-livevid-` profile is given this long instead; still swept, just later.
@@ -109,7 +109,7 @@ done
 printf 'console logs removed: %s\n' "$errs"
 
 # Anything else called `tt-*` is **named, never deleted**, and that asymmetry is
-# deliberate. CLAUDE.md forbids the prefix to anything but a profile or an .err
+# deliberate. AGENTS.md forbids the prefix to anything but a profile or an .err
 # file precisely because this sweep matches on the prefix and does not care what
 # is inside: a scratch copy of two source files parked in `/tmp/tt-save-47/` was
 # deleted by it once and took an hour of `locations.js` and `stage.js` with it.

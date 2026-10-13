@@ -1,6 +1,6 @@
 # Cost
 
-> Moved verbatim from `CLAUDE.md` (source line ranges: 3438-3639). Section numbers such as "2.33" or "section 9" cite `PROJECT.md`; "above"/"below" may point into another file in this folder — see the index in `CLAUDE.md`.
+> Moved verbatim from `CLAUDE.md`, now `AGENTS.md` (source line ranges: 3438-3639). Section numbers such as "2.33" or "section 9" cite `PROJECT.md`; "above"/"below" may point into another file in this folder — see the index in `AGENTS.md`.
 
 **Current figures (as of section 19), day 1 at 10 actions a phase:** **600** calls
 (357..1034) at six players without an editor and **611** (368..1045) with one; **740**

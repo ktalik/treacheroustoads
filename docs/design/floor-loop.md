@@ -1,6 +1,6 @@
 # The floor loop
 
-> Moved verbatim from `CLAUDE.md` (source line ranges: 3209-3437 1667-1702). Section numbers such as "2.33" or "section 9" cite `PROJECT.md`; "above"/"below" may point into another file in this folder — see the index in `CLAUDE.md`.
+> Moved verbatim from `CLAUDE.md`, now `AGENTS.md` (source line ranges: 3209-3437 1667-1702). Section numbers such as "2.33" or "section 9" cite `PROJECT.md`; "above"/"below" may point into another file in this folder — see the index in `AGENTS.md`.
 
 ### Who acts next (2.5)
 

@@ -1,6 +1,6 @@
 # The isometric world
 
-> Moved verbatim from `CLAUDE.md` (source line ranges: 1763-1975). Section numbers such as "2.33" or "section 9" cite `PROJECT.md`; "above"/"below" may point into another file in this folder — see the index in `CLAUDE.md`.
+> Moved verbatim from `CLAUDE.md`, now `AGENTS.md` (source line ranges: 1763-1975). Section numbers such as "2.33" or "section 9" cite `PROJECT.md`; "above"/"below" may point into another file in this folder — see the index in `AGENTS.md`.
 
 ### The isometric world
 
@@ -123,7 +123,7 @@ Five things to keep:
 **The zoom is `w + h` and nothing else.** A room projects to `(w+h) * 26` by `(w+h) * 13` plus
 the headroom, so its frame is at best 2:1 against a stage frame of about 3:1 — the height
 always binds. A five-player hall is within 3% of the hall it always had; a twenty-player one
-is 34% smaller. See `.claude/iterations/47-a-longer-table-and-a-team-badge.md` for the table.
+is 34% smaller. See `.agents/iterations/47-a-longer-table-and-a-team-badge.md` for the table.
 
 Names are drawn in a single `.iso-labels` layer above every body — per-frog labels get hidden by whoever stands in front.
 

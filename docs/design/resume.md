@@ -1,6 +1,6 @@
 # Resuming a stopped run
 
-> Moved verbatim from `CLAUDE.md` (source line ranges: 3660-3746). Section numbers such as "2.33" or "section 9" cite `PROJECT.md`; "above"/"below" may point into another file in this folder — see the index in `CLAUDE.md`.
+> Moved verbatim from `CLAUDE.md`, now `AGENTS.md` (source line ranges: 3660-3746). Section numbers such as "2.33" or "section 9" cite `PROJECT.md`; "above"/"below" may point into another file in this folder — see the index in `AGENTS.md`.
 
 ### Resuming a stopped run
 

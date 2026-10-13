@@ -1,6 +1,6 @@
 # Still to build: open items and accepted limitations
 
-> Moved verbatim from `CLAUDE.md` (source line ranges: 4439-5421). Section numbers such as "2.33" or "section 9" cite `PROJECT.md`; "above"/"below" may point into another file in this folder — see the index in `CLAUDE.md`.
+> Moved verbatim from `CLAUDE.md`, now `AGENTS.md` (source line ranges: 4439-5421). Section numbers such as "2.33" or "section 9" cite `PROJECT.md`; "above"/"below" may point into another file in this folder — see the index in `AGENTS.md`.
 
 ### Still to build
 
@@ -450,7 +450,7 @@ check it by eye after every merge rather than trusting a grep.
   of 298 (317 before), so the emotion badge is drawn about 17px below the card's bottom
   border. It is legible and reads almost as a deliberate hanging badge, which is presumably
   why nobody has reported it. The levers are the 215px text window (four line boxes instead
-  of five gives back 43px), the face row, or 4.9's identity row. `CLAUDE.md` said "within a
+  of five gives back 43px), the face row, or 4.9's identity row. `AGENTS.md` said "within a
   few pixels of its own max-height" for three iterations; the slack is negative.
 - **In a frame narrower than about 883px the card's title takes two lines** (section 10
   point 2). The card is `min(860px, 92%)`, so below that the measure drops under the 813px
@@ -871,7 +871,7 @@ check it by eye after every merge rather than trusting a grep.
   what its log says happened. Regenerating the day is the only fix, exactly as with a
   checkpoint written before `phaseId` existed.
 - **Two frogs facing each other on a bench still overlap** (4.2). They sit 46.5px apart on
-  screen against a 61px frog, which is below CLAUDE.md's own 2.6-tile rule. 4.2 made the boat
+  screen against a 61px frog, which is below AGENTS.md's own 2.6-tile rule. 4.2 made the boat
   hold them; sitting them further apart widens everything that has to contain them, and the
   point was about the boat.
 - **Four boats now clear each other by 2.4px, where they used to have 17** (4.2). The river's
@@ -1021,7 +1021,7 @@ check it by eye after every merge rather than trusting a grep.
   near-empty notes, **1.30 MB** with every notebook carried and held at the old 1000-character
   limit, and **5.70 MB** at 5000 — 39% of a 14.79 MB day, and `oneActionCp` went 1.3 KB →
   51.4 KB because a carried notebook makes the day's *first* snapshot as heavy as its last.
-  **Thinning was considered in section 15 and deliberately not done.** The lever CLAUDE.md
+  **Thinning was considered in section 15 and deliberately not done.** The lever AGENTS.md
   has always named — keep every action in the last phase, every fifth before that — would
   leave about 30 of the 110 snapshots and take roughly 4.1 MB off that worst case, and it
   buys that by spending 2.2's finest restart grain, which is a feature Konrad asked for, on
@@ -1104,7 +1104,7 @@ check it by eye after every merge rather than trusting a grep.
 - **Most ceremonies still have no faces.** The vote, the exit statement and the Toads'
   decision are among the most charged moments of the day and none of them carries an emotion
   — each needs its own schema field (see
-  `.claude/iterations/05-faces-and-shorter-logs.md`). 2.38's first-night reaction is the
+  `.agents/iterations/05-faces-and-shorter-logs.md`). 2.38's first-night reaction is the
   first one that does have a face, and it cost one enum, so the rest are cheap too.
 - **Nothing measures whether Molly kept the morning short.** `shortTease()` clamps the
   *hint*; the greeting itself is prose and could still ramble. A word cap on her turn was

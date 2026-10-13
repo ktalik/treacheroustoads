@@ -133,7 +133,7 @@ function backWalls(prefix, w, h, height) {
 // of forty (which `MAX_SEATS` allows and nothing has ever measured) gets a
 // twenty-a-side table and a very small frog rather than a third row.
 
-/** Along the table, per seat. CLAUDE.md's row rule, on the axis it was written for. */
+/** Along the table, per seat. AGENTS.md's row rule, on the axis it was written for. */
 const HALL_SEAT_STEP = 2.6;
 /**
  * The point's own number, and a **capacity** rather than a seating rule: the

@@ -315,7 +315,7 @@ function indent(text) {
 }
 
 // The log column is draggable; these are px because the type scale is 156% and
-// a rem-based width would swallow the stage (see CLAUDE.md, "Fitting the window").
+// a rem-based width would swallow the stage (see AGENTS.md, "Fitting the window").
 const LOG_WIDTH_PREF = 'playerLogWidth';
 const DEFAULT_LOG_WIDTH = 380;
 const MIN_LOG_WIDTH = 220;

@@ -1,6 +1,6 @@
 # Inner-thought cards
 
-> Moved verbatim from `CLAUDE.md` (source line ranges: 1001-1314). Section numbers such as "2.33" or "section 9" cite `PROJECT.md`; "above"/"below" may point into another file in this folder — see the index in `CLAUDE.md`.
+> Moved verbatim from `CLAUDE.md`, now `AGENTS.md` (source line ranges: 1001-1314). Section numbers such as "2.33" or "section 9" cite `PROJECT.md`; "above"/"below" may point into another file in this folder — see the index in `AGENTS.md`.
 
 ### A frog thinks out loud, on a card (2.42, 2.49 — three a loop since 5.10)
 

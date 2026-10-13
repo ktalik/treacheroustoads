@@ -174,7 +174,7 @@ export function stepPhase(t) {
  * One beat wide: the ending phase writes exactly one line and nothing else, so
  * there is nothing else for it to be. The marker is `detail.ending`, which
  * carries the day, the winner and the card's title — a beat cannot carry it,
- * because `toBeat()` drops `detail` (see CLAUDE.md), so this reads the log the
+ * because `toBeat()` drops `detail` (see AGENTS.md), so this reads the log the
  * way every `for()` on the registry does.
  *
  * The text is the entry's own `text`: authored by `endingText()` in `engine.js`

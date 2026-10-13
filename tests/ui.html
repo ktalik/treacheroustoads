@@ -1899,7 +1899,7 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
   check('the last card is the reflection that was generated for it',
     /rather keep it that way/.test(card().querySelector('.thought-text').textContent));
   // The one place a private moment in this game wears a face (2.49) — see
-  // "Ceremonies have no faces" in CLAUDE.md.
+  // "Ceremonies have no faces" in AGENTS.md.
   check('a reflection brings its face onto the card',
     card().querySelector('.thought-face .iso-emotion')?.dataset.emotion === 'nervous');
   check('a card made out of a metaprompt note has no face', (() => {
@@ -2165,7 +2165,7 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
   // here; the runs themselves are checked as data in `tests/index.html`.
   //
   // The probe is **1030 x 330** rather than this page's own frame, because that
-  // is the owner's real one (CLAUDE.md, "Fitting the window") and both of this
+  // is the owner's real one (AGENTS.md, "Fitting the window") and both of this
   // point's ceilings are measured against it: the card is `min(860px, 92%)`, so
   // the frame's width is what decides whether the title takes one line or two,
   // and the frame's height is what the card has to fit inside.
@@ -4104,7 +4104,7 @@ check('the bubble carries the spoken line', bubbleText.trim().length > 0);
   // inside an `overflow: hidden` box, so a third thing on a row does not wrap,
   // it simply disappears off the right-hand edge.
   // Section 19 point 1's dot is the fourth thing on a ten-player row and it
-  // came out of the type, as CLAUDE.md said the next thing would: 9.22px became
+  // came out of the type, as AGENTS.md said the next thing would: 9.22px became
   // 8.92px here, inside the pixel of clearance this check used to hold it to.
   // So the ten-player case is held to the floor itself, and six to the old
   // margin. At the owner's 1030 x 235 frame the band binds first and the dot
