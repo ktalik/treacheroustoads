@@ -1,6 +1,6 @@
 # Stage overlays: charts, title cards, roster, team dots
 
-> Moved verbatim from `CLAUDE.md` (source line ranges: 909-1000 1315-1666). Section numbers such as "2.33" or "section 9" cite `PROJECT.md`; "above"/"below" may point into another file in this folder — see the index in `CLAUDE.md`.
+> Moved verbatim from `CLAUDE.md`, now `AGENTS.md` (source line ranges: 909-1000 1315-1666). Section numbers such as "2.33" or "section 9" cite `PROJECT.md`; "above"/"below" may point into another file in this folder — see the index in `AGENTS.md`.
 
 ### Who acts next, and the vote, are drawn as charts (2.33)
 
@@ -445,7 +445,7 @@ What it cost the roster, measured on `tests/ui.html`'s worst-case ten-player row
 
 **On the owner's own viewport it costs nothing**: the band binds before the column does, and
 the widest row is 275 of 288px. At 1536 × 760 the column binds and it costs 0.30px. Every name
-is listed at every size. See `.claude/iterations/66-team-dots.md`.
+is listed at every size. See `.agents/iterations/66-team-dots.md`.
 
 **The finale leans on the dots rather than drawing its own** (section 21, iteration 72). "Show
 all players with their names and Toad/Frog indicators" is what the stage already does once

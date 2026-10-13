@@ -61,7 +61,7 @@ trap 'cleanup' EXIT INT TERM HUP
 # launched from a worktree without TT_PORT tests somebody else's code and
 # reports it as your result. That is not hypothetical: iteration 55 did it four
 # times and two real failures hid behind the greens. The tell — a check count
-# that does not move after checks are added — is also CLAUDE.md's symptom for a
+# that does not move after checks are added — is also AGENTS.md's symptom for a
 # stale Chrome cache, so it was misdiagnosed as one first.
 #
 # A nonce file is the only honest probe. Comparing HEAD, or fetching a file both

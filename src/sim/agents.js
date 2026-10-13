@@ -576,7 +576,7 @@ const EXIT_SCHEMA = {
  * What a brand-new Toad says on their first night in the chamber (2.38).
  *
  * **It carries a face.** "Ceremonies have no faces" is a standing complaint in
- * CLAUDE.md's *Still to build* — the vote, the exit statement and the Toads'
+ * AGENTS.md's *Still to build* — the vote, the exit statement and the Toads'
  * pick are the most charged moments of the day and none of them says what the
  * speaker looked like. This line is a player speaking in a room, the field costs
  * one enum, and it goes through `emotions.js` like every other model answer.
@@ -742,7 +742,7 @@ export const SCHEMA_FOR_PURPOSE = {
  * about; a player told only to stop has nothing to do instead.
  *
  * The cost is tokens rather than calls, on the most expensive prompt there is —
- * see "Cost" in `CLAUDE.md` and the iteration record for the arithmetic.
+ * see "Cost" in `AGENTS.md` and the iteration record for the arithmetic.
  */
 const REMOVAL_NOTE =
   '\n  A removal is a departure. The Toads Meeting is a fixture of every evening, at seven:\n'

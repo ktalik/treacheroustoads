@@ -1,7 +1,7 @@
 # A day as a video (section 20)
 
 > Written for iteration 68. Section numbers cite `PROJECT.md`; the record with every
-> measurement is `.claude/iterations/68-a-day-as-a-video.md`.
+> measurement is `.agents/iterations/68-a-day-as-a-video.md`.
 
 "On every Day, a button for generating a video of that day automatically … without user's
 interaction … quick, but the video recorded into an mp4 file will play in a normal speed."
@@ -325,7 +325,7 @@ line offers **Save again**, for a browser that holds back a second automatic dow
   69 it films the whole day at 1080p and then the first 30 seconds at 4K (`&short4k=0` skips it,
   `&res=4k` films the whole day at 4K — set `TT_LIVE_SECONDS=2400` for that headless), and checks
   both files' `tkhd`/`avc1` sizes and a decoded frame's size. **A whole-day run outlives
-  `clean-chrome.sh`'s five minutes**, and the SubagentStop hook runs that sweep whenever any agent
+  `clean-chrome.sh`'s five minutes**, and the end-of-agent hook runs that sweep whenever any agent
   finishes — one run was killed at 98% that way — so a `tt-livevid-` profile is given two hours. It generates a
   dry-run day, films it with `fetch` stubbed to throw, walks the file with its own box reader,
   **decodes four samples with `VideoDecoder` and compares each with the canvas that was drawn

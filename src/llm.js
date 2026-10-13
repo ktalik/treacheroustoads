@@ -454,7 +454,7 @@ function fieldNote(schemaBody) {
  *   sent, and what works for a provider that honours it.
  * - **1** — the same, plus `provider: {require_parameters: true}` so OpenRouter
  *   routes only to providers that will actually apply the response format, plus
- *   an instruction in the prompt for the ones that half-apply it. CLAUDE.md
+ *   an instruction in the prompt for the ones that half-apply it. AGENTS.md
  *   already records that `strict` is honoured by the provider and not by
  *   OpenRouter; this is the request that says which providers are acceptable.
  * - **2** — `json_object` with the schema's keys written into the prompt. Some

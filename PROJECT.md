@@ -36,15 +36,15 @@ On the first day, the players arrive in the game main location (The Castle). The
 
 ## Workflow
 
-Claude is implementing entire project. Konrad is the owner of the project and writes specification (together with this document - PROJECT.md), but Claude is asked to plan detailed iterations. Claude works by implementing points from below Milestones - creating detailed iterations of work, including one point of the milestone, or more points into one iteration, depending on the points size and context size.
+AI Agent is implementing entire project. Konrad is the owner of the project and writes specification (together with this document - PROJECT.md), but AI Agent is asked to plan detailed iterations. AI Agent works by implementing points from below Milestones - creating detailed iterations of work, including one point of the milestone, or more points into one iteration, depending on the points size and context size.
 
 Mark milestone points [DONE] when finished.
 
-Document each iteration in .claude/iterations folder.
+Document each iteration in .agents/iterations folder.
 
-Each time, when an iteration is documented, covering specific points from the milestones, Claude will **immediately** mark those points in the PROJECT.md document as [ITERATION X] - for example [ITERATION 42]. Then it becomes (replaces with) [DONE], when done.
+Each time, when an iteration is documented, covering specific points from the milestones, AI Agent will **immediately** mark those points in the PROJECT.md document as [ITERATION X] - for example [ITERATION 42]. Then it becomes (replaces with) [DONE], when done.
 
-For every iteration, create a subagent that works on a worktree. When subagent is done, main Claude is reviewing the PR, and merging it.
+For every iteration, create a subagent that works on a worktree. When subagent is done, main AI Agent is reviewing the PR, and merging it.
 
 ## Milestones
 

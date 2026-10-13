@@ -95,7 +95,7 @@ export const BUBBLE_TAB_DOT_W = 2 * BUBBLE_TAB_DOT_R + BUBBLE_TAB_DOT_GAP;
  * down from 9 to 6, and only the badge clearance at the bottom (9 → 15) is new
  * height. Four of the nine day-2 scenes are bound by this number rather than by
  * their tallest wall, so the five units are real — see
- * `.claude/iterations/34-the-two-text-boxes.md` for which rooms moved and by
+ * `.agents/iterations/34-the-two-text-boxes.md` for which rooms moved and by
  * how much.
  *
  * **4.12 then took it 150 → 154, and that four units is not paid for at all.**
@@ -106,7 +106,7 @@ export const BUBBLE_TAB_DOT_W = 2 * BUBBLE_TAB_DOT_R + BUBBLE_TAB_DOT_GAP;
  * under the badge. Six of the ten day-1/day-2 scenes are bubble-bound and every
  * one of them rezoomed by about 1% — measured, listed, and left in place,
  * because the name is what a viewer is looking for on a stage of six frogs. See
- * `.claude/iterations/36-five-small-tweaks.md` for the table.
+ * `.agents/iterations/36-five-small-tweaks.md` for the table.
  */
 export const BUBBLE_HEADROOM = 58 + BUBBLE_TAB_H + 2 * 24 + BUBBLE_PAD_TOP + BUBBLE_PAD_BOTTOM;
 
@@ -1110,7 +1110,7 @@ const CHEVRON_H = 15;
  * last glyph is a fraction of the margin already there.
  *
  * **Re-measured for the all-bold rule (4.8) and left where it was**, which is
- * the answer the rule in CLAUDE.md is asking for rather than an exemption from
+ * the answer the rule in AGENTS.md is asking for rather than an exemption from
  * it. Every word in the box is now `font-weight: 700`, so the box has to fit
  * bold rather than regular; over the worst realistic 34-character line the
  * advance goes 8.58 → 9.19 units a character, or 291.8 → 312.3 for the line,
@@ -1130,7 +1130,7 @@ const CHAR_W = 11.1;
  * the widths `width` takes a maximum over.
  *
  * **The name half is re-measured every time the name grows**, and that is the
- * rule in CLAUDE.md rather than an option. 8.8 covered a worst realistic 8.23
+ * rule in AGENTS.md rather than an option. 8.8 covered a worst realistic 8.23
  * units a character at 14px with barely 7% to spare; 4.11 took the name to 17px
  * and 10.7; **4.12 takes it to 21px and 13.2**. Measured rather than scaled:
  * across every name the game has produced plus three long invented ones, the

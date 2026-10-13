@@ -1,6 +1,6 @@
 # Testing, tooling and spending money
 
-> Moved verbatim from `CLAUDE.md` (source line ranges: 161-362 4405-4438). Section numbers such as "2.33" or "section 9" cite `PROJECT.md`; "above"/"below" may point into another file in this folder — see the index in `CLAUDE.md`.
+> Moved verbatim from `CLAUDE.md`, now `AGENTS.md` (source line ranges: 161-362 4405-4438). Section numbers such as "2.33" or "section 9" cite `PROJECT.md`; "above"/"below" may point into another file in this folder — see the index in `AGENTS.md`.
 
 ## Commands
 
@@ -131,7 +131,8 @@ enough RAM that unrelated commands began failing with "insufficient system resou
 free space was down to 224MB. Killing the processes released the locks and 7.8GB.
 
 So: **`sh clean-chrome.sh` sweeps on the way in, not on the way out** — `run-tests.sh`
-calls it first thing, and a `SubagentStop`/`SessionEnd` hook in `.claude/settings.json`
+calls it first thing, and an end-of-session hook (Claude Code's: `SubagentStop`/`SessionEnd` in
+`.claude/settings.json`; any other agent wires the same, see `.agents/README.md`)
 runs it whenever an agent or a session ends, which is the only step that survives however
 the last run died. It kills only Chrome started with a `--user-data-dir` under `/tmp` named
 `tt-*` — a real browsing profile can never match, and that filter is the whole safety
@@ -142,7 +143,7 @@ twenty-five at 4K) and the hook fired mid-run and killed one at 98%.
 **Nothing else may be called `/tmp/tt-*`.** The sweep matches on that prefix and does not
 care what is inside: a scratch copy of two source files parked in `/tmp/tt-save-47/` while a
 "before" screenshot was taken was deleted by it, and took an hour of `locations.js` and
-`stage.js` with it (5.5). Scratch copies go in the session's scratchpad directory. The sweep
+`stage.js` with it (5.5). Scratch copies go in the agent's session scratchpad directory. The sweep
 now **names** any `tt-*` file that is neither a profile nor an `.err`, and deliberately does
 not delete it — the rule is broken often (server logs, DOM dumps and a set of notes were all
 sitting under the prefix when the reporting was added), every one of them is something the

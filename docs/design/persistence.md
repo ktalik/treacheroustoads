@@ -1,6 +1,6 @@
 # Persistence
 
-> Moved verbatim from `CLAUDE.md` (source line ranges: 2483-2860). Section numbers such as "2.33" or "section 9" cite `PROJECT.md`; "above"/"below" may point into another file in this folder — see the index in `CLAUDE.md`.
+> Moved verbatim from `CLAUDE.md`, now `AGENTS.md` (source line ranges: 2483-2860). Section numbers such as "2.33" or "section 9" cite `PROJECT.md`; "above"/"below" may point into another file in this folder — see the index in `AGENTS.md`.
 
 **Persistence** is two stores and they are not alternatives, both reached only through
 `store.js`. One is always there and always written, so the app works the moment it loads;

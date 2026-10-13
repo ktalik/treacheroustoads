@@ -1,6 +1,6 @@
 # The day player: layout, controls and scroll
 
-> Moved verbatim from `CLAUDE.md` (source line ranges: 609-712 1731-1745 3640-3659 3747-3824). Section numbers such as "2.33" or "section 9" cite `PROJECT.md`; "above"/"below" may point into another file in this folder — see the index in `CLAUDE.md`.
+> Moved verbatim from `CLAUDE.md`, now `AGENTS.md` (source line ranges: 609-712 1731-1745 3640-3659 3747-3824). Section numbers such as "2.33" or "section 9" cite `PROJECT.md`; "above"/"below" may point into another file in this folder — see the index in `AGENTS.md`.
 
 ### Fitting the window
 

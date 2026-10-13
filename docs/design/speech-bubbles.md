@@ -1,6 +1,6 @@
 # Speech bubbles
 
-> Moved verbatim from `CLAUDE.md` (source line ranges: 713-908 1703-1730 1746-1762). Section numbers such as "2.33" or "section 9" cite `PROJECT.md`; "above"/"below" may point into another file in this folder — see the index in `CLAUDE.md`.
+> Moved verbatim from `CLAUDE.md`, now `AGENTS.md` (source line ranges: 713-908 1703-1730 1746-1762). Section numbers such as "2.33" or "section 9" cite `PROJECT.md`; "above"/"below" may point into another file in this folder — see the index in `AGENTS.md`.
 
 ### Speech bubbles read themselves out (2.8)
 
@@ -99,7 +99,7 @@ The speaker's name in their own seat colour, then `shortModelName(player.modelId
   now been measured twice: of the ten day-1/day-2 scenes, six are bound by the headroom — they
   rezoomed 1.1–1.5% for 4.4 and another 0.9–1.2% for 4.12, invisible in a screenshot but real.
   Only the castle hall (greeting, chats, afternoon) and the ending card are wall-bound, and
-  the hall's slack is down to 8.7 units. See `.claude/iterations/34-the-two-text-boxes.md` and
+  the hall's slack is down to 8.7 units. See `.agents/iterations/34-the-two-text-boxes.md` and
   `36-five-small-tweaks.md` for the two tables.
 
   **There is nothing left to pay with.** 4.4's five units were funded out of the header row it
@@ -222,7 +222,7 @@ somebody said.
   scene).
 - **Italic needed no second constant.** `CHAR_W` (11.1) is deliberately generous: a full
   34-character line measures ~272 user units against the 411 it reserves. Measured, not
-  assumed — and this is the check CLAUDE.md's rule above is asking for.
+  assumed — and this is the check AGENTS.md's rule above is asking for.
 - **`tests/index.html` carries no app stylesheet**, only its own inline one, so
   `getComputedStyle` there sees none of the `.iso-*` rules. Markup and geometry go there;
   anything that reads computed style belongs in `tests/ui.html`.

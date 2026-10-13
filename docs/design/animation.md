@@ -1,6 +1,6 @@
 # Emotions, animation keys and stage ceremonies
 
-> Moved verbatim from `CLAUDE.md` (source line ranges: 1976-2341). Section numbers such as "2.33" or "section 9" cite `PROJECT.md`; "above"/"below" may point into another file in this folder — see the index in `CLAUDE.md`.
+> Moved verbatim from `CLAUDE.md`, now `AGENTS.md` (source line ranges: 1976-2341). Section numbers such as "2.33" or "section 9" cite `PROJECT.md`; "above"/"below" may point into another file in this folder — see the index in `AGENTS.md`.
 
 ### Emotions
 
@@ -20,7 +20,7 @@ end up is sadness, and the mouth cannot carry it because it is turned down in bo
 `faceShapes` marks those four paths with `.iso-emotion-brow` via its own `brow()` helper, and
 `tests/index.html` reads the endpoints and asserts the two faces lean opposite ways by at
 least three units. Marking the strokes is what makes the check possible; comparing markup is
-what let the bug live. **`CLAUDE.md`'s "every brow is level end to end" rule is about a
+what let the bug live. **`AGENTS.md`'s "every brow is level end to end" rule is about a
 frog's** face and must not be applied here — the badge is exactly where mood belongs, so
 expressive brows are its whole job.
 
