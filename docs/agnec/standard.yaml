@@ -1,0 +1,339 @@
+# agnec standard: Agnostic Generalized Networking and Engineering Components.
+#
+# A proposal of the component types a project's agnec.yaml draws from. Each type is
+# grounded in the IEEE Guide to the Software Engineering Body of Knowledge, SWEBOK v4.0a
+# (2026); the comment above an entry names the knowledge area (KA) and topic it comes
+# from, and the short_description borrows SWEBOK's own wording where it has one.
+#
+# Template rules:
+# - `name` may be omitted when a component_type appears only once in a project's file.
+# - `code` lists the paths to the code; `docs` lists the documents that
+#   describe the component.
+# - A project copies only the entries it has, and replaces the stubs with real paths.
+
+# --- Security (Software Security KA) ------------------------------------------------
+
+# Software Security KA 1.1 (after ISO/IEC 25010), 4.2 Security Design, 4.3 Security
+# Patterns (CERT/CC: default deny, least privilege); Computing Foundations KA 5.4
+# (access control, authentication schemes); SC27 "identity management".
+- component_type: Identity and Access Management
+  short_description: >-
+    Identifies and authenticates persons and other systems, and enforces access control
+    so that each has data access appropriate to its type and level of authorization.
+    Follows default deny and the principle of least privilege.
+  code:
+    - paths_to_code
+    - paths_to_code
+  docs:
+    - paths_to_docs
+    - paths_to_docs
+
+# Software Security KA 4.2 Security Design: "most controls build on cryptographic
+# algorithms and cryptographic material like keys".
+- component_type: Cryptographic Material Management
+  short_description: >-
+    Creates, stores, distributes and rotates cryptographic material (keys, tokens,
+    certificates, credentials) that the other security controls depend on, and keeps
+    it out of code, logs and prompts.
+  code:
+    - paths_to_code
+    - paths_to_code
+  docs:
+    - paths_to_docs
+    - paths_to_docs
+
+# Computing Foundations KA 7.6 Design Techniques for Reliable and Efficient Network
+# (firewalls, subnets, DMZ); Software Security KA 4.3 (defense in depth).
+- component_type: Network Perimeter
+  short_description: >-
+    The boundary between trusted and untrusted networks (firewalls, subnets,
+    demilitarized zones) that admits only the traffic the system needs, as one layer
+    of defense in depth.
+  code:
+    - paths_to_code
+    - paths_to_code
+  docs:
+    - paths_to_docs
+    - paths_to_docs
+
+# --- Structure and communication (Software Architecture, Design, Construction KAs) -----
+
+# Software Design KA 5.10 Domain-Driven Design; Software Architecture KA 2.2
+# (layered style).
+- component_type: Domain Logic
+  short_description: >-
+    The rules of the problem domain, expressed in the domain's own vocabulary and kept
+    independent of presentation, persistence and transport.
+  code:
+    - paths_to_code
+    - paths_to_code
+  docs:
+    - paths_to_docs
+    - paths_to_docs
+
+# Software Architecture KA 2.2 (user-computer interaction styles: model-view-controller,
+# presentation-abstraction-control); Software Design KA 5.5 User-Centered Design;
+# Computing Foundations KA 8.1 User Human Factors.
+- component_type: User Interface
+  short_description: >-
+    Presents the system to its users and turns their input into requests to the rest
+    of the system, separated from domain logic by a user-computer interaction pattern
+    such as model-view-controller.
+  code:
+    - paths_to_code
+    - paths_to_code
+  docs:
+    - paths_to_docs
+    - paths_to_docs
+
+# Software Construction KA 4.1 API Design and Use; Software Architecture KA 2.2
+# (distributed styles: client-server, n-tier, REST); Software Design KA 3.6
+# Integration and Interoperability.
+- component_type: Application Programming Interface
+  short_description: >-
+    The published contract through which other components or systems access this
+    one's services and data, designed for stability since its callers are not under
+    the provider's control.
+  code:
+    - paths_to_code
+    - paths_to_code
+  docs:
+    - paths_to_docs
+    - paths_to_docs
+
+# Software Construction KA 4.11 Middleware; Software Architecture KA 2.2 (broker,
+# publish-subscribe, point-to-point); Software Design KA 5.7 Event-Driven Design.
+- component_type: Message-Oriented Middleware
+  short_description: >-
+    Software above the operating system and below the application that passes messages
+    between components (queues, brokers, publish-subscribe, service buses), decoupling
+    producers from consumers in time and location.
+  code:
+    - paths_to_code
+    - paths_to_code
+  docs:
+    - paths_to_docs
+    - paths_to_docs
+
+# Software Engineering Operations KA 2.1.2 Supplier Management; Software Engineering
+# Management KA 3.2 Software Acquisition and Supplier Contract Management.
+- component_type: Supplier Service
+  short_description: >-
+    A service operated by a third party that the system calls over the network (for
+    example a model provider, payment or e-mail service), with the client code,
+    credentials, quotas, costs and failure handling that dependency needs.
+  code:
+    - paths_to_code
+    - paths_to_code
+  docs:
+    - paths_to_docs
+    - paths_to_docs
+
+# Software Construction KA 2.4 Managing Dependencies, 1.4 Reusing Assets,
+# 3.5 Reuse in Construction.
+- component_type: Reused Library
+  short_description: >-
+    Third-party or shared code linked into the system rather than written for it,
+    tracked by version so that its updates, licences and vulnerabilities can be managed.
+  code:
+    - paths_to_code
+    - paths_to_code
+  docs:
+    - paths_to_docs
+    - paths_to_docs
+
+# --- Data (Computing Foundations KA 6, Software Design KA 3.3) -------------------------
+
+# Computing Foundations KA 6.3 Database Management Systems, 6.4 Relational Database
+# Management Systems and Normalization, 6.5 Structured Query Language; 6.2 (ACID).
+- component_type: Relational Database
+  short_description: >-
+    A relational database management system that stores data in related, normalized
+    tables queried with SQL, giving ACID transactions, concurrent multi-user access
+    and per-user privileges.
+  code:
+    - paths_to_code
+    - paths_to_code
+  docs:
+    - paths_to_docs
+    - paths_to_docs
+
+# Computing Foundations KA 6.2 Data Models and Storage Models (BASE, NoSQL).
+- component_type: Non-Relational Data Store
+  short_description: >-
+    A data store organized as documents, key-value pairs, columns or graphs rather than
+    related tables, usually trading strict consistency for availability (BASE: basically
+    available, soft state, eventual consistency).
+  code:
+    - paths_to_code
+    - paths_to_code
+  docs:
+    - paths_to_docs
+    - paths_to_docs
+
+# Computing Foundations KA 6.6 Data Mining and Data Warehousing.
+- component_type: Data Warehouse
+  short_description: >-
+    A store of historical data copied out of the operational stores and organized for
+    analysis and reporting, not for serving live requests.
+  code:
+    - paths_to_code
+    - paths_to_code
+  docs:
+    - paths_to_docs
+    - paths_to_docs
+
+# Computing Foundations KA 6.2 (storage models: DAS, NAS, SAN), 5.4 Information
+# Management (file systems, access control lists), 7.5 Application Layer Protocols
+# (file transfer). SWEBOK has no "static file server" or "upload server"; both are
+# file storage, told apart by `name`.
+- component_type: File Storage
+  name: Static Files
+  short_description: >-
+    Serves files that change only on deployment (pages, scripts, stylesheets, images)
+    read-only over a file transfer protocol such as HTTP, from direct, network-attached
+    or storage-area-network storage.
+  code:
+    - paths_to_code
+    - paths_to_code
+  docs:
+    - paths_to_docs
+    - paths_to_docs
+
+# As above, plus Software Security KA 4.3 (CERT/CC: validate input).
+- component_type: File Storage
+  name: Media Uploads
+  short_description: >-
+    Accepts files written by users or other systems at run time, validates their type,
+    size and content before storing them, and serves them back only to those whose
+    access control permits it.
+  code:
+    - paths_to_code
+    - paths_to_code
+  docs:
+    - paths_to_docs
+    - paths_to_docs
+
+# --- Operations (Software Engineering Operations KA, Software Construction KA 4.8) ------
+
+# Software Construction KA 4.8 Runtime Configuration and Internationalization.
+- component_type: Runtime Configuration
+  short_description: >-
+    Binds variable values and program settings while the program runs, usually by
+    reading configuration files or the environment, so that behaviour changes without
+    changing code.
+  code:
+    - paths_to_code
+    - paths_to_code
+  docs:
+    - paths_to_docs
+    - paths_to_docs
+
+# Software Engineering Operations KA 3.2 Deployment/Release Engineering
+# (application-based release strategies, canary release).
+- component_type: Feature Toggles
+  short_description: >-
+    Enables or disables specific sections of the code through configuration parameters,
+    separating release from deployment: a deployed feature can be released to a segment
+    of users (for example 5%) and withdrawn without a new deployment.
+  code:
+    - paths_to_code
+    - paths_to_code
+  docs:
+    - paths_to_docs
+    - paths_to_docs
+
+# Software Construction KA 4.8 Runtime Configuration and Internationalization.
+- component_type: Internationalization
+  short_description: >-
+    Keeps user-facing strings, formats and character sets apart from the processing
+    code, so the program can be localized to a new language without changing that code.
+  code:
+    - paths_to_code
+    - paths_to_code
+  docs:
+    - paths_to_docs
+    - paths_to_docs
+
+# Software Configuration Management KA 6.1 Software Building, 6.2 Software Release
+# Management; Software Engineering Operations KA 3.2, 6.2 Deployment; Software
+# Maintenance KA 4.4 Continuous Integration, Delivery, Testing, and Deployment.
+- component_type: Build and Deployment Pipeline
+  short_description: >-
+    Combines the correct versions of configuration items into an executable, and
+    installs a specified version of it into a given environment automatically,
+    including the planned rollback to the previous version.
+  code:
+    - paths_to_code
+    - paths_to_code
+  docs:
+    - paths_to_docs
+    - paths_to_docs
+
+# Software Engineering Operations KA 6.3 Automated Test; Software Testing KA.
+- component_type: Automated Test Suite
+  short_description: >-
+    Tests run without manual steps (unit, integration, system, acceptance) that give
+    developers fast and constant feedback throughout delivery.
+  code:
+    - paths_to_code
+    - paths_to_code
+  docs:
+    - paths_to_docs
+    - paths_to_docs
+
+# Software Engineering Operations KA 6.1 Containers and Virtualization;
+# Software Security KA 6.1 Security for Container and Cloud.
+- component_type: Container and Virtualization Platform
+  short_description: >-
+    Packages the software with its runtime environment and runs it on virtualized
+    infrastructure through an orchestrator, standardizing deployment across machines
+    and suppliers.
+  code:
+    - paths_to_code
+    - paths_to_code
+  docs:
+    - paths_to_docs
+    - paths_to_docs
+
+# Software Engineering Operations KA 1.6 Performance, Reliability and Load Balancing,
+# 2.4 Software Capacity Management.
+- component_type: Load Balancer
+  short_description: >-
+    Distributes incoming requests across several instances of a component, so the
+    system scales with demand and keeps serving when one instance fails.
+  code:
+    - paths_to_code
+    - paths_to_code
+  docs:
+    - paths_to_docs
+    - paths_to_docs
+
+# Software Engineering Operations KA 6.4 Monitoring and Telemetry, 4.3 Monitor,
+# Measure, Track, and Review.
+- component_type: Monitoring and Telemetry
+  short_description: >-
+    Collects data at every layer (application logs, operating system traces, server
+    resource use), analyzes it to detect issues, and shows it on dashboards for each
+    group of stakeholders.
+  code:
+    - paths_to_code
+    - paths_to_code
+  docs:
+    - paths_to_docs
+    - paths_to_docs
+
+# Software Engineering Operations KA 2.5 Software Backup, Disaster Recovery, and
+# Failover, 3.3 Rollback and Data Migration; Computing Foundations KA 6.7 Database
+# Backup and Recovery.
+- component_type: Backup and Recovery
+  short_description: >-
+    Takes full or incremental backups of data, documents and software at planned
+    restore points, and restores or fails over to them in a rehearsed procedure after
+    a failure.
+  code:
+    - paths_to_code
+    - paths_to_code
+  docs:
+    - paths_to_docs
+    - paths_to_docs
