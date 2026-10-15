@@ -1,13 +1,9 @@
 # Iteration 74 - the Slop Gate and the first agnec.yaml (PROJECT.md section 22 points 1 and 2)
 
-**Status: plan.** Everything marked *hypothesis* was guessed before the code was read closely.
-Read first: `docs/agnec/README.md` and `docs/agnec/standard.yaml` in full (Konrad's draft
-standard, commit 814b79f), `.agents/README.md`, `AGENTS.md`, and `docs/design/testing.md`
-(only for the Chrome and scratch-file rules; this iteration does not touch the game).
-
-**Typography rule for every file this iteration writes:** no em dash, no en dash, no other
-dash-like character. Use a plain hyphen-minus `-`. (Konrad's global instruction. Older
-records use em dashes, so do not copy their punctuation.)
+**Status: done.** References: `docs/agnec/README.md` and `docs/agnec/standard.yaml` (Konrad's
+draft standard, commit 814b79f, not edited), `.agents/gates/slop-gate/README.md` (the gate),
+`agnec.yaml` (the summary), `docs/design/history.md`, `docs/design/still-to-build.md`. Nothing
+under `src/` or `tests/` changed, so the browser suites were not run; no model was called.
 
 ## The points, verbatim
 
@@ -40,182 +36,259 @@ Section 22's preamble:
 > agnec specs are in docs/agnec/ directory. Propose the first version of an agnec.yaml file for
 > our project.
 
-**Order: point 2 first.** The gate reads `agnec.yaml`, and the gate's first real run is its
-own test against the real file.
+## What was built
 
-## Assumptions (stated, not asked)
+- **`agnec.yaml`** at the root: eleven components, every `component_type` from
+  `docs/agnec/standard.yaml`, every `code` and `docs` path real (0 stale), a header comment
+  naming the standard, the strict subset and the files left out on purpose.
 
-1. **"Unmerged changes" = everything not yet on `origin/master`**: the commits on HEAD since
-   `git merge-base origin/master HEAD`, **plus** the working tree (staged, unstaged and
-   untracked files that `.gitignore` does not exclude). Konrad commits directly on `master`, so
-   "unmerged" in practice means "not pushed yet" plus "not committed yet". The base falls back
-   to local `master` when there is no `origin/master`. `--base REF` overrides it. `--head REF`
-   compares two commits and ignores the working tree.
-2. **Reading the risk table.** "Component changes" and "only changes in existing files" overlap
-   if read literally, because every existing file belongs to some component. The reading here:
-   - **High**: an `agnec.yaml` entry is added, or one is removed (compared as base file against
-     head file, keyed by `(component_type, name)`).
-   - **Medium**: an existing entry's definition changed (its `code`, `docs` or
-     `short_description`), **or** a component gained or lost files (a file added, deleted or
-     renamed inside its `code` paths).
-   - **Low**: only modifications to files that already existed. No file is added or deleted
-     inside a component, and no entry changes.
-   - **Files that belong to no component** are always listed with their line counts. An *added*
-     unowned file raises the grade to at least **Medium**. It may be an undeclared new component,
-     and the agent has to judge that (see the instructions chapter). This is one step beyond the
-     spec's table: the alternative is that a new subsystem placed outside every listed path
-     grades Low. Say so in the README.
-   - The overall grade is the highest grade of any finding.
-3. **Membership.** A file belongs to a component when it matches one of the component's `code`
-   or `docs` paths. A path is a file, a directory (ends with `/`, or exists as a directory:
-   everything below it), or a glob (`*`, `**`, `?`). Code and docs counts are reported apart. A
-   file matched by two components counts in both, and the overlap is reported (a hard fact the
-   agent may want to know about), not an error.
-4. **The script language: Python 3, standard library only** (`#!/usr/bin/env python3`, mode
-   755 in git). The project has no Node and no dependencies. Parsing YAML in POSIX sh is fragile,
-   and PyYAML is not guaranteed on Konrad's Windows machine. The `py` launcher there reads the
-   shebang, so `py .agents/gates/slop-gate/slop-gate.py` and `./slop-gate.py` both work. Konrad's
-   other scripts (`run-tests.sh`) run in Git Bash on Windows, so check every path the script
-   prints and reads: forward slashes, as git prints them. Give the script a **parser for the
-   strict subset agnec uses**: a top-level list of mappings; scalar keys; `>-` folded blocks;
-   string lists; `#` comments. It **rejects** anything outside that subset with the line number.
-   "Strict YAML form" is then something the gate enforces, not a convention. Validate every
-   `component_type` against `docs/agnec/standard.yaml`, which the same parser reads. Validate
-   that `name` is present when a type appears more than once, that `(component_type, name)` is
-   unique, and that every `code`/`docs` path matches at least one tracked file (a stale path is a
-   finding).
-5. **Output.** A human-readable report on stdout by default, `--json` for the same facts as
-   one JSON object. **Exit codes**: `0` Low, `10` Medium, `20` High, `2` usage or invalid
-   `agnec.yaml` / `standard.yaml`. Schedulers and hooks can then branch on the grade without
-   parsing text.
-6. **The gate report** is the executing agent's final answer, in a fixed shape the README
-   gives: the grade, the script's numbers quoted as they were printed, Warnings, the reuse check
-   (High only), the migrations/instrumentation check (High and Medium), and Unowned files. The
-   gate writes no file into the repo.
-7. **`docs/agnec/standard.yaml` is Konrad's draft and is not edited.** If a part of this
-   project fits no type in it, the gap goes into the iteration record as a proposal (with the
-   SWEBOK topic it would rest on, per `docs/agnec/README.md`'s bar) for Konrad to rule on. Do
-   not invent a `component_type` in `agnec.yaml` that the standard lacks. The validator would
-   reject it anyway.
+  | component_type | name | code |
+  |---|---|---|
+  | Domain Logic | The Game | `src/sim/`, `src/schedule.js`, `src/emotions.js`, `src/prompts.js`, `prompts/` |
+  | User Interface | Screens | `index.html`, `assets/styles.css`, `src/app.js`, `src/router.js`, `src/dom.js`, `src/defaults.js`, `src/views/`, `src/components/` |
+  | User Interface | The Stage | `src/world/` |
+  | User Interface | Video | `src/video/` |
+  | Supplier Service | OpenRouter | `src/llm.js`, `src/openrouter.js` |
+  | Cryptographic Material Management | | `src/env.js`, `.env.example` |
+  | Non-Relational Data Store | | `src/store.js`, `src/storage/state.js` |
+  | File Storage | Season Folder | `src/storage/files.js`, `src/storage/vault.js` |
+  | File Storage | Static Files | `assets/brand/`, `assets/sounds/`, `.idea/runConfigurations/` |
+  | Backup and Recovery | | `src/sim/checkpoint.js`, `src/storage/transfer.js` |
+  | Automated Test Suite | | `tests/`, `run-tests.sh`, `run-live-store.sh`, `run-live-video.sh`, `count-checks.sh`, `clean-chrome.sh`, `src/sim/fakeModel.js` |
 
-## Point 2: `agnec.yaml` at the repository root
+  Docs follow `AGENTS.md`'s design docs index (for example `persistence.md` under all three
+  stores, `speech-bubbles.md` under Screens and The Stage).
+- **`.agents/gates/slop-gate/slop-gate.py`**, mode `100755`, Python 3 standard library only:
+  - a parser for the strict subset (top-level list of mappings, plain or simply quoted scalars,
+    `>-` folded blocks, string lists, `#` comments) that rejects everything else with the line
+    number: flow collections, anchors, aliases, tags, literal blocks, document markers, tabs,
+    unknown keys, duplicate keys, nested mappings;
+  - validation: `standard.yaml` read by the same parser; every `component_type` in it; `name`
+    required for a repeated type; `(component_type, name)` unique; `component_type`,
+    `short_description` and `code` required; paths relative with forward slashes;
+  - the snapshot: base `origin/master` (else `master`, else `--base`), merge-base, and either
+    the working tree (a throwaway copy of the index in a temp directory with `git add -A`, so
+    staged, unstaged and untracked-not-ignored files and renames come out of one
+    `git diff --cached -M`) or `--head REF` (a commit range, working tree ignored);
+  - the grade (High: entry added or removed; Medium: entry changed, a component gained, lost or
+    renamed a file, or a file added outside every component; Low: existing files modified), per
+    component counts code and docs apart, binary files counted with lines `binary`, unowned
+    files with status and lines, code overlaps, stale paths, and the findings that set the grade;
+  - `--json`, `--coverage`, `-C DIR`, `--self-test`; exit `0`/`10`/`20`/`2`.
+- **`.agents/gates/slop-gate/README.md`**: Goal, Running it, What the script measures,
+  Instructions for the executing agent (five numbered steps), and the report shape.
+- **`AGENTS.md`**: one Commands bullet (run the gate before pushing to `master` or when asked;
+  `agnec.yaml` changes in the same change that adds, removes or moves a component) and one row
+  in the design docs index. **`.agents/README.md`**: the `gates/` row with section 22's
+  definition. **`history.md`**: one paragraph, and the stale "Not a git repo" line corrected.
+  **`still-to-build.md`**: the standard's gaps, scheduling, the coverage number.
 
-The first version proposes the project's components. *Hypothesis* for the mapping (verify
-against the code and `AGENTS.md`'s architecture table, then change it freely):
+## Design choices
 
-| component_type | name | code (sketch) |
-|---|---|---|
-| Domain Logic | The Game | `src/sim/` (except `fakeModel.js`?), `src/schedule.js`, `src/emotions.js`, `src/prompts.js`, `prompts/` |
-| User Interface | The Player and Screens | `src/app.js`, `src/router.js`, `src/dom.js`, `src/views/`, `src/components/`, `index.html`, CSS |
-| User Interface | The Stage | `src/world/` |
-| User Interface | Video | `src/video/`? (no "media encoding" type exists: decide, or record a gap) |
-| Supplier Service | OpenRouter | `src/llm.js`, `src/openrouter.js` |
-| Runtime Configuration | | `src/env.js`, `.env.example`, `src/defaults.js`? |
-| Cryptographic Material Management | | the OpenRouter key in `.env` (does the code earn this entry? `env.js` keeps the key out of prompts and logs: check) |
-| Non-Relational Data Store | | `src/store.js`, `src/storage/state.js` (IndexedDB) |
-| File Storage | Season Folder | `src/storage/files.js`, `src/storage/vault.js` |
-| Backup and Recovery | | `src/storage/transfer.js`, `src/sim/checkpoint.js`? (export/import, checkpoints, rewind: decide which earn it) |
-| File Storage | Static Files | `index.html`, `assets/` (served by `py -m http.server`) |
-| Automated Test Suite | | `tests/`, `run-tests.sh`, `run-live-*.sh`, `count-checks.sh`, `src/sim/fakeModel.js`? |
+- **The base is the merge-base with `origin/master`, plus the working tree.** Konrad commits on
+  `master`, so "unmerged" means "not pushed" plus "not committed". On `master` with no remote,
+  the local-`master` fallback makes the merge-base `HEAD` and only the working tree is graded;
+  the README says so and `--base` is the way out.
+- **The real index is never written.** A copy in a temp directory gets `git add -A`. Git writes
+  blob objects for the untracked files into the object store, which is harmless (unreferenced,
+  collected by `gc`); nothing else in `.git` changes.
+- **An added unowned file is Medium**, one step past the spec's table, so that a new subsystem
+  put outside every path cannot grade Low. A modified unowned file stays Low, and a renamed
+  unowned file is not "added".
+- **Overlaps count code only.** A design doc describing two components is normal (eight docs do
+  here); a source file implementing two is the fact worth listing (two here: `checkpoint.js`,
+  `fakeModel.js`).
+- **Stale paths are listed, not graded.** A path gone stale because files were deleted already
+  grades Medium through the deletions; a path stale in both base and head is old news. The README
+  tells the agent to treat it like an unowned file.
+- **`agnec.yaml` itself is never an unowned file**: it is reported through its entries.
+- **No `agnec.yaml` at the base, or one that does not parse**, is "every entry added": High, with
+  a note. A head `agnec.yaml` or `standard.yaml` that is missing or invalid is exit `2`.
+- **Cryptographic Material Management instead of Runtime Configuration** for `src/env.js`: the
+  only value `.env` holds is the OpenRouter key, and the module's work is the standard's
+  description of that type (store it, hand it out, refuse a placeholder, keep it out of prompts:
+  the key only ever goes into the `Authorization` header in `llm.js`, never into a logged body).
+  A second entry over the same two files would have been an overlap with nothing to add.
+- **`src/defaults.js` belongs to Screens**: it is the configuration screen's starting line-up
+  (`config-screen.md`), not a setting bound at run time.
+- **Static Files holds only the assets nobody edits as code** (brand images, the bubble sound)
+  and the run configuration that serves them; `index.html` and `assets/styles.css` are the
+  Screens' code. `assets/music/` is gitignored and so not listed (it would be a stale path).
+- **The video is a third User Interface**, the episode presented as a file instead of a page. See
+  the first gap below.
 
-Each entry: a `short_description` saying what the component does **in this project**, in the
-standard's register; `code` with real paths; `docs` with the `docs/design/*.md` files that
-cover it (use `AGENTS.md`'s "Design docs index"). Put a header comment at the top of the file
-naming the standard it follows.
+## Where the plan was wrong
 
-**Coverage is a hard number, not a feeling.** Give the script a `--coverage` mode that lists
-every tracked file no component covers. Run it, and decide every remaining file on purpose.
-Agent and project scaffolding (`AGENTS.md`, `CLAUDE.md`, `PROJECT.md`, `README.md`, `.agents/`,
-`.claude/`, `.idea/`, `.gitignore`, `docs/agnec/`, `frogs-scratch.html`, `clean-chrome.sh`)
-may stay unowned, or may go into an entry if a fitting type exists. The record lists what was
-left out and why. Also record the coverage number (owned / tracked).
+- **The hypothesis table**: Runtime Configuration was dropped (see above); `defaults.js` went to
+  Screens; `index.html` left Static Files; `checkpoint.js` and `fakeModel.js` sit in two
+  components each (Domain Logic covers `src/sim/` as a directory, and both files really serve
+  two roles: a checkpoint is the game's own resume point and a restore point; the stand-in model
+  is test code and the app's dry-run mode). `docs/design/history.md` and `still-to-build.md` are
+  project-wide records and stay unowned.
+- **The self-test's base.** The first two committed-change cases graded Low, correctly: with
+  only local `master`, the merge-base is `HEAD`. The test repositories now set
+  `refs/remotes/origin/master` at their base commit, as a pushed repository would have.
+- **"A stale path is a finding"** became a listed fact with no grade (see above).
+- **Overlaps** were planned over all paths; docs overlaps turned out to be eight of ten and all by
+  design, so only code overlaps are listed.
+- **`history.md` said "Not a git repo. Do not assume `git` history exists."** That was stale and
+  the gate depends on git, so the line now says the opposite.
+- **`code` is required** in an entry; the standard's README shows it in every entry but does
+  not say so. A docs-only component (see the third gap) would need that relaxed.
 
-## Point 1: `.agents/gates/slop-gate/`
+## Gaps in the standard (proposals for Konrad)
 
-Files:
+`docs/agnec/standard.yaml` was not edited. Each proposal names the SWEBOK area it would rest on;
+the topic numbers were **not** checked against SWEBOK v4.0a here and need confirming before a
+type is added, per `docs/agnec/README.md`'s bar.
 
-- `README.md`, with these chapters:
-  1. **Goal**, short: what "AI slop" means here (architecture that grows without a decision:
-     duplicate components, files that belong nowhere, unplanned migrations) and how the gate
-     catches it before a merge or push to `master`.
-  2. **Running it**: commands, flags, exit codes, the base it picks.
-  3. **What the script measures**: the risk table, assumption 2 written for a reader, and
-     membership rules.
-  4. **Instructions for the executing agent** (the inference part), as numbered steps:
-     - Run the script and quote its output. Never re-grade by hand. If it exits `2`, fixing
-       `agnec.yaml` comes first.
-     - **High**: for each added component, read the current `agnec.yaml` and the code of the
-       existing components, and say whether the architecture already does what the new one is
-       for (name the existing entry and the files). For each removed component, say where its
-       responsibility went. **Warning** when an added component's `component_type` already
-       exists in the base file (the script flags it as a fact; the agent states it as a warning
-       and judges whether the two should be one component).
-     - **High and Medium**: investigate migrations and instrumentation needed before merge or
-       push. For this project, make it concrete: stored data shapes (IndexedDB, the season
-       folder, exported season files, checkpoints: `docs/design/persistence.md`,
-       `resume.md`), `index.json` merging, model-call cost (`cost.md`), and the tests a changed
-       component needs. Keep the chapter general enough that it reads right in another project.
-     - **Unowned files**: for each, say whether it belongs in an existing entry, deserves a new
-       one, or is scaffolding.
-     - **Report** in the fixed shape of assumption 6.
-- `slop-gate.py`: executable, stdlib only, as in assumptions 1 to 5. Facts it prints: base ref
-  and merge-base sha, head (or "working tree"); per component: files added/deleted/modified/
-  renamed, lines +/-, split code/docs; entries added/removed/changed (with which field); added
-  components whose type already existed (flag); unowned files with their status and lines;
-  overlaps; stale paths; and the grade with the findings that set it. Binary files (`-` in
-  `--numstat`) count as files, with lines shown as `binary`. Detect renames (`-M`).
-- **Self-test**: `slop-gate.py --self-test` builds throwaway git repositories in a temporary
-  directory (`tempfile`, never under `/tmp/tt-*`, never inside the repo). It asserts every
-  grade and exit code: Low (modify a file), Medium (add a file to a component; change an
-  entry's paths; add an unowned file), High (add an entry; remove an entry; add an entry whose
-  type exists, flagged), `2` (unknown type, a non-strict construct, a duplicate key, a missing
-  `name`), untracked files counted, `--head` ignoring the working tree, a rename, and a binary
-  file. It prints one line per case and a total, and exits non-zero on any failure.
+1. **Media encoding.** `src/video/` films the stage, mixes audio and muxes an MP4 with
+   WebCodecs. Filed as a third `User Interface` ("presents the system to its users") for want
+   of a type for producing media files. A type such as `Media Processing` could rest on
+   Computing Foundations KA (data representation and multimedia); to confirm.
+2. **Agent and engineering tooling.** `.agents/` (iteration records, the gate), `AGENTS.md`,
+   `CLAUDE.md`, `.claude/`. No type fits; the gate script is close to `Automated Test Suite` but
+   it grades architecture, not behaviour, and most of the gate is instructions. A type such as
+   `Quality Gate` could rest on the Software Quality KA (reviews and audits); to confirm.
+3. **Requirements and project records.** `PROJECT.md` is the requirements specification;
+   `history.md`, `still-to-build.md` and the iteration records are its trace. A
+   `Requirements Specification` type could rest on the Software Requirements KA; it would have
+   `docs` but no `code`, so the entry format would need `code` optional.
+4. **Test doubles shipped in the product.** `fakeModel.js` is both test code and the app's
+   dry-run mode. Left as an overlap rather than a gap; noted in case Konrad prefers one owner.
 
-Also update:
-- `.agents/README.md`: a `gates/` row, and one line saying what a gate is (section 22's
-  preamble).
-- `AGENTS.md`: in the Commands section, one line: before pushing to `master`, or when asked,
-  run the Slop Gate (`.agents/gates/slop-gate/README.md`). In the design docs index: a row for
-  `agnec.yaml` / `.agents/gates/` pointing to `docs/agnec/README.md` and the gate's README. Also
-  say that `agnec.yaml` is updated in the same change that adds, removes or moves a component.
-  Keep AGENTS.md to rules only.
-- `docs/design/history.md` (one paragraph) and `still-to-build.md` (open items: standard
-  gaps, scheduling the gate, anything left out).
-- `PROJECT.md`: `[ITERATION 74]` on both points now, `[DONE]` when they land.
+## Measured
 
-## What must not break, and what not to do
+- **`--self-test`: 29 of 29 cases pass**: Low (modified file, no change, modified unowned file,
+  binary file), Medium (committed file added, untracked file counted with an ignored one not,
+  entry's `code` changed, unowned file added, rename, delete plus add), High (entry added, entry
+  removed, entry of a type already present flagged, no `agnec.yaml` at the base), `--head`
+  ignoring the working tree, `origin/master` preferred and `--base` overriding, `--coverage`,
+  stale path, and exit `2` for an unknown `--base`, unknown type, flow list, literal block,
+  duplicate key, missing `name`, duplicate component, unknown key, tab, missing `code`, anchor.
+- **`--coverage`: 118 of 206 files owned (57.3%)**, `agnec.yaml` itself not counted, 0 stale
+  paths. The 88 unowned files are all deliberate: 77 under `.agents/`, plus `.claude/settings.json`,
+  `.gitignore`, `AGENTS.md`, `CLAUDE.md`, `PROJECT.md`, `README.md`, `docs/agnec/README.md`,
+  `docs/agnec/standard.yaml`, `docs/design/history.md`, `docs/design/still-to-build.md`,
+  `frogs-scratch.html`. Every file under `src/`, `tests/`, `prompts/`, `assets/` and
+  `docs/design/` (but the two records) is owned.
+- **The gate on this iteration's own uncommitted diff: HIGH, exit 20** (no `agnec.yaml` at the
+  base: 11 entries added), 8 unowned changed files, 2 code overlaps, 0 stale paths.
+- **After committing (not pushed)**: the plain run and `--head HEAD` both give the same facts as
+  the uncommitted run, from the commit range `origin/master..HEAD`: the `--json` output of all three runs is identical but for its `head` field, exit 20 each.
+- `git ls-files -s .agents/gates/slop-gate/slop-gate.py`: mode `100755`.
+- `grep -nP '[\x{2010}-\x{2015}\x{2212}]'` over every file this iteration wrote: nothing.
 
-- `src/`, `tests/` and the served app are not touched, so the browser suites are not needed.
-  If something under `src/` changes anyway, run `sh run-tests.sh` before committing.
-- Never call OpenRouter. Nothing here needs a model.
-- Scratch files go in the session scratchpad. Nothing is named `/tmp/tt-*`. Run
-  `sh clean-chrome.sh` at the end, even though no Chrome should have run.
-- Heredocs collapse `\\`: write the script with a file-editing tool, not a heredoc.
-- Do not edit `docs/agnec/standard.yaml` or `docs/agnec/README.md`.
+## The gate run on this iteration (the report, as the executing agent wrote it)
 
-## Verification (record the measured numbers)
+Run on the working tree just before commit 2 (base `origin/master` at 814b79f, plan commit
+8fd0a58 on top, this iteration's work uncommitted), following
+`.agents/gates/slop-gate/README.md` step by step.
 
-1. `--self-test`: all cases pass. Record the count.
-2. The script against the real repo, with this iteration's own uncommitted changes: expected
-   **High** (a new top-level file that is not yet in the base `agnec.yaml`, and new files under
-   `.agents/`). Be careful: with no `agnec.yaml` at the base, every entry is "added". Decide how
-   the script handles a base without the file (*hypothesis*: report "no agnec.yaml at base:
-   every component is new" as High, with a note), and record what it printed.
-3. After committing locally (not pushed), the same run against `origin/master` gives the same
-   facts from the commit range.
-4. `--coverage`: the owned/tracked number and the deliberate exclusions.
-5. One full gate run: follow the README's instructions as the executing agent, on this
-   iteration's own diff, and paste the resulting gate report into the record. That proves the
-   instructions can be followed as written.
-6. `git ls-files -s .agents/gates/slop-gate/slop-gate.py` shows mode `100755`.
-7. `grep -nP '[\x{2010}-\x{2015}\x{2212}]'` over every file this iteration wrote finds nothing.
+````markdown
+## Slop Gate report
 
-## Commits
+**Grade: HIGH** (exit 20), base `origin/master` at `814b79fe3efd`, head working tree (HEAD `8fd0a58231b9`)
 
-On `master`, directly (no branch). First this plan together with `PROJECT.md`'s
-`[ITERATION 74]` marks. Konrad's uncommitted rewording of point 2 is already in the working
-tree, and it goes into this commit. Then the work, with this record rewritten as the done record
-("Status: done", with what was built, the design choices, where the plan was wrong, and the
-measured numbers, in the shape of iteration 73's record) and `PROJECT.md`'s `[DONE]`. Do not
-push.
+### Numbers
+```
+Slop Gate: the architectural risk of the unmerged changes
+Base: origin/master (merge-base 814b79fe3efd), agnec.yaml absent, 0 entries
+Head: working tree (HEAD 8fd0a58231b9 plus staged, unstaged and untracked files), 11 entries
+
+GRADE: HIGH (exit 20)
+Note: no agnec.yaml at the base: every component is new
+Set by:
+  HIGH   component added: Domain Logic "The Game"
+  HIGH   component added: User Interface "Screens"
+  HIGH   component added: User Interface "The Stage"
+  HIGH   component added: User Interface "Video"
+  HIGH   component added: Supplier Service "OpenRouter"
+  HIGH   component added: Cryptographic Material Management
+  HIGH   component added: Non-Relational Data Store
+  HIGH   component added: File Storage "Season Folder"
+  HIGH   component added: File Storage "Static Files"
+  HIGH   component added: Backup and Recovery
+  HIGH   component added: Automated Test Suite
+
+Entries: 11 added, 0 removed, 0 changed
+  + Domain Logic "The Game"
+  + User Interface "Screens"
+  + User Interface "The Stage"
+  + User Interface "Video"
+  + Supplier Service "OpenRouter"
+  + Cryptographic Material Management
+  + Non-Relational Data Store
+  + File Storage "Season Folder"
+  + File Storage "Static Files"
+  + Backup and Recovery
+  + Automated Test Suite
+
+Components touched: 0
+
+Unowned files: 8
+  M .agents/README.md  +1 -0
+  A .agents/gates/slop-gate/README.md  +170 -0
+  A .agents/gates/slop-gate/slop-gate.py  +1148 -0
+  A .agents/iterations/74-the-slop-gate.md  +294 -0
+  M AGENTS.md  +5 -0
+  M PROJECT.md  +2 -2
+  M docs/design/history.md  +14 -1
+  M docs/design/still-to-build.md  +18 -1
+
+Files changed: 9 (0 owned, 8 unowned, agnec.yaml itself)
+Overlaps (head files that are code of more than one component): 2
+  src/sim/checkpoint.js: Domain Logic "The Game"; Backup and Recovery
+  src/sim/fakeModel.js: Domain Logic "The Game"; Automated Test Suite
+Stale paths (match no file at the head): 0
+```
+
+### Warnings
+- No added entry is flagged `[TYPE ALREADY PRESENT AT BASE]`: the base has no `agnec.yaml`, so
+  the flag cannot fire. Checked instead against each other (README step 2, last bullet):
+  `User Interface` appears three times and `File Storage` twice. Each pair is judged in the
+  reuse check below; none is one component under two names.
+- Two source files are code of two components (`src/sim/checkpoint.js`, `src/sim/fakeModel.js`).
+  Deliberate (see "Design choices"), but a change to either will count against both.
+
+### Reuse check (High only)
+- **All eleven entries are new because the file is new**; none adds code. The question is
+  whether any two describe one component.
+- **User Interface "Screens" / "The Stage" / "Video"**: three presentation surfaces with their
+  own code and docs. The Stage (`src/world/`) builds and draws a beat; Screens (`src/views/`,
+  `src/components/`) is the routed app around it; Video (`src/video/`) reuses the Stage's
+  drawing through `raster.js` rather than duplicating it, and adds the encoding the others do
+  not have. Three entries, kept.
+- **File Storage "Season Folder" / Non-Relational Data Store**: both persist seasons, by design
+  ("There are two backing stores and they are not alternatives", `src/store.js`;
+  `persistence.md`): IndexedDB is always written, the folder is an opt-in mirror behind the same
+  read/write/remove interface. Not a duplicate.
+- **File Storage "Static Files" / "Season Folder"**: read-only assets served by the dev server,
+  against user data written at run time. Different jobs, told apart by `name` as the standard
+  intends.
+- **Backup and Recovery / the stores**: `transfer.js` bundles the folder's own shapes
+  (`seasonConfigOf`, `episodeOf`, `logOf` from `vault.js`) instead of inventing a second
+  serialisation, so it reuses the stores rather than shadowing them.
+- No component was removed.
+
+### Migrations and instrumentation (High and Medium)
+- **Stored data**: none needed. No file under `src/` changed, so no IndexedDB, season-folder,
+  exported-file, checkpoint or `index.json` shape changed.
+- **Costs**: none. No prompt, schedule or model call changed; the gate never calls a network API.
+- **Instrumentation**: the gate is its own instrument: `--self-test` (29 of 29 cases pass) and
+  `--coverage` (118 of 206 files owned, 0 stale paths).
+- **Tests**: `sh run-tests.sh` not needed (nothing under `src/` or `tests/` changed, per
+  `docs/design/testing.md`); the gate's self-test ran on this change.
+
+### Unowned files
+- `.agents/README.md`, `.agents/gates/slop-gate/README.md`, `.agents/gates/slop-gate/slop-gate.py`,
+  `.agents/iterations/74-the-slop-gate.md`, `AGENTS.md`: agent scaffolding, left out on purpose
+  (`agnec.yaml` header). The gate script is the one borderline file; the standard has no type
+  for it (gap 2).
+- `PROJECT.md`, `docs/design/history.md`, `docs/design/still-to-build.md`: the project's
+  requirements and records, left out on purpose (gap 3).
+- No stale path. Both overlaps are new with this file and deliberate.
+
+### Verdict
+Merge as is. Konrad to rule on the four standard gaps; none blocks the push.
+````

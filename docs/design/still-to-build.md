@@ -14,7 +14,8 @@ all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI twea
 (Track the interviews and results), **all of `## 15`** (Personal notes that last), **all of
 `## 16`** (Two tabs must not lose a season), **all of `## 17`** (Remove Agatha Christie
 effect), **all of `## 18`** (Bug fixes), **all of `## 19`** (Small improvements),
-**all of `## 20`** (Videos) and **all of `## 21`** (Last episode ending).
+**all of `## 20`** (Videos), **all of `## 21`** (Last episode ending) and `## 22`
+(Maintenance gates) points **1** and **2** (the Slop Gate and `agnec.yaml`).
 Ending titles (an earlier `## 20`) were built in iteration 67, then removed with their section at
 Konrad's request — do not rebuild
 them; the ending screen is the stair and its card, nothing after them.
@@ -30,6 +31,22 @@ each of the last four merges that touched it, and twice it was declared fixed wh
 still doubled. A merge joins the two lists cleanly, so no conflict marker ever appears —
 check it by eye after every merge rather than trusting a grep.
 
+- **The agnec standard has gaps this project fell into** (section 22 point 2, iteration 74).
+  `docs/agnec/standard.yaml` is Konrad's draft and was not edited; the proposals are in
+  `.agents/iterations/74-the-slop-gate.md` ("Gaps in the standard"). In short: the video export
+  is filed as a third `User Interface` for want of a media-encoding type; agent scaffolding
+  (`.agents/`, `AGENTS.md`, the gate itself) and the project's own records (`PROJECT.md`,
+  `history.md`, `still-to-build.md`) have no type and stay unowned; the stand-in model
+  (`fakeModel.js`) is both test code and the app's dry-run mode, so it is code of two
+  components. Each is Konrad's to rule on.
+- **The Slop Gate runs only when asked** (section 22 point 1). AGENTS.md tells an agent to run
+  it before pushing to `master`, but nothing schedules it and no hook runs it: a `pre-push` git
+  hook, or a scheduled agent, would. Its exit codes (0/10/20/2) are there for that.
+- **The gate's coverage counts scaffolding as unowned** (iteration 74): 118 of 206 files owned
+  at the iteration's commit (`agnec.yaml` itself not counted). Every one of the 88 unowned
+  files is left out on purpose, as `agnec.yaml`'s header comment lists, and 77 of them are under
+  `.agents/`. The number moves with every iteration record, so read it as "unowned files not on
+  that list": zero.
 - **Konrad's own "5 Players Game 1" was never opened by this iteration** (section 21 point 2):
   it lives only in his browser's IndexedDB. The procedure (the iteration 72 record) was proven
   on dry-run days made by the previous commit's own code whose night is decisive under the

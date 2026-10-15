@@ -6,6 +6,7 @@ The instructions themselves are `AGENTS.md` at the repository root.
 | Path | What |
 |---|---|
 | `iterations/` | One record per iteration (see `iterations/README.md`) |
+| `gates/` | One directory per gate: a scenario for an agent to execute when asked or scheduled, usually with a script that returns ground truth. `gates/slop-gate/` grades unmerged changes against `agnec.yaml` |
 
 ## Tool-specific wiring
 

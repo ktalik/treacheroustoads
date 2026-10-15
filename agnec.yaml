@@ -1,0 +1,175 @@
+# agnec.yaml: the architecture summary of TreacherousToads.
+#
+# Follows the agnec standard in docs/agnec/ (README.md, standard.yaml). Every
+# component_type below is one of the types in docs/agnec/standard.yaml. The Slop Gate
+# (.agents/gates/slop-gate/) maps changed files to these entries through their `code`
+# and `docs` paths, so update this file in the same change that adds, removes or moves a
+# component.
+#
+# Strict subset: a top-level list of mappings, plain scalar values, `>-` folded blocks,
+# lists of strings, and `#` comments. The gate rejects anything else.
+#
+# Left out on purpose (agent and project scaffolding, owned by no component):
+# AGENTS.md, CLAUDE.md, PROJECT.md, README.md, .agents/, .claude/, .gitignore,
+# docs/agnec/, docs/design/history.md, docs/design/still-to-build.md (project-wide
+# narrative and open items), frogs-scratch.html (a scratch page for drawing frogs).
+
+- component_type: Domain Logic
+  name: The Game
+  short_description: >-
+    The rules of the game in its own vocabulary: the day's schedule of phases, who acts
+    next on the floor, the ceremonies that choose and remove players, the append-only
+    day log and each player's slice of it, the prompts that ask the models to play, and
+    the estimate of what a season costs. Kept apart from the stage, the screens and the
+    stores.
+  code:
+    - src/sim/
+    - src/schedule.js
+    - src/emotions.js
+    - src/prompts.js
+    - prompts/
+  docs:
+    - docs/design/domain.md
+    - docs/design/simulation.md
+    - docs/design/floor-loop.md
+    - docs/design/game-rules.md
+    - docs/design/competition.md
+    - docs/design/cost.md
+
+- component_type: User Interface
+  name: Screens
+  short_description: >-
+    The pages a user works in: the hash router and the mount of one view at a time, the
+    seasons list, the season form and its preset line-ups, the season page, and the day
+    player with its control bar, log, timeline and popups. Turns the user's input into
+    requests to the game and the stores.
+  code:
+    - index.html
+    - assets/styles.css
+    - src/app.js
+    - src/router.js
+    - src/dom.js
+    - src/defaults.js
+    - src/views/
+    - src/components/
+  docs:
+    - docs/design/player-view.md
+    - docs/design/config-screen.md
+    - docs/design/speech-bubbles.md
+
+- component_type: User Interface
+  name: The Stage
+  short_description: >-
+    The isometric episode: rooms, frogs and items drawn as SVG from a scene built for
+    each beat of the log, the speech bubbles, and the overlays derived from the log
+    (vote charts, title cards, roster, thought cards) with the ceremonies' animations.
+  code:
+    - src/world/
+  docs:
+    - docs/design/world.md
+    - docs/design/animation.md
+    - docs/design/overlays.md
+    - docs/design/thought-cards.md
+    - docs/design/speech-bubbles.md
+
+- component_type: User Interface
+  name: Video
+  short_description: >-
+    Presents a finished day as an MP4 file: films the stage frame by frame in the
+    browser, mixes the music folder and the bubble sound into an AAC soundtrack, and
+    muxes both with WebCodecs into a download.
+  code:
+    - src/video/
+  docs:
+    - docs/design/video.md
+
+- component_type: Supplier Service
+  name: OpenRouter
+  short_description: >-
+    The model provider every player, Molly and the Video Editor are played by: the
+    public model catalogue with its 24-hour cache and offline fallback, and the chat
+    completions with their timeouts, retries, schema salvage and the cost each call
+    spends.
+  code:
+    - src/llm.js
+    - src/openrouter.js
+  docs:
+    - docs/design/llm.md
+    - docs/design/cost.md
+
+- component_type: Cryptographic Material Management
+  short_description: >-
+    Holds the one credential, the OpenRouter key: read at run time from the gitignored
+    .env (with .env.example as its template) or from a key pasted into the browser,
+    never sent while it is still a placeholder, and kept out of prompts and the log.
+  code:
+    - src/env.js
+    - .env.example
+  docs:
+    - docs/design/llm.md
+
+- component_type: Non-Relational Data Store
+  short_description: >-
+    The store always written: seasons, days and their logs as IndexedDB documents behind
+    one read, write and remove interface, the one-time import off localStorage, the
+    validation of a season, and the inverse of a day.
+  code:
+    - src/store.js
+    - src/storage/state.js
+  docs:
+    - docs/design/persistence.md
+
+- component_type: File Storage
+  name: Season Folder
+  short_description: >-
+    The opt-in folder on disk, reached through the File System Access API: every season,
+    day log and episode mirrored into JSON files under index.json, read back on the next
+    visit, and merged when two tabs write it.
+  code:
+    - src/storage/files.js
+    - src/storage/vault.js
+  docs:
+    - docs/design/persistence.md
+
+- component_type: File Storage
+  name: Static Files
+  short_description: >-
+    The files served read-only over HTTP by a plain local server with no build step: the
+    brand images and the bubble sound, and the shared run configuration that serves the
+    project directory.
+  code:
+    - assets/brand/
+    - assets/sounds/
+    - .idea/runConfigurations/
+  docs:
+    - docs/design/testing.md
+    - docs/design/video.md
+
+- component_type: Backup and Recovery
+  short_description: >-
+    Restore points and copies: the checkpoint a half-generated day resumes or rewinds
+    from, and a whole season downloaded as one file and read back.
+  code:
+    - src/sim/checkpoint.js
+    - src/storage/transfer.js
+  docs:
+    - docs/design/resume.md
+    - docs/design/persistence.md
+
+- component_type: Automated Test Suite
+  short_description: >-
+    Six self-checking browser pages rendered headlessly in Chrome under virtual time,
+    plus the two live suites for the stores and the video, the scripts that run them and
+    clean up after Chrome, and the scripted stand-in model that answers every schema so
+    no test spends money.
+  code:
+    - tests/
+    - run-tests.sh
+    - run-live-store.sh
+    - run-live-video.sh
+    - count-checks.sh
+    - clean-chrome.sh
+    - src/sim/fakeModel.js
+  docs:
+    - docs/design/testing.md
+    - tests/README.md
