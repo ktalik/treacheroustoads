@@ -9,10 +9,11 @@
 # Strict subset: a top-level list of mappings, plain scalar values, `>-` folded blocks,
 # lists of strings, and `#` comments. The gate rejects anything else.
 #
-# Left out on purpose (agent and project scaffolding, owned by no component):
-# AGENTS.md, CLAUDE.md, PROJECT.md, README.md, .agents/, .claude/, .gitignore,
-# docs/agnec/, docs/design/history.md, docs/design/still-to-build.md (project-wide
-# narrative and open items), frogs-scratch.html (a scratch page for drawing frogs).
+# Left out on purpose (owned by no component): the specification and its records
+# (PROJECT.md, .agents/iterations/, docs/design/history.md,
+# docs/design/still-to-build.md), the agent instructions and their wiring (AGENTS.md,
+# CLAUDE.md, .agents/README.md, .claude/), README.md, .gitignore, and
+# frogs-scratch.html (a scratch page for drawing frogs).
 
 - component_type: Domain Logic
   name: The Game
@@ -173,3 +174,19 @@
   docs:
     - docs/design/testing.md
     - tests/README.md
+
+# The pipeline's testing stage (SWEBOK Software Maintenance KA 4.4 Continuous
+# Integration, Delivery, Testing, and Deployment): there is no build and no deployment
+# yet, only the gate a change passes before it is pushed to master.
+- component_type: Build and Deployment Pipeline
+  name: Slop Gate
+  short_description: >-
+    The gate a change passes before it is pushed to master: a script that maps the
+    unmerged changes onto this file's components and grades their architectural risk,
+    and the instructions an agent follows to judge what the numbers mean.
+  code:
+    - .agents/gates/
+  docs:
+    - .agents/gates/slop-gate/README.md
+    - docs/agnec/README.md
+    - docs/agnec/standard.yaml

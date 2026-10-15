@@ -150,6 +150,10 @@ type is added, per `docs/agnec/README.md`'s bar.
    `CLAUDE.md`, `.claude/`. No type fits; the gate script is close to `Automated Test Suite` but
    it grades architecture, not behaviour, and most of the gate is instructions. A type such as
    `Quality Gate` could rest on the Software Quality KA (reviews and audits); to confirm.
+   **Konrad's ruling (after the iteration):** no new type. CI/CD testing includes gates, so
+   `.agents/gates/` is a `Build and Deployment Pipeline` named "Slop Gate", citing SWEBOK
+   Software Maintenance KA 4.4 (Continuous Integration, Delivery, Testing, and Deployment).
+   Point 1 (media) stays a `User Interface`, also by his ruling.
 3. **Requirements and project records.** `PROJECT.md` is the requirements specification;
    `history.md`, `still-to-build.md` and the iteration records are its trace. A
    `Requirements Specification` type could rest on the Software Requirements KA; it would have
