@@ -151,11 +151,24 @@ night", which is a body found at dawn. It names the hour and the decision now, t
 what is known about a night and what the day is therefore for. Nothing forbids the genre, which is
 5.8's rule one register up. See "The night is a fixture, not a discovery".
 
+**And the architecture has a summary a script can check** (section 22, iteration 74).
+`agnec.yaml` at the root is the project's first architecture summary in the agnec standard
+(`docs/agnec/`): eleven components, each naming its code and its design docs, with the
+agent scaffolding left out on purpose. The Slop Gate (`.agents/gates/slop-gate/`) is the first
+gate: a stdlib-only Python script that validates `agnec.yaml` against `standard.yaml`, maps
+every change not yet on `origin/master` (commits and working tree alike) to those components,
+and grades it High (a component added or removed), Medium (a component's definition or its set
+of files changed, or a file added outside every component) or Low (existing files modified),
+with exit codes a scheduler can branch on. Its README tells the executing agent what to do with
+the numbers: the reuse check, the migrations and instrumentation check, and a report in a fixed
+shape.
+
 A new day carries `status: 'pending'` and no scenes until it is generated. A day that
 stopped part-way carries a `checkpoint` and can be carried on rather than re-run. The
 **last** day can also be taken back (6.1) — which undoes everything it did to the season,
 not just its two files; see "A day can be taken back" under **Persistence**.
 
-Not a git repo. Do not assume `git` history exists.
+It is a git repository (it was not when this file began), and the Slop Gate reads its
+history: the base it grades against is `origin/master`.
 
 

@@ -49,6 +49,10 @@ py -m http.server 8777 --bind 127.0.0.1
   `src/video/` or the film half of `views/day.js`. WebCodecs never answers under virtual time.
 - No Node. To inspect anything else, render headlessly with Chrome (`--dump-dom`, or
   `--screenshot --window-size=1536,760`). Grep stderr for `INFO:CONSOLE` for JS errors.
+- **Before pushing to `master`, or when asked, run the Slop Gate**: follow
+  `.agents/gates/slop-gate/README.md` (`.agents/gates/slop-gate/slop-gate.py`, exit 0/10/20 for
+  Low/Medium/High, 2 for an invalid `agnec.yaml`). **`agnec.yaml` changes in the same change
+  that adds, removes or moves a component.**
 
 Full detail — title states (`FAIL`/`CUT OFF`/`DID NOT RUN`/`DID NOT LOAD`), `TT_BUDGET` and
 virtual time, stale-cache symptoms, Chrome profile hygiene, `clean-chrome.sh`, the two `/tmp`s:
@@ -230,3 +234,4 @@ Read the matching doc before changing the code it covers.
 | `src/video/*`, `dayView({film: true})`, the Make video button | `docs/design/video.md` |
 | Open items and accepted limitations | `docs/design/still-to-build.md` |
 | How the project got here | `docs/design/history.md` |
+| `agnec.yaml`, `.agents/gates/` | `docs/agnec/README.md`, `.agents/gates/slop-gate/README.md` |
