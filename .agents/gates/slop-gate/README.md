@@ -68,7 +68,7 @@ head is listed as stale. `agnec.yaml` itself is reported through its entries, ne
 unowned file.
 
 **The one exclusion: the iteration records.** A Markdown file under `.agents/iterations/` (at
-any depth, name ending in `.md`) is never graded: it sets no finding, is not listed as changed
+any depth, name ending in `.md`, but never a `README.md`) is never graded: it sets no finding, is not listed as changed
 or unowned, and does not count in the totals, whether it is added, modified, deleted or renamed
 inside that folder. The workflow adds one in every iteration, so grading them would make every
 iteration Medium for no architectural reason. The report still says how many there were, in one
@@ -89,7 +89,7 @@ constant pair in the script, `EXCLUDED_DIR` and `EXCLUDED_SUFFIX`.
 | A file added to, deleted from or renamed inside a component, or moved between components | Medium |
 | A file added that belongs to no component | Medium |
 | An existing file modified (owned or not) | Low |
-| An iteration record (`.agents/iterations/**.md`) added, modified, deleted or renamed | none (counted as excluded) |
+| An iteration record (`.agents/iterations/**.md`, not `README.md`) added, modified, deleted or renamed | none (counted as excluded) |
 
 The last Medium row goes one step past the plain table in `docs/agnec/README.md`: without it, a
 new subsystem placed outside every listed path would grade Low. It may be an undeclared

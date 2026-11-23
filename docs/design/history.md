@@ -163,7 +163,7 @@ with exit codes a scheduler can branch on. Its README tells the executing agent 
 the numbers: the reuse check, the migrations and instrumentation check, and a report in a fixed
 shape.
 Since iteration 77 (section 22 point 3) the iteration records, Markdown under
-`.agents/iterations/`, are never graded, only counted as excluded: every iteration adds one, so
+`.agents/iterations/` but its `README.md`, are never graded, only counted as excluded: every iteration adds one, so
 every iteration had graded Medium for no architectural reason.
 
 A new day carries `status: 'pending'` and no scenes until it is generated. A day that

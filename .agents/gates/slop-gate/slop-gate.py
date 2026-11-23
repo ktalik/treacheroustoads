@@ -38,15 +38,19 @@ LIST_KEYS = ('code', 'docs')
 
 # The one exclusion: the iteration records. The workflow adds one in every iteration, so
 # grading them would make every iteration Medium for no architectural reason. Only
-# Markdown under this directory (at any depth) is excluded; any other file there is graded.
+# Markdown under this directory (at any depth) is excluded, except a README.md: that is the
+# folder's own definition, one of the main files, and stays graded. Any other file there is
+# graded too.
 EXCLUDED_DIR = '.agents/iterations/'
 EXCLUDED_SUFFIX = '.md'
+EXCLUDED_NOT = 'README.md'
 EXCLUDED_LABEL = 'iteration records, never graded'
 
 
 def excluded(path):
-    """True for a file the gate never grades: Markdown under EXCLUDED_DIR."""
-    return path.startswith(EXCLUDED_DIR) and path.endswith(EXCLUDED_SUFFIX)
+    """True for a file the gate never grades: Markdown under EXCLUDED_DIR, but no README.md."""
+    return (path.startswith(EXCLUDED_DIR) and path.endswith(EXCLUDED_SUFFIX)
+            and path.rsplit('/', 1)[-1] != EXCLUDED_NOT)
 
 
 class GateError(Exception):
@@ -1009,14 +1013,14 @@ def self_test():
 
     def t_record_alone_low():
         repo = make_repo('record')
-        write(repo, '.agents/iterations/README.md', 'records\n')
+        write(repo, '.agents/iterations/01-first.md', '# First\n')
         commit(repo)
         write(repo, '.agents/iterations/02-next.md', '# Next\n\nplan\n')
-        write(repo, '.agents/iterations/README.md', 'records\nmore\n')
+        write(repo, '.agents/iterations/01-first.md', '# First\n\ndone\n')
         code, data = run(repo)
         expect(code == 0 and data['grade'] == 'Low', f'exit {code}, grade {data.get("grade")}, wanted Low')
         expect(sorted(x['path'] for x in data['excluded'])
-               == ['.agents/iterations/02-next.md', '.agents/iterations/README.md'], data['excluded'])
+               == ['.agents/iterations/01-first.md', '.agents/iterations/02-next.md'], data['excluded'])
         expect(data['unowned'] == [] and data['all_findings'] == [] and data['changed_files'] == [], data)
         expect(data['totals']['files'] == 0 and data['totals']['excluded'] == 2, data['totals'])
         proc = subprocess.run([sys.executable, script], cwd=repo, env={**os.environ, **env},
@@ -1024,6 +1028,20 @@ def self_test():
         text = proc.stdout.decode('utf-8')
         expect(proc.returncode == 0 and 'GRADE: LOW' in text, text)
         expect(f'Excluded ({EXCLUDED_LABEL}): 2' in text and '02-next.md' not in text, text)
+
+    def t_record_readme_graded():
+        repo = make_repo('recordreadme')
+        write(repo, '.agents/iterations/README.md', 'records\n')
+        commit(repo)
+        sh(repo, 'update-ref', 'refs/remotes/origin/master', 'HEAD')
+        write(repo, '.agents/iterations/README.md', 'records\nmore\n')
+        code, data = run(repo)
+        expect(code == 0 and data['excluded'] == [], data)
+        expect([u['path'] for u in data['unowned']] == ['.agents/iterations/README.md'], data['unowned'])
+        repo = make_repo('recordreadmeadd')
+        write(repo, '.agents/iterations/sub/README.md', 'records\n')
+        code, data = run(repo)
+        expect(code == 10 and data['grade'] == 'Medium' and data['excluded'] == [], data)
 
     def t_record_with_medium():
         repo = make_repo('recordmedium')
@@ -1193,6 +1211,7 @@ def self_test():
     case('Medium: a rename inside a component', t_rename)
     case('Medium: a file deleted and another added in one component', t_delete)
     case('Low: only iteration records added and modified, counted as excluded', t_record_alone_low)
+    case('the iterations README.md is graded: Low modified, Medium added', t_record_readme_graded)
     case('Medium: an iteration record plus an unowned file added', t_record_with_medium)
     case('Medium: a non-Markdown file added under .agents/iterations/', t_record_dir_non_md)
     case('an iteration record renamed out of the folder is graded', t_record_moved_out)

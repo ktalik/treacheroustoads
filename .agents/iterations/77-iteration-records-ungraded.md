@@ -117,3 +117,11 @@ Medium on it. The two overlaps are the ones iteration 74 recorded, not new.
 
 - No open item. The exclusion is a fixed rule, not a setting: a second folder of records would
   be a new rule for Konrad to ask for.
+
+## After the iteration
+
+- **Konrad's ruling: `README.md` is not excluded.** "It's one of the main files": the folder's
+  own definition of what a record is. `excluded()` now leaves out any `README.md` under
+  `.agents/iterations/` (the constant `EXCLUDED_NOT`), so modifying it grades Low and adding one
+  grades Medium, like any unowned file. The first exclusion case uses two records instead of the
+  README, and a new case checks the README both ways: 35 of 35 pass.
