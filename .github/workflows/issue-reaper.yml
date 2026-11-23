@@ -28,7 +28,7 @@ jobs:
     # fire `labeled` too, from starting a runner.
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      github.event.label.name == 'kondzio-issue-reaper-model-o5-5' ||
+      github.event.label.name == 'issue-reaper' ||
       github.event.assignee.login == 'kondzio-issue-reaper-model-o5-5[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 300

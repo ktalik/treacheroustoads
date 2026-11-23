@@ -18,8 +18,9 @@ BASE_BRANCH=master
 MODEL=claude-opus-5-5
 
 # An issue is picked up when the bot is among its assignees or it carries TRIGGER_LABEL, and
-# it carries neither status label. The runner swaps them as a run goes.
-TRIGGER_LABEL=kondzio-issue-reaper-model-o5-5
+# it carries neither status label. The runner swaps them as a run goes. The label names the
+# role, not this app, so that whichever reaper replaces this one answers to the same label.
+TRIGGER_LABEL=issue-reaper
 WORKING_LABEL=reaper: working
 DONE_LABEL=reaper: done
 
