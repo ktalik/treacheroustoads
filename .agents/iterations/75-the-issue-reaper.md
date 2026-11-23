@@ -180,4 +180,7 @@ Merge as is; before the first real run Konrad does the README's Setup steps.
   workflow's `if:` together (`--self-test`, 25 of 25).
 - **Assigning the bot was tried and is not possible**: with the app installed, the assignees
   endpoint still answers 404 for `kondzio-issue-reaper-model-o5-5[bot]`, and GraphQL
-  `suggestedActors(capabilities: [CAN_BE_ASSIGNED])` lists `ktalik` alone.
+  `suggestedActors(capabilities: [CAN_BE_ASSIGNED])` lists `ktalik` alone. **Konrad's ruling:
+  labels only.** The assignment trigger is gone from `reaper.py` (a self-test case now checks
+  that assignment alone does nothing), the workflow (`issues: labeled` only) and the README.
+- The `kondzio-issue-reaper-model-o5-5` label made by the first `reaper.py labels` was deleted.

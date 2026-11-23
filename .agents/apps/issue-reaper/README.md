@@ -15,14 +15,7 @@ and the pull request.
 
 ## How an issue is picked up
 
-An open issue qualifies when **either**
-
-- it carries the label **`issue-reaper`** (works always), **or**
-- the app's bot, `kondzio-issue-reaper-model-o5-5[bot]`, is among its assignees (works if
-  GitHub ever lets this app be assigned: on 2026-11-23, with the app installed, the assignees
-  endpoint answered 404 and the repository's assignable actors were `ktalik` alone),
-
-and it carries neither status label, `reaper: working` or `reaper: done`. Its author must have
+An open issue qualifies when it carries the label **`issue-reaper`** and neither status label, `reaper: working` or `reaper: done`. Its author must have
 write access to the repository, or the reaper says so on the issue and stops.
 
 A run then:
@@ -66,7 +59,7 @@ Each issue gets the port `8800 + n % 100` for its tests (`TT_PORT`).
 
 ### `ci`: GitHub Actions
 
-`.github/workflows/issue-reaper.yml` starts on `issues: labeled` and `issues: assigned` (and by
+`.github/workflows/issue-reaper.yml` starts on `issues: labeled` (and by
 hand, **Actions > Issue Reaper > Run workflow** with an issue number), installs Claude Code and
 calls `reaper.py run <n> --environment ci`, with `--permission-mode bypassPermissions` on the
 throwaway runner and a 270 minute limit. With `ENVIRONMENT=local` the job only leaves a notice.
@@ -104,7 +97,7 @@ this app is discontinued or replaced: a successor gets its own directory and slu
 `reaper.py --self-test` needs no network and no key: the config, the prompt's placeholders
 (`fill()` throws on a missing one), eligibility, the status line, an RS256 JWT verified with a
 throwaway key, the agent's environment (no token, the bot as author), and that the workflow's
-filter names the configured label and bot. Exit `0` when every case passes.
+filter names the configured label. Exit `0` when every case passes.
 
 Exit codes of every command: `0` fine, `1` a failure (GitHub, git, the key, or a run that did
 not end `done`), `2` a usage error or an invalid `config`.
