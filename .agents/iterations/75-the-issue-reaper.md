@@ -1,7 +1,10 @@
 # Iteration 75 - the Issue Reaper, a GitHub App that works on issues (PROJECT.md section 23 point 1)
 
-**Status: plan.** Read first: `AGENTS.md`, `.agents/README.md`, `.agents/gates/slop-gate/README.md`,
-`agnec.yaml`, `docs/agnec/standard.yaml`. Nothing under `src/` or `tests/` changes.
+**Status: built, waiting for Konrad's setup.** The point stays `[ITERATION 75]` until the app is
+installed and one real issue has gone through it: "configure this app into our GitHub
+repository" needs the app owner's browser session and the private key, which the agent does
+not have (`.agents/apps/issue-reaper/README.md`, Setup, lists the six steps). Nothing under
+`src/` or `tests/` changed, so the browser suites were not run; no model was called.
 
 **Typography rule for every file this iteration writes:** no em dash, no en dash, no other
 dash-like character. Use a plain hyphen-minus `-`.
@@ -79,3 +82,91 @@ Section 23's preamble:
   gated on `ENVIRONMENT=ci`, one run per issue at a time.
 - `agnec.yaml`: one entry, `Build and Deployment Pipeline` "Issue Reaper". `.agents/README.md`,
   `AGENTS.md` (one Commands bullet), `history.md`, `still-to-build.md`.
+
+## What was built
+
+- **`.agents/apps/issue-reaper/config`**: the switch `ENVIRONMENT=local|ci`, the app's id, slug
+  and bot id, the repository, the model, the three labels, the local key path, the local
+  permission mode, the worktrees directory. An environment variable of the same name wins.
+- **`.agents/apps/issue-reaper/reaper.py`** (mode `100755`, standard library plus `openssl`,
+  `git`, `claude`): `check`, `environment`, `token`, `labels`, `pending`, `run N`, `poll`,
+  `--self-test`. Exit `0` / `1` / `2`.
+- **`.agents/apps/issue-reaper/prompt.md`**: the agent's scenario, filled by a `fill()` that
+  throws on a missing placeholder and never rescans a value (an issue's braces stay as written).
+- **`.agents/apps/issue-reaper/README.md`**: trigger, the five steps of a run, both
+  environments, Konrad's setup, checking.
+- **`.github/workflows/issue-reaper.yml`**: `issues: labeled/assigned` and
+  `workflow_dispatch`; filters on the label and the bot in `if:`; reads `ENVIRONMENT` and only
+  leaves a notice unless it is `ci`; one run per issue at a time; `persist-credentials: false`.
+- `agnec.yaml` (one entry), `AGENTS.md` (one Commands bullet, one index row),
+  `.agents/README.md`, `history.md`, `still-to-build.md` (four open items).
+
+## Design choices
+
+- **The runner holds every GitHub write, the agent none.** The session's environment loses
+  `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` and `REAPER_PRIVATE_KEY`, and `gh` gets an
+  empty `GH_CONFIG_DIR`, so a local run cannot reach GitHub as Konrad either. The push and the
+  PR happen after the agent exits, with a token minted then (an installation token lasts an
+  hour).
+- **git authentication through the environment only** (`GIT_CONFIG_COUNT` with an
+  `http.https://github.com/.extraheader`), against `https://github.com/<repo>.git` by URL:
+  nothing is written to `.git/config`, and the local `origin` stays SSH.
+- **The workflow's `if:` repeats the label and the bot** so that the app's own status labels
+  (which, made with an app token, do fire `labeled`) never start a runner; `--self-test`
+  fails when the two drift apart.
+- **Labels, not comments, are the state**, because they can be queried and seen at a glance;
+  `reaper: done` is set however a run ends, so a persistent failure is never retried in a loop.
+- **The author must have write access.** The issue's text is the agent's prompt.
+- **`--permission-mode auto` locally**: an unattended run on Konrad's machine keeps the
+  classifier; `bypassPermissions` only on the throwaway CI runner.
+
+## Measured
+
+- `reaper.py --self-test`: **25 of 25 cases pass** (config, `fill()`, prompt, eligibility,
+  status line, a JWT signed and verified with a throwaway RSA key, the agent's environment, the
+  workflow's filter).
+- `reaper.py check` here: openssl, git, claude ok; **FAIL private key** (expected: not set up).
+- Not exercised: anything that talks to GitHub as the app (`token`, `labels`, `pending`, `run`,
+  `poll`), and the workflow itself. Its YAML parses (PyYAML) and the `if:` reads as intended.
+- `grep -nP '[\x{2010}-\x{2015}\x{2212}]'` over every file this iteration wrote: nothing.
+
+## The gate run on this iteration
+
+````markdown
+## Slop Gate report
+
+**Grade: HIGH** (exit 20), base `origin/master` at `b891b71c41ae`, head working tree (HEAD `380166b85411`)
+
+### Numbers
+GRADE: HIGH (exit 20)
+  HIGH   component added: Build and Deployment Pipeline "Issue Reaper" (component_type "Build and Deployment Pipeline" is already present at the base)
+Components touched: 1 (code: 4 added, +917; docs: 1 added, +105)
+Unowned files: 6 (.agents/README.md, the iteration record, AGENTS.md, PROJECT.md, history.md, still-to-build.md)
+Overlaps: 2 (unchanged, both from iteration 74). Stale paths: 0.
+
+### Warnings
+- `[TYPE ALREADY PRESENT AT BASE]` Build and Deployment Pipeline "Issue Reaper" next to "Slop
+  Gate". Two components, not one: the gate grades a change and writes nothing; the reaper
+  produces a change (branch, commits, PR) under its own identity, and runs the gate as one of
+  its agent's steps. Folding them would make the gate's `code` path cover a GitHub client.
+
+### Reuse check (High only)
+- Nothing in the architecture talks to GitHub, mints a credential for a third party or runs
+  an agent; the nearest are the Slop Gate (reused: the agent is told to run it) and
+  Cryptographic Material Management (the game's OpenRouter key in `.env`, read by the browser;
+  the app's key never enters the repository or the served directory, so it was not added there).
+
+### Migrations and instrumentation (High and Medium)
+- Stored data: none; no game data shape changed.
+- Costs: the reaper spends Claude subscription usage (and Actions minutes in `ci`) per issue,
+  never OpenRouter money by itself; the prompt carries AGENTS.md's dry-run rule.
+- Instrumentation: every run comments on its issue when it starts, ends or fails; the CI run
+  links itself; `check` names the missing precondition.
+- Tests: `--self-test` ran (25 of 25); browser suites not needed (nothing under `src/`).
+
+### Unowned files
+- All six are scaffolding or records left out on purpose (`agnec.yaml` header).
+
+### Verdict
+Merge as is; before the first real run Konrad does the README's Setup steps.
+````

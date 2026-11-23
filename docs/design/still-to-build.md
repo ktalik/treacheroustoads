@@ -15,7 +15,8 @@ all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI twea
 `## 16`** (Two tabs must not lose a season), **all of `## 17`** (Remove Agatha Christie
 effect), **all of `## 18`** (Bug fixes), **all of `## 19`** (Small improvements),
 **all of `## 20`** (Videos), **all of `## 21`** (Last episode ending) and `## 22`
-(Maintenance gates) points **1** and **2** (the Slop Gate and `agnec.yaml`).
+(Maintenance gates) points **1** and **2** (the Slop Gate and `agnec.yaml`), and `## 23`
+(GitHub App) point **1** (the Issue Reaper).
 Ending titles (an earlier `## 20`) were built in iteration 67, then removed with their section at
 Konrad's request — do not rebuild
 them; the ending screen is the stair and its card, nothing after them.
@@ -44,6 +45,19 @@ check it by eye after every merge rather than trusting a grep.
 - **The Slop Gate runs only when asked** (section 22 point 1). AGENTS.md tells an agent to run
   it before pushing to `master`, but nothing schedules it and no hook runs it: a `pre-push` git
   hook, or a scheduled agent, would. Its exit codes (0/10/20/2) are there for that.
+- **The Issue Reaper has never run end to end** (section 23 point 1, iteration 75). The app's
+  setup is Konrad's (install it on the repository, set its permissions, generate its private
+  key, the two CI secrets: `.agents/apps/issue-reaper/README.md`, Setup), so `reaper.py check`
+  stopped at "no private key" and nothing that talks to GitHub as the app has been exercised;
+  `--self-test` covers the rest. Its first real issue is its test.
+- **Assigning an issue to the app may not be possible**: on 2026-11-23 GitHub answered 404 to
+  "can `kondzio-issue-reaper-model-o5-5[bot]` be assigned here". The label trigger works either
+  way; the assignment trigger is wired in case GitHub allows it once the app is installed.
+- **The browser suites cannot run in the Issue Reaper's CI**: `run-tests.sh` hard-codes the
+  Windows Chrome and the dev server is started with `py`. A `CHROME` override and `python3`
+  on Linux would let a CI run test its own change.
+- **The local Issue Reaper only works while `reaper.py poll` runs**; nothing starts it with
+  the machine. `poll --once` is meant for cron or Task Scheduler.
 - **The gate's coverage counts scaffolding as unowned** (iteration 74): 122 of 206 files owned
   once the gate became a component (`agnec.yaml` itself not counted). Every one of the 84
   unowned files is left out on purpose, as `agnec.yaml`'s header comment lists, and 75 of them

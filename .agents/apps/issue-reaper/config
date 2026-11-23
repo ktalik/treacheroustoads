@@ -1,0 +1,33 @@
+# The Issue Reaper's settings, read by reaper.py and by .github/workflows/issue-reaper.yml.
+# KEY=value, one per line, `#` comments. An environment variable of the same name wins.
+
+# Where the agent works: `local` (Claude Code on Konrad's machine, `reaper.py poll`) or `ci`
+# (the GitHub Actions workflow). Exactly one of the two acts on an issue.
+ENVIRONMENT=local
+
+# The GitHub App (Settings > Developer settings > GitHub Apps on @ktalik's account).
+APP_ID=5861922
+APP_SLUG=kondzio-issue-reaper-model-o5-5
+# The app's bot user, `GET /users/kondzio-issue-reaper-model-o5-5[bot]`: commits are authored
+# as `<BOT_ID>+<APP_SLUG>[bot]@users.noreply.github.com`, which GitHub shows as the app.
+BOT_ID=359518048
+REPOSITORY=ktalik/treacheroustoads
+BASE_BRANCH=master
+
+# The model the agent runs on, through the Claude Code subscription.
+MODEL=claude-opus-5-5
+
+# An issue is picked up when the bot is among its assignees or it carries TRIGGER_LABEL, and
+# it carries neither status label. The runner swaps them as a run goes.
+TRIGGER_LABEL=kondzio-issue-reaper-model-o5-5
+WORKING_LABEL=reaper: working
+DONE_LABEL=reaper: done
+
+# Local only. The app's private key (the .pem downloaded from the app's settings page); never
+# committed. In CI the key comes from the REAPER_PRIVATE_KEY secret instead.
+PRIVATE_KEY_FILE=~/.config/treacheroustoads/issue-reaper.private-key.pem
+# Claude Code's --permission-mode for an unattended local run. `auto` keeps the safety
+# classifier on; CI runs on a throwaway machine and uses bypassPermissions.
+LOCAL_PERMISSION_MODE=auto
+# Worktrees are made here, one per issue, outside the checkout that 8777 serves.
+WORKTREES=../treacheroustoads-reaper

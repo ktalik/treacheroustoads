@@ -7,6 +7,7 @@ The instructions themselves are `AGENTS.md` at the repository root.
 |---|---|
 | `iterations/` | One record per iteration (see `iterations/README.md`) |
 | `gates/` | One directory per gate: a scenario for an agent to execute when asked or scheduled, usually with a script that returns ground truth. `gates/slop-gate/` grades unmerged changes against `agnec.yaml` |
+| `apps/` | One directory per GitHub App an agent works under, so its work shows its own identity. `apps/issue-reaper/` picks up issues and opens PRs, locally or in GitHub CI |
 
 ## Tool-specific wiring
 
