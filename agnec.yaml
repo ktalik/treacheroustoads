@@ -13,7 +13,9 @@
 # (PROJECT.md, .agents/iterations/, docs/design/history.md,
 # docs/design/still-to-build.md), the agent instructions and their wiring (AGENTS.md,
 # CLAUDE.md, .agents/README.md, .claude/), README.md, .gitignore, and
-# frogs-scratch.html (a scratch page for drawing frogs).
+# frogs-scratch.html (a scratch page for drawing frogs). The Markdown under
+# .agents/iterations/ is also never graded by the Slop Gate (only counted as excluded);
+# the rest of that list is graded as unowned, so adding a file there grades Medium.
 
 - component_type: Domain Logic
   name: The Game

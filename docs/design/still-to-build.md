@@ -15,7 +15,8 @@ all of `## 3` (Current bugs), points **1–8**, **all of `## 4`** (Small UI twea
 `## 16`** (Two tabs must not lose a season), **all of `## 17`** (Remove Agatha Christie
 effect), **all of `## 18`** (Bug fixes), **all of `## 19`** (Small improvements),
 **all of `## 20`** (Videos), **all of `## 21`** (Last episode ending) and `## 22`
-(Maintenance gates) points **1** and **2** (the Slop Gate and `agnec.yaml`), and `## 23`
+(Maintenance gates) points **1**, **2** and **3** (the Slop Gate, `agnec.yaml`, and the
+iteration records left out of its grade), and `## 23`
 (GitHub App) point **1** (the Issue Reaper).
 Ending titles (an earlier `## 20`) were built in iteration 67, then removed with their section at
 Konrad's request — do not rebuild

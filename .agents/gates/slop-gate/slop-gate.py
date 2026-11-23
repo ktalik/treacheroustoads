@@ -5,7 +5,8 @@ Reads the project's agnec.yaml (validated against docs/agnec/standard.yaml), map
 changed file to the components whose `code` or `docs` paths cover it, and grades the
 change: High (a component added or removed), Medium (a component's definition or its set
 of files changed, or a file added outside every component), Low (only existing files
-modified). See README.md next to this script for the rules and for what the executing
+modified). Markdown under .agents/iterations/ (the iteration records) is never graded,
+only counted. See README.md next to this script for the rules and for what the executing
 agent does with the numbers.
 
 Python 3 standard library only. Paths are printed with forward slashes, as git prints
@@ -34,6 +35,18 @@ EXIT_FOR = {'Low': EXIT_LOW, 'Medium': EXIT_MEDIUM, 'High': EXIT_HIGH}
 ENTRY_KEYS = ('component_type', 'name', 'short_description', 'code', 'docs')
 SCALAR_KEYS = ('component_type', 'name', 'short_description')
 LIST_KEYS = ('code', 'docs')
+
+# The one exclusion: the iteration records. The workflow adds one in every iteration, so
+# grading them would make every iteration Medium for no architectural reason. Only
+# Markdown under this directory (at any depth) is excluded; any other file there is graded.
+EXCLUDED_DIR = '.agents/iterations/'
+EXCLUDED_SUFFIX = '.md'
+EXCLUDED_LABEL = 'iteration records, never graded'
+
+
+def excluded(path):
+    """True for a file the gate never grades: Markdown under EXCLUDED_DIR."""
+    return path.startswith(EXCLUDED_DIR) and path.endswith(EXCLUDED_SUFFIX)
 
 
 class GateError(Exception):
@@ -563,11 +576,17 @@ def grade(snap):
 
     unowned = []
     changed_files = []
-    totals = {'files': 0, 'owned': 0, 'unowned': 0}
+    excluded_files = []
+    totals = {'files': 0, 'owned': 0, 'unowned': 0, 'excluded': 0}
     for status, old, new in snap.name_status:
         lines = snap.numstat.get(new, (0, 0))
         lines_text = 'binary' if lines[0] is None else f'+{lines[0]} -{lines[1]}'
         path_text = f'{old} -> {new}' if status == 'R' else new
+        if excluded(new) and excluded(old):
+            # Both sides excluded; a rename across the boundary is graded as usual.
+            totals['excluded'] += 1
+            excluded_files.append({'status': status, 'path': path_text, 'lines': lines_text})
+            continue
         totals['files'] += 1
         if status == 'R':
             old_owners = dict(owners_of(old, True))
@@ -654,6 +673,7 @@ def grade(snap):
         'entries': {'added': entries_added, 'removed': entries_removed, 'changed': entries_changed},
         'components': components,
         'unowned': unowned,
+        'excluded': excluded_files,
         'changed_files': changed_files,
         'overlaps': overlaps,
         'stale_paths': stale,
@@ -669,10 +689,12 @@ def coverage(snap):
         raise GateError(f'no {AGNEC_FILE} at the head')
     items = load_agnec(snap.head_agnec, AGNEC_FILE, types)
     comp = Components(items, snap.head_files)
-    unowned = [f for f in snap.head_files if f != AGNEC_FILE and not comp.owners(f)]
-    total = len([f for f in snap.head_files if f != AGNEC_FILE])
-    return {'head': snap.head_ref or 'working tree', 'files': total, 'owned': total - len(unowned),
-            'unowned': unowned, 'stale_paths': comp.stale_paths(snap.head_files)}
+    graded = [f for f in snap.head_files if f != AGNEC_FILE and not excluded(f)]
+    unowned = [f for f in graded if not comp.owners(f)]
+    return {'head': snap.head_ref or 'working tree', 'files': len(graded),
+            'owned': len(graded) - len(unowned), 'unowned': unowned,
+            'excluded': [f for f in snap.head_files if excluded(f)],
+            'stale_paths': comp.stale_paths(snap.head_files)}
 
 
 # --- Output ---------------------------------------------------------------------------
@@ -731,6 +753,7 @@ def print_report(r):
     t = r['totals']
     w(f'Files changed: {t["files"]} ({t["owned"]} owned, {t["unowned"]} unowned'
       + (', agnec.yaml itself' if any(c['path'] == AGNEC_FILE for c in r['changed_files']) else '') + ')')
+    w(f'Excluded ({EXCLUDED_LABEL}): {t["excluded"]}')
     w(f'Overlaps (head files that are code of more than one component): {len(r["overlaps"])}')
     for o in r['overlaps']:
         w(f'  {o["path"]}: {"; ".join(o["components"])}')
@@ -746,6 +769,7 @@ def print_coverage(c):
           f'{len(c["unowned"])} unowned ({AGNEC_FILE} itself not counted)')
     for f in c['unowned']:
         print(f'  {f}')
+    print(f'Excluded ({EXCLUDED_LABEL}): {len(c["excluded"])}')
     print(f'Stale paths: {len(c["stale_paths"])}')
     for s in c['stale_paths']:
         print(f'  {s["component"]}: {s["path"]}')
@@ -983,6 +1007,66 @@ def self_test():
         expect(code == 0, f'exit {code}, wanted 0')
         expect(len(data['unowned']) == 1 and data['unowned'][0]['lines'] == '+1 -0', data['unowned'])
 
+    def t_record_alone_low():
+        repo = make_repo('record')
+        write(repo, '.agents/iterations/README.md', 'records\n')
+        commit(repo)
+        write(repo, '.agents/iterations/02-next.md', '# Next\n\nplan\n')
+        write(repo, '.agents/iterations/README.md', 'records\nmore\n')
+        code, data = run(repo)
+        expect(code == 0 and data['grade'] == 'Low', f'exit {code}, grade {data.get("grade")}, wanted Low')
+        expect(sorted(x['path'] for x in data['excluded'])
+               == ['.agents/iterations/02-next.md', '.agents/iterations/README.md'], data['excluded'])
+        expect(data['unowned'] == [] and data['all_findings'] == [] and data['changed_files'] == [], data)
+        expect(data['totals']['files'] == 0 and data['totals']['excluded'] == 2, data['totals'])
+        proc = subprocess.run([sys.executable, script], cwd=repo, env={**os.environ, **env},
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        text = proc.stdout.decode('utf-8')
+        expect(proc.returncode == 0 and 'GRADE: LOW' in text, text)
+        expect(f'Excluded ({EXCLUDED_LABEL}): 2' in text and '02-next.md' not in text, text)
+
+    def t_record_with_medium():
+        repo = make_repo('recordmedium')
+        write(repo, '.agents/iterations/02-next.md', '# Next\n')
+        write(repo, 'tools/thing.sh', 'echo\n')
+        code, data = run(repo)
+        expect(code == 10 and data['grade'] == 'Medium', f'exit {code}, wanted 10')
+        expect([f['finding'] for f in data['findings']]
+               == ['file added outside every component: tools/thing.sh'], data['findings'])
+        expect([x['path'] for x in data['excluded']] == ['.agents/iterations/02-next.md'], data['excluded'])
+
+    def t_record_dir_non_md():
+        repo = make_repo('recordnonmd')
+        write(repo, '.agents/iterations/run.sh', 'echo\n')
+        write(repo, '.agents/iterations/notes.md.bak', 'old\n')
+        code, data = run(repo)
+        expect(code == 10 and data['grade'] == 'Medium', f'exit {code}, wanted 10')
+        expect(sorted(u['path'] for u in data['unowned'])
+               == ['.agents/iterations/notes.md.bak', '.agents/iterations/run.sh'], data['unowned'])
+        expect(data['excluded'] == [], data['excluded'])
+
+    def t_record_moved_out():
+        repo = make_repo('recordout')
+        write(repo, '.agents/iterations/02-next.md', '# Next\n\nsome text that stays\n')
+        commit(repo)
+        sh(repo, 'update-ref', 'refs/remotes/origin/master', 'HEAD')
+        os.makedirs(os.path.join(repo, 'tools'))
+        os.rename(os.path.join(repo, '.agents', 'iterations', '02-next.md'),
+                  os.path.join(repo, 'tools', 'next.md'))
+        code, data = run(repo)
+        expect(data['excluded'] == [] and len(data['changed_files']) == 1, data)
+        expect(data['changed_files'][0]['status'] == 'R', data['changed_files'])
+
+    def t_coverage_excludes_records():
+        repo = make_repo('coveragerecord')
+        write(repo, '.agents/iterations/01-first.md', '# First\n')
+        write(repo, '.agents/iterations/tool.py', 'pass\n')
+        code, data = run(repo, '--coverage')
+        expect(data['excluded'] == ['.agents/iterations/01-first.md'], data['excluded'])
+        expect('.agents/iterations/tool.py' in data['unowned']
+               and '.agents/iterations/01-first.md' not in data['unowned'], data['unowned'])
+        expect(data['files'] == 9, data)
+
     def t_high_add():
         repo = make_repo('highadd')
         write(repo, AGNEC_FILE, TEST_AGNEC + '\n- component_type: File Storage\n  name: Static Files\n'
@@ -1108,6 +1192,11 @@ def self_test():
     case('Medium: an unowned file added', t_medium_unowned)
     case('Medium: a rename inside a component', t_rename)
     case('Medium: a file deleted and another added in one component', t_delete)
+    case('Low: only iteration records added and modified, counted as excluded', t_record_alone_low)
+    case('Medium: an iteration record plus an unowned file added', t_record_with_medium)
+    case('Medium: a non-Markdown file added under .agents/iterations/', t_record_dir_non_md)
+    case('an iteration record renamed out of the folder is graded', t_record_moved_out)
+    case('--coverage leaves the iteration records out', t_coverage_excludes_records)
     case('High: an entry added', t_high_add)
     case('High: an entry removed', t_high_remove)
     case('High: an entry added whose type is already present, flagged', t_high_type_present)

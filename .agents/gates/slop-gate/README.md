@@ -67,6 +67,18 @@ are code of more than one component are listed as overlaps. A path that matches 
 head is listed as stale. `agnec.yaml` itself is reported through its entries, never as an
 unowned file.
 
+**The one exclusion: the iteration records.** A Markdown file under `.agents/iterations/` (at
+any depth, name ending in `.md`) is never graded: it sets no finding, is not listed as changed
+or unowned, and does not count in the totals, whether it is added, modified, deleted or renamed
+inside that folder. The workflow adds one in every iteration, so grading them would make every
+iteration Medium for no architectural reason. The report still says how many there were, in one
+line (`Excluded (iteration records, never graded): N`), and `--json` lists them under `excluded`
+with their status and lines. `--coverage` applies the same rule: the records are not listed as
+unowned and not counted in its total, and one line gives their number. Any other file in that
+folder (a script, a `.md.bak`) is graded like any other file, and a rename that crosses the
+folder's boundary is graded too, because one of its sides is an ordinary file. The rule is one
+constant pair in the script, `EXCLUDED_DIR` and `EXCLUDED_SUFFIX`.
+
 **The grade** is the highest grade of any finding:
 
 | Finding | Grade |
@@ -77,10 +89,12 @@ unowned file.
 | A file added to, deleted from or renamed inside a component, or moved between components | Medium |
 | A file added that belongs to no component | Medium |
 | An existing file modified (owned or not) | Low |
+| An iteration record (`.agents/iterations/**.md`) added, modified, deleted or renamed | none (counted as excluded) |
 
 The last Medium row goes one step past the plain table in `docs/agnec/README.md`: without it, a
 new subsystem placed outside every listed path would grade Low. It may be an undeclared
-component, which is for the agent to judge.
+component, which is for the agent to judge. The iteration records are the one exception to it
+(see the exclusion above).
 
 With no `agnec.yaml` at the base (or one that does not parse), every entry at the head is
 added, so the grade is High, with a note saying why.
