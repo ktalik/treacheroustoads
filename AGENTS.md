@@ -57,7 +57,7 @@ py -m http.server 8777 --bind 127.0.0.1
   an agent and opens a PR as itself; `ENVIRONMENT` in its `config` says whether Konrad's
   machine (`reaper.py poll`) or GitHub CI runs it. `reaper.py check` spends nothing;
   `reaper.py --self-test` needs no network. A change to its trigger label changes the
-  workflow's `if:` in the same edit.
+  workflow's `if:` and `README.md` in the same edit.
 
 Full detail — title states (`FAIL`/`CUT OFF`/`DID NOT RUN`/`DID NOT LOAD`), `TT_BUDGET` and
 virtual time, stale-cache symptoms, Chrome profile hygiene, `clean-chrome.sh`, the two `/tmp`s:
