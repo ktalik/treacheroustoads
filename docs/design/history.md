@@ -171,4 +171,12 @@ not just its two files; see "A day can be taken back" under **Persistence**.
 It is a git repository (it was not when this file began), and the Slop Gate reads its
 history: the base it grades against is `origin/master`.
 
+**And an agent can now be given an issue** (section 23, iteration 75). The GitHub App
+`kondzio-issue-reaper-model-o5-5` picks up an issue labelled with its name (or assigned to
+it), adds it to `PROJECT.md`, works it in the normal workflow on the branch
+`reaper/issue-<n>`, and opens the pull request; every comment, label, commit and PR shows the
+app. `.agents/apps/issue-reaper/reaper.py` is the one runner, and `ENVIRONMENT` in its
+`config` says where it runs: Claude Code on Konrad's machine (`poll`) or a GitHub Actions job
+(`.github/workflows/issue-reaper.yml`). Merging stays Konrad's.
+
 

@@ -1,0 +1,61 @@
+# The Issue Reaper in GitHub CI: one run of .agents/apps/issue-reaper/reaper.py per issue that
+# is labelled for, or assigned to, the app. It does nothing unless the config says
+# ENVIRONMENT=ci. See .agents/apps/issue-reaper/README.md.
+name: Issue Reaper
+
+on:
+  issues:
+    types: [labeled, assigned]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Issue number to work on
+        required: true
+
+# Everything the job writes to GitHub it writes with the app's own token, minted by reaper.py
+# from REAPER_PRIVATE_KEY; this token only checks the code out.
+permissions:
+  contents: read
+
+concurrency:
+  group: issue-reaper-${{ github.event.issue.number || inputs.issue }}
+  cancel-in-progress: false
+
+jobs:
+  reap:
+    # The label and the bot must match TRIGGER_LABEL and APP_SLUG in the config
+    # (reaper.py --self-test checks). Filtering here keeps the app's own status labels, which
+    # fire `labeled` too, from starting a runner.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.label.name == 'kondzio-issue-reaper-model-o5-5' ||
+      github.event.assignee.login == 'kondzio-issue-reaper-model-o5-5[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          # reaper.py fetches and pushes with the app's token; a persisted GITHUB_TOKEN header
+          # would be sent alongside it.
+          persist-credentials: false
+
+      - name: Where the agent works
+        id: where
+        run: echo "environment=$(python3 .agents/apps/issue-reaper/reaper.py environment)" >> "$GITHUB_OUTPUT"
+
+      - name: Configured for local
+        if: steps.where.outputs.environment != 'ci'
+        run: echo "::notice::ENVIRONMENT=${{ steps.where.outputs.environment }} in .agents/apps/issue-reaper/config, so Konrad's machine works this issue, not CI."
+
+      - name: Install Claude Code
+        if: steps.where.outputs.environment == 'ci'
+        run: npm install --global @anthropic-ai/claude-code
+
+      - name: Work the issue
+        if: steps.where.outputs.environment == 'ci'
+        env:
+          ISSUE: ${{ github.event.issue.number || inputs.issue }}
+          REAPER_PRIVATE_KEY: ${{ secrets.REAPER_PRIVATE_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: python3 .agents/apps/issue-reaper/reaper.py run "$ISSUE" --environment ci --max-minutes 270

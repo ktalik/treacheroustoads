@@ -190,3 +190,19 @@
     - .agents/gates/slop-gate/README.md
     - docs/agnec/README.md
     - docs/agnec/standard.yaml
+
+# The same stage of the pipeline, one step earlier: an issue turned into a branch and a pull
+# request by an agent with its own GitHub identity, locally or in GitHub Actions. It ends at
+# the pull request; merging stays the owner's.
+- component_type: Build and Deployment Pipeline
+  name: Issue Reaper
+  short_description: >-
+    The GitHub App that works on issues: picks up an issue labelled for it or assigned to
+    it, mints the app's token from its private key, runs Claude Code headless in a worktree
+    on the issue's own branch, and pushes the branch and opens the pull request as the app,
+    on Konrad's machine or in GitHub Actions as the config says.
+  code:
+    - .agents/apps/
+    - .github/workflows/
+  docs:
+    - .agents/apps/issue-reaper/README.md

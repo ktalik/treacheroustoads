@@ -53,6 +53,11 @@ py -m http.server 8777 --bind 127.0.0.1
   `.agents/gates/slop-gate/README.md` (`.agents/gates/slop-gate/slop-gate.py`, exit 0/10/20 for
   Low/Medium/High, 2 for an invalid `agnec.yaml`). **`agnec.yaml` changes in the same change
   that adds, removes or moves a component.**
+- **The Issue Reaper** (`.agents/apps/issue-reaper/`) is a GitHub App that works on issues as
+  an agent and opens a PR as itself; `ENVIRONMENT` in its `config` says whether Konrad's
+  machine (`reaper.py poll`) or GitHub CI runs it. `reaper.py check` spends nothing;
+  `reaper.py --self-test` needs no network. A change to its label or app slug changes the
+  workflow's `if:` in the same edit.
 
 Full detail — title states (`FAIL`/`CUT OFF`/`DID NOT RUN`/`DID NOT LOAD`), `TT_BUDGET` and
 virtual time, stale-cache symptoms, Chrome profile hygiene, `clean-chrome.sh`, the two `/tmp`s:
@@ -235,3 +240,4 @@ Read the matching doc before changing the code it covers.
 | Open items and accepted limitations | `docs/design/still-to-build.md` |
 | How the project got here | `docs/design/history.md` |
 | `agnec.yaml`, `.agents/gates/` | `docs/agnec/README.md`, `.agents/gates/slop-gate/README.md` |
+| `.agents/apps/`, `.github/workflows/`, the GitHub App | `.agents/apps/issue-reaper/README.md` |
