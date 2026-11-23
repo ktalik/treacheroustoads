@@ -89,7 +89,8 @@ Each needs the app owner's account or a secret, so the agent did not do them.
 
 **The label names the role, not the app.** `issue-reaper` and the two status labels stay when
 this app is discontinued or replaced: a successor gets its own directory and slug under
-`.agents/apps/`, and answers to the same labels.
+`.agents/apps/`, and answers to the same labels. The repository's `README.md` names the trigger label too, so a
+change to it changes that section in the same edit.
 6. `reaper.py check` until it says *All good*.
 
 ## Checking it

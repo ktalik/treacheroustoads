@@ -1,6 +1,6 @@
 # Iteration 76 - README: how to hand an issue to the Issue Reaper (PROJECT.md section 23 point 2)
 
-Worked by the Issue Reaper itself, from GitHub issue #1. Documentation only: nothing under
+**Status: done.** Worked by the Issue Reaper itself, from GitHub issue #1. Documentation only: nothing under
 `src/` or `tests/` changes, so the browser suites are not run; no model is called.
 
 ## The point, verbatim

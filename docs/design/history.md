@@ -178,5 +178,7 @@ which a successor app answers to as well), adds it to `PROJECT.md`, works it in 
 app. `.agents/apps/issue-reaper/reaper.py` is the one runner, and `ENVIRONMENT` in its
 `config` says where it runs: Claude Code on Konrad's machine (`poll`) or a GitHub Actions job
 (`.github/workflows/issue-reaper.yml`). Merging stays Konrad's.
+Its first issue, #1 (iteration 76), was the `README.md` section that tells a reader how to hand
+it one.
 
 

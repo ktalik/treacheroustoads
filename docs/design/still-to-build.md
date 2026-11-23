@@ -49,7 +49,8 @@ check it by eye after every merge rather than trusting a grep.
   setup is Konrad's (install it on the repository, set its permissions, generate its private
   key, the two CI secrets: `.agents/apps/issue-reaper/README.md`, Setup), so `reaper.py check`
   stopped at "no private key" and nothing that talks to GitHub as the app has been exercised;
-  `--self-test` covers the rest. Its first real issue is its test.
+  `--self-test` covers the rest. Its first real issue is its test: GitHub issue #1 (section 23
+  point 2, iteration 76, the README section on handing an issue over) was written to be it.
 - **An issue cannot be assigned to the app** (Konrad would rather assign than label). Checked
   on 2026-11-23 with the app installed: the assignees endpoint answers 404 for
   `kondzio-issue-reaper-model-o5-5[bot]`, and the repository's assignable actors (GraphQL
