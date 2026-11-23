@@ -53,8 +53,9 @@ check it by eye after every merge rather than trusting a grep.
 - **An issue cannot be assigned to the app** (Konrad would rather assign than label). Checked
   on 2026-11-23 with the app installed: the assignees endpoint answers 404 for
   `kondzio-issue-reaper-model-o5-5[bot]`, and the repository's assignable actors (GraphQL
-  `suggestedActors`, `CAN_BE_ASSIGNED`) are `ktalik` alone. The label `issue-reaper` is the
-  trigger; the assignment trigger stays wired in case GitHub opens it to apps.
+  `suggestedActors`, `CAN_BE_ASSIGNED`) are `ktalik` alone. So the label `issue-reaper` is the
+  only trigger, by Konrad's ruling; assignment was taken out of the plan, the runner and the
+  workflow, until GitHub opens it to apps.
 - **The browser suites cannot run in the Issue Reaper's CI**: `run-tests.sh` hard-codes the
   Windows Chrome and the dev server is started with `py`. A `CHROME` override and `python3`
   on Linux would let a CI run test its own change.

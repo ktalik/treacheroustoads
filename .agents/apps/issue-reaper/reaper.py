@@ -143,8 +143,8 @@ def label_names(issue):
 
 
 def triggered(issue, cfg):
-    assignees = [a["login"] for a in issue.get("assignees") or []]
-    return bot_login(cfg) in assignees or cfg["TRIGGER_LABEL"] in label_names(issue)
+    # The label only: GitHub does not let an issue be assigned to this app (checked 2026-11-23).
+    return cfg["TRIGGER_LABEL"] in label_names(issue)
 
 
 def eligibility(issue, cfg):
@@ -154,7 +154,7 @@ def eligibility(issue, cfg):
     if issue.get("state") != "open":
         return False, "it is closed"
     if not triggered(issue, cfg):
-        return False, "neither assigned to %s nor labelled %s" % (bot_login(cfg), cfg["TRIGGER_LABEL"])
+        return False, "it is not labelled %s" % cfg["TRIGGER_LABEL"]
     for key in ("WORKING_LABEL", "DONE_LABEL"):
         if cfg[key] in label_names(issue):
             return False, "it is labelled %r" % cfg[key]
@@ -664,8 +664,7 @@ def self_test():
     label = {"name": cfg["TRIGGER_LABEL"]}
     case("not triggered", lambda: assert_eq(elig(), False))
     case("triggered by the label", lambda: assert_eq(elig(labels=[label]), True))
-    case("triggered by assignment", lambda: assert_eq(elig(assignees=[{"login": bot_login(cfg)}]), True))
-    case("assigned to someone else", lambda: assert_eq(elig(assignees=[{"login": "ktalik"}]), False))
+    case("assignment alone does not trigger", lambda: assert_eq(elig(assignees=[{"login": bot_login(cfg)}]), False))
     case("working label blocks", lambda: assert_eq(elig(labels=[label, {"name": cfg["WORKING_LABEL"]}]), False))
     case("done label blocks", lambda: assert_eq(elig(labels=[label, {"name": cfg["DONE_LABEL"]}]), False))
     case("closed", lambda: assert_eq(elig(labels=[label], state="closed"), False))
@@ -711,9 +710,9 @@ def self_test():
     def workflow_ok():
         with open(WORKFLOW_PATH, encoding="utf-8") as f:
             wf = f.read()
-        for needle in ("'%s'" % cfg["TRIGGER_LABEL"], "'%s'" % bot_login(cfg)):
-            assert needle in wf, "the workflow's filter does not name %s (config changed?)" % needle
-    case("the workflow filters on the configured label and bot", workflow_ok)
+        needle = "github.event.label.name == '%s'" % cfg["TRIGGER_LABEL"]
+        assert needle in wf, "the workflow's filter does not name %s (config changed?)" % cfg["TRIGGER_LABEL"]
+    case("the workflow filters on the configured label", workflow_ok)
 
     failed = [(n, e) for n, e in results if e]
     for n, e in results:

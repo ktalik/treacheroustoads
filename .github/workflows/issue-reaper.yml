@@ -1,11 +1,11 @@
 # The Issue Reaper in GitHub CI: one run of .agents/apps/issue-reaper/reaper.py per issue that
-# is labelled for, or assigned to, the app. It does nothing unless the config says
+# is labelled issue-reaper. It does nothing unless the config says
 # ENVIRONMENT=ci. See .agents/apps/issue-reaper/README.md.
 name: Issue Reaper
 
 on:
   issues:
-    types: [labeled, assigned]
+    types: [labeled]
   workflow_dispatch:
     inputs:
       issue:
@@ -23,13 +23,11 @@ concurrency:
 
 jobs:
   reap:
-    # The label and the bot must match TRIGGER_LABEL and APP_SLUG in the config
-    # (reaper.py --self-test checks). Filtering here keeps the app's own status labels, which
+    # The label must match TRIGGER_LABEL in the config (reaper.py --self-test checks). Filtering here keeps the app's own status labels, which
     # fire `labeled` too, from starting a runner.
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      github.event.label.name == 'issue-reaper' ||
-      github.event.assignee.login == 'kondzio-issue-reaper-model-o5-5[bot]'
+      github.event.label.name == 'issue-reaper'
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:

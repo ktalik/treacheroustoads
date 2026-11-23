@@ -56,7 +56,7 @@ py -m http.server 8777 --bind 127.0.0.1
 - **The Issue Reaper** (`.agents/apps/issue-reaper/`) is a GitHub App that works on issues as
   an agent and opens a PR as itself; `ENVIRONMENT` in its `config` says whether Konrad's
   machine (`reaper.py poll`) or GitHub CI runs it. `reaper.py check` spends nothing;
-  `reaper.py --self-test` needs no network. A change to its label or app slug changes the
+  `reaper.py --self-test` needs no network. A change to its trigger label changes the
   workflow's `if:` in the same edit.
 
 Full detail — title states (`FAIL`/`CUT OFF`/`DID NOT RUN`/`DID NOT LOAD`), `TT_BUDGET` and
