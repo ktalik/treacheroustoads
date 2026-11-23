@@ -12,7 +12,7 @@ and the pull request.
 | `reaper.py` | The runner: the app's token, the claim, the worktree, the agent, the push, the PR |
 | `prompt.md` | The scenario the agent is given, with the issue filled in |
 | `../../../.github/workflows/issue-reaper.yml` | The CI environment: one job per triggered issue |
-| `INSTALL.md` | A prompt for an agent installing this reaper in another repository |
+| `INSTALL.md` | A prompt for an agent installing the reaper in another repository, under a GitHub App the owner of that repository creates |
 
 ## How an issue is picked up
 
@@ -115,7 +115,8 @@ Each needs the app owner's account or a secret, so the agent did not do them.
 this app is discontinued or replaced: a successor gets its own directory and slug under
 `.agents/apps/`, and answers to the same labels. The repository's `README.md` names the trigger
 label too, so a change to it changes that section in the same edit. To set the same reaper up in
-another repository, give an agent `INSTALL.md`.
+another repository, give an agent `INSTALL.md` with this folder and the workflow: the owner
+there creates their own app, and this one is never shared.
 
 ## Checking it
 

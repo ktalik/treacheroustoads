@@ -200,3 +200,10 @@ Merge as is; before the first real run Konrad does the README's Setup steps.
      `local` with `gh variable set`.
   3. **`INSTALL.md`**: a prompt for an agent installing the same reaper in another repository.
 - `--self-test`: 26 of 26.
+- **`INSTALL.md` rewritten, Konrad's ruling:** the person installing the reaper creates their
+  own GitHub App on the account that owns the target (personal or organization; a client's
+  code stays under the client's app), with the exact settings, then the agent wires `config`
+  to it. A private app cannot be installed on another account, and sharing this app's key
+  with other people's repositories would expose `ktalik/treacheroustoads`. `reaper.py` lost
+  its last ties to this app so a copy runs unchanged: the issue comment says "Claude Code on a
+  local machine", and the commit-email self-test uses made-up ids (26 of 26).

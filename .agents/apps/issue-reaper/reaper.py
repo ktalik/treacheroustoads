@@ -406,7 +406,7 @@ def agent_env(cfg, port, gh_config_dir):
     env.update({"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email,
                 "GIT_COMMITTER_NAME": name, "GIT_COMMITTER_EMAIL": email,
                 "TT_PORT": str(port),
-                # An empty gh config: the session cannot reach GitHub as Konrad either.
+                # An empty gh config: the session cannot reach GitHub as the person running it either.
                 "GH_CONFIG_DIR": gh_config_dir})
     return env
 
@@ -446,7 +446,7 @@ def where(environment):
     if environment == "ci":
         url = run_url()
         return "GitHub CI" + (" ([run](%s))" % url if url else "")
-    return "Claude Code on Konrad's machine"
+    return "Claude Code on a local machine"
 
 
 def open_pull_request(app, cfg, number, title, branch, status, text, environment, model_note):
@@ -681,7 +681,7 @@ def self_test():
     case("a line with no =", lambda: raises(lambda: parse_config(text + "\njunk\n", {})))
     case("a missing key", lambda: raises(lambda: parse_config(re.sub(r"(?m)^MODEL=.*$", "", text), {})))
     case("the bot's commit email", lambda: assert_eq(
-        bot_email(cfg), "359518048+kondzio-issue-reaper-model-o5-5[bot]@users.noreply.github.com"))
+        bot_email({"BOT_ID": "42", "APP_SLUG": "some-reaper"}), "42+some-reaper[bot]@users.noreply.github.com"))
 
     case("fill: a missing placeholder throws", lambda: raises(lambda: fill("{a} {b}", {"a": 1})))
     case("fill: braces in a value stay", lambda: assert_eq(fill("x {a}", {"a": "{b}"}), "x {b}"))
