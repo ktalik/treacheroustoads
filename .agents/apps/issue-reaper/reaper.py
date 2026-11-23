@@ -29,13 +29,13 @@ WORKFLOW_PATH = os.path.join(HERE, "..", "..", "..", ".github", "workflows", "is
 API = "https://api.github.com"
 ENVIRONMENTS = ("local", "ci")
 CONFIG_KEYS = (
-    "ENVIRONMENT", "APP_ID", "APP_SLUG", "BOT_ID", "REPOSITORY", "BASE_BRANCH", "MODEL",
+    "ENVIRONMENT_SWITCH", "APP_ID", "APP_SLUG", "BOT_ID", "REPOSITORY", "BASE_BRANCH", "MODEL",
     "TRIGGER_LABEL", "WORKING_LABEL", "DONE_LABEL", "PRIVATE_KEY_FILE",
     "LOCAL_PERMISSION_MODE", "WORKTREES",
 )
 # What the app has to be granted on the repository for `run` to do its job.
 NEEDED_PERMISSIONS = {"contents": "write", "issues": "write", "pull_requests": "write",
-                      "metadata": "read"}
+                      "metadata": "read", "actions_variables": "read"}
 WRITE_ACCESS = ("admin", "maintain", "write")
 # Never handed to the Claude Code session: every GitHub write goes through this runner.
 SECRET_ENV = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "REAPER_PRIVATE_KEY")
@@ -73,8 +73,6 @@ def parse_config(text, environ):
             cfg[key] = environ[key]
         if not cfg.get(key):
             raise UsageError("config: %s is missing" % key)
-    if cfg["ENVIRONMENT"] not in ENVIRONMENTS:
-        raise UsageError("config: ENVIRONMENT is %r, expected local or ci" % cfg["ENVIRONMENT"])
     return cfg
 
 
@@ -320,6 +318,30 @@ class App:
         return got.get("permission") in WRITE_ACCESS
 
 
+def environment(cfg, app=None):
+    """Where the agent works: the repository variable ENVIRONMENT_SWITCH names, `ci`, or
+    `local` when it says so or is unset. A workflow hands the value in as an environment
+    variable of the same name; anywhere else it is read with the app's token. A variable, not
+    a file, because the workflow's job-level `if:` can read it before any runner starts."""
+    name = cfg["ENVIRONMENT_SWITCH"]
+    value = os.environ.get(name)
+    if value is None:
+        try:
+            value = (app or App(cfg)).call("GET", "/repos/{repo}/actions/variables/%s" % name)["value"]
+        except GitHubError as e:
+            if e.status == 404:
+                value = ""
+            elif e.status == 403:
+                raise ReaperError("the app cannot read the repository variable %s: grant it "
+                                  "Variables: Read-only in the app's settings" % name)
+            else:
+                raise
+    value = value.strip() or "local"
+    if value not in ENVIRONMENTS:
+        raise UsageError("the repository variable %s is %r, expected local or ci" % (name, value))
+    return value
+
+
 # --- git ---------------------------------------------------------------------------------
 
 def git(args, cwd, env=None, check=True):
@@ -449,11 +471,12 @@ def open_pull_request(app, cfg, number, title, branch, status, text, environment
 
 
 def cmd_run(cfg, args):
-    if cfg["ENVIRONMENT"] != args.environment:
-        print("The Issue Reaper is configured for ENVIRONMENT=%s, not %s: nothing to do."
-              % (cfg["ENVIRONMENT"], args.environment))
-        return 0
     app, number = App(cfg), args.issue
+    configured = environment(cfg, app)
+    if configured != args.environment:
+        print("The Issue Reaper works in %s (%s), not %s: nothing to do."
+              % (configured, cfg["ENVIRONMENT_SWITCH"], args.environment))
+        return 0
     issue = app.call("GET", "/repos/{repo}/issues/%d" % number)
     ok, why = eligibility(issue, cfg)
     if not ok and not args.force:
@@ -463,7 +486,7 @@ def cmd_run(cfg, args):
     if not app.has_write_access(author):
         app.comment(number, "I only work on issues opened by someone with write access to this "
                             "repository; @%s does not have it." % author)
-        app.remove_label(number, cfg["TRIGGER_LABEL"])
+        app.add_label(number, cfg["DONE_LABEL"])
         return 0
 
     app.add_label(number, cfg["WORKING_LABEL"])
@@ -504,8 +527,7 @@ def cmd_run(cfg, args):
                 lines.append(text)
             if pr_url:
                 lines.append("What I committed so far: %s" % pr_url)
-            lines.append("To run me again, answer here, remove `%s` and label the issue `%s`."
-                         % (cfg["DONE_LABEL"], cfg["TRIGGER_LABEL"]))
+            lines.append("To run me again, answer here and remove `%s`." % cfg["DONE_LABEL"])
         if dirty:
             lines.append("Uncommitted changes were left in the worktree and not pushed.")
         app.comment(number, "\n\n".join(lines))
@@ -517,8 +539,9 @@ def cmd_run(cfg, args):
             str(e).replace("`", "'"), "\n\nThe worktree is kept at `%s`." % worktree if worktree else ""))
         raise
     finally:
+        # The trigger label stays for good: it says the issue was handed to a reaper (this one
+        # or a successor); `reaper: done` says the run is over.
         app.remove_label(number, cfg["WORKING_LABEL"])
-        app.remove_label(number, cfg["TRIGGER_LABEL"])
         app.add_label(number, cfg["DONE_LABEL"])
 
 
@@ -537,11 +560,12 @@ def cmd_pending(cfg, args):
 
 
 def cmd_poll(cfg, args):
-    if cfg["ENVIRONMENT"] != "local":
-        raise UsageError("ENVIRONMENT=%s: the local poller only runs when it is local" % cfg["ENVIRONMENT"])
     app = App(cfg)
+    if environment(cfg, app) != "local":
+        raise UsageError("%s is ci: the local poller only runs when it is local" % cfg["ENVIRONMENT_SWITCH"])
     while True:
-        for issue in pending(cfg, app):
+        # Read again every round: the switch can be flipped while the poller runs.
+        for issue in (pending(cfg, app) if environment(cfg, app) == "local" else []):
             try:
                 cmd_run(cfg, argparse.Namespace(issue=issue["number"], environment="local",
                                                 force=False, max_minutes=args.max_minutes))
@@ -564,7 +588,7 @@ def cmd_token(cfg, args):
 
 
 def cmd_environment(cfg, args):
-    print(cfg["ENVIRONMENT"])
+    print(environment(cfg))
     return 0
 
 
@@ -578,7 +602,7 @@ def cmd_check(cfg, args):
             failures.append(what)
         return ok
 
-    print("Issue Reaper %s (app %s) on %s, ENVIRONMENT=%s" % (cfg["APP_SLUG"], cfg["APP_ID"], cfg["REPOSITORY"], cfg["ENVIRONMENT"]))
+    print("Issue Reaper %s (app %s) on %s" % (cfg["APP_SLUG"], cfg["APP_ID"], cfg["REPOSITORY"]))
     report(bool(shutil.which("openssl")), "openssl on PATH", "install OpenSSL (Git for Windows ships one)")
     report(bool(shutil.which("git")), "git on PATH")
     report(bool(shutil.which("claude")), "claude on PATH", "install Claude Code")
@@ -603,9 +627,12 @@ def cmd_check(cfg, args):
             names = [l["name"] for l in api_pages("/repos/%s/labels" % cfg["REPOSITORY"], app.token())]
             for key in LABEL_COLOURS:
                 report(cfg[key] in names, "label %r" % cfg[key], "run: reaper.py labels")
+            where_now = environment(cfg, app)
+            report(True, "works in %s (repository variable %s)" % (where_now, cfg["ENVIRONMENT_SWITCH"]))
         except ReaperError as e:
             report(False, "GitHub", str(e))
-    if cfg["ENVIRONMENT"] == "ci":
+            where_now = None
+    if have_key and where_now == "ci":
         print("  (CI also needs the repository secrets REAPER_PRIVATE_KEY and CLAUDE_CODE_OAUTH_TOKEN;"
               " the API cannot read them back, see `gh secret list`.)")
     print("All good." if not failures else "%d problem(s)." % len(failures))
@@ -637,8 +664,18 @@ def self_test():
     cfg = parse_config(text, {})
 
     case("the committed config parses", lambda: None)
-    case("an environment variable wins", lambda: assert_eq(parse_config(text, {"ENVIRONMENT": "ci"})["ENVIRONMENT"], "ci"))
-    case("ENVIRONMENT other than local or ci", lambda: raises(lambda: parse_config(text, {"ENVIRONMENT": "cloud"})))
+    case("an environment variable wins", lambda: assert_eq(parse_config(text, {"MODEL": "m"})["MODEL"], "m"))
+
+    def switch(value):
+        name = cfg["ENVIRONMENT_SWITCH"]
+        os.environ[name] = value
+        try:
+            return environment(cfg)
+        finally:
+            del os.environ[name]
+    case("the switch: ci", lambda: assert_eq(switch("ci"), "ci"))
+    case("the switch: unset in a workflow is local", lambda: assert_eq(switch(""), "local"))
+    case("the switch: anything else is refused", lambda: raises(lambda: switch("cloud")))
     case("an unknown key", lambda: raises(lambda: parse_config(text + "\nCOLOUR=red\n", {})))
     case("a key given twice", lambda: raises(lambda: parse_config(text + "\nMODEL=x\n", {})))
     case("a line with no =", lambda: raises(lambda: parse_config(text + "\njunk\n", {})))
@@ -710,9 +747,13 @@ def self_test():
     def workflow_ok():
         with open(WORKFLOW_PATH, encoding="utf-8") as f:
             wf = f.read()
-        needle = "github.event.label.name == '%s'" % cfg["TRIGGER_LABEL"]
-        assert needle in wf, "the workflow's filter does not name %s (config changed?)" % cfg["TRIGGER_LABEL"]
-    case("the workflow filters on the configured label", workflow_ok)
+        for needle in ("vars.%s == 'ci'" % cfg["ENVIRONMENT_SWITCH"],
+                       "${{ vars.%s }}" % cfg["ENVIRONMENT_SWITCH"],
+                       "github.event.label.name == '%s'" % cfg["TRIGGER_LABEL"],
+                       "github.event.label.name == '%s'" % cfg["DONE_LABEL"],
+                       "github.event.issue.labels.*.name, '%s'" % cfg["TRIGGER_LABEL"]):
+            assert needle in wf, "the workflow does not say %s (config changed?)" % needle
+    case("the workflow names the configured switch and labels", workflow_ok)
 
     failed = [(n, e) for n, e in results if e]
     for n, e in results:
@@ -733,14 +774,14 @@ def main(argv=None):
     p.add_argument("--self-test", action="store_true", help="check the pieces that need no network")
     sub = p.add_subparsers(dest="command")
     sub.add_parser("check", help="check every precondition of a run (spends nothing)")
-    sub.add_parser("environment", help="print where the agent works: local or ci")
+    sub.add_parser("environment", help="print where the agent works: local or ci (the repository variable)")
     sub.add_parser("token", help="print an installation token, to act as the app with gh")
     sub.add_parser("labels", help="create the trigger and status labels")
     sub.add_parser("pending", help="list the open issues the reaper would pick up")
     r = sub.add_parser("run", help="work one issue")
     r.add_argument("issue", type=int)
     r.add_argument("--environment", choices=ENVIRONMENTS, default="local",
-                   help="where this run executes; it does nothing unless the config agrees")
+                   help="where this run executes; it does nothing unless the switch agrees")
     r.add_argument("--force", action="store_true", help="run even if the issue does not qualify")
     r.add_argument("--max-minutes", type=int, default=0, help="stop the agent after this long")
     q = sub.add_parser("poll", help="the local loop: run every pending issue, then wait")

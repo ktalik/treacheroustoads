@@ -184,3 +184,19 @@ Merge as is; before the first real run Konrad does the README's Setup steps.
   labels only.** The assignment trigger is gone from `reaper.py` (a self-test case now checks
   that assignment alone does nothing), the workflow (`issues: labeled` only) and the README.
 - The `kondzio-issue-reaper-model-o5-5` label made by the first `reaper.py labels` was deleted.
+- **The first real run** (issue #1, local): picked up, worked in about two minutes ($0.50
+  of subscription usage as Claude Code reported it), PR #2 opened by the app with three
+  commits authored as its bot; Konrad approved and it was merged (rebase).
+- **Konrad's rulings after that run:**
+  1. **`issue-reaper` stays on an issue for good**, open or closed, for every future reaper;
+     `reaper: done` alone says the run is over. The runner no longer takes the trigger off; to
+     run again, remove `reaper: done` (the workflow listens to `unlabeled` for that).
+  2. **CI must not run at all when the environment is local.** A job-level `if:` cannot read a
+     file, so the switch left `config` for the repository variable `ISSUE_REAPER_ENVIRONMENT`
+     (`config` keeps only its name, `ENVIRONMENT_SWITCH`). With `local` the job is skipped
+     before a runner starts; GitHub still lists the event as a skipped run. `reaper.py` reads
+     the variable with the app's token, which needs the new permission **Variables:
+     Read-only**; inside the workflow the value arrives as an environment variable. Set to
+     `local` with `gh variable set`.
+  3. **`INSTALL.md`**: a prompt for an agent installing the same reaper in another repository.
+- `--self-test`: 26 of 26.

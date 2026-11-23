@@ -8,15 +8,17 @@ and the pull request.
 
 | File | What |
 |---|---|
-| `config` | The settings, `KEY=value`; above all `ENVIRONMENT=local` or `ci` |
+| `config` | The settings, `KEY=value` (where the agent works is a repository variable, not here) |
 | `reaper.py` | The runner: the app's token, the claim, the worktree, the agent, the push, the PR |
 | `prompt.md` | The scenario the agent is given, with the issue filled in |
 | `../../../.github/workflows/issue-reaper.yml` | The CI environment: one job per triggered issue |
+| `INSTALL.md` | A prompt for an agent installing this reaper in another repository |
 
 ## How an issue is picked up
 
-An open issue qualifies when it carries the label **`issue-reaper`** and neither status label, `reaper: working` or `reaper: done`. Its author must have
-write access to the repository, or the reaper says so on the issue and stops.
+An open issue qualifies when it carries the label **`issue-reaper`** and neither status label,
+`reaper: working` or `reaper: done`. Its author must have write access to the repository, or
+the reaper says so on the issue and stops.
 
 A run then:
 
@@ -31,15 +33,30 @@ A run then:
    final message is the description. `STATUS: done` opens a ready PR that closes the issue;
    `STATUS: blocked` opens a draft (if anything was committed) and puts the question on the
    issue;
-5. swaps `reaper: working` and the trigger label for `reaper: done`, whatever happened.
+5. swaps `reaper: working` for `reaper: done`, whatever happened.
+
+**`issue-reaper` stays on the issue for good**, open or closed: it records that the issue was
+handed to a reaper, this one or a successor. `reaper: done` says the run is over.
 
 The reaper never pushes to `master` and never merges. **To run it again on the same issue**
-(say after answering its question): remove `reaper: done` and add the trigger label.
+(say after answering its question): remove `reaper: done`. The poller sees it on its next look;
+in CI, taking the label off starts the workflow.
 
 ## The two environments
 
-`ENVIRONMENT` in `config` is the switch, committed, so exactly one place acts on an issue. An
-environment variable `ENVIRONMENT=...` overrides it for one command.
+The switch is the **repository variable `ISSUE_REAPER_ENVIRONMENT`**: `ci`, or `local` (also
+when it is unset). One value, read by both places, so exactly one acts on an issue. It is a
+variable rather than a line in `config` because the workflow's job-level `if:` can read a
+variable before any runner starts, and cannot read a file; and flipping it needs no commit:
+
+```sh
+gh variable set ISSUE_REAPER_ENVIRONMENT --body ci      # GitHub Actions works the issues
+gh variable set ISSUE_REAPER_ENVIRONMENT --body local   # Konrad's machine does
+.agents/apps/issue-reaper/reaper.py environment         # which one it is now
+```
+
+`reaper.py` reads it with the app's token (the app needs **Variables: Read-only**); inside the
+workflow it arrives as an environment variable of the same name.
 
 ### `local`: Claude Code on Konrad's machine
 
@@ -55,15 +72,20 @@ an unattended run, with the safety classifier still deciding what it may do.
 ```
 
 On Windows put `py` in front. The machine must be on and polling for an issue to be picked up.
+`poll` reads the switch again on every look, and leaves issues alone while it says `ci`.
 Each issue gets the port `8800 + n % 100` for its tests (`TT_PORT`).
 
 ### `ci`: GitHub Actions
 
-`.github/workflows/issue-reaper.yml` starts on `issues: labeled` (and by
-hand, **Actions > Issue Reaper > Run workflow** with an issue number), installs Claude Code and
-calls `reaper.py run <n> --environment ci`, with `--permission-mode bypassPermissions` on the
-throwaway runner and a 270 minute limit. With `ENVIRONMENT=local` the job only leaves a notice.
-Minutes count against the account's Actions quota (the repository is private).
+`.github/workflows/issue-reaper.yml` listens to `issues: labeled` and `unlabeled` (and runs by
+hand, **Actions > Issue Reaper > Run workflow** with an issue number). Its job runs only when
+the switch says `ci` and the event is `issue-reaper` added, or `reaper: done` removed from an
+issue that carries `issue-reaper`; it installs Claude Code and calls
+`reaper.py run <n> --environment ci`, with `--permission-mode bypassPermissions` on the
+throwaway runner and a 270 minute limit. **With the switch on `local` no runner starts and no
+minute is spent**; GitHub still lists each label event as a run with its job *skipped* (only a
+disabled workflow lists nothing). Minutes count against the account's Actions quota (the
+repository is private).
 
 **Known limit:** `run-tests.sh` points at the Windows Chrome and serves with `py`, so on the
 Linux runner the agent cannot run the browser suites; the prompt tells it to say so in the PR
@@ -75,7 +97,7 @@ Each needs the app owner's account or a secret, so the agent did not do them.
 
 1. **Permissions** (the app's settings page, *Permissions & events*): Repository permissions
    **Contents: Read and write**, **Issues: Read and write**, **Pull requests: Read and
-   write**, **Metadata: Read** (mandatory). No webhook is needed (uncheck *Active*): the
+   write**, **Variables: Read-only**, **Metadata: Read** (mandatory). No webhook is needed (uncheck *Active*): the
    workflow listens to the repository's own events and `poll` asks.
 2. **Install it on the repository**: <https://github.com/apps/kondzio-issue-reaper-model-o5-5/installations/new>,
    *Only select repositories*, `ktalik/treacheroustoads`.
@@ -86,19 +108,21 @@ Each needs the app owner's account or a secret, so the agent did not do them.
 4. **CI only, the subscription**: `claude setup-token` prints a long-lived token;
    `gh secret set CLAUDE_CODE_OAUTH_TOKEN`.
 5. **The labels**: `reaper.py labels` creates the three (as the app).
+6. **The switch**: `gh variable set ISSUE_REAPER_ENVIRONMENT --body local` (or `ci`).
+7. `reaper.py check` until it says *All good*.
 
 **The label names the role, not the app.** `issue-reaper` and the two status labels stay when
 this app is discontinued or replaced: a successor gets its own directory and slug under
-`.agents/apps/`, and answers to the same labels. The repository's `README.md` names the trigger label too, so a
-change to it changes that section in the same edit.
-6. `reaper.py check` until it says *All good*.
+`.agents/apps/`, and answers to the same labels. The repository's `README.md` names the trigger
+label too, so a change to it changes that section in the same edit. To set the same reaper up in
+another repository, give an agent `INSTALL.md`.
 
 ## Checking it
 
 `reaper.py --self-test` needs no network and no key: the config, the prompt's placeholders
 (`fill()` throws on a missing one), eligibility, the status line, an RS256 JWT verified with a
-throwaway key, the agent's environment (no token, the bot as author), and that the workflow's
-filter names the configured label. Exit `0` when every case passes.
+throwaway key, the agent's environment (no token, the bot as author), the switch's values, and
+that the workflow names the configured switch and labels. Exit `0` when every case passes.
 
 Exit codes of every command: `0` fine, `1` a failure (GitHub, git, the key, or a run that did
 not end `done`), `2` a usage error or an invalid `config`.

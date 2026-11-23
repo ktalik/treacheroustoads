@@ -1,11 +1,12 @@
-# The Issue Reaper in GitHub CI: one run of .agents/apps/issue-reaper/reaper.py per issue that
-# is labelled issue-reaper. It does nothing unless the config says
-# ENVIRONMENT=ci. See .agents/apps/issue-reaper/README.md.
+# The Issue Reaper in GitHub CI: one run of .agents/apps/issue-reaper/reaper.py per issue
+# labelled issue-reaper. The job only exists when the repository variable
+# ISSUE_REAPER_ENVIRONMENT is `ci`; otherwise Konrad's machine works the issues and no runner
+# starts. See .agents/apps/issue-reaper/README.md.
 name: Issue Reaper
 
 on:
   issues:
-    types: [labeled]
+    types: [labeled, unlabeled]
   workflow_dispatch:
     inputs:
       issue:
@@ -23,11 +24,18 @@ concurrency:
 
 jobs:
   reap:
-    # The label must match TRIGGER_LABEL in the config (reaper.py --self-test checks). Filtering here keeps the app's own status labels, which
-    # fire `labeled` too, from starting a runner.
+    # The switch, then the trigger: the issue-reaper label added, or `reaper: done` taken off
+    # an issue that still carries it (the way to run again). The names must match
+    # ENVIRONMENT_SWITCH, TRIGGER_LABEL and DONE_LABEL in the config (reaper.py --self-test
+    # checks). The app's own status labels match neither, so they never start a runner.
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      github.event.label.name == 'issue-reaper'
+      vars.ISSUE_REAPER_ENVIRONMENT == 'ci' && (
+        github.event_name == 'workflow_dispatch' ||
+        (github.event.action == 'labeled' &&
+          github.event.label.name == 'issue-reaper') ||
+        (github.event.action == 'unlabeled' &&
+          github.event.label.name == 'reaper: done' &&
+          contains(github.event.issue.labels.*.name, 'issue-reaper')))
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
@@ -38,22 +46,13 @@ jobs:
           # would be sent alongside it.
           persist-credentials: false
 
-      - name: Where the agent works
-        id: where
-        run: echo "environment=$(python3 .agents/apps/issue-reaper/reaper.py environment)" >> "$GITHUB_OUTPUT"
-
-      - name: Configured for local
-        if: steps.where.outputs.environment != 'ci'
-        run: echo "::notice::ENVIRONMENT=${{ steps.where.outputs.environment }} in .agents/apps/issue-reaper/config, so Konrad's machine works this issue, not CI."
-
       - name: Install Claude Code
-        if: steps.where.outputs.environment == 'ci'
         run: npm install --global @anthropic-ai/claude-code
 
       - name: Work the issue
-        if: steps.where.outputs.environment == 'ci'
         env:
           ISSUE: ${{ github.event.issue.number || inputs.issue }}
+          ISSUE_REAPER_ENVIRONMENT: ${{ vars.ISSUE_REAPER_ENVIRONMENT }}
           REAPER_PRIVATE_KEY: ${{ secrets.REAPER_PRIVATE_KEY }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: python3 .agents/apps/issue-reaper/reaper.py run "$ISSUE" --environment ci --max-minutes 270

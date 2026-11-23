@@ -54,8 +54,9 @@ py -m http.server 8777 --bind 127.0.0.1
   Low/Medium/High, 2 for an invalid `agnec.yaml`). **`agnec.yaml` changes in the same change
   that adds, removes or moves a component.**
 - **The Issue Reaper** (`.agents/apps/issue-reaper/`) is a GitHub App that works on issues as
-  an agent and opens a PR as itself; `ENVIRONMENT` in its `config` says whether Konrad's
-  machine (`reaper.py poll`) or GitHub CI runs it. `reaper.py check` spends nothing;
+  an agent and opens a PR as itself; the repository variable `ISSUE_REAPER_ENVIRONMENT` says
+  whether Konrad's machine (`reaper.py poll`) or GitHub CI runs it. The `issue-reaper` label
+  is permanent and shared by every future reaper. `INSTALL.md` there installs it elsewhere. `reaper.py check` spends nothing;
   `reaper.py --self-test` needs no network. A change to its trigger label changes the
   workflow's `if:` and `README.md` in the same edit.
 

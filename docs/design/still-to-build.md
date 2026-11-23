@@ -45,12 +45,11 @@ check it by eye after every merge rather than trusting a grep.
 - **The Slop Gate runs only when asked** (section 22 point 1). AGENTS.md tells an agent to run
   it before pushing to `master`, but nothing schedules it and no hook runs it: a `pre-push` git
   hook, or a scheduled agent, would. Its exit codes (0/10/20/2) are there for that.
-- **The Issue Reaper has never run end to end** (section 23 point 1, iteration 75). The app's
-  setup is Konrad's (install it on the repository, set its permissions, generate its private
-  key, the two CI secrets: `.agents/apps/issue-reaper/README.md`, Setup), so `reaper.py check`
-  stopped at "no private key" and nothing that talks to GitHub as the app has been exercised;
-  `--self-test` covers the rest. Its first real issue is its test: GitHub issue #1 (section 23
-  point 2, iteration 76, the README section on handing an issue over) was written to be it.
+- **The Issue Reaper has run end to end locally only** (section 23 point 1, iteration 75).
+  Issue #1 went through `reaper.py run` on Konrad's machine and became PR #2, authored, pushed
+  and opened by the app. No real run in CI yet: the switch `ISSUE_REAPER_ENVIRONMENT` has only
+  ever been `local`. The app also needs **Variables: Read-only** (added after that run) before
+  `reaper.py` can read the switch; until Konrad grants it, `check` fails on it.
 - **An issue cannot be assigned to the app** (Konrad would rather assign than label). Checked
   on 2026-11-23 with the app installed: the assignees endpoint answers 404 for
   `kondzio-issue-reaper-model-o5-5[bot]`, and the repository's assignable actors (GraphQL

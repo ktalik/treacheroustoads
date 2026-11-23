@@ -1,9 +1,11 @@
 # The Issue Reaper's settings, read by reaper.py and by .github/workflows/issue-reaper.yml.
 # KEY=value, one per line, `#` comments. An environment variable of the same name wins.
 
-# Where the agent works: `local` (Claude Code on Konrad's machine, `reaper.py poll`) or `ci`
-# (the GitHub Actions workflow). Exactly one of the two acts on an issue.
-ENVIRONMENT=local
+# Where the agent works is not in this file: it is the repository variable named here, `ci`
+# (the GitHub Actions workflow) or `local` (Claude Code on Konrad's machine, `reaper.py poll`;
+# also when the variable is unset). Flip it with `gh variable set ISSUE_REAPER_ENVIRONMENT
+# --body ci`, no commit needed. Exactly one of the two acts on an issue.
+ENVIRONMENT_SWITCH=ISSUE_REAPER_ENVIRONMENT
 
 # The GitHub App (Settings > Developer settings > GitHub Apps on @ktalik's account).
 APP_ID=5861922

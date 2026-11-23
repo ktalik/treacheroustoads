@@ -175,8 +175,9 @@ history: the base it grades against is `origin/master`.
 `kondzio-issue-reaper-model-o5-5` picks up an issue labelled `issue-reaper` (a label for the role,
 which a successor app answers to as well), adds it to `PROJECT.md`, works it in the normal workflow on the branch
 `reaper/issue-<n>`, and opens the pull request; every comment, label, commit and PR shows the
-app. `.agents/apps/issue-reaper/reaper.py` is the one runner, and `ENVIRONMENT` in its
-`config` says where it runs: Claude Code on Konrad's machine (`poll`) or a GitHub Actions job
+app. `.agents/apps/issue-reaper/reaper.py` is the one runner, and the repository variable
+`ISSUE_REAPER_ENVIRONMENT` says where it runs (a variable, so that with `local` the workflow's
+job is skipped before a runner starts): Claude Code on Konrad's machine (`poll`) or a GitHub Actions job
 (`.github/workflows/issue-reaper.yml`). Merging stays Konrad's.
 Its first issue, #1 (iteration 76), was the `README.md` section that tells a reader how to hand
 it one.
