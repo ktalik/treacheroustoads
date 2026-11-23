@@ -170,3 +170,14 @@ Overlaps: 2 (unchanged, both from iteration 74). Stale paths: 0.
 ### Verdict
 Merge as is; before the first real run Konrad does the README's Setup steps.
 ````
+
+## After the iteration
+
+- **Konrad did the setup** (key, both secrets, labels); `reaper.py check` said *All good*
+  (installation 184962684).
+- **The trigger label is `issue-reaper`**, Konrad's ruling: a label for the role, so a future
+  reaper answers to it when this app is discontinued or upgraded. Changed in `config` and the
+  workflow's `if:` together (`--self-test`, 25 of 25).
+- **Assigning the bot was tried and is not possible**: with the app installed, the assignees
+  endpoint still answers 404 for `kondzio-issue-reaper-model-o5-5[bot]`, and GraphQL
+  `suggestedActors(capabilities: [CAN_BE_ASSIGNED])` lists `ktalik` alone.

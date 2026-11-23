@@ -17,9 +17,10 @@ and the pull request.
 
 An open issue qualifies when **either**
 
-- it carries the label **`kondzio-issue-reaper-model-o5-5`** (works always), **or**
+- it carries the label **`issue-reaper`** (works always), **or**
 - the app's bot, `kondzio-issue-reaper-model-o5-5[bot]`, is among its assignees (works if
-  GitHub lets this app be assigned; on 2026-11-23 the assignees endpoint said it cannot),
+  GitHub ever lets this app be assigned: on 2026-11-23, with the app installed, the assignees
+  endpoint answered 404 and the repository's assignable actors were `ktalik` alone),
 
 and it carries neither status label, `reaper: working` or `reaper: done`. Its author must have
 write access to the repository, or the reaper says so on the issue and stops.
@@ -92,6 +93,10 @@ Each needs the app owner's account or a secret, so the agent did not do them.
 4. **CI only, the subscription**: `claude setup-token` prints a long-lived token;
    `gh secret set CLAUDE_CODE_OAUTH_TOKEN`.
 5. **The labels**: `reaper.py labels` creates the three (as the app).
+
+**The label names the role, not the app.** `issue-reaper` and the two status labels stay when
+this app is discontinued or replaced: a successor gets its own directory and slug under
+`.agents/apps/`, and answers to the same labels.
 6. `reaper.py check` until it says *All good*.
 
 ## Checking it

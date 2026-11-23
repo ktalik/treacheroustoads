@@ -50,9 +50,11 @@ check it by eye after every merge rather than trusting a grep.
   key, the two CI secrets: `.agents/apps/issue-reaper/README.md`, Setup), so `reaper.py check`
   stopped at "no private key" and nothing that talks to GitHub as the app has been exercised;
   `--self-test` covers the rest. Its first real issue is its test.
-- **Assigning an issue to the app may not be possible**: on 2026-11-23 GitHub answered 404 to
-  "can `kondzio-issue-reaper-model-o5-5[bot]` be assigned here". The label trigger works either
-  way; the assignment trigger is wired in case GitHub allows it once the app is installed.
+- **An issue cannot be assigned to the app** (Konrad would rather assign than label). Checked
+  on 2026-11-23 with the app installed: the assignees endpoint answers 404 for
+  `kondzio-issue-reaper-model-o5-5[bot]`, and the repository's assignable actors (GraphQL
+  `suggestedActors`, `CAN_BE_ASSIGNED`) are `ktalik` alone. The label `issue-reaper` is the
+  trigger; the assignment trigger stays wired in case GitHub opens it to apps.
 - **The browser suites cannot run in the Issue Reaper's CI**: `run-tests.sh` hard-codes the
   Windows Chrome and the dev server is started with `py`. A `CHROME` override and `python3`
   on Linux would let a CI run test its own change.
