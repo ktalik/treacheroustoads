@@ -12,7 +12,7 @@
 # Left out on purpose (owned by no component): the specification and its records
 # (PROJECT.md, .agents/iterations/, docs/design/history.md,
 # docs/design/still-to-build.md), the agent instructions and their wiring (AGENTS.md,
-# CLAUDE.md, .agents/README.md, .claude/), README.md, .gitignore, and
+# CLAUDE.md, .agents/README.md, .claude/), README.md, LICENSE, .gitignore, and
 # frogs-scratch.html (a scratch page for drawing frogs). The Markdown under
 # .agents/iterations/, but its README.md, is also never graded by the Slop Gate (only
 # counted as excluded);
