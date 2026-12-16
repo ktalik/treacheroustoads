@@ -7746,7 +7746,7 @@ check('models have id and name', models.models.every((m) => m.id && m.name));
   // arithmetic and the second track's boxes.
   const {
     trackNamesFromListing, compareTrackNames, speechStarts, addSpeech, finishBlock, soundtrackNote,
-    msToSamples, MUSIC_GAIN, SPEECH_GAIN, AUDIO_SAMPLE_RATE, MUSIC_FOLDER,
+    msToSamples, MUSIC_GAIN, SPEECH_GAIN, AUDIO_SAMPLE_RATE, MUSIC_FOLDER, bubbleSound, BUBBLE,
   } = await import('../src/video/audio.js');
   const { AAC_FRAME, esdsBox } = await import('../src/video/mp4.js');
   // The shape `py -m http.server` answers a folder with, plus what must not count.
@@ -7798,16 +7798,26 @@ check('models have id and name', models.models.every((m) => m.id && m.name));
       clamped === 2 && l3[0] === 1 && l3[1] === -1 && Math.abs(l3[2] - 0.5) < 1e-6 && Math.abs(l3[3] - 0.25) < 1e-6
       && Math.abs(r3[3] - 0.25) < 1e-6);
   }
-  check('audio: the loudest the two files can sum to stays under full scale at the chosen levels',
-    // Measured peaks: 1.309 (ZTIQ, decoded) and 0.165 (bubble_4.wav).
-    1.309 * MUSIC_GAIN + 0.165 * SPEECH_GAIN < 1);
+  {
+    const [left, right] = bubbleSound();
+    const peak = left.reduce((most, v) => Math.max(most, Math.abs(v)), 0);
+    const zeroCrossings = left.reduce((n, v, i) => n + (i && Math.sign(v) !== Math.sign(left[i - 1]) ? 1 : 0), 0);
+    const firstHalf = left.slice(0, left.length / 2).reduce((n, v, i, a) => n + (i && Math.sign(v) !== Math.sign(a[i - 1]) ? 1 : 0), 0);
+    check('audio: the bubble pop is made, not loaded: as long as its shape says, the same both sides, peaking at exactly 1',
+      left.length === msToSamples(BUBBLE.ms) && right === left && Math.abs(peak - 1) < 1e-6
+      && Math.abs(left[0]) < 1e-6 && Math.abs(left[left.length - 1]) < 1e-3);
+    check('audio: the bubble pop rises in pitch: more cycles in its second half than its first',
+      zeroCrossings - firstHalf > firstHalf);
+  }
+  check('audio: the loudest the music and the bubble can sum to stays under full scale at the chosen levels',
+    // Measured peak: 1.309 (ZTIQ, decoded); the bubble peaks at exactly 1.
+    1.309 * MUSIC_GAIN + 1 * SPEECH_GAIN < 1);
   check('audio: what the soundtrack could not do is one line, and nothing is said when all is well',
     soundtrackNote({ found: 11 }) === null
     && soundtrackNote({ found: 0 }) === `No music: there are no .mp3 or .ogg files in ${MUSIC_FOLDER}.`
     && soundtrackNote({ found: 3, skipped: ['x.ogg'] }) === 'Skipped “x.ogg”, which would not play.'
     && soundtrackNote({ found: 1, skipped: ['x.ogg'] }).startsWith('No music: none of the files')
-    && soundtrackNote({ supported: false }) === 'The video is silent: this browser cannot encode AAC audio.'
-    && soundtrackNote({ found: 2, speechSound: false }).startsWith('No speech sound'));
+    && soundtrackNote({ supported: false }) === 'The video is silent: this browser cannot encode AAC audio.');
 
   // The second track. `asc` is what Chrome's encoder hands back for AAC-LC,
   // 48kHz, stereo: object type 2, frequency index 3, channel configuration 2.

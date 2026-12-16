@@ -37,7 +37,7 @@ import { memoryStore } from '../src/storage/files.js';
 import { createSession } from '../src/sim/session.js';
 import { winner } from '../src/sim/rules.js';
 import { recordDay, videoSupport, resolutionOf, VIDEO_WIDTH, VIDEO_HEIGHT } from '../src/video/record.js';
-import { trackNamesFromListing, MUSIC_FOLDER, SPEECH_SOUND } from '../src/video/audio.js';
+import { trackNamesFromListing, MUSIC_FOLDER, bubbleSound } from '../src/video/audio.js';
 import { AAC_FRAME } from '../src/video/mp4.js';
 
 const query = new URLSearchParams(location.search);
@@ -137,12 +137,12 @@ async function filmAndCheck({ seasonId, resolution, untilMs = null, compareAt = 
 
   // A video is made from what is stored and nothing else: no model, no
   // stylesheet download. The one exception is the soundtrack's own files
-  // (iteration 70), from this origin's assets folder; anything else throws.
+  // (iteration 70), from this origin's music folder; anything else throws.
   let fetches = 0;
   let assetFetches = 0;
   globalThis.fetch = (...args) => {
     const url = new URL(String(args[0]?.url ?? args[0]), location.href);
-    if (url.origin === location.origin && /^\/assets\/(music|sounds)\//.test(url.pathname)) {
+    if (url.origin === location.origin && /^\/assets\/music\//.test(url.pathname)) {
       assetFetches += 1;
       return realFetch(...args);
     }
@@ -534,8 +534,7 @@ async function checkSound({ tag, bytes, view, type, stats, titleStarts, boatStar
     + `${decoded.duration.toFixed(3)}s (${((performance.now() - decodeStart) / 1000).toFixed(1)}s to decode)`,
     decoded.numberOfChannels === 2 && decoded.sampleRate === 48000 && Math.abs(decoded.duration - videoSec) <= AAC_FRAME / 48000);
 
-  const wav = await context.decodeAudioData(await (await realFetch(`../${SPEECH_SOUND}`)).arrayBuffer());
-  const template = wav.getChannelData(0);
+  const [template] = bubbleSound();
   const tn = template.reduce((sum, v) => sum + v * v, 0);
   // Normalised correlation with the speech sound at sample `s`, searched ±10ms
   // round it: the best lag is where the sound really is, which is the A/V sync.

@@ -1,6 +1,6 @@
 // The day video's soundtrack (iteration 70): Konrad's music, one track after
-// another in alphabetical order and round again, with one `bubble_4.wav` at
-// the moment each spoken line's bubble appears.
+// another in alphabetical order and round again, with one bubble pop at the
+// moment each spoken line's bubble appears.
 //
 // Offline, like the pictures: nothing plays. The tracks are decoded with
 // `decodeAudioData`, mixed in JavaScript a second at a time at the running
@@ -34,14 +34,14 @@ export const AUDIO_BITRATE = 128_000;
 
 /**
  * The levels, as linear gains. The music is a bed at -12 dB; the speech sound
- * is Konrad's file brought up by +10.9 dB, because as recorded it peaks at
- * 0.165 (-15.7 dBFS) — under the bed's own loud passages. At these two the
- * blip peaks at about 0.58 against the bed's RMS of 0.03–0.07, and the loudest
- * sum the files can make (0.33 + 0.58) stays under full scale, so nothing is
- * clipped by construction; the clamp is a guard, and the stats count it.
+ * is made at a peak of exactly 1 and played at 0.58 (-4.7 dB), the level the
+ * recorded blip it replaced was brought up to, against the bed's RMS of
+ * 0.03–0.07. The loudest sum the two can make (0.33 + 0.58) stays under full
+ * scale, so nothing is clipped by construction; the clamp is a guard, and the
+ * stats count it.
  */
 export const MUSIC_GAIN = 0.25;
-export const SPEECH_GAIN = 3.5;
+export const SPEECH_GAIN = 0.58;
 /** The whole mix fades out over the video's last this-many milliseconds. */
 export const FADE_OUT_MS = 2000;
 /** How much is mixed and handed to the encoder at once. */
@@ -53,7 +53,39 @@ const FETCH_RETRY_MS = 1000;
 
 const APP_ROOT = new URL('../../', import.meta.url);
 export const MUSIC_FOLDER = 'assets/music/';
-export const SPEECH_SOUND = 'assets/sounds/bubble_4.wav';
+
+/**
+ * The speech sound's shape. A bubble rings at a pitch set by its size, and the
+ * pitch rises as it reaches the surface and shrinks; so the pop is one sine
+ * sweeping from `fromHz` to `toHz` over `ms`, reaching full strength in
+ * `attackMs` and dying away with a time constant of `decayMs`.
+ */
+export const BUBBLE = Object.freeze({ fromHz: 450, toHz: 1400, ms: 60, attackMs: 2, decayMs: 15 });
+/** The pop's last this-many milliseconds are ramped to zero, so it ends without a click. */
+const BUBBLE_TAIL_MS = 5;
+
+/**
+ * The speech sound, made rather than loaded: `[left, right]` at `sampleRate`,
+ * the same samples in both, peaking at exactly 1. Pure.
+ */
+export function bubbleSound(sampleRate = AUDIO_SAMPLE_RATE, shape = BUBBLE) {
+  const { fromHz, toHz, ms, attackMs, decayMs } = shape;
+  const length = Math.max(1, Math.round(ms * sampleRate / 1000));
+  const sweep = (toHz - fromHz) / (length / sampleRate);
+  const tail = Math.max(1, BUBBLE_TAIL_MS * sampleRate / 1000);
+  const wave = new Float32Array(length);
+  let peak = 0;
+  for (let i = 0; i < length; i += 1) {
+    const t = i / sampleRate;
+    const phase = 2 * Math.PI * (fromHz * t + sweep * t * t / 2);
+    const attack = attackMs > 0 ? Math.min(1, t * 1000 / attackMs) : 1;
+    const envelope = attack * Math.exp(-t * 1000 / decayMs) * Math.min(1, (length - i) / tail);
+    wave[i] = Math.sin(phase) * envelope;
+    peak = Math.max(peak, Math.abs(wave[i]));
+  }
+  if (peak > 0) for (let i = 0; i < length; i += 1) wave[i] /= peak;
+  return [wave, wave];
+}
 
 /**
  * Alphabetical, as a person reads it: `localeCompare` in English, case and
@@ -298,14 +330,13 @@ function encoderConfig() {
 }
 
 /** The one line the finished video says about its sound, or null when there is nothing to say. */
-export function soundtrackNote({ supported = true, found = 0, skipped = [], speechSound = true } = {}) {
+export function soundtrackNote({ supported = true, found = 0, skipped = [] } = {}) {
   if (!supported) return 'The video is silent: this browser cannot encode AAC audio.';
   const parts = [];
   const names = skipped.map((name) => `“${name}”`).join(', ');
   if (!found) parts.push(`No music: there are no .mp3 or .ogg files in ${MUSIC_FOLDER}.`);
   else if (skipped.length >= found) parts.push(`No music: none of the files in ${MUSIC_FOLDER} would play (${names}).`);
   else if (skipped.length) parts.push(`Skipped ${names}, which would not play.`);
-  if (!speechSound) parts.push(`No speech sound: ${SPEECH_SOUND} could not be read.`);
   return parts.join(' ') || null;
 }
 
@@ -373,10 +404,7 @@ async function mixSoundtrack({ totalMs, speechMs, signal, fetchAsset, root, trac
     // No folder (a 404), or a server that lists none: no music, said in the note.
     if (error?.name === 'AbortError') throw error;
   }
-  let sound = null;
-  try {
-    sound = stereo(await decode(await load(SPEECH_SOUND)));
-  } catch { /* no speech sound, said in the note */ }
+  const sound = bubbleSound();
 
   const total = msToSamples(totalMs);
   const starts = speechMs.map(msToSamples).sort((a, b) => a - b);
@@ -440,10 +468,10 @@ async function mixSoundtrack({ totalMs, speechMs, signal, fetchAsset, root, trac
   stats.frames = frames.length;
   stats.bytes = frames.reduce((sum, frame) => sum + frame.byteLength, 0);
   stats.ms = performance.now() - startedAt;
-  stats.speech = sound ? starts.filter((start) => start < total).length : 0;
+  stats.speech = starts.filter((start) => start < total).length;
   // Where each one was put, in ms, for `tests/live-video.html` to find it again.
-  stats.speechMs = sound ? speechMs.filter((ms) => msToSamples(ms) < total) : [];
-  const note = soundtrackNote({ found: names.length, skipped: stats.skipped, speechSound: Boolean(sound) });
+  stats.speechMs = speechMs.filter((ms) => msToSamples(ms) < total);
+  const note = soundtrackNote({ found: names.length, skipped: stats.skipped });
   return {
     audio: {
       sampleRate: AUDIO_SAMPLE_RATE, channels: AUDIO_CHANNELS, bitrate: AUDIO_BITRATE, asc, frames,

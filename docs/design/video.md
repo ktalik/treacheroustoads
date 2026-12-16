@@ -217,7 +217,8 @@ boat cards make no sound. The player in the browser stays silent — only the fi
   is skipped. Measured: the second video made in one page lost its first four tracks to
   `TypeError: Failed to fetch` and fetched the fifth; a transient refusal is not a track that will
   not play. A status (404) or a decoding error is final.
-- **Levels** (`MUSIC_GAIN` 0.25, -12 dB; `SPEECH_GAIN` 3.5, +10.9 dB): the music is a bed; the
+- **Levels** (`MUSIC_GAIN` 0.25, -12 dB; then `SPEECH_GAIN` 3.5, +10.9 dB, now 0.58 for the
+  made pop, see below): the music is a bed; the
   blip as recorded peaks at only 0.165, under the bed's loud passages, so it is brought up to
   ~0.58 against a bed whose RMS is 0.02–0.10 under the title cards. The loudest the files can sum
   to (1.309 × 0.25 + 0.165 × 3.5 = 0.90) is under full scale, so nothing clips by construction;
@@ -243,8 +244,15 @@ boat cards make no sound. The player in the browser stays silent — only the fi
   boxes are unchanged but for their chunk offset (asserted). `mvhd` lasts as long as the longer
   track. The 4GB guard counts both.
 - **The only requests a video makes are for these files**, from its own origin. The live page's
-  `fetch` stub now lets `/assets/music/` and `/assets/sounds/` through and throws on anything
-  else.
+  `fetch` stub lets `/assets/music/` through and throws on anything else.
+- **The speech sound is made, not loaded** (since the MIT license): `bubble_4.wav` had no known
+  source, so it was removed and `bubbleSound()` synthesises a pop in its place, pure and the same
+  on every run. A bubble rings at a pitch set by its size and the pitch rises as it shrinks at the
+  surface, so the pop is one sine sweeping up (`BUBBLE`: 450 → 1400 Hz over 60ms, 2ms attack,
+  15ms decay, the last 5ms ramped to zero), normalised to a peak of exactly 1. `SPEECH_GAIN` is
+  therefore 0.58, the peak the recorded blip was brought up to, and the sum bound becomes
+  1.309 × 0.25 + 1 × 0.58 = 0.91. Konrad chose these defaults by ear, on a preview page with a
+  slider for each parameter (since deleted).
 
 ## The track's name in the corner (iteration 71)
 
@@ -340,7 +348,7 @@ line offers **Save again**, for a browser that holds back a second automatic dow
   boxes are walked by hand; then the **whole file is decoded by Chrome's own demuxer**
   (`decodeAudioData`, ~3–4s for a day) and read back: both tracks as long as each other within
   one AAC frame; the speech sound found at every line by normalised correlation with
-  `bubble_4.wav` (0.81–1.00), at a lag of **0 samples** searched ±10ms, which is the A/V sync; no
+  the speech sound itself (`bubble_4.wav` then, 0.81–1.00; `bubbleSound()` now, not yet re-measured), at a lag of **0 samples** searched ±10ms, which is the A/V sync; no
   such match at any title card (best 0.11); music RMS 0.02–0.10 in the middle of every title
   card's hold; silence in the last 20ms; the tracks in alphabetical order from the first; nothing
   clamped. `&sound=0` films without the soundtrack, for measuring what it costs. **Since iteration 71

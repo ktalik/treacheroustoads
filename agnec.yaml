@@ -139,11 +139,9 @@
   name: Static Files
   short_description: >-
     The files served read-only over HTTP by a plain local server with no build step: the
-    brand images and the bubble sound, and the shared run configuration that serves the
-    project directory.
+    brand images, and the shared run configuration that serves the project directory.
   code:
     - assets/brand/
-    - assets/sounds/
     - .idea/runConfigurations/
   docs:
     - docs/design/testing.md
