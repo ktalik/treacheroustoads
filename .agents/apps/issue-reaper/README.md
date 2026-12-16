@@ -109,7 +109,11 @@ Each needs the app owner's account or a secret, so the agent did not do them.
    `gh secret set CLAUDE_CODE_OAUTH_TOKEN`.
 5. **The labels**: `reaper.py labels` creates the three (as the app).
 6. **The switch**: `gh variable set ISSUE_REAPER_ENVIRONMENT --body local` (or `ci`).
-7. `reaper.py check` until it says *All good*.
+7. **Merged branches go away**: `gh repo edit ktalik/treacheroustoads --delete-branch-on-merge`.
+   `reaper.py` never deletes a `reaper/issue-<n>` branch, and PRs are rebase-merged, so git
+   does not see the branch as merged either; without this setting each one stays on the remote
+   (`reaper/issue-1` did). A PR closed unmerged keeps its branch: delete it by hand.
+8. `reaper.py check` until it says *All good*.
 
 **The label names the role, not the app.** `issue-reaper` and the two status labels stay when
 this app is discontinued or replaced: a successor gets its own directory and slug under

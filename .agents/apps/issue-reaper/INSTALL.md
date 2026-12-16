@@ -120,7 +120,11 @@ Give the owner the commands, filled in, and wait:
 
 ```sh
 gh variable set ISSUE_REAPER_ENVIRONMENT --body local -R <owner>/<name>   # or ci
+gh repo edit <owner>/<name> --delete-branch-on-merge
 ```
+
+The second deletes each `reaper/issue-<n>` branch when its PR is merged; `reaper.py` never
+does, so without it every merged branch stays on the remote.
 
 For `ci` also, in the target:
 
