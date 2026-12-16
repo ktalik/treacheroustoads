@@ -1,7 +1,9 @@
 # Iteration 75 - the Issue Reaper, a GitHub App that works on issues (PROJECT.md section 23 point 1)
 
-**Status: built, waiting for Konrad's setup.** The point stays `[ITERATION 75]` until the app is
-installed and one real issue has gone through it: "configure this app into our GitHub
+**Status: done** (2026-12-16, Konrad's ruling: the app is installed, issue #1 went through it
+locally, `reaper.py check` says *All good*; the CI environment is built but has not had a real
+run yet, see `still-to-build.md`). It was built waiting for Konrad's setup, because
+"configure this app into our GitHub
 repository" needs the app owner's browser session and the private key, which the agent does
 not have (`.agents/apps/issue-reaper/README.md`, Setup, lists the six steps). Nothing under
 `src/` or `tests/` changed, so the browser suites were not run; no model was called.

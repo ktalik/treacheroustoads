@@ -49,8 +49,8 @@ check it by eye after every merge rather than trusting a grep.
 - **The Issue Reaper has run end to end locally only** (section 23 point 1, iteration 75).
   Issue #1 went through `reaper.py run` on Konrad's machine and became PR #2, authored, pushed
   and opened by the app. No real run in CI yet: the switch `ISSUE_REAPER_ENVIRONMENT` has only
-  ever been `local`. The app also needs **Variables: Read-only** (added after that run) before
-  `reaper.py` can read the switch; until Konrad grants it, `check` fails on it.
+  ever been `local`. The app's **Variables: Read-only** permission (added after that run) is
+  granted; `reaper.py check` said *All good* on 2026-12-16.
 - **An issue cannot be assigned to the app** (Konrad would rather assign than label). Checked
   on 2026-11-23 with the app installed: the assignees endpoint answers 404 for
   `kondzio-issue-reaper-model-o5-5[bot]`, and the repository's assignable actors (GraphQL
